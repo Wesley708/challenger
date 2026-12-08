@@ -216,8 +216,8 @@ export class NpcRacerManager {
               if (!tl) {
                 tl = m.clone(`${prefix}Taillight`);
                 tl.albedoColor = Color3.FromHexString('#4a0602');
-                tl.emissiveColor = Color3.FromHexString('#ff2a00');
-                tl.emissiveIntensity = 1.8;
+                tl.emissiveColor = Color3.FromHexString('#ff3300');
+                tl.emissiveIntensity = 1.9;
                 customPaintCache.set(m.name, tl);
               }
               node.material = tl;

@@ -48,6 +48,7 @@ import {
 } from './mapLayout';
 import { NpcRacerManager } from './npcRacers';
 import { V8SoundEngine } from './soundEngine';
+import { SpeedLinesSystem } from './speedLines';
 import {
   aplicarEstiloLowPoly,
   buildDrivingWorld,
@@ -116,6 +117,7 @@ export class ChallengerStudioScene {
   private elapsedSec = 0;
 
   private smokeSystem: VolumetricExhaustSmokeSystem | null = null;
+  private speedLines: SpeedLinesSystem | null = null;
   private prevPlayerGear = 1;
   private playerHeatBurst = 0;
 
@@ -155,6 +157,8 @@ export class ChallengerStudioScene {
   private camFollowYaw = 0;
   private camPrevSpeed = 0;
   private camAccelOffset = 0;
+  private camRollZ = 0;
+  private lastCamVibY = 0;
   private latestInput: CarInputState = {
     throttle: 0,
     brake: 0,
@@ -230,7 +234,7 @@ export class ChallengerStudioScene {
     // --- NEBLINA EXPONENCIAL (HORIZONTE DOURADO) ---
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogColor = Color3.FromHexString('#e89b6b');
-    this.scene.fogDensity = 0.0014;
+    this.scene.fogDensity = 0.0012;
 
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
@@ -255,7 +259,7 @@ export class ChallengerStudioScene {
       new Vector3(0, startY + 1.75, 14.5),
       this.scene,
     );
-    this.camera.fov = 52 * DEG2RAD;
+    this.camera.fov = 0.85;
     this.camera.minZ = 0.15;
     this.camera.maxZ = 3400;
     this.camera.lowerRadiusLimit = 2.0;
@@ -294,7 +298,7 @@ export class ChallengerStudioScene {
         physicsEngine.setTimeStep(1 / 60);
       }
 
-      // --- 3. ILUMINAÇÃO DE PÔR DO SOL ---
+      // --- 3. ILUMINAÇÃO GOLDEN HOUR DE PÔR DO SOL ---
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
       hemi.diffuse = Color3.FromHexString('#8c6bb1');
       hemi.groundColor = Color3.FromHexString('#3a2d45');
@@ -302,29 +306,32 @@ export class ChallengerStudioScene {
 
       this.keyLight = new DirectionalLight(
         'sunLight',
-        new Vector3(-0.65, -0.28, 0.70).normalize(),
+        new Vector3(-0.65, -0.26, 0.71).normalize(),
         this.scene,
       );
-      this.keyLight.position = new Vector3(55, 24, -60);
+      this.keyLight.position = new Vector3(58.7, 23.5, -64.1);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 2.6;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
       this.keyLight.shadowMinZ = 2;
-      this.keyLight.shadowMaxZ = 160;
-      this.keyLight.orthoLeft = -35;
-      this.keyLight.orthoRight = 35;
-      this.keyLight.orthoTop = 35;
-      this.keyLight.orthoBottom = -35;
+      this.keyLight.shadowMaxZ = 220;
+      this.keyLight.orthoLeft = -52;
+      this.keyLight.orthoRight = 52;
+      this.keyLight.orthoTop = 46;
+      this.keyLight.orthoBottom = -46;
 
       if (!this.isSoftwareGl) {
-        this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
+        const shadowMapSize = this.isMobile ? 1024 : 2048;
+        this.shadowGenerator = new ShadowGenerator(shadowMapSize, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
-        this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.0005;
-        this.shadowGenerator.normalBias = 0.015;
-        this.shadowGenerator.setDarkness(0.15);
+        this.shadowGenerator.filteringQuality = this.isMobile
+          ? ShadowGenerator.QUALITY_LOW
+          : ShadowGenerator.QUALITY_MEDIUM;
+        this.shadowGenerator.bias = 0.0004;
+        this.shadowGenerator.normalBias = 0.008;
+        this.shadowGenerator.setDarkness(0.12);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
@@ -372,13 +379,27 @@ export class ChallengerStudioScene {
         this.isSoftwareGl,
       );
 
+      // 5b. 3D Peripheral Speed Lines (> 110 km/h)
+      this.speedLines = new SpeedLinesSystem(this.scene);
+
       // --- 5. GLOW LAYER (BRILHO DAS LANTERNAS E POSTES) ---
       if (!this.isSoftwareGl) {
         this.glowLayer = new GlowLayer('glow', this.scene, {
           mainTextureFixedSize: 256,
           blurKernelSize: 32,
         });
-        this.glowLayer.intensity = 0.45;
+        this.glowLayer.intensity = 0.5;
+        const skyDomeMesh = this.scene.getMeshByName('skyDome');
+        if (skyDomeMesh instanceof Mesh) {
+          this.glowLayer.addExcludedMesh(skyDomeMesh);
+        }
+        const cloudsMesh = this.scene.getMeshByName('lowPolySunsetClouds');
+        if (cloudsMesh instanceof Mesh) {
+          this.glowLayer.addExcludedMesh(cloudsMesh);
+        }
+        if (this.speedLines) {
+          this.glowLayer.addExcludedMesh(this.speedLines.mesh);
+        }
       }
 
       // 6. Post-processing MSAA, sharpen & FXAA on GPU desktop
@@ -409,6 +430,9 @@ export class ChallengerStudioScene {
       // Hook post-Havok sync inside Babylon's exact frame order (BEFORE draw & camera!)
       this.scene.onAfterPhysicsObservable.add(() => {
         this.onAfterPhysicsStep();
+      });
+      this.scene.onBeforeRenderObservable.add(() => {
+        this.applyDynamicCameraEffects();
       });
 
       this.toggleAudio(true);
@@ -619,7 +643,7 @@ export class ChallengerStudioScene {
       const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(0.02, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60);
+    this.keyLight.position.set(pos.x + 58.7, pos.y + 23.5, pos.z - 64.1);
 
     this.updateCamera(dt, telemetry);
 
@@ -687,7 +711,8 @@ export class ChallengerStudioScene {
     this.controller = ctrl;
     this.selectedCarId = carId;
 
-    aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
+    const carMeshes = playerRoot.getChildMeshes(false);
+    aplicarEstiloLowPoly(carMeshes, {
       isCarro: true,
       gerarSombra: true,
       receberSombra: true,
@@ -696,10 +721,13 @@ export class ChallengerStudioScene {
     });
 
     this.playerCastMeshes = [];
-    if (this.shadowGenerator) {
-      for (const mesh of playerRoot.getChildMeshes(false)) {
-        const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
-        if (clean.includes('Glass') || clean.includes('CreaseLines')) continue;
+    for (const mesh of carMeshes) {
+      const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
+      if (clean.includes('CreaseLines') || clean === 'blobShadow') continue;
+      if (mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
+        mesh.convertToFlatShadedMesh();
+      }
+      if (this.shadowGenerator && !clean.includes('Glass')) {
         this.playerCastMeshes.push(mesh);
       }
     }
@@ -877,6 +905,10 @@ export class ChallengerStudioScene {
     this.camFollowYaw = 0;
     this.camPrevSpeed = 0;
     this.camAccelOffset = 0;
+    this.camRollZ = 0;
+    this.lastCamVibY = 0;
+    this.camera.rotation.z = 0;
+    this.camera.upVector.copyFromFloats(0, 1, 0);
     this.cameraTransitionActive = true;
   }
 
@@ -912,7 +944,9 @@ export class ChallengerStudioScene {
     const isCompactLandscape = aspect > 1.75 && this.canvas.clientHeight <= 560;
 
     _camCurPos.copyFrom(this.camera.position);
+    _camCurPos.y -= this.lastCamVibY;
     const curTarget = this.camera.target;
+    const curTargetY = curTarget.y - this.lastCamVibY * 0.5;
 
     if (this.cameraPreset === 'chase') {
       const preRaceView = this.racePhase !== 'racing';
@@ -984,7 +1018,7 @@ export class ChallengerStudioScene {
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 10.8, dt);
       const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 10.2, dt);
       const tx = teleportSnap ? _camLookAt.x : damp(curTarget.x, _camLookAt.x, 13.5, dt);
-      const ty = teleportSnap ? _camLookAt.y : damp(curTarget.y, _camLookAt.y, 13.5, dt);
+      const ty = teleportSnap ? _camLookAt.y : damp(curTargetY, _camLookAt.y, 13.5, dt);
       const tz = teleportSnap ? _camLookAt.z : damp(curTarget.z, _camLookAt.z, 13.5, dt);
 
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
@@ -992,18 +1026,6 @@ export class ChallengerStudioScene {
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
-
-      const baseFovDeg = preRaceView
-        ? isPortrait
-          ? clamp(48 / Math.max(0.68, aspect * 1.05), 52, 60)
-          : 52
-        : isPortrait
-          ? clamp(45 / Math.max(0.68, aspect * 1.05), 47, 58)
-          : isCompactLandscape
-            ? 47
-            : 46.5;
-      const targetFov = (baseFovDeg + Math.min((telemetry?.speedKmh ?? 0) * 0.068, 13.5)) * DEG2RAD;
-      this.camera.fov = damp(this.camera.fov, targetFov, 5.8, dt);
     } else if (this.cameraPreset === 'hood') {
       const aheadX = pos.x + sinY * 14.0;
       const aheadZ = pos.z + cosY * 14.0;
@@ -1024,7 +1046,7 @@ export class ChallengerStudioScene {
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 14.0, dt);
       const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 14.0, dt);
       const tx = teleportSnap ? _camLookAt.x : damp(curTarget.x, _camLookAt.x, 14.0, dt);
-      const ty = teleportSnap ? _camLookAt.y : damp(curTarget.y, _camLookAt.y, 14.0, dt);
+      const ty = teleportSnap ? _camLookAt.y : damp(curTargetY, _camLookAt.y, 14.0, dt);
       const tz = teleportSnap ? _camLookAt.z : damp(curTarget.z, _camLookAt.z, 14.0, dt);
 
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
@@ -1032,8 +1054,6 @@ export class ChallengerStudioScene {
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
-      const hoodFovDeg = isPortrait ? 60 : 53;
-      this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD, 6.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
       if (this.cameraPreset === 'studio') {
@@ -1091,6 +1111,78 @@ export class ChallengerStudioScene {
       this.camera.setPosition(
         _camSetPos.set(this.camera.position.x, camGround + minCamClearance, this.camera.position.z),
       );
+    }
+  }
+
+  private applyDynamicCameraEffects() {
+    if (this.disposed || !this.controller) return;
+    const dt = this.latestDt;
+    const isDrivingCam = this.cameraPreset === 'chase' || this.cameraPreset === 'hood';
+
+    if (isDrivingCam) {
+      // 1. Interpolação suave de camera.fov de 0.85 (parado) até 1.20 (velocidade máxima)
+      const absSpeed = Math.abs(this.controller.speed);
+      const maxSpeed = this.controller.spec.gearMaxSpeeds[3];
+      const speedNorm = clamp(absSpeed / Math.max(40, maxSpeed), 0, 1);
+      const targetFov = 0.85 + (1.20 - 0.85) * Math.pow(speedNorm, 0.92);
+      this.camera.fov = damp(this.camera.fov, targetFov, 5.5, dt);
+
+      // 2. Leve inclinação lateral (camera.rotation.z + roll no upVector) proporcional ao esterço nas curvas
+      const cornerFactor = clamp(absSpeed / 12.0, 0, 1);
+      const targetRollZ = -this.controller.steer * cornerFactor * 0.048;
+      this.camRollZ = damp(this.camRollZ, targetRollZ, 7.5, dt);
+      this.camera.rotation.z = this.camRollZ;
+
+      _camLookAt.copyFrom(this.camera.target).subtractInPlace(this.camera.position);
+      const fwdLen = _camLookAt.length();
+      if (fwdLen > 1e-4 && Math.abs(this.camRollZ) > 1e-5) {
+        _camLookAt.scaleInPlace(1 / fwdLen);
+        Vector3.CrossToRef(_camLookAt, Vector3.UpReadOnly, _camCurPos);
+        const rLen = _camCurPos.length();
+        if (rLen > 1e-4) {
+          _camCurPos.scaleInPlace(1 / rLen);
+          const s = Math.sin(this.camRollZ);
+          const c = Math.cos(this.camRollZ);
+          this.camera.upVector.copyFromFloats(_camCurPos.x * s, c, _camCurPos.z * s);
+        }
+      } else {
+        this.camera.upVector.copyFromFloats(0, 1, 0);
+      }
+
+      // 3. Micro-vibração vertical (0.006) em alta rotação
+      const rpm = this.latestTelemetry?.rpm ?? this.controller.rpm;
+      const highRpmFactor = clamp((rpm - 3200) / 3300, 0, 1);
+      const vibY =
+        highRpmFactor > 0.02
+          ? (Math.sin(this.elapsedSec * 58.0) * 0.65 + Math.sin(this.elapsedSec * 93.0) * 0.35) *
+            0.006 *
+            highRpmFactor
+          : 0;
+      if (vibY !== 0) {
+        this.camera.target.y += vibY * 0.5;
+        this.camera.setPosition(
+          _camSetPos.set(
+            this.camera.position.x,
+            this.camera.position.y + vibY,
+            this.camera.position.z,
+          ),
+        );
+        this.lastCamVibY = vibY;
+      } else {
+        this.lastCamVibY = 0;
+      }
+    } else {
+      this.camRollZ = damp(this.camRollZ, 0, 10.0, dt);
+      this.camera.rotation.z = this.camRollZ;
+      this.camera.upVector.copyFromFloats(0, 1, 0);
+      this.lastCamVibY = 0;
+    }
+
+    if (this.speedLines) {
+      const rw = this.engine.getRenderWidth();
+      const rh = Math.max(1, this.engine.getRenderHeight());
+      const speedKmh = Math.abs(this.controller.speed) * 3.6;
+      this.speedLines.update(dt, this.camera, rw / rh, speedKmh, isDrivingCam);
     }
   }
 
@@ -1296,6 +1388,7 @@ export class ChallengerStudioScene {
     this.carContainers.clear();
     this.destructibleWorld?.dispose();
     this.smokeSystem?.dispose();
+    this.speedLines?.dispose();
     this.soundEngine.dispose();
     this.glowLayer?.dispose();
     this.pipeline?.dispose();

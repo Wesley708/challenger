@@ -223,10 +223,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.65,
     taillightY: 0.58,
     exhaustTips: [
-      [-0.618, 0.235, -2.51],
-      [-0.502, 0.235, -2.51],
-      [0.502, 0.235, -2.51],
-      [0.618, 0.235, -2.51],
+      [-0.505, 0.285, -2.43],
+      [0.505, 0.285, -2.43],
     ],
     rearTireSmokeOffsets: [
       [-0.81, 0.11, -1.42],
@@ -476,9 +474,9 @@ export function upgradeChallengerTaillights(
   ledMat.albedoColor = Color3.FromHexString('#580404');
   ledMat.metallic = 0.05;
   ledMat.roughness = 0.14;
-  ledMat.emissiveColor = Color3.FromHexString('#ff2a00');
+  ledMat.emissiveColor = Color3.FromHexString('#ff3300');
   if (!ledMatOverride) {
-    ledMat.emissiveIntensity = 1.8;
+    ledMat.emissiveIntensity = 1.9;
   }
 
   const ledTubes: Mesh[] = [];
@@ -1460,8 +1458,8 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.clearCoat.isTintEnabled = false;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
       mat.albedoColor = Color3.FromHexString('#4a0602');
-      mat.emissiveColor = Color3.FromHexString('#ff2a00');
-      mat.emissiveIntensity = 1.8;
+      mat.emissiveColor = Color3.FromHexString('#ff3300');
+      mat.emissiveIntensity = 1.9;
       mat.metallic = 0.04;
       mat.roughness = 0.22;
     } else if (mat.name.includes('Chrome_Mirror')) {
@@ -1902,7 +1900,7 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
     suspRR,
     rearAxle,
     headlightMat: getEmissiveMat('HeadlightLamps', '#fff2d4'),
-    taillightMat: getEmissiveMat('TaillightLamps', '#ff2a00'),
+    taillightMat: getEmissiveMat('TaillightLamps', '#ff3300'),
     markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
     rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
     exteriorPaintMeshes,
@@ -2881,7 +2879,7 @@ export class ChallengerMechanicsController {
     }
 
     if (this.rig.taillightMat) {
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.25 : flags.headlightsOn ? 1.8 : 1.1;
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.4 : flags.headlightsOn ? 1.9 : 1.1;
     }
 
     const tailReflectEnabled = !isSoftwareGl && (flags.headlightsOn || isBraking);
