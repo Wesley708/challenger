@@ -5,8 +5,11 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const rawBase = process.env.VITE_BASE_PATH;
+  const base = rawBase ? `${rawBase.replace(/\/+$/, '')}/` : './';
+
   return {
-    base: process.env.VITE_BASE_PATH || './',
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -26,11 +29,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          // Ensure 404.html exists in dist for GitHub Pages SPA fallback
+          // Ensure 404.html and .nojekyll exist in dist for GitHub Pages
           const indexHtml = path.resolve(distDir, 'index.html');
           const notFoundHtml = path.resolve(distDir, '404.html');
           if (fs.existsSync(indexHtml) && !fs.existsSync(notFoundHtml)) {
             fs.copyFileSync(indexHtml, notFoundHtml);
+          }
+          const noJekyll = path.resolve(distDir, '.nojekyll');
+          if (fs.existsSync(distDir) && !fs.existsSync(noJekyll)) {
+            fs.writeFileSync(noJekyll, '');
           }
         },
       },
