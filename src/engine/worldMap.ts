@@ -84,8 +84,8 @@ export interface WorldBuildResult {
   startGantryLights: StartGantryLightsController;
 }
 
-/** Unified Sunset Vector pointing TOWARD the low sun (opposite directional light (-0.65, -0.28, 0.70)) */
-export const SUN_DIR = new Vector3(0.65, 0.28, -0.70).normalize();
+/** Unified Sunset Vector pointing TOWARD the low sun (opposite directional light (-0.65, -0.26, 0.71)) */
+export const SUN_DIR = new Vector3(0.65, 0.26, -0.71).normalize();
 
 export interface LowPolyStyleOptions {
   isCarro?: boolean;
@@ -337,15 +337,17 @@ export function criarCeuPorDoSol(scene: Scene): Mesh {
 }
 
 export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.6): Mesh {
-  const tex = new DynamicTexture('blobShadowTex', 64, scene, false);
+  const size = 128;
+  const half = size * 0.5;
+  const tex = new DynamicTexture('blobShadowTex', size, scene, false);
   const ctx = tex.getContext();
-  ctx.clearRect(0, 0, 64, 64);
-  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
-  grad.addColorStop(0.58, 'rgba(0, 0, 0, 0.48)');
+  ctx.clearRect(0, 0, size, size);
+  const grad = ctx.createRadialGradient(half, half, 8, half, half, half);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.88)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.52)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillRect(0, 0, size, size);
   tex.hasAlpha = true;
   tex.update(false);
 
@@ -355,6 +357,7 @@ export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.
   mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
   mat.diffuseColor = Color3.Black();
   mat.emissiveColor = Color3.Black();
+  mat.specularColor = Color3.Black();
   mat.disableLighting = true;
   mat.disableDepthWrite = true;
   mat.backFaceCulling = false;
@@ -363,6 +366,7 @@ export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.
   const plane = MeshBuilder.CreateGround('blobShadow', { width: largura, height: comprimento }, scene);
   plane.material = mat;
   plane.position.y = 0.02;
+  plane.rotationQuaternion = Quaternion.Identity();
   plane.receiveShadows = false;
   plane.isPickable = false;
   return plane;
@@ -430,6 +434,7 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
     mergedClouds.material = cloudMat;
     mergedClouds.parent = null; // CRÍTICO: parent DEVE ser null para infiniteDistance funcionar!
     mergedClouds.infiniteDistance = true;
+    mergedClouds.alwaysSelectAsActiveMesh = true;
     mergedClouds.applyFog = false;
     mergedClouds.isPickable = false;
     mergedClouds.receiveShadows = false;
@@ -4451,8 +4456,8 @@ export function buildDrivingWorld(
 
     const isPine = treeId % 10 < 7;
     if (isPine) {
-      // Escala ampliada dos pinheiros para silhueta imponente acima das cercas e postes
-      const pineSc = sc * 1.38;
+      // Escala proporcional aos postes (~6.5m) e arquibancada (~9.1m) — ~46% da escala anterior
+      const pineSc = sc * 0.63;
       const pineScale = new Vector3(pineSc, pineSc * (0.95 + ((treeId * 13) % 24) / 100), pineSc);
       pineTrunkInst.push({ pos, yaw, scale: pineScale });
       pineCanopyInst.push({ pos, yaw, scale: pineScale, color });

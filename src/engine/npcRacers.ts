@@ -106,6 +106,7 @@ function damp(current: number, target: number, lambda: number, dt: number): numb
 interface NpcCarInstance {
   spec: NpcSpec;
   root: TransformNode;
+  blobShadow: Mesh;
   bodyShell: TransformNode | null;
   physNode: TransformNode;
   physBody: PhysicsBody;
@@ -253,9 +254,10 @@ export class NpcRacerManager {
         }
       }
 
-      const blobShadow = criarSombraContato(scene, 2.3, 4.6);
+      const blobShadow = criarSombraContato(scene, 2.65, 5.45);
       blobShadow.parent = root;
       blobShadow.position.set(0, 0.02, 0);
+      blobShadow.rotationQuaternion = Quaternion.Identity();
 
       const clearQuat = (n: TransformNode | null) => {
         if (!n) return;
@@ -304,6 +306,7 @@ export class NpcRacerManager {
       const npc: NpcCarInstance = {
         spec,
         root,
+        blobShadow,
         bodyShell,
         physNode,
         physBody,
@@ -641,6 +644,9 @@ export class NpcRacerManager {
         npc.root.rotationQuaternion,
       );
     }
+
+    const groundDeltaY = driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.pos.y;
+    npc.blobShadow.position.y = Math.max(0.02, groundDeltaY + 0.02);
 
     if (npc.steerFL) npc.steerFL.rotation.y = npc.steerAngle;
     if (npc.steerFR) npc.steerFR.rotation.y = npc.steerAngle * 0.92;

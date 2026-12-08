@@ -336,10 +336,11 @@ export class VolumetricExhaustSmokeSystem {
           ? 0.36 + Math.random() * 0.16
           : 0.26 + Math.random() * 0.14;
         slot.age = Math.min(slot.life * 0.75, preAge);
-        slot.startScale = 0.10 + load * 0.03;
-        slot.endScale = isIdling
-          ? 0.28 + Math.random() * 0.08
-          : 0.32 + load * 0.18 + Math.random() * 0.08;
+        slot.startScale = (0.10 + load * 0.03) * 0.82;
+        slot.endScale =
+          (isIdling
+            ? 0.28 + Math.random() * 0.08
+            : 0.32 + load * 0.18 + Math.random() * 0.08) * 0.78;
         slot.rotX = Math.random() * Math.PI * 2;
         slot.rotY = Math.random() * Math.PI * 2;
         slot.rotZ = Math.random() * Math.PI * 2;
@@ -352,7 +353,8 @@ export class VolumetricExhaustSmokeSystem {
         slot.r = SMOKE_BASE_COLOR.r * tone;
         slot.g = SMOKE_BASE_COLOR.g * tone;
         slot.b = SMOKE_BASE_COLOR.b * tone;
-        slot.peakAlpha = (0.72 + load * 0.18 + src.heatBurst * 0.08) * (src.isPlayer ? 1.0 : 0.85);
+        slot.peakAlpha =
+          (0.72 + load * 0.18 + src.heatBurst * 0.08) * (src.isPlayer ? 1.0 : 0.85) * 0.65;
         slot.heat = src.heatBurst > 0.25 ? src.heatBurst * 0.55 : 0;
         slot.seed = Math.random();
         slot.drag = isIdling ? 4.4 : 3.6 + load * 0.9;
@@ -378,7 +380,7 @@ export class VolumetricExhaustSmokeSystem {
         spawnExhaustPuff(tips.length - 1, 0.14);
       }
 
-      const baseHz = src.isPlayer ? 5.5 + load * 8.5 : 3.2 + load * 5.0;
+      const baseHz = (src.isPlayer ? 5.5 + load * 8.5 : 3.2 + load * 5.0) * 0.5;
       const distScale = src.isPlayer ? 1.0 : carDistSq > 75 * 75 ? 0.5 : 0.8;
 
       const prevAcc = this.emitAccumByVehicle.get(src.id) ?? 0;

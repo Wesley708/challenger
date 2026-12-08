@@ -183,6 +183,8 @@ export class ChallengerStudioScene {
   private raceFinishRecorded = false;
   private finalPosition = 1;
   private isVictory = false;
+  private paused = false;
+  private pauseStartedMs = 0;
 
   constructor(container: HTMLElement, callbacks: StudioSceneCallbacks) {
     this.container = container;
@@ -297,15 +299,15 @@ export class ChallengerStudioScene {
       // --- 3. ILUMINAÇÃO DE PÔR DO SOL ---
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
       hemi.diffuse = Color3.FromHexString('#8c6bb1');
-      hemi.groundColor = Color3.FromHexString('#3a2d45');
-      hemi.intensity = 0.95;
+      hemi.groundColor = Color3.FromHexString('#352538');
+      hemi.intensity = 0.9;
 
       this.keyLight = new DirectionalLight(
         'sunLight',
-        new Vector3(-0.65, -0.28, 0.70).normalize(),
+        new Vector3(-0.65, -0.26, 0.71).normalize(),
         this.scene,
       );
-      this.keyLight.position = new Vector3(55, 24, -60);
+      this.keyLight.position = new Vector3(55.25, 22.1, -60.35);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 2.6;
@@ -319,7 +321,7 @@ export class ChallengerStudioScene {
       this.keyLight.orthoBottom = -35;
 
       if (!this.isSoftwareGl) {
-        this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
+        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 1024 : 2048, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
         this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
         this.shadowGenerator.bias = 0.0005;
@@ -635,7 +637,7 @@ export class ChallengerStudioScene {
       const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(0.02, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60);
+    this.keyLight.position.set(pos.x + 55.25, pos.y + 22.1, pos.z - 60.35);
 
     this.updateCamera(dt, telemetry);
 
@@ -837,6 +839,27 @@ export class ChallengerStudioScene {
     this.starterPlayedOnce = false;
     this.soundEngine.stop();
     return false;
+  }
+
+  public setPaused(paused: boolean) {
+    if (this.paused === paused || this.disposed) return;
+    this.paused = paused;
+    const now = performance.now();
+    if (paused) {
+      this.pauseStartedMs = now;
+      this.soundEngine.stop();
+    } else {
+      if (this.pauseStartedMs > 0) {
+        const delta = now - this.pauseStartedMs;
+        if (this.raceStartMs > 0) this.raceStartMs += delta;
+        if (this.lapStartMs > 0) this.lapStartMs += delta;
+      }
+      this.lastTickMs = now;
+      if (this.audioDesired) {
+        this.soundEngine.start();
+        this.soundEngine.resumeIfSuspended();
+      }
+    }
   }
 
   public unlockAudioIfWanted() {
@@ -1149,6 +1172,11 @@ export class ChallengerStudioScene {
 
   private stepSimulationAndRender() {
     if (this.disposed) return;
+    if (this.paused) {
+      this.lastTickMs = performance.now();
+      this.scene.render();
+      return;
+    }
     const now = performance.now();
     const rawDt = this.lastTickMs > 0 ? (now - this.lastTickMs) / 1000 : 1 / 60;
     this.lastTickMs = now;

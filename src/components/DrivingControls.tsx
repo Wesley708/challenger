@@ -13,6 +13,7 @@ import {
 import type {
   DriveMode,
   RaceNpcDot,
+  RacePhase,
   RaceStandingEntry,
   TransmissionMode,
 } from '../engine/carMechanics';
@@ -274,6 +275,7 @@ export function ArrowSteeringControl({
 
   const bindSteerDir = (dir: 1 | -1) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       setHeldDir(dir);
       onSteerChange(dir);
@@ -295,39 +297,66 @@ export function ArrowSteeringControl({
     },
   });
 
-  return (
-    <div className={`select-none touch-none flex items-center ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3'}`}>
-      <button
-        type="button"
-        aria-label="Virar à Esquerda"
-        title="Esquerda (A ou ←)"
-        {...bindSteerDir(1)}
-        className={`${
-          compact ? 'w-[68px] h-[68px] rounded-2xl' : 'w-20 h-20 sm:w-[90px] sm:h-[90px] rounded-2xl'
-        } border flex items-center justify-center transition-all duration-75 cursor-pointer shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${
-          leftActive
-            ? 'scale-95 bg-red-600 border-red-300 text-white'
-            : 'bg-[#141720]/90 backdrop-blur-sm border-white/15 text-zinc-200 hover:border-white/30'
+  const renderBevelButton = (
+    dir: 1 | -1,
+    active: boolean,
+    label: string,
+    title: string,
+  ) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={title}
+      {...bindSteerDir(dir)}
+      className={`relative group flex items-center justify-center cursor-pointer transition-transform duration-75 focus:outline-none ${
+        compact ? 'w-[68px] h-[54px]' : 'w-[82px] h-[64px] sm:w-[94px] sm:h-[72px]'
+      } ${active ? 'scale-95' : 'hover:scale-[1.02]'}`}
+    >
+      {/* Frosted Glassmorphism Chamfered Hexagonal Fill */}
+      <div
+        className={`absolute inset-0 backdrop-blur-md transition-colors duration-75 [clip-path:polygon(14%_0%,86%_0%,100%_24%,100%_76%,86%_100%,14%_100%,0%_76%,0%_24%)] ${
+          active
+            ? 'bg-white/32 shadow-[0_0_20px_rgba(103,232,249,0.45)]'
+            : 'bg-white/14 group-hover:bg-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
         }`}
+      />
+      {/* Thin Luminous Chamfered Border */}
+      <svg
+        viewBox="0 0 100 76"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible drop-shadow-[0_0_6px_rgba(255,255,255,0.38)]"
       >
-        <ChevronLeft className={compact ? 'w-8 h-8' : 'w-10 h-10 sm:w-11 sm:h-11'} strokeWidth={2.8} />
-      </button>
+        <polygon
+          points="14,1.2 86,1.2 98.8,18.2 98.8,57.8 86,74.8 14,74.8 1.2,57.8 1.2,18.2"
+          fill="none"
+          stroke={active ? 'rgba(165,243,252,0.95)' : 'rgba(255,255,255,0.62)'}
+          strokeWidth={active ? '2.2' : '1.6'}
+          strokeLinejoin="round"
+        />
+      </svg>
+      {dir === 1 ? (
+        <ChevronLeft
+          className={`relative z-10 ${
+            compact ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9'
+          } text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]`}
+          strokeWidth={2.4}
+        />
+      ) : (
+        <ChevronRight
+          className={`relative z-10 ${
+            compact ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9'
+          } text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]`}
+          strokeWidth={2.4}
+        />
+      )}
+    </button>
+  );
 
-      <button
-        type="button"
-        aria-label="Virar à Direita"
-        title="Direita (D ou →)"
-        {...bindSteerDir(-1)}
-        className={`${
-          compact ? 'w-[68px] h-[68px] rounded-2xl' : 'w-20 h-20 sm:w-[90px] sm:h-[90px] rounded-2xl'
-        } border flex items-center justify-center transition-all duration-75 cursor-pointer shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${
-          rightActive
-            ? 'scale-95 bg-red-600 border-red-300 text-white'
-            : 'bg-[#141720]/90 backdrop-blur-sm border-white/15 text-zinc-200 hover:border-white/30'
-        }`}
-      >
-        <ChevronRight className={compact ? 'w-8 h-8' : 'w-10 h-10 sm:w-11 sm:h-11'} strokeWidth={2.8} />
-      </button>
+  return (
+    <div className={`select-none touch-none flex items-center ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}>
+      {renderBevelButton(1, leftActive, 'Virar à Esquerda', 'Esquerda (A ou ←)')}
+      {renderBevelButton(-1, rightActive, 'Virar à Direita', 'Direita (D ou →)')}
     </div>
   );
 }
@@ -826,150 +855,195 @@ export function PedalsControl({
   onHandbrakeChange,
   compact = false,
 }: PedalsProps) {
-  const isBraking = brakeActive > 0.05;
-  const isGassing = throttleActive > 0.05;
+  const [holdingDrift, setHoldingDrift] = useState(false);
+  const [holdingBrake, setHoldingBrake] = useState(false);
+  const [holdingGas, setHoldingGas] = useState(false);
 
-  const bindHold = (onChange: (v: number) => void) => ({
+  const isDrifting = handbrakeActive || holdingDrift;
+  const isBraking = brakeActive > 0.05 || holdingBrake;
+  const isGassing = throttleActive > 0.05 || holdingGas;
+
+  const bindHold = (
+    setHeld: (held: boolean) => void,
+    onChange: (v: number) => void,
+  ) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      setHeld(true);
       onChange(1);
     },
     onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
+      setHeld(false);
       onChange(0);
     },
-    onPointerCancel: () => onChange(0),
-    onLostPointerCapture: () => onChange(0),
+    onPointerCancel: () => {
+      setHeld(false);
+      onChange(0);
+    },
+    onLostPointerCapture: () => {
+      setHeld(false);
+      onChange(0);
+    },
   });
 
   return (
-    <div className={`select-none touch-none flex items-end ${compact ? 'gap-1' : 'gap-2 sm:gap-3'}`}>
-      {/* Drift Handbrake Button (Hold to engage, release to disengage) */}
+    <div className={`select-none touch-none flex items-end ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}>
+      {/* Smaller Translucent DRIFT Button */}
       {onHandbrakeChange && (
         <button
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
+            setHoldingDrift(true);
             onHandbrakeChange(true);
           }}
           onPointerUp={(e) => {
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
             }
+            setHoldingDrift(false);
             onHandbrakeChange(false);
           }}
-          onPointerCancel={() => onHandbrakeChange(false)}
-          onLostPointerCapture={() => onHandbrakeChange(false)}
+          onPointerCancel={() => {
+            setHoldingDrift(false);
+            onHandbrakeChange(false);
+          }}
+          onLostPointerCapture={() => {
+            setHoldingDrift(false);
+            onHandbrakeChange(false);
+          }}
           aria-label="Freio de Mão Drift"
-          title="Freio de Mão Drift — Segurar (Espaço)"
-          className={`touch-none select-none ${
-            compact ? 'h-14 w-8 rounded-xl gap-0.5' : 'h-20 w-14 sm:h-24 sm:w-16 rounded-2xl gap-1'
-          } border flex flex-col items-center justify-center transition-all cursor-pointer shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${
-            handbrakeActive
-              ? 'bg-red-600/90 border-red-300 text-white scale-95 shadow-[0_0_16px_rgba(239,68,68,0.5)]'
-              : 'bg-[#151922]/90 backdrop-blur-sm border-white/15 text-zinc-400 hover:border-white/30'
+          title="Freio de Mão Drift (Espaço)"
+          className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+            compact ? 'w-[50px] h-[58px] gap-1 px-1' : 'w-[58px] h-[68px] sm:w-[64px] sm:h-[74px] gap-1 px-1.5'
+          } ${
+            isDrifting
+              ? 'scale-95 bg-amber-400/28 border-amber-200/90 text-white shadow-[0_0_18px_rgba(251,191,36,0.48),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+              : 'bg-white/14 border-white/50 text-white hover:bg-white/22 shadow-[0_6px_20px_rgba(0,0,0,0.32),inset_0_1px_1px_rgba(255,255,255,0.45)]'
           }`}
         >
-          <div
-            className={`${
-              compact ? 'w-4 h-4 text-[9px]' : 'w-6 h-6 text-[11px]'
-            } rounded-full border-2 border-current flex items-center justify-center font-display font-bold`}
+          {/* Minimalist Drift Tire Skid Icon */}
+          <svg
+            viewBox="0 0 28 24"
+            aria-hidden="true"
+            className={compact ? 'w-5 h-4' : 'w-6 h-5'}
+            fill="none"
           >
-            P
-          </div>
-          <span className={`${compact ? 'text-[7px]' : 'text-[9px]'} font-bold tracking-wider`}>
+            <path
+              d="M4 19C7.5 15 11.5 12 16.5 11.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              opacity="0.7"
+            />
+            <path
+              d="M6.5 21.5C10.5 17 15 14 20.5 13.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              opacity="0.95"
+            />
+            <rect
+              x="14"
+              y="3.5"
+              width="10"
+              height="6"
+              rx="2"
+              transform="rotate(-14 14 3.5)"
+              fill="currentColor"
+            />
+          </svg>
+          <span
+            className={`${
+              compact ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
+            } font-display font-bold tracking-[0.12em] uppercase text-white/95 leading-none`}
+          >
             DRIFT
           </span>
         </button>
       )}
 
-      {/* Heavy-Duty Cast Brake Pedal */}
+      {/* Medium Translucent FREIO Pedal */}
       <button
         type="button"
         aria-label="Pedal do Freio"
         title="Freio (S ou ↓)"
-        {...bindHold(onBrakeChange)}
-        className={`relative ${
-          compact ? 'w-[78px] h-[90px] rounded-2xl p-2' : 'w-[90px] h-[112px] sm:w-[112px] sm:h-[136px] rounded-2xl p-2.5'
-        } border transition-all duration-75 cursor-pointer flex flex-col items-center justify-between shadow-[0_14px_28px_rgba(0,0,0,0.75)] ${
+        {...bindHold(setHoldingBrake, onBrakeChange)}
+        className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+          compact ? 'w-[58px] h-[78px] p-2' : 'w-[68px] h-[90px] sm:w-[76px] sm:h-[100px] p-2.5'
+        } ${
           isBraking
-            ? 'translate-y-2 scale-[0.93] bg-gradient-to-b from-[#2e1215] to-[#12080a] border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.4)]'
-            : 'bg-gradient-to-b from-[#2d323f] via-[#1c202a] to-[#13161e] border-white/20 hover:border-white/35'
+            ? 'translate-y-1 scale-[0.95] bg-red-500/28 border-red-200/90 shadow-[0_0_20px_rgba(248,113,113,0.48),inset_0_1px_1px_rgba(255,255,255,0.5)]'
+            : 'bg-white/14 border-white/50 hover:bg-white/20 shadow-[0_8px_22px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.45)]'
         }`}
       >
-        {/* Steel Pedal Hanging Arm */}
-        <div
-          className={`absolute left-1/2 -translate-x-1/2 bg-zinc-700 rounded-t-sm border-t border-x border-white/20 ${
-            compact ? '-top-2.5 w-4 h-2.5' : '-top-3.5 w-5 h-3.5'
-          }`}
-        />
-
-        {/* Non-Slip Heavy Rubber Tread Blocks */}
-        <div className={`w-full flex flex-col ${compact ? 'gap-1.5 pt-1 px-0.5' : 'gap-2 pt-1.5 px-1'}`}>
-          <div className="h-2 w-full rounded bg-zinc-950/90 border-b border-white/20 shadow-inner" />
-          <div className="h-2 w-full rounded bg-zinc-950/90 border-b border-white/20 shadow-inner" />
-          <div className="h-2 w-full rounded bg-zinc-950/90 border-b border-white/20 shadow-inner" />
-          {!compact && (
-            <div className="h-2 w-full rounded bg-zinc-950/90 border-b border-white/20 shadow-inner" />
-          )}
+        {/* Translucent Horizontal Pedal Grip Bars */}
+        <div className={`w-full flex flex-col ${compact ? 'gap-1.5 pt-0.5' : 'gap-1.5 sm:gap-2 pt-0.5'}`}>
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className={`w-full rounded-full transition-colors ${compact ? 'h-1.5' : 'h-1.5 sm:h-2'} ${
+                isBraking
+                  ? 'bg-red-100/80 shadow-[0_0_6px_rgba(254,202,202,0.7)]'
+                  : 'bg-white/65 shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)]'
+              }`}
+            />
+          ))}
         </div>
 
-        {/* Brushed Metal Plaque */}
-        <div
-          className={`w-full py-0.5 rounded border text-center font-display font-black tracking-widest ${
-            compact ? 'text-[9px]' : 'text-[10px]'
-          } ${
-            isBraking
-              ? 'bg-red-500/20 border-red-400 text-red-200'
-              : 'bg-black/40 border-white/10 text-zinc-300'
-          }`}
+        <span
+          className={`${
+            compact ? 'text-[8.5px]' : 'text-[9.5px] sm:text-[10.5px]'
+          } font-display font-bold tracking-[0.12em] uppercase text-white/95 leading-none`}
         >
-          {compact ? 'BRAKE' : 'DISC BRAKE'}
-        </div>
+          FREIO
+        </span>
       </button>
 
-      {/* Tall Muscle-Car Billet Aluminum Organ Throttle Pedal */}
+      {/* Tall Vertical Translucent ACELERAR Pedal with Metallic Rib Texture */}
       <button
         type="button"
         aria-label="Pedal do Acelerador"
         title="Acelerador (W ou ↑)"
-        {...bindHold(onThrottleChange)}
-        className={`relative ${
-          compact ? 'w-[68px] h-[136px] rounded-2xl p-2' : 'w-[78px] h-[156px] sm:w-[90px] sm:h-[180px] rounded-2xl p-2.5'
-        } border transition-all duration-75 cursor-pointer flex flex-col items-center justify-between shadow-[0_14px_28px_rgba(0,0,0,0.75)] ${
+        {...bindHold(setHoldingGas, onThrottleChange)}
+        className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer overflow-hidden ${
+          compact ? 'w-[56px] h-[112px] p-2' : 'w-[66px] h-[134px] sm:w-[74px] sm:h-[148px] p-2.5'
+        } ${
           isGassing
-            ? 'translate-y-2.5 scale-[0.93] bg-gradient-to-b from-[#3a2211] to-[#140c06] border-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.4)]'
-            : 'bg-gradient-to-b from-[#363c4c] via-[#212634] to-[#141721] border-white/20 hover:border-white/35'
+            ? 'translate-y-1.5 scale-[0.95] bg-cyan-300/25 border-cyan-200/95 shadow-[0_0_22px_rgba(103,232,249,0.5),inset_0_1px_1px_rgba(255,255,255,0.6)]'
+            : 'bg-[linear-gradient(180deg,rgba(255,255,255,0.22)_0%,rgba(226,232,240,0.12)_55%,rgba(255,255,255,0.18)_100%)] border-white/55 hover:bg-white/22 shadow-[0_10px_26px_rgba(0,0,0,0.36),inset_0_1px_2px_rgba(255,255,255,0.55)]'
         }`}
       >
-        {/* Longitudinal Aluminum Ribs with Countersunk Screws */}
-        <div className={`w-full flex flex-col ${compact ? 'gap-2 pt-1.5 px-0.5' : 'gap-2.5 pt-2.5 px-1'}`}>
-          {(compact ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6]).map((idx) => (
+        {/* Brushed Metallic Diagonal Sheen */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.2)_0%,transparent_45%,rgba(255,255,255,0.12)_100%)]"
+        />
+
+        {/* Metallic Horizontal Rib Texture (Frisos de Metal) */}
+        <div className={`relative z-10 w-full flex flex-col ${compact ? 'gap-1.5 pt-0.5' : 'gap-2 pt-0.5'}`}>
+          {(compact ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6, 7]).map((idx) => (
             <div
               key={idx}
-              className="h-2 w-full rounded-full bg-zinc-950/90 border-b border-white/20 flex items-center justify-between px-1.5"
-            >
-              <span className="w-1 h-1 rounded-full bg-white/40" />
-              <span className="w-1 h-1 rounded-full bg-white/40" />
-            </div>
+              className={`w-full rounded-full bg-gradient-to-r from-white/35 via-white/80 to-white/35 border-b border-white/45 shadow-[0_1px_2px_rgba(0,0,0,0.28)] ${
+                compact ? 'h-1.5' : 'h-1.5 sm:h-2'
+              }`}
+            />
           ))}
         </div>
 
-        {/* Floor Hinge Bracket Detail */}
-        <div
-          className={`w-full py-0.5 rounded border text-center font-display font-black tracking-widest ${
-            compact ? 'text-[9px]' : 'text-[10px]'
-          } ${
-            isGassing
-              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-              : 'bg-black/40 border-white/10 text-zinc-300'
-          }`}
+        <span
+          className={`relative z-10 ${
+            compact ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
+          } font-display font-bold tracking-[0.09em] uppercase text-white/95 leading-none`}
         >
-          GAS
-        </div>
+          ACELERAR
+        </span>
       </button>
     </div>
   );
@@ -1498,7 +1572,7 @@ export function CarInstrumentCluster({
 export const SpeedCluster = CarInstrumentCluster;
 
 /* -------------------------------------------------------------------------- */
-/*                       COCKPIT GPS MINIMAP & RADAR                          */
+/*                       FLOATING VECTOR GPS MINIMAP                          */
 /* -------------------------------------------------------------------------- */
 
 interface MiniMapProps {
@@ -1525,61 +1599,64 @@ export function MiniMapRadar({
 
   return (
     <div
-      className={`pointer-events-none select-none bg-[#0f1218]/80 backdrop-blur-sm border border-white/15 shadow-[0_10px_24px_rgba(0,0,0,0.65)] flex flex-col justify-between ${
-        compact ? 'w-24 h-28 rounded-xl p-1.5' : 'w-28 h-36 sm:w-32 sm:h-40 rounded-2xl p-2'
+      className={`pointer-events-none select-none ${
+        compact ? 'w-[100px] h-[116px]' : 'w-[122px] h-[142px] sm:w-[138px] sm:h-[160px]'
       }`}
+      style={{ filter: 'drop-shadow(0 3px 10px rgba(0, 0, 0, 0.72))' }}
     >
-      <div
-        className={`flex items-center justify-between font-mono font-bold text-zinc-400 px-0.5 ${
-          compact ? 'text-[8px]' : 'text-[9px]'
-        }`}
-      >
-        <span className="flex items-center gap-1 text-emerald-400">
-          <Radio className={compact ? 'w-2.5 h-2.5 animate-pulse' : 'w-3 h-3 animate-pulse'} />
-          {compact ? 'GPS' : 'GPS CIRCUITO'}
-        </span>
-        <span>3.7K</span>
-      </div>
-
       <svg viewBox={mapData.viewBox} className="w-full h-full overflow-visible">
-        {/* Coastal Bay Water Silhouette */}
-        <path d={mapData.bayPath} fill="#13334c" opacity="0.85" />
-        {/* Road Outer Asphalt */}
+        {/* Outer Glowing Semi-Transparent White Vector Circuit Outline */}
         <path
           d={mapData.svgPath}
           fill="none"
-          stroke="#272c38"
-          strokeWidth="44"
+          stroke="rgba(255, 255, 255, 0.86)"
+          strokeWidth="46"
           strokeLinejoin="round"
+          strokeLinecap="round"
         />
-        {/* Track Racing Line */}
+        {/* Inner Translucent Track Ribbon */}
         <path
           d={mapData.svgPath}
           fill="none"
-          stroke="#55617a"
-          strokeWidth="20"
+          stroke="rgba(165, 180, 200, 0.44)"
+          strokeWidth="24"
           strokeLinejoin="round"
+          strokeLinecap="round"
         />
-        {/* Start / Finish Line */}
-        <rect x="-34" y="-28" width="42" height="56" rx="6" fill="#2e3442" />
-        <line x1="-18" y1="0" x2="18" y2="0" stroke="#ef4444" strokeWidth="9" />
+        {/* Subtle Start / Finish Line Marker */}
+        <line
+          x1="-24"
+          y1="0"
+          x2="24"
+          y2="0"
+          stroke="#67e8f9"
+          strokeWidth="12"
+          strokeLinecap="round"
+          opacity="0.92"
+        />
 
-        {/* Rival Racers Dots */}
+        {/* Rival Racers Colored Dots */}
         {npcDots.map((npc) => (
           <circle
             key={npc.id}
             cx={npc.posX.toFixed(1)}
             cy={(-npc.posZ).toFixed(1)}
-            r="20"
+            r="22"
             fill={npc.colorHex}
-            stroke="#0f172a"
-            strokeWidth="5"
+            stroke="rgba(255, 255, 255, 0.92)"
+            strokeWidth="6"
           />
         ))}
 
-        {/* Player Live Triangle */}
+        {/* Player Live Marker */}
         <g transform={`translate(${carSvgX.toFixed(1)}, ${carSvgY.toFixed(1)}) rotate(${carRotDeg.toFixed(1)})`}>
-          <polygon points="0,-38 25,28 0,14 -25,28" fill={playerColor} stroke="#ffffff" strokeWidth="4.8" />
+          <polygon
+            points="0,-42 28,30 0,14 -28,30"
+            fill={playerColor}
+            stroke="#ffffff"
+            strokeWidth="6"
+            strokeLinejoin="round"
+          />
         </g>
       </svg>
     </div>
@@ -1595,8 +1672,15 @@ export function formatRaceTime(ms: number): string {
   const totalSec = Math.floor(safe / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  const tenths = Math.floor((safe % 1000) / 100);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+  const centis = Math.floor((safe % 1000) / 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
+}
+
+function getOrdinalSuffix(position: number): string {
+  if (position === 1) return 'ST';
+  if (position === 2) return 'ND';
+  if (position === 3) return 'RD';
+  return 'TH';
 }
 
 interface RaceHudStripProps {
@@ -1617,39 +1701,187 @@ export function RaceHudStrip({
   compact = false,
 }: RaceHudStripProps) {
   return (
-    <div
-      className={`pointer-events-none select-none bg-[#0f1218]/80 backdrop-blur-sm border border-white/15 shadow-[0_10px_24px_rgba(0,0,0,0.65)] flex items-center whitespace-nowrap shrink-0 ${
-        compact ? 'rounded-xl px-2.5 py-1 gap-2' : 'rounded-2xl px-3.5 py-1.5 gap-3'
-      }`}
-    >
-      <div className="flex items-baseline gap-0.5 whitespace-nowrap">
+    <div className="pointer-events-none select-none flex flex-col items-start">
+      {/* Position Block: 3RD + POSIÇÃO /5 */}
+      <div
+        className="flex items-end gap-1.5"
+        style={{ filter: 'drop-shadow(0 2px 10px rgba(0, 0, 0, 0.88))' }}
+      >
+        <div className="flex items-start font-display font-bold italic leading-none tracking-tight text-white">
+          <span className={compact ? 'text-[34px]' : 'text-[42px] sm:text-[48px]'}>
+            {position}
+          </span>
+          <span
+            className={`${
+              compact ? 'text-[14px] mt-1' : 'text-[17px] sm:text-[20px] mt-1.5'
+            } ml-0.5 tracking-normal text-white`}
+          >
+            {getOrdinalSuffix(position)}
+          </span>
+        </div>
+
+        <div className="flex flex-col justify-end leading-none pb-0.5">
+          <span
+            className={`${
+              compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px]'
+            } font-display font-semibold italic tracking-[0.14em] text-zinc-200/95 uppercase`}
+          >
+            POSIÇÃO
+          </span>
+          <span
+            className={`${
+              compact ? 'text-[18px]' : 'text-[22px] sm:text-[25px]'
+            } font-display font-bold italic text-white/95 -mt-0.5`}
+          >
+            /{totalRacers}
+          </span>
+        </div>
+      </div>
+
+      {/* Lap & Real-Time Neon-White/Cyan Elapsed Time */}
+      <div
+        className="mt-0.5 flex items-baseline gap-2.5 sm:gap-3"
+        style={{ filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.9))' }}
+      >
+        <div className="flex items-baseline gap-1 font-display italic">
+          <span
+            className={`${
+              compact ? 'text-[11px]' : 'text-[12px] sm:text-[13px]'
+            } font-semibold tracking-wider text-zinc-100/95`}
+          >
+            VOLTA
+          </span>
+          <span
+            className={`${
+              compact ? 'text-[14px]' : 'text-[16px] sm:text-[18px]'
+            } font-bold text-white`}
+          >
+            {lap}/{totalLaps}
+          </span>
+        </div>
+
         <span
-          className={`font-display font-black ${compact ? 'text-sm sm:text-base' : 'text-lg sm:text-xl'} ${
-            position === 1 ? 'text-amber-400' : 'text-white'
-          }`}
+          className={`${
+            compact ? 'text-[14px]' : 'text-[16px] sm:text-[18px]'
+          } font-display font-bold italic tracking-wider text-[#e4fbff]`}
+          style={{
+            fontVariantNumeric: 'tabular-nums',
+            textShadow: '0 0 10px rgba(34, 211, 238, 0.78), 0 0 2px rgba(255, 255, 255, 0.9)',
+          }}
         >
-          {position}º
-        </span>
-        <span className="text-[10px] font-medium text-zinc-400 whitespace-nowrap">/ {totalRacers}</span>
-      </div>
-
-      <div className="h-4 w-px bg-white/12 shrink-0" />
-
-      <div className="flex items-baseline gap-1 whitespace-nowrap">
-        <span className="text-[9px] font-bold tracking-wider text-zinc-400">VOLTA</span>
-        <span className={`font-display font-bold text-white ${compact ? 'text-sm' : 'text-base sm:text-lg'}`}>
-          {lap}/{totalLaps}
-        </span>
-      </div>
-
-      <div className="hidden min-[520px]:block h-4 w-px bg-white/12 shrink-0" />
-
-      <div className="hidden min-[520px]:flex items-baseline gap-1 whitespace-nowrap">
-        <span className="text-[9px] font-bold tracking-wider text-zinc-400">TEMPO</span>
-        <span className={`font-mono font-semibold text-zinc-200 ${compact ? 'text-xs' : 'text-sm'}`}>
           {formatRaceTime(lapTimeMs)}
         </span>
       </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                     FLOATING TRANSLUCENT START BANNER                      */
+/* -------------------------------------------------------------------------- */
+
+interface RaceStartBannerProps {
+  racePhase: RacePhase;
+  countdownLights: number;
+  totalRaceMs: number;
+  onStartRace: () => void;
+  compact?: boolean;
+}
+
+export function RaceStartBanner({
+  racePhase,
+  countdownLights,
+  totalRaceMs,
+  onStartRace,
+  compact = false,
+}: RaceStartBannerProps) {
+  if (racePhase === 'racing' && totalRaceMs >= 2100) {
+    return null;
+  }
+
+  const fadingOut = racePhase === 'racing' && totalRaceMs >= 1500;
+  const label =
+    racePhase === 'ready'
+      ? 'INICIAR LARGADA'
+      : racePhase === 'countdown'
+        ? 'PREPARE-SE'
+        : 'LARGADA! VAI!';
+
+  const bannerRibbon = (
+    <div className="relative flex flex-col items-center w-[min(92vw,540px)]">
+      {/* Top Luminous Golden Hairline */}
+      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
+
+      {/* Translucent Golden Glow Ribbon (No Dark Opaque Box) */}
+      <div
+        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.18)_16%,rgba(245,158,11,0.34)_50%,rgba(217,119,6,0.18)_84%,transparent_100%)] backdrop-blur-[2px] ${
+          compact ? 'py-2 px-6' : 'py-2.5 sm:py-3 px-8'
+        }`}
+      >
+        <div className="relative inline-block font-display font-extrabold italic uppercase tracking-[0.06em] leading-none">
+          {/* Glowing Golden Outline & Soft Glow Layer */}
+          <span
+            aria-hidden="true"
+            className={`${
+              compact ? 'text-[24px]' : 'text-[28px] sm:text-[38px]'
+            } text-[#fff7d6] [-webkit-text-stroke:1.5px_rgba(255,251,235,0.85)] [text-shadow:0_0_18px_rgba(251,191,36,0.95),0_0_34px_rgba(245,158,11,0.72),0_2px_6px_rgba(120,53,15,0.6)]`}
+          >
+            {label}
+          </span>
+          {/* Crisp White-to-Gold Gradient Fill */}
+          <span
+            className={`absolute inset-0 ${
+              compact ? 'text-[24px]' : 'text-[28px] sm:text-[38px]'
+            } bg-gradient-to-b from-white via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent`}
+          >
+            {label}
+          </span>
+        </div>
+
+        {racePhase === 'countdown' && (
+          <div className="mt-1.5 flex items-center gap-2">
+            {[1, 2, 3, 4, 5].map((idx) => {
+              const lit = idx <= countdownLights;
+              return (
+                <span
+                  key={idx}
+                  className={`rounded-full transition-all duration-150 ${
+                    compact ? 'w-2 h-2' : 'w-2.5 h-2.5'
+                  } ${
+                    lit
+                      ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.95),0_0_4px_rgba(255,255,255,0.8)] border border-red-200/80'
+                      : 'bg-amber-100/20 border border-amber-200/35'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Luminous Golden Hairline */}
+      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
+    </div>
+  );
+
+  return (
+    <div
+      className={`fixed left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-20 select-none transition-all duration-500 ease-out ${
+        fadingOut ? 'opacity-0 scale-105' : 'opacity-100 scale-100'
+      } ${racePhase === 'ready' ? 'pointer-events-auto' : 'pointer-events-none'}`}
+    >
+      {racePhase === 'ready' ? (
+        <button
+          type="button"
+          onClick={onStartRace}
+          aria-label="Iniciar largada da corrida"
+          className="group cursor-pointer bg-transparent border-0 p-0 focus:outline-none active:scale-95 transition-transform"
+        >
+          {bannerRibbon}
+        </button>
+      ) : (
+        bannerRibbon
+      )}
     </div>
   );
 }
