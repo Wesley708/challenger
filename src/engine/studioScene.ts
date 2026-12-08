@@ -9,18 +9,17 @@ import {
   DirectionalLight,
   DynamicTexture,
   Engine,
+  GlowLayer,
   HavokPlugin,
   HemisphericLight,
   ImageProcessingConfiguration,
   LoadAssetContainerAsync,
   Mesh,
-  MeshBuilder,
   PointerEventTypes,
   Quaternion,
   Scene,
   ShaderMaterial,
   ShadowGenerator,
-  StandardMaterial,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -50,10 +49,11 @@ import {
 import { NpcRacerManager } from './npcRacers';
 import { V8SoundEngine } from './soundEngine';
 import {
+  aplicarEstiloLowPoly,
   buildDrivingWorld,
   createSunsetEnvironmentCube,
+  criarSombraContato,
   type StartGantryLightsController,
-  SUN_DIR,
 } from './worldMap';
 
 export type CameraPreset = 'chase' | 'hood' | 'studio' | 'engine' | 'suspension';
@@ -95,50 +95,6 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-function createContactShadowTexture(scene: Scene): DynamicTexture {
-  const w = 256;
-  const h = 512;
-  const tex = new DynamicTexture('contactShadowTex', { width: w, height: h }, scene, false);
-  const ctx = tex.getContext();
-  ctx.clearRect(0, 0, w, h);
-
-  const drawSoftEllipse = (
-    cx: number,
-    cy: number,
-    rx: number,
-    ry: number,
-    innerAlpha: number,
-    midStop = 0.55,
-  ) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, ry / rx);
-    const grad = ctx.createRadialGradient(0, 0, rx * 0.12, 0, 0, rx);
-    grad.addColorStop(0, `rgba(0, 0, 0, ${innerAlpha})`);
-    grad.addColorStop(midStop, `rgba(0, 0, 0, ${(innerAlpha * 0.55).toFixed(3)})`);
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  // Soft outer underbody ambient shadow (narrower/shorter than canvas to keep edges alpha=0)
-  drawSoftEllipse(w * 0.5, h * 0.5, w * 0.44, h * 0.45, 0.58, 0.58);
-  // Tighter dark core directly beneath chassis frame & rocker panels
-  drawSoftEllipse(w * 0.5, h * 0.5, w * 0.34, h * 0.39, 0.72, 0.62);
-  // 4 dark tire contact pads (front & rear wheels)
-  drawSoftEllipse(w * 0.24, h * 0.25, w * 0.13, h * 0.09, 0.72, 0.5);
-  drawSoftEllipse(w * 0.76, h * 0.25, w * 0.13, h * 0.09, 0.72, 0.5);
-  drawSoftEllipse(w * 0.24, h * 0.76, w * 0.14, h * 0.095, 0.76, 0.5);
-  drawSoftEllipse(w * 0.76, h * 0.76, w * 0.14, h * 0.095, 0.76, 0.5);
-
-  tex.hasAlpha = true;
-  tex.update(false);
-  return tex;
-}
-
 export class ChallengerStudioScene {
   private container: HTMLElement;
   private callbacks: StudioSceneCallbacks;
@@ -149,6 +105,7 @@ export class ChallengerStudioScene {
   private scene: Scene;
   private camera: ArcRotateCamera;
   private pipeline: DefaultRenderingPipeline | null = null;
+  private glowLayer: GlowLayer | null = null;
   private shadowGenerator: ShadowGenerator | null = null;
   private keyLight!: DirectionalLight;
   private contactShadow!: Mesh;
@@ -268,26 +225,26 @@ export class ChallengerStudioScene {
 
     this.scene = new Scene(this.engine);
     this.scene.useRightHandedSystem = true;
-    this.scene.clearColor = new Color4(0.08, 0.34, 0.82, 1);
+    this.scene.clearColor = new Color4(0.91, 0.61, 0.42, 1);
+
+    // --- NEBLINA EXPONENCIAL (HORIZONTE DOURADO) ---
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogColor = new Color3(0.36, 0.64, 0.95);
-    this.scene.fogDensity = 0.00038;
+    this.scene.fogColor = Color3.FromHexString('#e89b6b');
+    this.scene.fogDensity = 0.0014;
+
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
       this.isMobile || this.isSoftwareGl,
     );
-    this.scene.environmentIntensity = 0.78;
+    this.scene.environmentIntensity = 0.4;
 
-    // ACES Filmic Tone Mapping calibrated for balanced golden-hour legibility without highlight clipping
+    // --- TONE MAPPING E PÓS-PROCESSAMENTO NATIVO ---
     this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
     this.scene.imageProcessingConfiguration.toneMappingType =
       ImageProcessingConfiguration.TONEMAPPING_ACES;
-    this.scene.imageProcessingConfiguration.exposure = 1.02;
-    this.scene.imageProcessingConfiguration.contrast = 1.04;
-    this.scene.imageProcessingConfiguration.vignetteEnabled = true;
-    this.scene.imageProcessingConfiguration.vignetteWeight = 0.45;
-    this.scene.imageProcessingConfiguration.vignetteStretch = 0.25;
-    this.scene.imageProcessingConfiguration.vignetteColor = new Color4(0.06, 0.04, 0.05, 1);
+    this.scene.imageProcessingConfiguration.exposure = 1.12;
+    this.scene.imageProcessingConfiguration.contrast = 1.02;
+    this.scene.imageProcessingConfiguration.vignetteEnabled = false;
 
     const startY = groundHeightAt(0, 0);
     this.camera = new ArcRotateCamera(
@@ -337,50 +294,48 @@ export class ChallengerStudioScene {
         physicsEngine.setTimeStep(1 / 60);
       }
 
-      // 2. Crisp azure daylight & lush grass bounce lighting rig synchronized with SUN_DIR
+      // --- 3. ILUMINAÇÃO DE PÔR DO SOL ---
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
-      hemi.diffuse = Color3.FromHexString('#cde6ff');
-      hemi.groundColor = Color3.FromHexString('#4a6842');
-      hemi.intensity = 0.74;
+      hemi.diffuse = Color3.FromHexString('#8c6bb1');
+      hemi.groundColor = Color3.FromHexString('#3a2d45');
+      hemi.intensity = 0.95;
 
       this.keyLight = new DirectionalLight(
-        'sunKeyLight',
-        SUN_DIR.scale(-1),
+        'sunLight',
+        new Vector3(-0.65, -0.28, 0.70).normalize(),
         this.scene,
       );
-      this.keyLight.position = SUN_DIR.scale(48);
-      this.keyLight.diffuse = Color3.FromHexString('#fff6e5');
-      this.keyLight.specular = Color3.FromHexString('#ffedd2');
-      this.keyLight.intensity = 2.05;
-      this.keyLight.shadowMinZ = 1;
-      this.keyLight.shadowMaxZ = 115;
-      this.keyLight.orthoLeft = -22;
-      this.keyLight.orthoRight = 22;
-      this.keyLight.orthoTop = 22;
-      this.keyLight.orthoBottom = -22;
-
-      const rimLight = new DirectionalLight(
-        'duskRimLight',
-        new Vector3(SUN_DIR.x, -0.45, SUN_DIR.z).normalize(),
-        this.scene,
-      );
-      rimLight.diffuse = Color3.FromHexString('#88c4ff');
-      rimLight.intensity = 0.65;
+      this.keyLight.position = new Vector3(55, 24, -60);
+      this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
+      this.keyLight.specular = Color3.FromHexString('#ffcc88');
+      this.keyLight.intensity = 2.6;
+      this.keyLight.autoUpdateExtends = false;
+      this.keyLight.shadowOrthoScale = 0;
+      this.keyLight.shadowMinZ = 2;
+      this.keyLight.shadowMaxZ = 160;
+      this.keyLight.orthoLeft = -35;
+      this.keyLight.orthoRight = 35;
+      this.keyLight.orthoTop = 35;
+      this.keyLight.orthoBottom = -35;
 
       if (!this.isSoftwareGl) {
-        const shadowSize = this.isMobile ? 512 : 1024;
-        this.shadowGenerator = new ShadowGenerator(shadowSize, this.keyLight);
+        this.shadowGenerator = new ShadowGenerator(1024, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
         this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.0012;
-        this.shadowGenerator.normalBias = 0.02;
-        this.shadowGenerator.setDarkness(0.55);
+        this.shadowGenerator.bias = 0.0005;
+        this.shadowGenerator.normalBias = 0.015;
+        this.shadowGenerator.setDarkness(0.15);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
-      const caps = this.engine.getCaps();
       const maxAniso = this.isMobile ? 2 : 4;
-      const world = buildDrivingWorld(this.scene, maxAniso, this.isMobile, this.isSoftwareGl);
+      const world = buildDrivingWorld(
+        this.scene,
+        maxAniso,
+        this.isMobile,
+        this.isSoftwareGl,
+        this.shadowGenerator,
+      );
       this.destructibleWorld = world.destructibleWorld;
       this.startGantryLights = world.startGantryLights;
       this.startGantryLights.setState('ready', 0, false, {
@@ -404,26 +359,10 @@ export class ChallengerStudioScene {
         }
       }
 
-      // 4. Contact shadow directly under player Challenger (raised cleanly above roadRibbon +0.035 & zOffset -2)
-      this.contactShadow = MeshBuilder.CreateGround(
-        'contactShadow',
-        { width: 2.65, height: 5.45, subdivisions: 1 },
-        this.scene,
-      );
-      this.contactShadow.position.y = driveSurfaceHeightAt(0, 0).y + 0.015;
+      // --- 7. SOMBRA DE CONTATO NO CHÃO (BLOB SHADOW) ---
+      this.contactShadow = criarSombraContato(this.scene, 2.3, 4.6);
+      this.contactShadow.position.set(0, 0.02, 0);
       this.contactShadow.rotationQuaternion = Quaternion.Identity();
-      this.contactShadow.isPickable = false;
-      const shadowMat = new StandardMaterial('contactShadowMat', this.scene);
-      shadowMat.diffuseTexture = createContactShadowTexture(this.scene);
-      shadowMat.diffuseTexture.hasAlpha = true;
-      shadowMat.useAlphaFromDiffuseTexture = true;
-      shadowMat.disableLighting = true;
-      shadowMat.diffuseColor = Color3.Black();
-      shadowMat.emissiveColor = Color3.Black();
-      shadowMat.alpha = 0.82;
-      shadowMat.zOffset = -4;
-      shadowMat.disableDepthWrite = true;
-      this.contactShadow.material = shadowMat;
 
       // 5. Volumetric GLSL exhaust & drift smoke system (player + all 4 rivals)
       this.smokeSystem = new VolumetricExhaustSmokeSystem(
@@ -433,15 +372,21 @@ export class ChallengerStudioScene {
         this.isSoftwareGl,
       );
 
-      // 6. Post-processing MSAA, bloom, sharpen & FXAA on GPU desktop
+      // --- 5. GLOW LAYER (BRILHO DAS LANTERNAS E POSTES) ---
+      if (!this.isSoftwareGl) {
+        this.glowLayer = new GlowLayer('glow', this.scene, {
+          mainTextureFixedSize: 256,
+          blurKernelSize: 32,
+        });
+        this.glowLayer.intensity = 0.45;
+      }
+
+      // 6. Post-processing MSAA, sharpen & FXAA on GPU desktop
       if (!this.isSoftwareGl && !this.isMobile) {
         this.pipeline = new DefaultRenderingPipeline('studioPipeline', true, this.scene, [this.camera]);
         this.pipeline.samples = 4;
         this.pipeline.fxaaEnabled = true;
-        this.pipeline.bloomEnabled = true;
-        this.pipeline.bloomThreshold = 1.05;
-        this.pipeline.bloomWeight = 0.14;
-        this.pipeline.bloomKernel = 48;
+        this.pipeline.bloomEnabled = false;
         this.pipeline.sharpenEnabled = true;
         this.pipeline.sharpen.edgeAmount = 0.22;
         this.pipeline.sharpen.colorAmount = 1.0;
@@ -455,13 +400,7 @@ export class ChallengerStudioScene {
       }
       this.carContainers.set('challenger', container);
       this.mountPlayerCar('challenger', container);
-      this.npcManager = new NpcRacerManager(this.scene, container);
-
-      if (this.shadowGenerator) {
-        for (const npcCaster of this.npcManager.getShadowCasterMeshes()) {
-          this.shadowGenerator.addShadowCaster(npcCaster, false);
-        }
-      }
+      this.npcManager = new NpcRacerManager(this.scene, container, this.shadowGenerator);
 
       const startProg = getTrackProgressFromXZ(0, 0);
       this.playerWpIdx = startProg.wpIdx;
@@ -674,18 +613,13 @@ export class ChallengerStudioScene {
       this.waterBumpTex.vOffset = (this.waterBumpTex.vOffset + dt * 0.018) % 1;
     }
 
-    // Contact shadow & directional keyLight follow player car (including drift slip & road height)
+    // Directional sunLight & grounded blobShadow offset follow player car
     const { pos } = this.controller;
-    const contactY = Math.max(pos.y, driveSurfaceHeightAt(pos.x, pos.z).y) + 0.015;
-    this.contactShadow.position.set(pos.x, contactY, pos.z);
-    if (this.contactShadow.rotationQuaternion && this.controller.rig.root.rotationQuaternion) {
-      this.contactShadow.rotationQuaternion.copyFrom(this.controller.rig.root.rotationQuaternion);
+    if (this.contactShadow) {
+      const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
+      this.contactShadow.position.set(0, Math.max(0.02, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(
-      pos.x + SUN_DIR.x * 48,
-      pos.y + SUN_DIR.y * 48,
-      pos.z + SUN_DIR.z * 48,
-    );
+    this.keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60);
 
     this.updateCamera(dt, telemetry);
 
@@ -753,19 +687,31 @@ export class ChallengerStudioScene {
     this.controller = ctrl;
     this.selectedCarId = carId;
 
+    aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
+      isCarro: true,
+      gerarSombra: true,
+      receberSombra: true,
+      shadowGenerator: this.shadowGenerator,
+      preserveEmissive: true,
+    });
+
     this.playerCastMeshes = [];
     if (this.shadowGenerator) {
       for (const mesh of playerRoot.getChildMeshes(false)) {
         const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
         if (clean.includes('Glass') || clean.includes('CreaseLines')) continue;
-        this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
       }
     }
 
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
-      this.contactShadow.scaling.set(cw / 2.65, 1, ch / 5.45);
+      this.contactShadow.parent = playerRoot;
+      this.contactShadow.position.set(0, 0.02, 0);
+      if (this.contactShadow.rotationQuaternion) {
+        this.contactShadow.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
+      }
+      this.contactShadow.scaling.set(cw / 2.3, 1, ch / 4.6);
     }
     return ctrl;
   }
@@ -801,6 +747,9 @@ export class ChallengerStudioScene {
       }
     }
     this.playerCastMeshes = [];
+    if (this.contactShadow) {
+      this.contactShadow.parent = null;
+    }
     this.controller?.dispose();
     this.controller = null;
 
@@ -1348,6 +1297,7 @@ export class ChallengerStudioScene {
     this.destructibleWorld?.dispose();
     this.smokeSystem?.dispose();
     this.soundEngine.dispose();
+    this.glowLayer?.dispose();
     this.pipeline?.dispose();
     this.shadowGenerator?.dispose();
     this.scene.dispose();

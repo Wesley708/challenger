@@ -411,10 +411,10 @@ export function upgradeChallengerTaillights(
 
   // 1. Matte black recessed rear fascia panel & outer bezel frame
   const matteBlackMat = new PBRMaterial(`${prefix}TailPanel_MatteBlackMat`, scene);
-  matteBlackMat.albedoColor = Color3.FromHexString('#07080b');
-  matteBlackMat.metallic = 0.16;
-  matteBlackMat.roughness = 0.78;
-  matteBlackMat.environmentIntensity = 0.65;
+  matteBlackMat.albedoColor = Color3.FromHexString('#22242a');
+  matteBlackMat.metallic = 0.0;
+  matteBlackMat.roughness = 0.88;
+  matteBlackMat.environmentIntensity = 0.35;
 
   const smokedLensMat = new PBRMaterial(`${prefix}TailLens_SmokedMat`, scene);
   smokedLensMat.albedoColor = Color3.FromHexString('#030406');
@@ -475,9 +475,9 @@ export function upgradeChallengerTaillights(
   ledMat.albedoColor = Color3.FromHexString('#580404');
   ledMat.metallic = 0.05;
   ledMat.roughness = 0.14;
-  ledMat.emissiveColor = Color3.FromHexString('#ff2410');
+  ledMat.emissiveColor = Color3.FromHexString('#ff2a00');
   if (!ledMatOverride) {
-    ledMat.emissiveIntensity = 2.6;
+    ledMat.emissiveIntensity = 1.8;
   }
 
   const ledTubes: Mesh[] = [];
@@ -793,12 +793,12 @@ export function upgradeChallengerRearDiffuserAndExhaust(
     }
   }
 
-  // 2. Sculpted Satin-Matte Black Aerodynamic Rear Diffuser
+  // 2. Sculpted Matte Dark Grey Aerodynamic Rear Diffuser
   const diffuserMat = new PBRMaterial(`${prefix}RearDiffuser_Mat`, scene);
-  diffuserMat.albedoColor = Color3.FromHexString('#090a0e');
-  diffuserMat.metallic = 0.20;
-  diffuserMat.roughness = 0.58;
-  diffuserMat.environmentIntensity = 0.78;
+  diffuserMat.albedoColor = Color3.FromHexString('#22242a');
+  diffuserMat.metallic = 0.0;
+  diffuserMat.roughness = 0.88;
+  diffuserMat.environmentIntensity = 0.35;
 
   const diffParts: Mesh[] = [];
   const pushBox = (
@@ -1391,26 +1391,20 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.name.endsWith('Paint')
     ) {
       if (mat.name.includes('CarPaint_Crimson')) {
-        mat.albedoColor = Color3.FromHexString('#8a1b1e');
+        mat.albedoColor = Color3.FromHexString('#a6231e');
       } else if (mat.name.includes('CarPaint_PerformanceBlue')) {
         mat.albedoColor = Color3.FromHexString('#6fa4d8');
       }
-      mat.metallic = 0.14;
-      mat.roughness = 0.36;
-      mat.environmentIntensity = 0.38;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.24;
-      mat.clearCoat.roughness = 0.20;
-      mat.clearCoat.indexOfRefraction = 1.48;
-      mat.clearCoat.isTintEnabled = false;
+      mat.metallic = 0.2;
+      mat.roughness = 0.35;
+      mat.environmentIntensity = 0.4;
+      mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Accent_SportRed')) {
       mat.albedoColor = Color3.FromHexString('#dc2626');
-      mat.metallic = 0.14;
-      mat.roughness = 0.34;
-      mat.environmentIntensity = 0.44;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.24;
-      mat.clearCoat.roughness = 0.20;
+      mat.metallic = 0.2;
+      mat.roughness = 0.35;
+      mat.environmentIntensity = 0.4;
+      mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Engine_TurboRed')) {
       mat.albedoColor = Color3.FromHexString('#c92a2a');
       mat.metallic = 0.18;
@@ -1425,22 +1419,20 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.42;
     } else if (mat.name.includes('RacingStripe')) {
       mat.albedoColor = Color3.FromHexString('#171a20');
-      mat.metallic = 0.08;
-      mat.roughness = 0.44;
+      mat.metallic = 0.0;
+      mat.roughness = 0.55;
       mat.environmentIntensity = 0.36;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.14;
-      mat.clearCoat.roughness = 0.28;
-    } else if (mat.name.includes('TailPanel_MatteBlack')) {
-      mat.albedoColor = Color3.FromHexString('#12141a');
-      mat.metallic = 0.10;
-      mat.roughness = 0.56;
-      mat.environmentIntensity = 0.34;
-    } else if (mat.name.includes('Trim_DarkAnodized')) {
-      mat.albedoColor = Color3.FromHexString('#191d24');
-      mat.metallic = 0.24;
-      mat.roughness = 0.44;
-      mat.environmentIntensity = 0.44;
+      mat.clearCoat.isEnabled = false;
+    } else if (
+      mat.name.includes('TailPanel_MatteBlack') ||
+      mat.name.includes('Trim_DarkAnodized') ||
+      mat.name.includes('RearDiffuser')
+    ) {
+      mat.albedoColor = Color3.FromHexString('#22242a');
+      mat.metallic = 0.0;
+      mat.roughness = 0.88;
+      mat.environmentIntensity = 0.35;
+      mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Engine_CastAluminum')) {
       mat.albedoColor = Color3.FromHexString('#9aa3b2');
       mat.metallic = 0.78;
@@ -1448,27 +1440,29 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.72;
     } else if (mat.name.includes('Tire_Rubber')) {
       mat.albedoColor = Color3.FromHexString('#15181e');
-      mat.metallic = 0.02;
-      mat.roughness = 0.80;
-      mat.environmentIntensity = 0.32;
+      mat.metallic = 0.0;
+      mat.roughness = 0.85;
+      mat.environmentIntensity = 0.3;
+      mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Cabin_Glass')) {
-      mat.albedoColor = Color3.FromHexString('#0d121a');
-      mat.metallic = 0.04;
-      mat.roughness = 0.36;
-      mat.alpha = 0.97;
+      mat.albedoColor = Color3.FromHexString('#1a1f29');
+      mat.metallic = 0.08;
+      mat.roughness = 0.15;
+      mat.alpha = 0.94;
       mat.transparencyMode = Material.MATERIAL_ALPHABLEND;
-      mat.environmentIntensity = 0.24;
+      mat.environmentIntensity = 0.65;
       mat.zOffset = -2;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.14;
-      mat.clearCoat.roughness = 0.24;
-      mat.clearCoat.indexOfRefraction = 1.48;
+      mat.clearCoat.intensity = 0.45;
+      mat.clearCoat.roughness = 0.08;
+      mat.clearCoat.indexOfRefraction = 1.5;
       mat.clearCoat.isTintEnabled = false;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
       mat.albedoColor = Color3.FromHexString('#4a0602');
-      mat.emissiveColor = Color3.FromHexString('#e61010');
+      mat.emissiveColor = Color3.FromHexString('#ff2a00');
+      mat.emissiveIntensity = 1.8;
       mat.metallic = 0.04;
-      mat.roughness = 0.18;
+      mat.roughness = 0.22;
     } else if (mat.name.includes('Chrome_Mirror')) {
       mat.metallic = 0.94;
       mat.roughness = 0.14;
@@ -1851,7 +1845,7 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
       !mat.name.includes('Engine_CastAluminum') &&
       !mat.name.includes('Tire_Rubber')
     ) {
-      mat.environmentIntensity = 0.65;
+      mat.environmentIntensity = 0.4;
     }
 
     const baseCleanName = cleanName.replace(/_primitive\d+$/, '');
@@ -1907,7 +1901,7 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
     suspRR,
     rearAxle,
     headlightMat: getEmissiveMat('HeadlightLamps', '#fff2d4'),
-    taillightMat: getEmissiveMat('TaillightLamps', '#ff2404'),
+    taillightMat: getEmissiveMat('TaillightLamps', '#ff2a00'),
     markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
     rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
     exteriorPaintMeshes,
@@ -2886,7 +2880,7 @@ export class ChallengerMechanicsController {
     }
 
     if (this.rig.taillightMat) {
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.55 : flags.headlightsOn ? 1.45 : 0.85;
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.25 : flags.headlightsOn ? 1.8 : 1.1;
     }
 
     const tailReflectEnabled = !isSoftwareGl && (flags.headlightsOn || isBraking);

@@ -8,6 +8,7 @@ import {
   PhysicsShapeBox,
   Quaternion,
   Scene,
+  ShadowGenerator,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -25,6 +26,7 @@ import {
   getTrackProgressFromXZ,
   TRACK_WAYPOINTS,
 } from './mapLayout';
+import { aplicarEstiloLowPoly, criarSombraContato } from './worldMap';
 
 export interface NpcTelemetryDot {
   id: number;
@@ -140,8 +142,8 @@ export class NpcRacerManager {
   private playerWpHint = 0;
   private playerTotalProgress = 0;
 
-  constructor(scene: Scene, container: AssetContainer) {
-    this.spawnNpcs(scene, container);
+  constructor(scene: Scene, container: AssetContainer, shadowGenerator: ShadowGenerator | null = null) {
+    this.spawnNpcs(scene, container, shadowGenerator);
   }
 
   public getProgressFromXZ(x: number, z: number, hintIdx?: number) {
@@ -154,14 +156,14 @@ export class NpcRacerManager {
       const prefix = `npc${npc.spec.id}_`;
       for (const mesh of npc.root.getChildMeshes(false)) {
         const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
-        if (clean.includes('Glass') || clean.includes('CreaseLines')) continue;
+        if (clean.includes('Glass') || clean.includes('CreaseLines') || clean === 'blobShadow') continue;
         casters.push(mesh);
       }
     }
     return casters;
   }
 
-  private spawnNpcs(scene: Scene, container: AssetContainer) {
+  private spawnNpcs(scene: Scene, container: AssetContainer, shadowGenerator: ShadowGenerator | null) {
     for (const spec of NPC_SPECS) {
       const prefix = `npc${spec.id}_`;
       const inst = container.instantiateModelsToScene(
@@ -193,10 +195,10 @@ export class NpcRacerManager {
               if (!painted) {
                 painted = m.clone(`${prefix}Paint`);
                 painted.albedoColor = Color3.FromHexString(spec.cssHex);
-                painted.environmentIntensity = 0.72;
-                painted.clearCoat.isEnabled = true;
-                painted.clearCoat.intensity = 0.18;
-                painted.clearCoat.roughness = 0.28;
+                painted.roughness = 0.35;
+                painted.metallic = 0.2;
+                painted.environmentIntensity = 0.4;
+                painted.clearCoat.isEnabled = false;
                 customPaintCache.set(m.name, painted);
               }
               node.material = painted;
@@ -214,8 +216,8 @@ export class NpcRacerManager {
               if (!tl) {
                 tl = m.clone(`${prefix}Taillight`);
                 tl.albedoColor = Color3.FromHexString('#4a0602');
-                tl.emissiveColor = Color3.FromHexString('#ff2404');
-                tl.emissiveIntensity = 1.35;
+                tl.emissiveColor = Color3.FromHexString('#ff2a00');
+                tl.emissiveIntensity = 1.8;
                 customPaintCache.set(m.name, tl);
               }
               node.material = tl;
@@ -226,6 +228,17 @@ export class NpcRacerManager {
 
       upgradeChallengerPaintAndGlass(root);
       upgradeChallengerGeometryAndOutlines(root, scene, prefix);
+      aplicarEstiloLowPoly(root.getChildMeshes(false), {
+        isCarro: true,
+        gerarSombra: true,
+        receberSombra: true,
+        shadowGenerator,
+        preserveEmissive: true,
+      });
+
+      const blobShadow = criarSombraContato(scene, 2.3, 4.6);
+      blobShadow.parent = root;
+      blobShadow.position.set(0, 0.02, 0);
 
       const clearQuat = (n: TransformNode | null) => {
         if (!n) return;

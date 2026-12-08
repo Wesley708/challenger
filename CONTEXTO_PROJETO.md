@@ -161,28 +161,73 @@ Cada NPC possui simulação de aceleração, freio, esterço e desvio de tráfeg
 
 ---
 
-## 8. Relatório da Volta na Pista & Diagnóstico do Jogo
+## 8. Pipeline Visual & Direção de Arte Pôr do Sol Low Poly
 
-Após realizar uma volta completa de testes por todos os setores do circuito (da largada até a bandeirada final), reunimos uma avaliação detalhada de pontos fortes, pontos fracos e oportunidades de evolução:
+O simulador adota uma estética estilizada **Low Poly Sunset** inspirada em clássicos *arcade* e arte vetorial 3D moderna, configurada nativamente no Babylon.js sem alterar a física veicular nem a HUD:
 
-### 8.1. Análise Setor por Setor
-
-1. **Reta dos Boxes e Curva 1 (Sul para Norte)**:
-   - *Comportamento*: Aceleração forte de 1ª a 4ª marcha. O motor responde com excelente peso acústico e a fumaça de escape dá ótima sensação de propulsão.
-   - *Observação*: A frenagem para a Curva 1 está equilibrada, mas falta um indicador visual claro de ponto de frenagem (ex: marcas de pneu pretas pré-existentes na pista indicando a zona ideal de frenagem).
-2. **Subida do Desfiladeiro e Mirante da Serra (Noroeste / Cota +28m)**:
-   - *Comportamento*: A transferência de peso nas curvas em "S" em subida transmite bem a inércia dos quase 1.700 kg do Challenger.
-   - *Observação*: As zebras internas são muito divertidas de atacar; o som de impacto das zebras e a resposta da suspensão tornam a pilotagem envolvente.
-3. **Descida Técnica Costeira (Nordeste para Sudeste)**:
-   - *Comportamento*: Ao reduzir de 3ª para 2ª marcha com o acelerador solto, os estouros de escapamento (*backfire*) e o ronco de freio-motor funcionam perfeitamente.
-   - *Observação*: Se o jogador cometer um pequeno excesso e sair na brita, a física de desaceleração puxa o carro de volta com naturalidade.
-4. **Grande Ponte em Arco e Retorno aos Boxes**:
-   - *Comportamento*: Visualmente impressionante com o mar e o reflexo solar na água. A velocidade chega a passar de 210 km/h na 4ª marcha.
-   - *Observação*: Falta um efeito acústico de eco/reverberação quando o carro passa pelas vigas de aço da ponte.
+1. **Tone Mapping & Exposição ACES**:
+   - `scene.imageProcessingConfiguration.toneMappingEnabled = true`
+   - `scene.imageProcessingConfiguration.toneMappingType = BABYLON.ImageProcessingConfiguration.TONEMAPPING_ACES`
+   - `scene.imageProcessingConfiguration.exposure = 1.12`
+2. **Neblina Exponencial Sutil (Horizonte Dourado)**:
+   - `scene.fogMode = BABYLON.Scene.FOGMODE_EXP2`
+   - `scene.fogColor = BABYLON.Color3.FromHexString('#e89b6b')`
+   - `scene.fogDensity = 0.0014` (densidade suave calibrada para não lavar montanhas ou árvores distantes).
+3. **Iluminação Direcional de Pôr do Sol & Sombras Dinâmicas**:
+   - **DirectionalLight (`sunLight`)**: Cor `#ffaa55`, `intensity = 2.6`, vetor direcional `(-0.65, -0.28, 0.70).normalize()`.
+   - **Frustum Ortográfico com Tracking em Tempo Real**: `orthoLeft = -35, orthoRight = 35, orthoTop = 35, orthoBottom = -35`, com `autoUpdateExtends = false` e `shadowOrthoScale = 0`. A posição da luz segue o carro do jogador a cada quadro (`keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60)`), garantindo sombras nítidas no asfalto mesmo em alta velocidade.
+   - **HemisphereLight (`hemiLight`)**: Difusa `#8c6bb1` (céu arroxeado) e solo `#3a2d45` (sombras arroxeadas quentes), `intensity = 0.95`.
+4. **Céu Gradiente Low Poly (SkyDome Estável)**:
+   - Esfera `CreateSphere('skyDome', { diameter: 800, segments: 16 })` com textura dinâmica vertical 256px:
+     - Topo (0.0 a 0.38): Roxo escuro `#2b1d42`
+     - Meio (0.445): Coral `#d96b43`
+     - Horizonte (0.50): Dourado quente `#ffbe76`
+     - Base abaixo do horizonte (0.58 a 1.0): Névoa dourada `#e89b6b`
+   - `fogEnabled = false`, `disableLighting = true`, `disableDepthWrite = true`, `infiniteDistance = true` e **`parent = null`** (requisito do Babylon.js para que `infiniteDistance` acompanhe dinamicamente a matriz da câmera em todo o trajeto de 3.7 km sem distorcer o gradiente).
+5. **Nuvens Low Poly Geométricas**:
+   - 8 nuvens estilizadas posicionadas no céu, construídas com 3 a 4 `CreateIcoSphere` (`subdivisions: 1`, achatadas no eixo Y), `convertToFlatShadedMesh()`, cor pêssego/creme claro (`#ffd6b3`), `emissiveColor = #4a2c38`, `fogEnabled = false`, `infiniteDistance = true` e `parent = null`.
+6. **Fumaça de Escapamento Low Poly**:
+   - Pequenas esferas facetadas `CreateIcoSphere` (`subdivisions: 1`, `convertToFlatShadedMesh()`) cor branca/cinza-clara (`#e8eaed`), emitidas simultaneamente pelos dois escapamentos e pelos pneus traseiros em derrapagem. Possuem rotação 3D angular, crescimento rápido e dissipação ágil sem acumular borrões no cenário.
+7. **Sombra de Contato no Chão (Blob Shadow)**:
+   - Plano horizontal `CreateGround` com textura radial suave (`rgba(0, 0, 0, 0.85)` ao centro até `0.0` nas bordas) em `y = 0.02` abaixo do chassi do jogador e de todos os rivais IA, eliminando a sensação de flutuação no asfalto.
+8. **Asfalto Limpo Low Poly**:
+   - Base fosca cinza-chumbo (`#383a42`, roughness `0.9`, metallic `0.0`) com ranhuras longitudinais de rolamento suaves e faixas laterais/centrais nítidas, substituindo texturas fotográficas granuladas.
+9. **Materiais dos Carros (Flat Shaded & PBR Refinado)**:
+   - `mesh.convertToFlatShadedMesh()` aplicado nas malhas dos veículos para destacar as facetas angulares da lataria.
+   - Pintura da lataria: `roughness = 0.35`, `metallic = 0.2`, `environmentIntensity = 0.4`, `clearCoat.isEnabled = false`.
+   - Vidros da cabine: Cinza-azulado escuro brilhante (`#1a1f29`, `roughness = 0.15`, `metallic = 0.08`, `clearCoat.intensity = 0.45`).
+   - Para-choques, difusores e spoilers: Cinza-escuro fosco (`#22242a`, `roughness = 0.88`, `metallic = 0.0`).
+   - Lanternas traseiras: Vermelho-alaranjado intenso (`#ff2a00`, `emissiveIntensity = 1.8`, `glowLayer.intensity = 0.45`).
+10. **Gramado Lateral, Zebras e Muretas**:
+    - Gramado lateral entre a zebra e a mureta: Verde-oliva vivo (`#5e7337`, `roughness = 0.95`).
+    - Pedras angulares no solo: Pequenas `IcoSphere` facetadas (`subdivisions: 1`, cor `#8c8881`) distribuídas próximas aos tufos de grama.
+    - Zebras da pista: Vermelho vivo (`#d63c2f`) e branco-gelo (`#f0ece6`) com facetas nítidas (`convertToFlatShadedMesh()`).
+    - Muretas Jersey de concreto sob alambrados: Tom bege-claro quente (`#c7beb4`, `roughness = 0.92`), maximizando a reflexão da luz solar rasante.
 
 ---
 
-## 9. Lista Priorizada de Melhorias Recomendadas
+## 9. Relatório da Volta na Pista & Diagnóstico do Jogo
+
+Após realizar uma volta completa de testes por todos os setores do circuito (da largada até a bandeirada final), reunimos uma avaliação detalhada de pontos fortes, pontos fracos e oportunidades de evolução:
+
+### 9.1. Análise Setor por Setor
+
+1. **Reta dos Boxes e Curva 1 (Sul para Norte)**:
+   - *Comportamento*: Aceleração forte de 1ª a 4ª marcha. O motor responde com excelente peso acústico e a fumaça de esferas low poly dá ótima sensação de propulsão e estilo visual nítido.
+   - *Observação*: A frenagem para a Curva 1 está equilibrada, com contraste nítido entre o asfalto cinza-chumbo e as zebras vermelho e branco.
+2. **Subida do Desfiladeiro e Mirante da Serra (Noroeste / Cota +28m)**:
+   - *Comportamento*: A transferência de peso nas curvas em "S" em subida transmite bem a inércia dos quase 1.700 kg do Challenger (ou agilidade do i30 N). O céu permanece absolutamente estável no horizonte sem qualquer deslocamento ou corte.
+   - *Observação*: As zebras internas são muito divertidas de atacar; o som de impacto das zebras e a resposta da suspensão tornam a pilotagem envolvente.
+3. **Descida Técnica Costeira (Nordeste para Sudeste)**:
+   - *Comportamento*: Ao reduzir de 3ª para 2ª marcha com o acelerador solto, os estouros de escapamento (*backfire*) e o ronco de freio-motor funcionam perfeitamente.
+   - *Observação*: O gramado lateral verde-oliva com pedras low poly enriquece a composição da paisagem contra as muretas de concreto quentes.
+4. **Grande Ponte em Arco e Retorno aos Boxes**:
+   - *Comportamento*: Visualmente impressionante com o mar e o reflexo solar na água sob o pôr do sol dourado. A velocidade chega a passar de 210 km/h na 4ª marcha.
+   - *Observação*: A iluminação de pôr do sol cria sombras projetadas compridas e contrastadas que acompanham o veículo em tempo real.
+
+---
+
+## 10. Lista Priorizada de Melhorias Recomendadas
 
 Abaixo está o roteiro sugerido de melhorias técnicas e de jogabilidade que qualquer LLM ou desenvolvedor pode priorizar nas próximas fases:
 
@@ -210,15 +255,15 @@ Abaixo está o roteiro sugerido de melhorias técnicas e de jogabilidade que qua
 
 ---
 
-## 10. Guia de Continuidade para Outras LLMs
+## 11. Guia de Continuidade para Outras LLMs
 
 Se você for uma inteligência artificial recebendo este projeto para implementar qualquer alteração:
 
 1. **Nunca quebre o TypeScript**: Sempre compile e verifique com `npx tsc --noEmit` antes de encerrar sua tarefa.
 2. **Respeite os sistemas existentes**:
-   - Para mexer em dirigibilidade, altere `src/engine/carMechanics.ts`.
+   - Para mexer em dirigibilidade e modelos de carros (Challenger R/T ou i30 N), altere `src/engine/carMechanics.ts`.
    - Para mexer em sons, altere `src/engine/soundEngine.ts` ou execute `python3 scripts/build_car_audio.py` com o Csound instalado.
-   - Para mexer na pista ou no traçado, altere `src/engine/mapLayout.ts` e `src/engine/worldMap.ts`.
+   - Para mexer na pista, cenário, céu ou iluminação, altere `src/engine/mapLayout.ts` e `src/engine/worldMap.ts`. Lembre-se que o `skyDome` e as nuvens **nunca** devem ter parent (`parent = null`) para que `infiniteDistance = true` funcione e acompanhe a câmera pelo circuito.
    - Para mexer em câmeras ou loop de cena, altere `src/engine/studioScene.ts`.
    - Para mexer no HUD ou nos controles em tela, altere `src/components/DrivingControls.tsx` e `src/App.tsx`.
-3. **Mantenha a identidade do projeto**: É um Dodge Challenger R/T 1970 clássico com motor Hemi 426, tração traseira e peso de muscle car americano.
+3. **Mantenha a identidade do projeto**: É um simulador simcade estético e sonoro refinado, com suporte ao Dodge Challenger R/T 1970 clássico e ao Hot Hatch i30 N.

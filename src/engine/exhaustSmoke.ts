@@ -1,7 +1,6 @@
 import {
   Camera,
   Color3,
-  DynamicTexture,
   Effect,
   Engine,
   Matrix,
@@ -10,7 +9,6 @@ import {
   Quaternion,
   Scene,
   ShaderMaterial,
-  Texture,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -38,8 +36,12 @@ interface PuffParticle {
   life: number;
   startScale: number;
   endScale: number;
-  roll: number;
-  rollVel: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  rotVelX: number;
+  rotVelY: number;
+  rotVelZ: number;
   r: number;
   g: number;
   b: number;
@@ -68,156 +70,32 @@ const REAR_TIRE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
   [0.81, 0.11, -1.42],
 ];
 
+// Cor branca/cinza-clara (#e8eaed) para as partículas low poly
+const SMOKE_BASE_COLOR = Color3.FromHexString('#e8eaed');
+
 const _localPt = new Vector3();
-const _localBack = new Vector3(0, 0.04, -1);
+const _localBack = new Vector3(0, 0.06, -1);
 const _worldPt = new Vector3();
 const _worldBack = new Vector3();
 const _worldFwd = new Vector3();
 const _worldRight = new Vector3();
 const _mat4 = new Matrix();
-const _quatIdent = Quaternion.Identity();
+const _rotQuat = new Quaternion();
 const _scaleVec = new Vector3();
-
-function hash2D(ix: number, iy: number): number {
-  const n = Math.sin(ix * 127.1 + iy * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function valueNoise2D(x: number, y: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const a = hash2D(ix, iy);
-  const b = hash2D(ix + 1, iy);
-  const c = hash2D(ix, iy + 1);
-  const d = hash2D(ix + 1, iy + 1);
-  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-}
-
-function fbm2D(x: number, y: number): number {
-  let sum = 0;
-  let amp = 0.52;
-  let freq = 1.0;
-  for (let i = 0; i < 4; i++) {
-    sum += amp * valueNoise2D(x * freq, y * freq);
-    freq *= 2.08;
-    amp *= 0.48;
-  }
-  return sum;
-}
 
 function smoothstep(e0: number, e1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Synthesizes a 256x256 multi-lobed volumetric smoke puff sprite:
- * R = normal X (0..1), G = normal Y (0..1), B = inner cloud thickness, A = zero-edge soft alpha
- */
-function createVolumetricSmokeTexture(scene: Scene, maxAniso: number): DynamicTexture {
-  const size = 256;
-  const tex = new DynamicTexture('volumetricSmokeTex', { width: size, height: size }, scene, true);
-  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
+function registerLowPolySmokeShaders() {
+  if (Effect.ShadersStore['lowPolySmokeVertexShader']) return;
 
-  // 5 organic cloud sub-lobes forming a natural cauliflower vapor puff with zero hard perimeter
-  const lobes = [
-    { x: 0.0, y: 0.02, rx: 0.29, w: 1.0 },
-    { x: -0.14, y: 0.08, rx: 0.22, w: 0.78 },
-    { x: 0.15, y: 0.06, rx: 0.22, w: 0.76 },
-    { x: -0.07, y: -0.13, rx: 0.21, w: 0.72 },
-    { x: 0.09, y: -0.12, rx: 0.20, w: 0.70 },
-  ];
-
-  const heightField = new Float32Array(size * size);
-  const alphaField = new Float32Array(size * size);
-
-  for (let py = 0; py < size; py++) {
-    const ny = (py + 0.5) / size - 0.5;
-    for (let px = 0; px < size; px++) {
-      const nx = (px + 0.5) / size - 0.5;
-      const radial = Math.hypot(nx, ny);
-      const outerClip = 1.0 - smoothstep(0.35, 0.495, radial);
-
-      if (outerClip <= 0.0001) {
-        heightField[py * size + px] = 0;
-        alphaField[py * size + px] = 0;
-        continue;
-      }
-
-      // Domain-warped organic billow coordinates
-      const warpX = (fbm2D(nx * 6.5 + 3.1, ny * 6.5 + 7.4) - 0.5) * 0.12;
-      const warpY = (fbm2D(nx * 6.5 + 11.7, ny * 6.5 + 1.9) - 0.5) * 0.12;
-      const wx = nx + warpX;
-      const wy = ny + warpY;
-
-      let lobeDensity = 0;
-      for (let l = 0; l < lobes.length; l++) {
-        const lb = lobes[l];
-        const d = Math.hypot(wx - lb.x, wy - lb.y) / lb.rx;
-        const fall = Math.max(0, 1.0 - smoothstep(0.05, 1.0, d));
-        lobeDensity = Math.max(lobeDensity, Math.pow(fall, 1.25) * lb.w);
-      }
-
-      const detail = fbm2D((nx + 0.5) * 7.8 + 14.2, (ny + 0.5) * 7.8 + 8.6);
-      const wisp = fbm2D((nx + 0.5) * 14.5 + 2.3, (ny + 0.5) * 14.5 + 19.1);
-
-      const shaped = lobeDensity * (0.64 + 0.42 * detail + 0.16 * (wisp - 0.5));
-      const alpha = Math.max(0, Math.min(1, shaped * outerClip * 1.42));
-      const thickness = Math.pow(alpha, 0.68);
-
-      const idx = py * size + px;
-      alphaField[idx] = alpha;
-      heightField[idx] = thickness;
-    }
-  }
-
-  for (let py = 0; py < size; py++) {
-    const ym = Math.max(0, py - 2);
-    const yp = Math.min(size - 1, py + 2);
-    for (let px = 0; px < size; px++) {
-      const xm = Math.max(0, px - 2);
-      const xp = Math.min(size - 1, px + 2);
-      const idx = py * size + px;
-
-      const dX = (heightField[py * size + xp] - heightField[py * size + xm]) * 3.4;
-      const dY = (heightField[yp * size + px] - heightField[ym * size + px]) * 3.4;
-      // Add subtle dome curvature across the puff sphere so sun wrap-lighting reads 3D
-      const domeX = ((px + 0.5) / size - 0.5) * 1.45;
-      const domeY = -((py + 0.5) / size - 0.5) * 1.45;
-      const nx = Math.max(-1, Math.min(1, domeX - dX));
-      const ny = Math.max(-1, Math.min(1, domeY + dY));
-
-      const o = idx * 4;
-      data[o] = Math.round((nx * 0.5 + 0.5) * 255);
-      data[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      data[o + 2] = Math.round(Math.max(0, Math.min(1, heightField[idx])) * 255);
-      data[o + 3] = Math.round(Math.max(0, Math.min(1, alphaField[idx])) * 255);
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  tex.hasAlpha = true;
-  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
-  tex.wrapV = Texture.CLAMP_ADDRESSMODE;
-  tex.anisotropicFilteringLevel = maxAniso;
-  tex.update(true);
-  return tex;
-}
-
-function registerVolumetricSmokeShaders() {
-  if (Effect.ShadersStore['volumetricSmokeVertexShader']) return;
-
-  Effect.ShadersStore['volumetricSmokeVertexShader'] = `
+  Effect.ShadersStore['lowPolySmokeVertexShader'] = `
     precision highp float;
 
     attribute vec3 position;
-    attribute vec2 uv;
+    attribute vec3 normal;
     attribute vec4 world0;
     attribute vec4 world1;
     attribute vec4 world2;
@@ -225,136 +103,78 @@ function registerVolumetricSmokeShaders() {
     attribute vec4 aSmokeColor;
     attribute vec4 aSmokeParam;
 
-    uniform mat4 view;
     uniform mat4 viewProjection;
 
-    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying vec3 vWorldPos;
     varying vec4 vSmokeColor;
     varying vec4 vSmokeParam;
-    varying vec3 vWorldPos;
-    varying vec3 vCamRight;
-    varying vec3 vCamUp;
 
     void main(void) {
-      vec3 centerW = world3.xyz;
-      float radius = length(world0.xyz);
+      mat4 instanceWorld = mat4(world0, world1, world2, world3);
+      vec4 worldPos = instanceWorld * vec4(position, 1.0);
+      mat3 normalMat = mat3(world0.xyz, world1.xyz, world2.xyz);
 
-      vec3 camRight = normalize(vec3(view[0][0], view[1][0], view[2][0]));
-      vec3 camUp = normalize(vec3(view[0][1], view[1][1], view[2][1]));
-
-      float roll = aSmokeParam.y;
-      float cs = cos(roll);
-      float sn = sin(roll);
-      vec2 rotated = vec2(
-        position.x * cs - position.y * sn,
-        position.x * sn + position.y * cs
-      );
-
-      vec3 worldPos = centerW + (camRight * rotated.x + camUp * rotated.y) * radius;
-
-      vUv = uv;
+      vWorldPos = worldPos.xyz;
+      vNormalW = normalize(normalMat * normal);
       vSmokeColor = aSmokeColor;
       vSmokeParam = aSmokeParam;
-      vWorldPos = worldPos;
-      vCamRight = camRight;
-      vCamUp = camUp;
 
-      gl_Position = viewProjection * vec4(worldPos, 1.0);
+      gl_Position = viewProjection * worldPos;
     }
   `;
 
-  Effect.ShadersStore['volumetricSmokeFragmentShader'] = `
+  Effect.ShadersStore['lowPolySmokeFragmentShader'] = `
     precision highp float;
 
-    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying vec3 vWorldPos;
     varying vec4 vSmokeColor;
     varying vec4 vSmokeParam;
-    varying vec3 vWorldPos;
-    varying vec3 vCamRight;
-    varying vec3 vCamUp;
 
-    uniform sampler2D uSmokeTex;
     uniform vec3 uSunDir;
     uniform vec3 uCameraPos;
     uniform vec3 uFogColor;
     uniform float uFogDensity;
     uniform float uHdrMode;
 
-    vec2 rotateUv(vec2 uv, float angle) {
-      vec2 p = uv - 0.5;
-      float c = cos(angle);
-      float s = sin(angle);
-      return vec2(p.x * c - p.y * s, p.x * s + p.y * c) + 0.5;
-    }
-
     vec3 acesApprox(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
 
     void main(void) {
-      float ageNorm = vSmokeParam.x;
-      float roll = vSmokeParam.y;
-      float heatGlow = vSmokeParam.z;
-      float seed = vSmokeParam.w;
-
-      // Blend two subtly counter-rotating octaves of the puff texture for organic curling vapor
-      vec2 uvA = rotateUv(vUv, seed * 6.2831 + ageNorm * 0.45);
-      vec2 uvB = rotateUv((vUv - 0.5) * 0.90 + 0.5, -seed * 4.17 - ageNorm * 0.55);
-
-      vec4 texA = texture2D(uSmokeTex, clamp(uvA, 0.002, 0.998));
-      vec4 texB = texture2D(uSmokeTex, clamp(uvB, 0.002, 0.998));
-
-      float radialDist = length(vUv - 0.5);
-      float softPerimeter = 1.0 - smoothstep(0.42, 0.50, radialDist);
-
-      float rawAlpha = clamp((texA.a * 0.58 + texB.a * 0.44) * 0.88, 0.0, 1.0) * softPerimeter;
-      float finalAlpha = clamp(rawAlpha * vSmokeColor.a, 0.0, 0.55);
-      if (finalAlpha < 0.004) {
+      float alpha = clamp(vSmokeColor.a, 0.0, 1.0);
+      if (alpha < 0.01) {
         discard;
       }
 
-      float thickness = clamp(texA.b * 0.65 + texB.b * 0.42, 0.0, 1.0);
+      vec3 n = normalize(vNormalW);
+      float ndl = dot(n, normalize(uSunDir));
+      float sunWrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+      float upSky = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
 
-      // Reconstruct world-space volumetric puff normal aligned with billboard roll
-      vec2 nLocal = mix(texA.rg, texB.rg, 0.42) * 2.0 - 1.0;
-      float cr = cos(roll);
-      float sr = sin(roll);
-      vec2 nRot = vec2(
-        nLocal.x * cr - nLocal.y * sr,
-        nLocal.x * sr + nLocal.y * cr
-      );
+      // Iluminação facetada low poly com alto contraste (luz quente do pôr do sol + sombra levemente arroxeada)
+      vec3 shadowTint = vSmokeColor.rgb * vec3(0.72, 0.71, 0.79);
+      vec3 sunTint = vSmokeColor.rgb * vec3(1.12, 1.05, 0.98);
+      vec3 litColor = mix(shadowTint, sunTint, smoothstep(0.18, 0.85, sunWrap));
+      litColor += vec3(0.08, 0.07, 0.11) * upSky;
 
-      vec3 viewDir = normalize(vWorldPos - uCameraPos);
-      vec3 toCam = -viewDir;
-      float nz = sqrt(max(0.08, 1.0 - clamp(dot(nRot, nRot), 0.0, 0.92)));
-      vec3 normalW = normalize(vCamRight * nRot.x + vCamUp * nRot.y + toCam * nz);
+      // Brilho sutil de combustão na saída do escapamento em trocas/aceleração forte
+      float ageNorm = vSmokeParam.x;
+      float heatGlow = vSmokeParam.z;
+      float hotFactor = heatGlow * (1.0 - smoothstep(0.0, 0.25, ageNorm));
+      litColor += vec3(0.65, 0.24, 0.06) * hotFactor;
 
-      // Sunset volumetric wrap lighting + soft sky shadow core + backlit Mie translucency
-      float sunWrap = clamp(dot(normalW, uSunDir) * 0.55 + 0.45, 0.0, 1.0);
-      float skyBounce = clamp(normalW.y * 0.5 + 0.5, 0.0, 1.0);
-      float mieBacklit = pow(max(0.0, dot(viewDir, uSunDir)), 4.2) * (1.0 - thickness * 0.52);
-
-      vec3 shadowTint = vSmokeColor.rgb * vec3(0.66, 0.69, 0.76);
-      vec3 sunTint = vSmokeColor.rgb * vec3(1.24, 1.08, 0.88);
-      vec3 litColor = mix(shadowTint, sunTint, smoothstep(0.10, 0.90, sunWrap));
-      litColor += vec3(0.22, 0.25, 0.33) * skyBounce * 0.28;
-      litColor += vec3(1.00, 0.78, 0.48) * mieBacklit * 0.92;
-
-      // Subtle hot combustion ember pulse right inside the pipe mouth on hard revs / upshifts
-      float hotFactor = heatGlow * (1.0 - smoothstep(0.0, 0.24, ageNorm)) * thickness;
-      litColor += vec3(1.55, 0.52, 0.14) * hotFactor;
-
-      // Distance exponential fog integration matching the scene atmosphere
       float camDist = length(vWorldPos - uCameraPos);
       float fogFactor = exp(-pow(camDist * uFogDensity, 2.0));
       vec3 outColor = mix(uFogColor, litColor, fogFactor);
 
       if (uHdrMode < 0.5) {
-        outColor = acesApprox(outColor * 1.04);
+        outColor = acesApprox(outColor * 1.06);
         outColor = pow(outColor, vec3(1.0 / 2.2));
       }
 
-      gl_FragColor = vec4(outColor, finalAlpha);
+      gl_FragColor = vec4(outColor, alpha);
     }
   `;
 }
@@ -362,7 +182,6 @@ function registerVolumetricSmokeShaders() {
 export class VolumetricExhaustSmokeSystem {
   private mesh: Mesh;
   private material: ShaderMaterial;
-  private texture: DynamicTexture;
   private pool: PuffParticle[] = [];
   private activeScratch: PuffParticle[] = [];
   private maxPuffs: number;
@@ -375,27 +194,24 @@ export class VolumetricExhaustSmokeSystem {
   private tireAccumByVehicle = new Map<string, number>();
   private seededVehicles = new Set<string>();
 
-  constructor(scene: Scene, maxAniso: number, isMobile: boolean, isSoftwareGl: boolean) {
+  constructor(scene: Scene, _maxAniso: number, isMobile: boolean, isSoftwareGl: boolean) {
     this.maxPuffs = isMobile || isSoftwareGl ? MAX_PUFFS_LOW : MAX_PUFFS_DESKTOP;
     this.matrices = new Float32Array(this.maxPuffs * 16);
     this.colors = new Float32Array(this.maxPuffs * 4);
     this.params = new Float32Array(this.maxPuffs * 4);
 
-    registerVolumetricSmokeShaders();
-    this.texture = createVolumetricSmokeTexture(scene, maxAniso);
+    registerLowPolySmokeShaders();
 
     this.material = new ShaderMaterial(
-      'volumetricSmokeShaderMat',
+      'lowPolySmokeShaderMat',
       scene,
-      { vertex: 'volumetricSmoke', fragment: 'volumetricSmoke' },
+      { vertex: 'lowPolySmoke', fragment: 'lowPolySmoke' },
       {
-        attributes: ['position', 'uv', 'world0', 'world1', 'world2', 'world3', 'aSmokeColor', 'aSmokeParam'],
-        uniforms: ['view', 'viewProjection', 'uSunDir', 'uCameraPos', 'uFogColor', 'uFogDensity', 'uHdrMode'],
-        samplers: ['uSmokeTex'],
+        attributes: ['position', 'normal', 'world0', 'world1', 'world2', 'world3', 'aSmokeColor', 'aSmokeParam'],
+        uniforms: ['viewProjection', 'uSunDir', 'uCameraPos', 'uFogColor', 'uFogDensity', 'uHdrMode'],
         needAlphaBlending: true,
       },
     );
-    this.material.setTexture('uSmokeTex', this.texture);
     this.material.setVector3('uSunDir', SUN_DIR);
     this.material.setVector3('uCameraPos', Vector3.Zero());
     this.material.setColor3('uFogColor', scene.fogColor.clone());
@@ -403,16 +219,19 @@ export class VolumetricExhaustSmokeSystem {
     this.material.setFloat('uHdrMode', !isMobile && !isSoftwareGl ? 1.0 : 0.0);
     this.material.alphaMode = Engine.ALPHA_COMBINE;
     this.material.disableDepthWrite = true;
-    this.material.backFaceCulling = false;
+    this.material.backFaceCulling = true;
 
-    this.mesh = MeshBuilder.CreatePlane(
-      'volumetricSmokeParticles',
-      { size: 1.0, sideOrientation: Mesh.DOUBLESIDE },
+    // Esfera facetada low poly (subdivisions: 1 + convertToFlatShadedMesh())
+    this.mesh = MeshBuilder.CreateIcoSphere(
+      'lowPolyExhaustSmokeParticles',
+      { radius: 0.5, subdivisions: 1 },
       scene,
     );
+    this.mesh.convertToFlatShadedMesh();
     this.mesh.isPickable = false;
     this.mesh.alwaysSelectAsActiveMesh = true;
     this.mesh.doNotSyncBoundingInfo = true;
+    this.mesh.receiveShadows = false;
     this.mesh.material = this.material;
     this.mesh.isVisible = false;
 
@@ -422,19 +241,23 @@ export class VolumetricExhaustSmokeSystem {
         pos: new Vector3(),
         vel: new Vector3(),
         age: 0,
-        life: 0.9,
-        startScale: 0.14,
-        endScale: 0.72,
-        roll: 0,
-        rollVel: 0,
-        r: 0.85,
-        g: 0.87,
-        b: 0.91,
-        peakAlpha: 0.25,
+        life: 0.4,
+        startScale: 0.1,
+        endScale: 0.36,
+        rotX: 0,
+        rotY: 0,
+        rotZ: 0,
+        rotVelX: 0,
+        rotVelY: 0,
+        rotVelZ: 0,
+        r: SMOKE_BASE_COLOR.r,
+        g: SMOKE_BASE_COLOR.g,
+        b: SMOKE_BASE_COLOR.b,
+        peakAlpha: 0.85,
         heat: 0,
         seed: Math.random(),
-        drag: 2.2,
-        buoyancy: 0.55,
+        drag: 3.4,
+        buoyancy: 0.5,
         distSq: 0,
       });
     }
@@ -464,7 +287,7 @@ export class VolumetricExhaustSmokeSystem {
     const camPos = camera.globalPosition;
     this.material.setVector3('uCameraPos', camPos);
 
-    // 1. Emit exhaust plumes & rear tire drift smoke per active vehicle
+    // 1. Emitir esferas facetadas low poly pelos dois escapamentos e pneus traseiros no drift
     for (let v = 0; v < vehicles.length; v++) {
       const src = vehicles[v];
       src.root.computeWorldMatrix(true);
@@ -472,7 +295,6 @@ export class VolumetricExhaustSmokeSystem {
       anchor.computeWorldMatrix(true);
       const bodyMat = anchor.getWorldMatrix();
 
-      // Skip far-away NPC emitters (>145m) to preserve budget for visible cars
       const dxCam = anchor.absolutePosition.x - camPos.x;
       const dyCam = anchor.absolutePosition.y - camPos.y;
       const dzCam = anchor.absolutePosition.z - camPos.z;
@@ -501,40 +323,45 @@ export class VolumetricExhaustSmokeSystem {
         Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
 
         const jetSpeed = isIdling
-          ? 0.95 + Math.random() * 0.55
-          : 2.8 + load * 5.2 + Math.random() * 1.1;
+          ? 1.0 + Math.random() * 0.55
+          : 2.6 + load * 4.5 + Math.random() * 0.9;
         const carInertia = Math.max(-4, src.speed) * 0.52;
-        const spreadR = (Math.random() - 0.5) * (isIdling ? 0.18 : 0.28 + load * 0.32);
-        const spreadY = isIdling ? 0.10 + Math.random() * 0.14 : 0.14 + Math.random() * 0.22 + load * 0.20;
+        const spreadR = (Math.random() - 0.5) * (isIdling ? 0.16 : 0.24 + load * 0.26);
+        const spreadY = isIdling ? 0.12 + Math.random() * 0.12 : 0.16 + Math.random() * 0.20 + load * 0.16;
 
         slot.active = true;
+        // Crescem e desaparecem rapidamente
         slot.life = isIdling
-          ? 0.44 + Math.random() * 0.24
-          : 0.28 + Math.random() * 0.20;
-        slot.age = Math.min(slot.life * 0.82, preAge);
-        slot.startScale = 0.11 + load * 0.04;
+          ? 0.36 + Math.random() * 0.16
+          : 0.26 + Math.random() * 0.14;
+        slot.age = Math.min(slot.life * 0.75, preAge);
+        slot.startScale = 0.10 + load * 0.03;
         slot.endScale = isIdling
-          ? 0.34 + Math.random() * 0.12
-          : 0.36 + load * 0.28 + Math.random() * 0.12;
-        slot.roll = Math.random() * Math.PI * 2;
-        slot.rollVel = (Math.random() - 0.5) * (1.6 + load * 1.4);
+          ? 0.28 + Math.random() * 0.08
+          : 0.32 + load * 0.18 + Math.random() * 0.08;
+        slot.rotX = Math.random() * Math.PI * 2;
+        slot.rotY = Math.random() * Math.PI * 2;
+        slot.rotZ = Math.random() * Math.PI * 2;
+        slot.rotVelX = (Math.random() - 0.5) * 4.2;
+        slot.rotVelY = (Math.random() - 0.5) * 4.2;
+        slot.rotVelZ = (Math.random() - 0.5) * 4.2;
 
-        // Subtle warm condensate wisp at idle vs light crisp vapor under load
-        const sootDarken = load * 0.14 + src.heatBurst * 0.10;
-        slot.r = 0.94 - sootDarken;
-        slot.g = 0.94 - sootDarken * 1.02;
-        slot.b = 0.96 - sootDarken * 1.04;
-        slot.peakAlpha = (0.048 + load * 0.075 + src.heatBurst * 0.085) * (src.isPlayer ? 1.0 : 0.72);
-        slot.heat = src.heatBurst > 0.22 ? src.heatBurst * 0.85 : 0;
+        // Cor branca/cinza-clara (#e8eaed) bem nítida contra o asfalto
+        const tone = 0.97 + (Math.random() - 0.5) * 0.05;
+        slot.r = SMOKE_BASE_COLOR.r * tone;
+        slot.g = SMOKE_BASE_COLOR.g * tone;
+        slot.b = SMOKE_BASE_COLOR.b * tone;
+        slot.peakAlpha = (0.72 + load * 0.18 + src.heatBurst * 0.08) * (src.isPlayer ? 1.0 : 0.85);
+        slot.heat = src.heatBurst > 0.25 ? src.heatBurst * 0.55 : 0;
         slot.seed = Math.random();
-        slot.drag = isIdling ? 4.2 : 3.4 + load * 0.9;
-        slot.buoyancy = isIdling ? 0.24 : 0.36 + load * 0.24;
+        slot.drag = isIdling ? 4.4 : 3.6 + load * 0.9;
+        slot.buoyancy = isIdling ? 0.34 : 0.44 + load * 0.28;
 
         const driftDist = preAge * (jetSpeed * 0.42);
         slot.pos.set(
-          _worldPt.x + _worldBack.x * driftDist + _worldRight.x * spreadR * preAge * 0.5,
-          _worldPt.y + (_worldBack.y * driftDist) + preAge * 0.12,
-          _worldPt.z + _worldBack.z * driftDist + _worldRight.z * spreadR * preAge * 0.5,
+          _worldPt.x + _worldBack.x * driftDist + _worldRight.x * spreadR * preAge * 0.4,
+          _worldPt.y + _worldBack.y * driftDist + preAge * 0.12,
+          _worldPt.z + _worldBack.z * driftDist + _worldRight.z * spreadR * preAge * 0.4,
         );
         slot.vel.set(
           _worldBack.x * jetSpeed + _worldFwd.x * carInertia + _worldRight.x * spreadR,
@@ -543,15 +370,15 @@ export class VolumetricExhaustSmokeSystem {
         );
       };
 
-      // Subtle single-wisp warm-up on spawn
+      // Partículas iniciais já visíveis logo atrás dos escapamentos
       if (!this.seededVehicles.has(src.id)) {
         this.seededVehicles.add(src.id);
-        spawnExhaustPuff(0, 0.12);
-        spawnExhaustPuff(tips.length - 1, 0.20);
+        spawnExhaustPuff(0, 0.10);
+        spawnExhaustPuff(tips.length - 1, 0.14);
       }
 
-      const baseHz = src.isPlayer ? 3.2 + load * 7.2 : 2.2 + load * 4.4;
-      const distScale = src.isPlayer ? 1.0 : carDistSq > 75 * 75 ? 0.55 : 0.80;
+      const baseHz = src.isPlayer ? 5.5 + load * 8.5 : 3.2 + load * 5.0;
+      const distScale = src.isPlayer ? 1.0 : carDistSq > 75 * 75 ? 0.5 : 0.8;
 
       const prevAcc = this.emitAccumByVehicle.get(src.id) ?? 0;
       let acc = prevAcc + dt * baseHz * distScale;
@@ -559,23 +386,12 @@ export class VolumetricExhaustSmokeSystem {
       while (acc >= 1.0) {
         acc -= 1.0;
 
+        // Emite sempre nos dois lados (esquerdo e direito)
         let emitIndices: number[];
         if (tips.length <= 2) {
-          emitIndices =
-            tips.length === 1
-              ? [0]
-              : src.heatBurst > 0.2 || (src.isPlayer && load > 0.45)
-                ? [0, 1]
-                : Math.random() < 0.5
-                  ? [0]
-                  : [1];
+          emitIndices = tips.length === 1 ? [0] : [0, 1];
         } else {
-          emitIndices =
-            src.heatBurst > 0.2 || (src.isPlayer && load > 0.88)
-              ? [0, 1, 2, 3]
-              : Math.random() < 0.5
-                ? [0, 2]
-                : [1, 3];
+          emitIndices = Math.random() < 0.5 ? [0, 2] : [1, 3];
         }
 
         for (let k = 0; k < emitIndices.length; k++) {
@@ -584,12 +400,12 @@ export class VolumetricExhaustSmokeSystem {
       }
       this.emitAccumByVehicle.set(src.id, acc);
 
-      // Rear tire drift / burnout plumes
+      // Fumaça low poly dos pneus traseiros em drift / burnout
       if (src.driftFactor > 0.22) {
         src.root.computeWorldMatrix(true);
         const rootMat = src.root.getWorldMatrix();
         const prevTireAcc = this.tireAccumByVehicle.get(src.id) ?? 0;
-        let tireAcc = prevTireAcc + dt * (6 + src.driftFactor * 11);
+        let tireAcc = prevTireAcc + dt * (7 + src.driftFactor * 12);
 
         while (tireAcc >= 1.0) {
           tireAcc -= 1.0;
@@ -603,26 +419,30 @@ export class VolumetricExhaustSmokeSystem {
 
             slot.active = true;
             slot.age = 0;
-            slot.life = 0.58 + Math.random() * 0.34;
-            slot.startScale = 0.24 + src.driftFactor * 0.10;
-            slot.endScale = 0.95 + src.driftFactor * 0.65 + Math.random() * 0.25;
-            slot.roll = Math.random() * Math.PI * 2;
-            slot.rollVel = (Math.random() - 0.5) * 1.9;
-            slot.r = 0.95;
-            slot.g = 0.94;
-            slot.b = 0.92;
-            slot.peakAlpha = 0.14 + src.driftFactor * 0.15;
+            slot.life = 0.42 + Math.random() * 0.24;
+            slot.startScale = 0.20 + src.driftFactor * 0.08;
+            slot.endScale = 0.58 + src.driftFactor * 0.34 + Math.random() * 0.14;
+            slot.rotX = Math.random() * Math.PI * 2;
+            slot.rotY = Math.random() * Math.PI * 2;
+            slot.rotZ = Math.random() * Math.PI * 2;
+            slot.rotVelX = (Math.random() - 0.5) * 3.8;
+            slot.rotVelY = (Math.random() - 0.5) * 3.8;
+            slot.rotVelZ = (Math.random() - 0.5) * 3.8;
+            slot.r = SMOKE_BASE_COLOR.r;
+            slot.g = SMOKE_BASE_COLOR.g;
+            slot.b = SMOKE_BASE_COLOR.b;
+            slot.peakAlpha = 0.66 + src.driftFactor * 0.22;
             slot.heat = 0;
             slot.seed = Math.random();
-            slot.drag = 2.3;
+            slot.drag = 2.5;
             slot.buoyancy = 0.72;
 
             const sideSign = t === 0 ? -1 : 1;
             slot.pos.copyFrom(_worldPt);
             slot.vel.set(
-              _worldBack.x * (1.6 + Math.random() * 1.3) + _worldRight.x * sideSign * (0.55 + Math.random() * 0.6),
-              0.35 + Math.random() * 0.36,
-              _worldBack.z * (1.6 + Math.random() * 1.3) + _worldRight.z * sideSign * (0.55 + Math.random() * 0.6),
+              _worldBack.x * (1.6 + Math.random() * 1.2) + _worldRight.x * sideSign * (0.5 + Math.random() * 0.55),
+              0.38 + Math.random() * 0.35,
+              _worldBack.z * (1.6 + Math.random() * 1.2) + _worldRight.z * sideSign * (0.5 + Math.random() * 0.55),
             );
           }
         }
@@ -632,7 +452,7 @@ export class VolumetricExhaustSmokeSystem {
       }
     }
 
-    // 2. Integrate physics, turbulence & collect active puffs
+    // 2. Atualizar movimento, rotação 3D e coletar partículas ativas
     this.activeScratch.length = 0;
     for (let i = 0; i < this.pool.length; i++) {
       const p = this.pool[i];
@@ -649,12 +469,14 @@ export class VolumetricExhaustSmokeSystem {
       p.vel.z *= dampFactor;
       p.vel.y = p.vel.y * dampFactor + p.buoyancy * dt;
 
-      // Subtle turbulent curl wander
       const curlPhase = p.age * 4.5 + p.seed * 19.0;
-      p.pos.x += (p.vel.x + Math.sin(curlPhase) * 0.22) * dt;
+      p.pos.x += (p.vel.x + Math.sin(curlPhase) * 0.18) * dt;
       p.pos.y += p.vel.y * dt;
-      p.pos.z += (p.vel.z + Math.cos(curlPhase * 0.85) * 0.22) * dt;
-      p.roll += p.rollVel * dt;
+      p.pos.z += (p.vel.z + Math.cos(curlPhase * 0.85) * 0.18) * dt;
+
+      p.rotX += p.rotVelX * dt;
+      p.rotY += p.rotVelY * dt;
+      p.rotZ += p.rotVelZ * dt;
 
       const dx = p.pos.x - camPos.x;
       const dy = p.pos.y - camPos.y;
@@ -671,24 +493,25 @@ export class VolumetricExhaustSmokeSystem {
       return;
     }
 
-    // 3. Back-to-front depth sort for seamless translucent volumetric layering
+    // 3. Ordenação back-to-front para transparência suave sem pop
     this.activeScratch.sort((a, b) => b.distSq - a.distSq);
 
     for (let i = 0; i < activeCount; i++) {
       const p = this.activeScratch[i];
       const t = p.age / p.life;
 
-      // Rapid initial puff expansion out of the chrome pipe, then gradual atmospheric dispersion
-      const growCurve = 1.0 - Math.pow(1.0 - t, 1.85);
-      const scale = p.startScale + (p.endScale - p.startScale) * growCurve;
+      // Cresce rápido na saída do escape e encolhe/desaparece suavemente no final
+      const growCurve = 1.0 - Math.pow(1.0 - t, 2.2);
+      const tailShrink = 1.0 - 0.45 * smoothstep(0.68, 1.0, t);
+      const scale = (p.startScale + (p.endScale - p.startScale) * growCurve) * tailShrink;
 
-      // Smooth fade-in (first 7%) and rich lingering dissipation tail
-      const fadeIn = smoothstep(0.0, 0.07, t);
-      const fadeOut = Math.pow(1.0 - smoothstep(0.18, 1.0, t), 1.45);
+      const fadeIn = smoothstep(0.0, 0.08, t);
+      const fadeOut = Math.pow(1.0 - smoothstep(0.28, 1.0, t), 1.35);
       const alpha = p.peakAlpha * fadeIn * fadeOut;
 
       _scaleVec.set(scale, scale, scale);
-      Matrix.ComposeToRef(_scaleVec, _quatIdent, p.pos, _mat4);
+      Quaternion.RotationYawPitchRollToRef(p.rotY, p.rotX, p.rotZ, _rotQuat);
+      Matrix.ComposeToRef(_scaleVec, _rotQuat, p.pos, _mat4);
       _mat4.copyToArray(this.matrices, i * 16);
 
       const cIdx = i * 4;
@@ -698,7 +521,7 @@ export class VolumetricExhaustSmokeSystem {
       this.colors[cIdx + 3] = alpha;
 
       this.params[cIdx] = t;
-      this.params[cIdx + 1] = p.roll;
+      this.params[cIdx + 1] = p.rotZ;
       this.params[cIdx + 2] = p.heat;
       this.params[cIdx + 3] = p.seed;
     }
@@ -724,6 +547,5 @@ export class VolumetricExhaustSmokeSystem {
   public dispose() {
     this.mesh.dispose();
     this.material.dispose();
-    this.texture.dispose();
   }
 }
