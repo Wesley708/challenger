@@ -97,15 +97,15 @@ function registerCollisionSparkShaders() {
         discard;
       }
 
-      // Glowing white-gold leading head -> blazing bright orange tail (#ff6600) -> deep ember
-      vec3 emberTail = vec3(1.00, 0.24, 0.02);
-      vec3 brightOrange = vec3(1.00, 0.44, 0.04);
-      vec3 goldCore = vec3(1.00, 0.84, 0.36);
+      // Bright orange sparks (#ff6600) with warm ember tail and hot core
+      vec3 emberTail = vec3(1.00, 0.22, 0.01);
+      vec3 brightOrange = vec3(1.00, 0.42, 0.02);
+      vec3 goldCore = vec3(1.00, 0.72, 0.18);
 
-      vec3 col = mix(emberTail, brightOrange, smoothstep(0.05, 0.55, vAxial));
-      col = mix(col, goldCore, smoothstep(0.55, 0.98, vAxial) * (1.0 - ageNorm * 0.55));
+      vec3 col = mix(emberTail, brightOrange, smoothstep(0.05, 0.50, vAxial));
+      col = mix(col, goldCore, smoothstep(0.60, 0.98, vAxial) * (1.0 - ageNorm * 0.55));
 
-      gl_FragColor = vec4(col * (1.65 + intensity * 0.85), alpha);
+      gl_FragColor = vec4(col * (1.75 + intensity * 0.90), alpha);
     }
   `;
 }
@@ -187,12 +187,12 @@ export class CollisionSparksSystem {
   }
 
   public emit(ev: CollisionSparkEvent, isPlayer = true) {
-    if (!ev.active || ev.deltaV <= 1.2) return;
+    if (!ev.active || ev.deltaV <= 1.15) return;
 
     const strength = Math.max(0.25, Math.min(1.6, (ev.deltaV - 1.0) / 5.5 + ev.scrapeFactor * 0.45));
     const baseCount = isPlayer
-      ? Math.round(4 + Math.min(14, strength * 9))
-      : Math.round(2 + Math.min(7, strength * 5));
+      ? Math.min(18, Math.max(12, Math.round(12 + Math.min(6, Math.max(0, strength - 0.15) * 4.8))))
+      : Math.min(14, Math.max(6, Math.round(6 + Math.min(8, strength * 5.2))));
 
     const carSpeed = Math.hypot(ev.carVx, ev.carVz);
     const invCarSpd = carSpeed > 0.5 ? 1 / carSpeed : 0;

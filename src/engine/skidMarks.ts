@@ -27,14 +27,7 @@ export interface SkidVehicleSource {
 
 interface SkidSegment {
   active: boolean;
-  midX: number;
-  midY: number;
-  midZ: number;
-  dirX: number;
-  dirY: number;
-  dirZ: number;
-  length: number;
-  width: number;
+  mat: Float32Array;
   age: number;
   life: number;
   baseAlpha: number;
@@ -49,10 +42,10 @@ interface TireTrackCursor {
 
 const MAX_SKIDS_DESKTOP = 1400;
 const MAX_SKIDS_MOBILE = 800;
-const SKID_LIFETIME_SEC = 18.0;
-const SKID_FADE_START_SEC = 14.5;
+const SKID_FADE_START_SEC = 18.0;
+const SKID_LIFETIME_SEC = 21.5;
 const SKID_SURFACE_Y_OFFSET = 0.015;
-const MIN_SEGMENT_LEN = 0.34;
+const MIN_SEGMENT_LEN = 0.28;
 const MAX_CONTINUOUS_GAP = 3.5;
 
 const _localTire = new Vector3();
@@ -136,8 +129,8 @@ function registerSkidMarkShaders() {
         discard;
       }
 
-      // Charcoal gray rgba(15, 15, 18, 0.55) calibrated for both HDR linear and LDR sRGB pipelines
-      vec3 charcoalSrgb = vec3(15.0 / 255.0, 15.0 / 255.0, 18.0 / 255.0);
+      // Cinza-carvão semitransparente rgba(15, 16, 20, 0.58) calibrado para HDR linear e LDR sRGB
+      vec3 charcoalSrgb = vec3(15.0 / 255.0, 16.0 / 255.0, 20.0 / 255.0);
       vec3 charcoalColor = uHdrMode > 0.5 ? pow(charcoalSrgb, vec3(2.2)) : charcoalSrgb;
 
       float camDist = length(vWorldPos - uCameraPos);
@@ -205,17 +198,10 @@ export class SkidMarkSystem {
     for (let i = 0; i < this.maxSkids; i++) {
       this.pool.push({
         active: false,
-        midX: 0,
-        midY: 0,
-        midZ: 0,
-        dirX: 0,
-        dirY: 0,
-        dirZ: 1,
-        length: 0.4,
-        width: 0.34,
+        mat: new Float32Array(16),
         age: 0,
         life: SKID_LIFETIME_SEC,
-        baseAlpha: 0.55,
+        baseAlpha: 0.58,
       });
     }
 
@@ -248,9 +234,9 @@ export class SkidMarkSystem {
       }
 
       const absSpeed = Math.abs(src.speed);
-      const isSlipping = src.slipRatio > 0.35;
+      const isSlipping = src.slipRatio > 0.32;
       const isHardBraking =
-        (src.brake > 0.62 && absSpeed > 4.2) || (src.handbrake && absSpeed > 3.2);
+        (src.brake > 0.75 && absSpeed > 11.0) || (src.handbrake && absSpeed > 3.2);
 
       if (!isSlipping && !isHardBraking) {
         for (let t = 0; t < src.rearTireOffsets.length; t++) {
@@ -260,12 +246,12 @@ export class SkidMarkSystem {
         continue;
       }
 
-      const slipStrength = isSlipping ? clamp((src.slipRatio - 0.35) / 0.48, 0.35, 1.0) : 0;
+      const slipStrength = isSlipping ? clamp((src.slipRatio - 0.32) / 0.50, 0.38, 1.0) : 0;
       const brakeStrength = isHardBraking
-        ? clamp(Math.max(src.brake, src.handbrake ? 0.92 : 0) - 0.15, 0.45, 0.96)
+        ? clamp(Math.max(src.brake, src.handbrake ? 0.92 : 0) - 0.15, 0.50, 0.98)
         : 0;
       const skidIntensity = Math.max(slipStrength, brakeStrength);
-      const segmentAlpha = 0.55 * (0.68 + 0.32 * skidIntensity);
+      const segmentAlpha = 0.58 * (0.72 + 0.28 * skidIntensity);
 
       src.root.computeWorldMatrix(true);
       const rootMat = src.root.getWorldMatrix();
@@ -318,17 +304,32 @@ export class SkidMarkSystem {
 
         const seg = this.allocSegment();
         seg.active = true;
-        seg.midX = midX;
-        seg.midY = midY;
-        seg.midZ = midZ;
-        seg.dirX = segDx * invDist;
-        seg.dirY = segDy * invDist;
-        seg.dirZ = segDz * invDist;
-        seg.length = segDist + 0.025;
-        seg.width = src.tireWidth;
         seg.age = 0;
         seg.life = SKID_LIFETIME_SEC;
         seg.baseAlpha = segmentAlpha;
+
+        _fwdVec.set(segDx * invDist, segDy * invDist, segDz * invDist).normalize();
+        Vector3.CrossToRef(_upRef, _fwdVec, _rightVec);
+        if (_rightVec.lengthSquared() < 1e-6) {
+          _rightVec.set(1, 0, 0);
+        } else {
+          _rightVec.normalize();
+        }
+        Vector3.CrossToRef(_fwdVec, _rightVec, _upVec);
+        _upVec.normalize();
+
+        Matrix.FromValuesToRef(
+          _rightVec.x, _rightVec.y, _rightVec.z, 0,
+          _upVec.x, _upVec.y, _upVec.z, 0,
+          _fwdVec.x, _fwdVec.y, _fwdVec.z, 0,
+          0, 0, 0, 1,
+          _rotMat,
+        );
+        Quaternion.FromRotationMatrixToRef(_rotMat, _rotQuat);
+        _scaleVec.set(src.tireWidth, 1, segDist + 0.04);
+        _posVec.set(midX, midY, midZ);
+        Matrix.ComposeToRef(_scaleVec, _rotQuat, _posVec, _mat4);
+        _mat4.copyToArray(seg.mat, 0);
 
         cursor.prevX = currX;
         cursor.prevY = currY;
@@ -353,28 +354,7 @@ export class SkidMarkSystem {
           : 1.0;
       const alpha = seg.baseAlpha * fadeOut;
 
-      _fwdVec.set(seg.dirX, seg.dirY, seg.dirZ).normalize();
-      Vector3.CrossToRef(_upRef, _fwdVec, _rightVec);
-      if (_rightVec.lengthSquared() < 1e-6) {
-        _rightVec.set(1, 0, 0);
-      } else {
-        _rightVec.normalize();
-      }
-      Vector3.CrossToRef(_fwdVec, _rightVec, _upVec);
-      _upVec.normalize();
-
-      Matrix.FromValuesToRef(
-        _rightVec.x, _rightVec.y, _rightVec.z, 0,
-        _upVec.x, _upVec.y, _upVec.z, 0,
-        _fwdVec.x, _fwdVec.y, _fwdVec.z, 0,
-        0, 0, 0, 1,
-        _rotMat,
-      );
-      Quaternion.FromRotationMatrixToRef(_rotMat, _rotQuat);
-      _scaleVec.set(seg.width, 1, seg.length);
-      _posVec.set(seg.midX, seg.midY, seg.midZ);
-      Matrix.ComposeToRef(_scaleVec, _rotQuat, _posVec, _mat4);
-      _mat4.copyToArray(this.matrices, activeCount * 16);
+      this.matrices.set(seg.mat, activeCount * 16);
 
       const pIdx = activeCount * 4;
       this.params[pIdx] = alpha;

@@ -223,7 +223,21 @@ Após realizar uma volta completa de testes por todos os setores do circuito (da
 
 ---
 
-## 10. Lista Priorizada de Melhorias Recomendadas & Evoluções Recalibradas (Padrão Forza Horizon 5)
+## 10. Relatório de Implementações Realizadas (Fases 1, 2 e 5)
+
+As seguintes melhorias do backlog de 20 tarefas foram implementadas, testadas e validadas com sucesso:
+1. **Física de Pista e Estabilidade**: Eliminação do "grude" em zebras, grama e muretas (`surfaceRollDrag` otimizado, preservação de velocidade tangencial em raspões de guard-rail <32°), e suavização da recuperação de drift e contra-esterço sem snap-oversteer.
+2. **Mecânica de NITRO**: Barra HUD conectada à física, carregada continuamente durante drifts, vácuo e altas velocidades (>140 km/h), ativada por duplo toque no acelerador ou Shift (>0.15 carga) com +20% de aceleração, +10% de velocidade máxima e zoom de FOV.
+3. **Câmera Chase Cinematográfica**: Atraso angular amortecido (`cameraYawLag`), deslocamento lateral de drift, inclinação por esterço e micro-vibração vertical ao passar por zebras ou atingir o corte de giro.
+4. **Fumaça Realista de Pneus**: Substituição de esferas poligonais por partículas volumétricas billboard em planos com alpha fade, emitidas diretamente no ponto de contato dos pneus traseiros (`slipRatio > 0.26` ou `wheelspin > 0.3`).
+5. **Marcas de Pneu Persistentes (*Skidmarks*)**: Fitas contínuas em cinza-carvão translúcido sobre o asfalto (`y = 0.015`) com desaparecimento gradual após 18 segundos.
+6. **Fogo de Escapamento (*Backfire*) e Faíscas**: Rajadas assimétricas de 65–110 ms com núcleo azul (`#44aaff`) e ponta laranja (`#ff6600`) em trocas de marcha e alívios acima de 3600 RPM, além de rajadas de 12–18 faíscas laranjas com gravidade em impactos/raspões laterais (`deltaV > 1.15 m/s`).
+7. **Luzes de Freio Reativas e Facho de Faróis**: Lanternas traseiras alternando entre vermelho-âmbar suave (`#cc2900`, intensidade 1.2) e vermelho intenso (`#ff0d00`, intensidade 3.4) no freio com GlowLayer, acompanhadas por dois fachos de luz quente no asfalto (`#ffdf9e`, alpha 0.14).
+8. **Áudio AAA V8 Cross-Plane**: Sintetizador Web Audio combinando subgrave pulsante (32–110 Hz) com modulação de ignição (`RPM / 120`), saturação assimétrica (`WaveShaperNode`), filtro de carga dinâmico (450 Hz a 4.8 kHz) e pipocos com eco metálico de 65 ms nas trocas e reduções.
+
+---
+
+## 11. Lista Priorizada de Melhorias Recomendadas & Evoluções Recalibradas (Padrão Forza Horizon 5)
 
 Abaixo está o roteiro de melhorias técnicas e físicas integradas recentemente e projetadas para as próximas iterações:
 

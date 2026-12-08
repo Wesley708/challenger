@@ -167,6 +167,8 @@ export class ChallengerStudioScene {
   };
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
+  private lastThrottleTapMs = 0;
+  private doubleTapNitroLatched = false;
 
   private frameId = 0;
   private lastTickMs = 0;
@@ -185,6 +187,10 @@ export class ChallengerStudioScene {
   private camLatOffset = 0;
   private camAccelOffset = 0;
   private camNitroFov = 0;
+  private camImpactShake = 0;
+  private camImpactSide = 0;
+  private camShakePhase = 0;
+  private camTrackVibPhase = 0;
   private prevCamCarPos = new Vector3();
   private hasPrevCamCarPos = false;
   private prevListenerCamX = 0;
@@ -222,6 +228,7 @@ export class ChallengerStudioScene {
   private raceStartMs = 0;
   private lapStartMs = 0;
   private bestLapMs: number | null = null;
+  private lastCompletedLapMs = 0;
   private totalRaceMs = 0;
   private playerCompletedLaps = 0;
   private playerPrevProgress = 0;
@@ -486,12 +493,12 @@ export class ChallengerStudioScene {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
           mainTextureFixedSize: 256,
-          blurKernelSize: 32,
+          blurKernelSize: 36,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.intensity = 0.5;
+        this.glowLayer.intensity = 0.62;
         this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (!this.shouldGlowMesh(mesh)) {
@@ -588,8 +595,9 @@ export class ChallengerStudioScene {
       telemetry.throttle < 0.02 &&
       telemetry.brake < 0.02 &&
       !telemetry.nitroActive;
-    const emitIntervalMs = isIdleReady ? 300 : this.isMobile ? 95 : 60;
-    const willEmitTelemetry = phaseChanged || now - this.lastTelemetryEmit >= emitIntervalMs;
+    const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 0;
+    const willEmitTelemetry =
+      phaseChanged || emitIntervalMs === 0 || now - this.lastTelemetryEmit >= emitIntervalMs;
 
     if (this.npcManager) {
       const progInfo = this.npcManager.getProgressFromXZ(
@@ -603,6 +611,7 @@ export class ChallengerStudioScene {
       if (this.playerPrevProgress > 0.9 && rawU < 0.15 && this.playerCheckpointMask === 0b111) {
         const lapMs = this.lapStartMs > 0 ? now - this.lapStartMs : 0;
         this.lapStartMs = now;
+        this.lastCompletedLapMs = lapMs;
         if (lapMs > 5000 && (this.bestLapMs === null || lapMs < this.bestLapMs)) {
           this.bestLapMs = lapMs;
         }
@@ -642,7 +651,7 @@ export class ChallengerStudioScene {
       if (needsStandingsUpdate) {
         const playerSpec = this.controller.spec;
         const rawDots = this.npcManager.getTelemetryDots();
-        npcDots = [...rawDots];
+        npcDots = rawDots.map((d) => ({ ...d }));
         const standings: RaceStandingEntry[] = [
           {
             name: playerSpec.standingsName,
@@ -684,12 +693,16 @@ export class ChallengerStudioScene {
       telemetry.totalLaps = this.totalLaps;
       telemetry.position = this.raceFinished ? this.finalPosition : livePos;
       telemetry.totalRacers = this.cachedStandings.length;
-      telemetry.lapTimeMs = this.raceStarted && !this.raceFinished ? now - this.lapStartMs : 0;
+      telemetry.lapTimeMs = this.raceFinished
+        ? this.lastCompletedLapMs || this.totalRaceMs
+        : this.raceStarted
+          ? Math.max(0, now - this.lapStartMs)
+          : 0;
       telemetry.bestLapMs = this.bestLapMs;
       telemetry.totalRaceMs = this.raceFinished
         ? this.totalRaceMs
         : this.raceStarted
-          ? now - this.raceStartMs
+          ? Math.max(0, now - this.raceStartMs)
           : 0;
       telemetry.racePhase = this.racePhase;
       telemetry.countdownLights = this.litRedLights;
@@ -765,9 +778,19 @@ export class ChallengerStudioScene {
       maxSpeedMs,
       this.npcManager?.getAudioSources(),
       this.audioListenerBuf,
+      this.controller.wallScrape,
     );
-    if (telemetry.impactSpeed > 2.2) {
+    if (telemetry.impactSpeed > 1.2) {
       this.soundEngine.playImpact(telemetry.impactSpeed, telemetry.impactLateralScrape);
+    }
+    if (this.controller.pendingCameraImpact > 0) {
+      this.camImpactShake = Math.min(
+        1.0,
+        Math.max(this.camImpactShake, this.controller.pendingCameraImpact),
+      );
+      if (this.controller.pendingCameraImpactSide !== 0) {
+        this.camImpactSide = this.controller.pendingCameraImpactSide;
+      }
     }
 
     if (this.collisionSparks) {
@@ -783,51 +806,53 @@ export class ChallengerStudioScene {
       this.collisionSparks.update(dt, this.camera);
     }
 
-    // Track gear shifts (upshift + downshift) & high-RPM throttle lifts for audio + visual backfire
+    // Track gear shifts (upshift + downshift) & high-RPM throttle lifts (> 3600 RPM) synced with backfire pops
     this.playerBackfireCooldown = Math.max(0, this.playerBackfireCooldown - dt);
     const peakShiftRpm = Math.max(telemetry.rpm, this.prevPlayerRpm);
     const gearUpshifted =
       telemetry.gear > this.prevPlayerGear &&
       telemetry.gear >= 2 &&
-      (input.throttle > 0.22 || peakShiftRpm > 3000);
+      (input.throttle > 0.22 || peakShiftRpm > 2600);
     const gearDownshifted =
       telemetry.gear > 0 &&
       this.prevPlayerGear > 0 &&
       telemetry.gear < this.prevPlayerGear &&
-      peakShiftRpm > 2400;
+      peakShiftRpm > 2200;
     const highRpmThrottleLift =
       ((this.prevPlayerThrottle > 0.32 && input.throttle <= 0.14) ||
         (this.prevPlayerRevBlip && !input.revBlip)) &&
-      peakShiftRpm > 3400 &&
+      peakShiftRpm > 3600 &&
       this.playerBackfireCooldown <= 0;
 
     let immediateBackfireIntensity = 0;
     if (gearUpshifted) {
       this.playerHeatBurst = 1.0;
       this.soundEngine.playUpshiftBark();
-      if (peakShiftRpm > 3600) {
+      if (peakShiftRpm > 2600) {
         this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
-      }
-      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.95);
-      if (peakShiftRpm > 4300) {
-        this.playerBackfireQueue.push({ fireAtMs: now + 72, intensity: 0.78 });
+        if (!this.audioDesired) {
+          immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.95);
+          this.playerBackfireQueue.push({ fireAtMs: now + 72, intensity: 0.78 });
+        }
       }
       this.playerBackfireCooldown = 0.18;
     } else if (gearDownshifted) {
       this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
-      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.90);
-      this.playerBackfireQueue.push({ fireAtMs: now + 78, intensity: 0.82 });
-      this.playerBackfireQueue.push({ fireAtMs: now + 155, intensity: 0.68 });
+      this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
+      if (!this.audioDesired) {
+        immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.90);
+        this.playerBackfireQueue.push({ fireAtMs: now + 78, intensity: 0.82 });
+      }
       this.playerBackfireCooldown = 0.22;
     } else if (highRpmThrottleLift) {
-      const rpmFactor = clamp((peakShiftRpm - 3200) / 3000, 0.5, 1.1);
+      const rpmFactor = clamp((peakShiftRpm - 3600) / 2800, 0.55, 1.1);
       this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
-      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.88 * rpmFactor);
-      this.playerBackfireQueue.push({ fireAtMs: now + 74, intensity: 0.80 * rpmFactor });
-      if (peakShiftRpm > 4600) {
-        this.playerBackfireQueue.push({ fireAtMs: now + 150, intensity: 0.72 * rpmFactor });
+      this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
+      if (!this.audioDesired) {
+        immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.88 * rpmFactor);
+        this.playerBackfireQueue.push({ fireAtMs: now + 74, intensity: 0.80 * rpmFactor });
       }
-      this.playerBackfireCooldown = 0.24;
+      this.playerBackfireCooldown = 0.22;
     }
 
     this.prevPlayerGear = telemetry.gear;
@@ -838,7 +863,7 @@ export class ChallengerStudioScene {
       this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.85);
     }
 
-    // Drain queued visual crackle pops + any audio-scheduled backfire flashes
+    // Drain fallback visual crackle pops + exact Web Audio-scheduled backfire flashes
     let queuedPopIntensity = 0;
     if (this.playerBackfireQueue.length > 0) {
       let writeIdx = 0;
@@ -854,12 +879,10 @@ export class ChallengerStudioScene {
     }
 
     const audioBackfireFlash = this.soundEngine.consumeBackfireFlashes(now);
-    const dedupAudioFlash =
-      audioBackfireFlash > 0 && now - this.lastVisualBackfireMs > 55 ? audioBackfireFlash : 0;
     const backfireFlash = Math.max(
       immediateBackfireIntensity,
       queuedPopIntensity,
-      dedupAudioFlash,
+      audioBackfireFlash,
     );
     if (backfireFlash > 0) {
       this.lastVisualBackfireMs = now;
@@ -880,6 +903,7 @@ export class ChallengerStudioScene {
           throttle: throttleEff,
           driftFactor: driftSlipFactor,
           slipRatio: playerSlipRatio,
+          wheelspinSlip: this.controller.wheelspinSlip,
           heatBurst: this.playerHeatBurst,
           nitroActive: this.controller.nitroActive,
           isPlayer: true,
@@ -895,6 +919,7 @@ export class ChallengerStudioScene {
         playerSrc.throttle = throttleEff;
         playerSrc.driftFactor = driftSlipFactor;
         playerSrc.slipRatio = playerSlipRatio;
+        playerSrc.wheelspinSlip = this.controller.wheelspinSlip;
         playerSrc.heatBurst = this.playerHeatBurst;
         playerSrc.nitroActive = this.controller.nitroActive;
         playerSrc.exhaustTipOffsets = this.controller.spec.exhaustTips;
@@ -1036,11 +1061,22 @@ export class ChallengerStudioScene {
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (!e.repeat && this.flags.transmissionMode === 'manual') {
-      if (e.code === 'KeyE') {
-        this.shiftUp();
-      } else if (e.code === 'KeyQ') {
-        this.shiftDown();
+    if (!e.repeat) {
+      if (this.flags.transmissionMode === 'manual') {
+        if (e.code === 'KeyE') {
+          this.shiftUp();
+        } else if (e.code === 'KeyQ') {
+          this.shiftDown();
+        }
+      }
+      if ((e.code === 'KeyW' || e.code === 'ArrowUp') && this.racePhase === 'racing') {
+        const now = performance.now();
+        if (now - this.lastThrottleTapMs <= 300 && (this.controller?.nitro ?? 0) > 0.15) {
+          this.doubleTapNitroLatched = true;
+        }
+        this.lastThrottleTapMs = now;
+      } else if (e.code === 'KeyS' || e.code === 'ArrowDown' || e.code === 'Space') {
+        this.doubleTapNitroLatched = false;
       }
     }
     this.keys.add(e.code);
@@ -1048,11 +1084,20 @@ export class ChallengerStudioScene {
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
+    if (
+      (e.code === 'KeyW' || e.code === 'ArrowUp') &&
+      !this.keys.has('KeyW') &&
+      !this.keys.has('ArrowUp')
+    ) {
+      this.doubleTapNitroLatched = false;
+    }
   };
 
   private onBlur = () => {
     this.keys.clear();
     this.virtualInput = {};
+    this.doubleTapNitroLatched = false;
+    this.lastThrottleTapMs = 0;
   };
 
   private mountPlayerCar(carId: CarModelId, container: AssetContainer): ChallengerMechanicsController {
@@ -1097,6 +1142,7 @@ export class ChallengerStudioScene {
     this.playerCastMeshes = [];
     this.playerGlowMeshes = [];
     for (const mesh of playerRoot.getChildMeshes(false)) {
+      if (mesh.name.toLowerCase().includes('headlightbeam')) continue;
       if (this.shadowGenerator && isCarShadowCasterMesh(mesh, prefix)) {
         this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
@@ -1172,6 +1218,7 @@ export class ChallengerStudioScene {
       lower.includes('creaselines') ||
       lower.includes('outline') ||
       lower.includes('blobshadow') ||
+      lower.includes('headlightbeam') ||
       lower.includes('skydome') ||
       lower.includes('cloud') ||
       lower.includes('smoke') ||
@@ -1334,6 +1381,7 @@ export class ChallengerStudioScene {
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
     this.camNitroFov = 0;
+    this.camTrackVibPhase = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.cameraTransitionActive = true;
@@ -1462,6 +1510,7 @@ export class ChallengerStudioScene {
     this.raceStartMs = 0;
     this.lapStartMs = 0;
     this.bestLapMs = null;
+    this.lastCompletedLapMs = 0;
     this.totalRaceMs = 0;
     this.playerCompletedLaps = 0;
     this.playerCheckpointMask = 0;
@@ -1469,6 +1518,9 @@ export class ChallengerStudioScene {
     this.raceFinishRecorded = false;
     this.finalPosition = 1;
     this.isVictory = false;
+    this.lastLivePosition = 3;
+    this.cachedStandings = [];
+    this.lastTelemetryEmit = 0;
     this.lastGantryChronoDrawMs = 0;
     this.startGantryLights?.setChronoTimeMs(0);
     this.startGantryLights?.setState('ready', 0, false, {
@@ -1477,7 +1529,7 @@ export class ChallengerStudioScene {
       bestLapMs: null,
       lap: 1,
       totalLaps: this.totalLaps,
-      position: 1,
+      position: 3,
       totalRacers: 5,
       speedKmh: 0,
       raceFinished: false,
@@ -1490,13 +1542,19 @@ export class ChallengerStudioScene {
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
     this.camNitroFov = 0;
+    this.camTrackVibPhase = 0;
     this.virtualInput.nitro = false;
+    this.doubleTapNitroLatched = false;
+    this.lastThrottleTapMs = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.cameraTransitionActive = true;
   }
 
   private readInput(): CarInputState {
+    if (this.controller && this.controller.nitro <= 0.001) {
+      this.doubleTapNitroLatched = false;
+    }
     const throttleKey = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
     const brakeKey = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
     const leftKey = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
@@ -1504,7 +1562,19 @@ export class ChallengerStudioScene {
     const spaceKey = this.keys.has('Space');
     const revKey = this.keys.has('KeyR');
     const nitroKey =
-      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN');
+      this.keys.has('ShiftLeft') ||
+      this.keys.has('ShiftRight') ||
+      this.keys.has('KeyN') ||
+      this.doubleTapNitroLatched;
+    const slipstreamDraft =
+      this.npcManager && this.controller && this.racePhase === 'racing'
+        ? this.npcManager.getPlayerSlipstreamDraft(
+            this.controller.pos.x,
+            this.controller.pos.z,
+            this.playerWpIdx,
+            this.controller.speed,
+          )
+        : 0;
 
     return {
       throttle: Math.max(throttleKey, this.virtualInput.throttle ?? 0),
@@ -1513,6 +1583,7 @@ export class ChallengerStudioScene {
       handbrake: spaceKey || Boolean(this.virtualInput.handbrake),
       revBlip: revKey || Boolean(this.virtualInput.revBlip),
       nitro: nitroKey || Boolean(this.virtualInput.nitro),
+      slipstreamDraft,
     };
   }
 
@@ -1554,7 +1625,7 @@ export class ChallengerStudioScene {
         Math.sin(desiredFollowYaw - this.camFollowYaw),
         Math.cos(desiredFollowYaw - this.camFollowYaw),
       );
-      this.camFollowYaw += yawDiff * (1 - Math.exp(-(preRaceView ? 12.0 : 6.5) * dt));
+      this.camFollowYaw += yawDiff * (1 - Math.exp(-(preRaceView ? 12.0 : 6.8) * dt));
       this.cameraYawLag = Math.atan2(
         Math.sin(this.camFollowYaw - yaw),
         Math.cos(this.camFollowYaw - yaw),
@@ -1563,8 +1634,8 @@ export class ChallengerStudioScene {
       const cosCam = Math.cos(this.camFollowYaw);
 
       const targetLatOffset =
-        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.085, -1.10, 1.10);
-      this.camLatOffset = damp(this.camLatOffset, targetLatOffset, 6.5, dt);
+        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.095, -1.15, 1.15);
+      this.camLatOffset = damp(this.camLatOffset, targetLatOffset, 6.8, dt);
 
       const maxAccelPull = 0.45;
       const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.036, -0.22, maxAccelPull);
@@ -1607,6 +1678,38 @@ export class ChallengerStudioScene {
       const dzSnap = _camCurPos.z - _camTargetPos.z;
       const teleportSnap = dxSnap * dxSnap + dySnap * dySnap + dzSnap * dzSnap > 324;
 
+      this.camImpactShake = damp(this.camImpactShake, 0, 12.0, dt);
+      this.camShakePhase += dt * 46.0;
+      const shakeLat =
+        this.camImpactShake > 0.005
+          ? (this.camImpactSide * 0.11 + Math.sin(this.camShakePhase) * 0.075) * this.camImpactShake
+          : 0;
+      const shakeVert =
+        this.camImpactShake > 0.005
+          ? Math.cos(this.camShakePhase * 1.37) * 0.055 * this.camImpactShake
+          : 0;
+      const shakeRoll =
+        this.camImpactShake > 0.005
+          ? (this.camImpactSide * 0.020 + Math.sin(this.camShakePhase * 0.9) * 0.011) * this.camImpactShake
+          : 0;
+
+      // High-frequency vertical micro-vibration (0.005 m) strictly on curbs (curbBlend > 0.2) or rev-limiter cut
+      const curbBlend = this.controller.surfaceCurb;
+      const curbVibMask =
+        !preRaceView && curbBlend > 0.2 && Math.abs(speed) > 2.5
+          ? clamp((curbBlend - 0.2) / 0.8, 0.35, 1.0)
+          : 0;
+      const rpmNow = telemetry?.rpm ?? this.controller.rpm;
+      const effThrottle = Math.max(this.latestInput.throttle, this.latestInput.revBlip ? 1 : 0);
+      const revLimiterActive = !preRaceView && rpmNow >= 6280 && effThrottle > 0.72;
+      const trackVibStrength = Math.max(curbVibMask, revLimiterActive ? 1.0 : 0);
+      let trackVibVert = 0;
+      if (trackVibStrength > 0) {
+        const vibFreq = revLimiterActive ? 92.0 : 68.0 + Math.min(Math.abs(speed), 65) * 0.9;
+        this.camTrackVibPhase += dt * vibFreq;
+        trackVibVert = Math.sin(this.camTrackVibPhase) * 0.005 * trackVibStrength;
+      }
+
       const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 11.5, dt);
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 10.8, dt);
       const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 11.5, dt);
@@ -1614,8 +1717,18 @@ export class ChallengerStudioScene {
       const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
       const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
 
-      this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
-      this.camera.setPosition(_camSetPos.set(nx, ny, nz));
+      this.camera.setTarget(
+        _camSetTarget.set(
+          tx + cosCam * shakeLat * 0.4,
+          ty + shakeVert * 0.5 + trackVibVert * 0.6,
+          tz - sinCam * shakeLat * 0.4,
+        ),
+        false,
+        true,
+      );
+      this.camera.setPosition(
+        _camSetPos.set(nx + cosCam * shakeLat, ny + shakeVert + trackVibVert, nz - sinCam * shakeLat),
+      );
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
@@ -1639,8 +1752,8 @@ export class ChallengerStudioScene {
         1,
       );
       const speedRollFactor = preRaceView ? 0 : clamp(Math.abs(speed) / 8.0, 0, 1);
-      const targetRollZ = steerNorm * 0.036 * speedRollFactor;
-      this.camera.rotation.z = damp(this.camera.rotation.z, targetRollZ, 6.5, dt);
+      const targetRollZ = steerNorm * 0.036 * speedRollFactor + shakeRoll;
+      this.camera.rotation.z = damp(this.camera.rotation.z, targetRollZ, 6.8, dt);
     } else if (this.cameraPreset === 'hood') {
       const aheadX = pos.x + sinY * 14.0;
       const aheadZ = pos.z + cosY * 14.0;
@@ -1662,6 +1775,21 @@ export class ChallengerStudioScene {
       const dzSnap = _camCurPos.z - _camTargetPos.z;
       const teleportSnap = dxSnap * dxSnap + dySnap * dySnap + dzSnap * dzSnap > 324;
 
+      this.camImpactShake = damp(this.camImpactShake, 0, 12.0, dt);
+      this.camShakePhase += dt * 46.0;
+      const hoodShakeLat =
+        this.camImpactShake > 0.005
+          ? (this.camImpactSide * 0.045 + Math.sin(this.camShakePhase) * 0.032) * this.camImpactShake
+          : 0;
+      const hoodShakeVert =
+        this.camImpactShake > 0.005
+          ? Math.cos(this.camShakePhase * 1.37) * 0.025 * this.camImpactShake
+          : 0;
+      const hoodShakeRoll =
+        this.camImpactShake > 0.005
+          ? (this.camImpactSide * 0.015 + Math.sin(this.camShakePhase * 0.9) * 0.008) * this.camImpactShake
+          : 0;
+
       const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 14.0, dt);
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 14.0, dt);
       const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 14.0, dt);
@@ -1669,12 +1797,12 @@ export class ChallengerStudioScene {
       const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
       const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
 
-      this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
-      this.camera.setPosition(_camSetPos.set(nx, ny, nz));
+      this.camera.setTarget(_camSetTarget.set(tx + cosY * hoodShakeLat * 0.4, ty + hoodShakeVert * 0.5, tz - sinY * hoodShakeLat * 0.4), false, true);
+      this.camera.setPosition(_camSetPos.set(nx + cosY * hoodShakeLat, ny + hoodShakeVert, nz - sinY * hoodShakeLat));
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
-      const hoodNitroTarget = this.racePhase === 'racing' && this.controller.nitroActive ? 0.055 : 0;
+      const hoodNitroTarget = this.racePhase === 'racing' && this.controller.nitroActive ? 0.08 : 0;
       this.camNitroFov = damp(
         this.camNitroFov,
         hoodNitroTarget,
@@ -1683,7 +1811,7 @@ export class ChallengerStudioScene {
       );
       const hoodFovDeg = isPortrait ? 60 : 53;
       this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD + this.camNitroFov, 6.0, dt);
-      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 8.0, dt);
+      this.camera.rotation.z = damp(this.camera.rotation.z, hoodShakeRoll, 8.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
       if (this.cameraPreset === 'studio') {

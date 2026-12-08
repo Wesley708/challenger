@@ -22,7 +22,8 @@ export interface ExhaustVehicleSource {
   rpmNorm: number; // 0..1
   throttle: number; // 0..1
   driftFactor: number; // 0..1 (burnout / tire slip)
-  slipRatio: number; // 0..1 tire slip ratio (> 0.25 triggers tire smoke)
+  slipRatio: number; // 0..1 tire slip ratio (> 0.26 triggers tire smoke)
+  wheelspinSlip?: number; // 0..1 launch wheelspin (> 0.3 triggers tire smoke)
   heatBurst: number; // 0..1 (upshift / rev blip)
   nitroActive?: boolean;
   isPlayer: boolean;
@@ -72,8 +73,8 @@ interface FlameParticle {
   blueMode: number; // 0 = backfire orange+blue, 1 = continuous blue nitrous jet
 }
 
-const MAX_PUFFS_DESKTOP = 360;
-const MAX_PUFFS_LOW = 180;
+const MAX_PUFFS_DESKTOP = 420;
+const MAX_PUFFS_LOW = 220;
 const MAX_FLAMES = 128;
 
 // Exact 1970 Dodge Challenger R/T dual-twin rear exhaust tip bore coordinates in bodyShell space
@@ -90,8 +91,8 @@ const REAR_TIRE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
   [0.92, 0.06, -1.38],
 ];
 
-// Cor branca/cinza-clara (#e8eaed) para as partículas low poly
-const SMOKE_BASE_COLOR = Color3.FromHexString('#e8eaed');
+// Cor branco-acinzentada (#e4e7ec) para fumaça realista nos pneus
+const SMOKE_BASE_COLOR = Color3.FromHexString('#e4e7ec');
 
 const _localPt = new Vector3();
 const _localBack = new Vector3(0, 0.06, -1);
@@ -119,7 +120,6 @@ function registerLowPolySmokeShaders() {
     precision highp float;
 
     attribute vec3 position;
-    attribute vec3 normal;
     attribute vec4 world0;
     attribute vec4 world1;
     attribute vec4 world2;
@@ -129,7 +129,7 @@ function registerLowPolySmokeShaders() {
 
     uniform mat4 viewProjection;
 
-    varying vec3 vNormalW;
+    varying vec2 vQuadUv;
     varying vec3 vWorldPos;
     varying vec4 vSmokeColor;
     varying vec4 vSmokeParam;
@@ -137,10 +137,9 @@ function registerLowPolySmokeShaders() {
     void main(void) {
       mat4 instanceWorld = mat4(world0, world1, world2, world3);
       vec4 worldPos = instanceWorld * vec4(position, 1.0);
-      mat3 normalMat = mat3(world0.xyz, world1.xyz, world2.xyz);
 
+      vQuadUv = position.xy * 2.0;
       vWorldPos = worldPos.xyz;
-      vNormalW = normalize(normalMat * normal);
       vSmokeColor = aSmokeColor;
       vSmokeParam = aSmokeParam;
 
@@ -151,7 +150,7 @@ function registerLowPolySmokeShaders() {
   Effect.ShadersStore['lowPolySmokeFragmentShader'] = `
     precision highp float;
 
-    varying vec3 vNormalW;
+    varying vec2 vQuadUv;
     varying vec3 vWorldPos;
     varying vec4 vSmokeColor;
     varying vec4 vSmokeParam;
@@ -167,27 +166,34 @@ function registerLowPolySmokeShaders() {
     }
 
     void main(void) {
-      float alpha = clamp(vSmokeColor.a, 0.0, 1.0);
-      if (alpha < 0.01) {
+      float dist = length(vQuadUv);
+      if (dist >= 1.0) {
         discard;
       }
 
-      vec3 n = normalize(vNormalW);
-      float ndl = dot(n, normalize(uSunDir));
-      float sunWrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
-      float upSky = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-
-      // Iluminação facetada low poly com alto contraste (luz quente do pôr do sol + sombra levemente arroxeada)
-      vec3 shadowTint = vSmokeColor.rgb * vec3(0.72, 0.71, 0.79);
-      vec3 sunTint = vSmokeColor.rgb * vec3(1.12, 1.05, 0.98);
-      vec3 litColor = mix(shadowTint, sunTint, smoothstep(0.18, 0.85, sunWrap));
-      litColor += vec3(0.08, 0.07, 0.11) * upSky;
-
-      // Brilho sutil de combustão na saída do escapamento em trocas/aceleração forte
       float ageNorm = vSmokeParam.x;
-      float heatGlow = vSmokeParam.z;
-      float hotFactor = heatGlow * (1.0 - smoothstep(0.0, 0.25, ageNorm));
-      litColor += vec3(0.65, 0.24, 0.06) * hotFactor;
+      float seed = vSmokeParam.w * 6.2831853;
+      float ang = atan(vQuadUv.y, vQuadUv.x);
+
+      // Silhueta orgânica de nuvem de fumaça com bordas suaves (sem esferas poligonais opacas)
+      float lobe =
+        0.11 * sin(ang * 3.0 + seed) +
+        0.07 * cos(ang * 5.0 - seed * 1.7 + ageNorm * 2.4) +
+        0.04 * sin(ang * 7.0 + seed * 2.3);
+      float radial = clamp(dist + lobe * (0.42 + 0.58 * dist), 0.0, 1.0);
+      float softDisc = pow(1.0 - smoothstep(0.08, 0.98, radial), 1.55);
+      float wisp = 0.80 + 0.20 * sin(vQuadUv.x * 5.2 + seed) * cos(vQuadUv.y * 5.2 - seed * 1.3);
+
+      float alpha = clamp(vSmokeColor.a * softDisc * wisp, 0.0, 1.0);
+      if (alpha < 0.008) {
+        discard;
+      }
+
+      // Sombreamento volumétrico suave alinhado ao pôr do sol
+      float topLight = clamp(vQuadUv.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 shadowTint = vSmokeColor.rgb * vec3(0.76, 0.77, 0.84);
+      vec3 sunTint = vSmokeColor.rgb * vec3(1.06, 1.02, 0.96);
+      vec3 litColor = mix(shadowTint, sunTint, smoothstep(0.15, 0.88, topLight));
 
       float camDist = length(vWorldPos - uCameraPos);
       float fogFactor = exp(-pow(camDist * uFogDensity, 2.0));
@@ -246,14 +252,14 @@ function registerLowPolySmokeShaders() {
         discard;
       }
 
-      // Blue (#44aaff) unburned-fuel core right at the exhaust tip -> blazing orange (#ff6600) flame tongue
+      // Núcleo azul (#44aaff) na boca do escapamento -> ponta laranja intensa (#ff6600)
       vec3 blueCore = vec3(0.267, 0.667, 1.000);
-      vec3 orangeMid = vec3(1.000, 0.400, 0.000);
-      vec3 goldTip = vec3(1.000, 0.680, 0.140);
-      float orangeBlend = smoothstep(0.06, 0.40, vFlameAxial + ageNorm * 0.24);
-      float tipBlend = smoothstep(0.46, 0.94, vFlameAxial);
-      vec3 backfireCol = mix(blueCore, orangeMid, orangeBlend);
-      backfireCol = mix(backfireCol, goldTip, tipBlend * 0.48);
+      vec3 orangeTip = vec3(1.000, 0.400, 0.000);
+      vec3 deepOrange = vec3(1.000, 0.260, 0.000);
+      float orangeBlend = smoothstep(0.08, 0.42, vFlameAxial + ageNorm * 0.22);
+      float tipBlend = smoothstep(0.55, 0.96, vFlameAxial);
+      vec3 backfireCol = mix(blueCore, orangeTip, orangeBlend);
+      backfireCol = mix(backfireCol, deepOrange, tipBlend * 0.45);
 
       // Pure electric cyan-blue nitrous jet
       vec3 nitroCore = vec3(0.76, 0.95, 1.00);
@@ -302,7 +308,7 @@ export class VolumetricExhaustSmokeSystem {
       scene,
       { vertex: 'lowPolySmoke', fragment: 'lowPolySmoke' },
       {
-        attributes: ['position', 'normal', 'world0', 'world1', 'world2', 'world3', 'aSmokeColor', 'aSmokeParam'],
+        attributes: ['position', 'world0', 'world1', 'world2', 'world3', 'aSmokeColor', 'aSmokeParam'],
         uniforms: ['viewProjection', 'uSunDir', 'uCameraPos', 'uFogColor', 'uFogDensity', 'uHdrMode'],
         needAlphaBlending: true,
       },
@@ -314,15 +320,14 @@ export class VolumetricExhaustSmokeSystem {
     this.material.setFloat('uHdrMode', !isMobile && !isSoftwareGl ? 1.0 : 0.0);
     this.material.alphaMode = Engine.ALPHA_COMBINE;
     this.material.disableDepthWrite = true;
-    this.material.backFaceCulling = true;
+    this.material.backFaceCulling = false;
 
-    // Esfera facetada low poly (subdivisions: 1 + convertToFlatShadedMesh())
-    this.mesh = MeshBuilder.CreateIcoSphere(
+    // Billboard suave de fumaça volumétrica nos pneus (sem bolas poligonais opacas)
+    this.mesh = MeshBuilder.CreatePlane(
       'lowPolyExhaustSmokeParticles',
-      { radius: 0.5, subdivisions: 1 },
+      { size: 1.0, sideOrientation: Mesh.DOUBLESIDE },
       scene,
     );
-    this.mesh.convertToFlatShadedMesh();
     this.mesh.disableEdgesRendering();
     this.mesh.isPickable = false;
     this.mesh.alwaysSelectAsActiveMesh = true;
@@ -450,63 +455,84 @@ export class VolumetricExhaustSmokeSystem {
         ? src.exhaustTipOffsets
         : QUAD_TIP_OFFSETS;
 
+    // Rajada assimétrica entre os lados esquerdo/direito e ponteiras (65 ms a 110 ms)
+    const favoredSide = Math.random() < 0.5 ? -1 : 1;
+    const guaranteedIdx = Math.floor(Math.random() * tips.length);
+
     for (let i = 0; i < tips.length; i++) {
       const tip = tips[i];
+      const sameSide = (tip[0] < 0 ? -1 : 1) === favoredSide;
+      if (i !== guaranteedIdx && Math.random() > (sameSide ? 0.85 : 0.45)) {
+        continue;
+      }
+
       const flame = this.allocFlameSlot();
       if (!flame) break;
 
       _localPt.set(tip[0], tip[1], tip[2]);
       Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
 
-      // Primary blue (#44aaff) + orange (#ff6600) exhaust fire cone
+      const asymBoost = sameSide ? 1.08 + Math.random() * 0.22 : 0.72 + Math.random() * 0.28;
+      const spreadTipX = (Math.random() - 0.5) * 0.10;
+      const spreadTipY = (Math.random() - 0.35) * 0.08;
+
+      // Rajada curta (65 ms a 110 ms) com núcleo azul (#44aaff) e ponta laranja (#ff6600)
       flame.active = true;
       flame.age = 0;
-      flame.life = 0.086 + Math.random() * 0.042;
-      flame.radiusScale = 0.88 + Math.random() * 0.34;
-      flame.lengthScale = 0.38 + intensity * 0.46 + Math.random() * 0.24;
-      flame.intensity = Math.max(0.75, Math.min(1.45, intensity * (0.90 + Math.random() * 0.35)));
+      flame.life = 0.065 + Math.random() * 0.045;
+      flame.radiusScale = (0.76 + Math.random() * 0.36) * (0.85 + asymBoost * 0.15);
+      flame.lengthScale = (0.34 + intensity * 0.40 + Math.random() * 0.26) * asymBoost;
+      flame.intensity = Math.max(0.78, Math.min(1.45, intensity * (0.86 + Math.random() * 0.36)));
       flame.seed = Math.random();
       flame.blueMode = 0.0;
       flame.pos.copyFrom(_worldPt);
-      flame.dir.copyFrom(_worldBack);
-      flame.vel.set(
-        _worldFwd.x * src.speed * 0.96 + _worldBack.x * 2.4,
-        _worldFwd.y * src.speed * 0.96 + _worldBack.y * 2.4,
-        _worldFwd.z * src.speed * 0.96 + _worldBack.z * 2.4,
-      );
-
-      // Secondary fast glowing fire spark/ember jet shooting rearward with slight spread
-      const ember = this.allocFlameSlot();
-      if (!ember) continue;
-      const spreadX = (Math.random() - 0.5) * 0.22;
-      const spreadY = (Math.random() - 0.35) * 0.16;
-      const ejectSpeed = 4.6 + intensity * 3.2 + Math.random() * 2.4;
-
-      ember.active = true;
-      ember.age = 0;
-      ember.life = 0.11 + Math.random() * 0.055;
-      ember.radiusScale = 0.42 + Math.random() * 0.24;
-      ember.lengthScale = 0.18 + Math.random() * 0.16;
-      ember.intensity = Math.max(0.8, Math.min(1.4, intensity * 0.95));
-      ember.seed = Math.random();
-      ember.blueMode = Math.random() < 0.35 ? 0.85 : 0.0;
-      ember.pos.set(
-        _worldPt.x + _worldBack.x * 0.08,
-        _worldPt.y + _worldBack.y * 0.08,
-        _worldPt.z + _worldBack.z * 0.08,
-      );
-      ember.dir
+      flame.dir
         .set(
-          _worldBack.x + _worldRight.x * spreadX,
-          _worldBack.y + spreadY,
-          _worldBack.z + _worldRight.z * spreadX,
+          _worldBack.x + _worldRight.x * spreadTipX,
+          _worldBack.y + spreadTipY,
+          _worldBack.z + _worldRight.z * spreadTipX,
         )
         .normalize();
-      ember.vel.set(
-        _worldFwd.x * src.speed * 0.85 + ember.dir.x * ejectSpeed,
-        _worldFwd.y * src.speed * 0.85 + ember.dir.y * ejectSpeed,
-        _worldFwd.z * src.speed * 0.85 + ember.dir.z * ejectSpeed,
+      flame.vel.set(
+        _worldFwd.x * src.speed * 0.86 + flame.dir.x * (3.2 + Math.random() * 1.8),
+        _worldFwd.y * src.speed * 0.86 + flame.dir.y * (3.2 + Math.random() * 1.8),
+        _worldFwd.z * src.speed * 0.86 + flame.dir.z * (3.2 + Math.random() * 1.8),
       );
+
+      // Língua secundária assimétrica escapando pela ponteira
+      if (Math.random() < 0.7) {
+        const ember = this.allocFlameSlot();
+        if (!ember) continue;
+        const spreadX = (Math.random() - 0.5) * 0.24;
+        const spreadY = (Math.random() - 0.35) * 0.16;
+        const ejectSpeed = 4.4 + intensity * 2.8 + Math.random() * 2.2;
+
+        ember.active = true;
+        ember.age = 0;
+        ember.life = 0.065 + Math.random() * 0.040;
+        ember.radiusScale = 0.38 + Math.random() * 0.24;
+        ember.lengthScale = 0.16 + Math.random() * 0.16;
+        ember.intensity = Math.max(0.8, Math.min(1.38, intensity * 0.92));
+        ember.seed = Math.random();
+        ember.blueMode = 0.0;
+        ember.pos.set(
+          _worldPt.x + _worldBack.x * 0.06,
+          _worldPt.y + _worldBack.y * 0.06,
+          _worldPt.z + _worldBack.z * 0.06,
+        );
+        ember.dir
+          .set(
+            _worldBack.x + _worldRight.x * spreadX,
+            _worldBack.y + spreadY,
+            _worldBack.z + _worldRight.z * spreadX,
+          )
+          .normalize();
+        ember.vel.set(
+          _worldFwd.x * src.speed * 0.78 + ember.dir.x * ejectSpeed,
+          _worldFwd.y * src.speed * 0.78 + ember.dir.y * ejectSpeed,
+          _worldFwd.z * src.speed * 0.78 + ember.dir.z * ejectSpeed,
+        );
+      }
     }
   }
 
@@ -554,65 +580,67 @@ export class VolumetricExhaustSmokeSystem {
       const tips = src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0 ? src.exhaustTipOffsets : QUAD_TIP_OFFSETS;
       const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
 
-      // Trilha orgânica de pneus traseiros APENAS quando slipRatio > 0.25 (derrapagem ou patinagem)
-      if (src.slipRatio > 0.25) {
+      // Fumaça realista diretamente no contato dos pneus traseiros com o asfalto apenas quando slipRatio > 0.26 ou wheelspinSlip > 0.3
+      const wheelspin = src.wheelspinSlip ?? 0;
+      if (src.slipRatio > 0.26 || wheelspin > 0.3) {
         src.root.computeWorldMatrix(true);
         const rootMat = src.root.getWorldMatrix();
-        const slipStrength = Math.max(0, Math.min(1, (src.slipRatio - 0.25) / 0.65));
+        const slipMetric = Math.max(src.slipRatio - 0.26, wheelspin - 0.3, 0);
+        const slipStrength = Math.max(0.15, Math.min(1, slipMetric / 0.62));
         const distScale = src.isPlayer ? 1.0 : carDistSq > 75 * 75 ? 0.45 : 0.75;
-        const emitHz = (14 + slipStrength * 22) * distScale;
+        const emitHz = (24 + slipStrength * 32) * distScale;
 
         const prevTireAcc = this.tireAccumByVehicle.get(src.id) ?? 0.65;
         let tireAcc = prevTireAcc + dt * emitHz;
 
         while (tireAcc >= 1.0) {
-          tireAcc -= 1.0 + (Math.random() - 0.5) * 0.35;
+          tireAcc -= 1.0 + (Math.random() - 0.5) * 0.30;
           for (let t = 0; t < rearTires.length; t++) {
             const tp = rearTires[t];
             const slot = this.allocSlot();
             if (!slot) break;
 
             const sideSign = t === 0 ? -1 : 1;
-            const jitterLat = (Math.random() - 0.5) * 0.24;
-            const jitterLong = (Math.random() - 0.5) * 0.26;
-            const jitterY = Math.random() * 0.05;
-            _localPt.set(tp[0] + jitterLat, tp[1] + jitterY, tp[2] + jitterLong);
+            const jitterLat = (Math.random() - 0.5) * 0.14;
+            const jitterLong = (Math.random() - 0.5) * 0.16;
+            // Ponto de contato dos pneus traseiros diretamente sobre o asfalto
+            const contactY = 0.02 + Math.random() * 0.025;
+            _localPt.set(tp[0] + jitterLat, contactY, tp[2] + jitterLong);
             Vector3.TransformCoordinatesToRef(_localPt, rootMat, _worldPt);
 
             slot.active = true;
             slot.age = 0;
-            slot.life = 0.54 + slipStrength * 0.32 + Math.random() * 0.22;
-            slot.startScale = 0.18 + slipStrength * 0.08 + Math.random() * 0.05;
-            slot.endScale = 0.72 + slipStrength * 0.46 + Math.random() * 0.26;
-            slot.aspectX = 0.88 + Math.random() * 0.36;
-            slot.aspectY = 0.72 + Math.random() * 0.32;
-            slot.aspectZ = 0.88 + Math.random() * 0.36;
-            slot.rotX = Math.random() * Math.PI * 2;
-            slot.rotY = Math.random() * Math.PI * 2;
+            slot.life = 0.55;
+            slot.startScale = 0.10;
+            slot.endScale = 0.34;
+            slot.aspectX = 0.94 + Math.random() * 0.18;
+            slot.aspectY = 0.88 + Math.random() * 0.16;
+            slot.aspectZ = 1.0;
+            slot.rotX = 0;
+            slot.rotY = 0;
             slot.rotZ = Math.random() * Math.PI * 2;
-            slot.rotVelX = (Math.random() - 0.5) * 6.2;
-            slot.rotVelY = (Math.random() - 0.5) * 6.2;
-            slot.rotVelZ = (Math.random() - 0.5) * 6.2;
+            slot.rotVelX = 0;
+            slot.rotVelY = 0;
+            slot.rotVelZ = (Math.random() - 0.5) * 3.8;
 
-            const tone = 0.92 + Math.random() * 0.10;
+            const tone = 0.96 + Math.random() * 0.06;
             slot.r = SMOKE_BASE_COLOR.r * tone;
             slot.g = SMOKE_BASE_COLOR.g * tone;
             slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha =
-              (0.38 + slipStrength * 0.30) * (0.82 + Math.random() * 0.30) * (src.isPlayer ? 1.0 : 0.82);
+            slot.peakAlpha = 0.42;
             slot.heat = 0;
             slot.seed = Math.random();
-            slot.drag = 2.1 + Math.random() * 0.9;
-            slot.buoyancy = 0.62 + slipStrength * 0.42 + Math.random() * 0.25;
+            slot.drag = 2.2 + Math.random() * 0.6;
+            slot.buoyancy = 0.32 + slipStrength * 0.24 + Math.random() * 0.14;
 
-            const outwardSpeed = sideSign * (0.95 + Math.random() * 1.45) + (Math.random() - 0.5) * 1.1;
-            const backSlipSpeed = 0.55 + Math.random() * 1.35;
-            const forwardCarry = Math.max(-2.0, Math.min(src.speed * 0.14, 2.2));
+            const absSpd = Math.abs(src.speed);
+            const rearInheritSpeed = absSpd * 0.35 + (absSpd < 3.0 ? 1.8 + Math.random() * 0.8 : 0.6 + Math.random() * 0.5);
+            const outwardSpeed = sideSign * (0.35 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.35;
             slot.pos.copyFrom(_worldPt);
             slot.vel.set(
-              _worldBack.x * backSlipSpeed + _worldFwd.x * forwardCarry + _worldRight.x * outwardSpeed,
-              0.32 + Math.random() * 0.44,
-              _worldBack.z * backSlipSpeed + _worldFwd.z * forwardCarry + _worldRight.z * outwardSpeed,
+              _worldBack.x * rearInheritSpeed + _worldRight.x * outwardSpeed,
+              0.12 + Math.random() * 0.14,
+              _worldBack.z * rearInheritSpeed + _worldRight.z * outwardSpeed,
             );
           }
         }
@@ -702,30 +730,51 @@ export class VolumetricExhaustSmokeSystem {
       return;
     }
 
-    // 3. Ordenação back-to-front para transparência suave sem pop
+    // 3. Ordenação back-to-front e orientação billboard alinhada à câmera
     this.activeScratch.sort((a, b) => b.distSq - a.distSq);
+
+    const vm = camera.getViewMatrix().m;
+    const camRightX = vm[0];
+    const camRightY = vm[4];
+    const camRightZ = vm[8];
+    const camUpX = vm[1];
+    const camUpY = vm[5];
+    const camUpZ = vm[9];
+    const camFwdX = vm[2];
+    const camFwdY = vm[6];
+    const camFwdZ = vm[10];
 
     for (let i = 0; i < activeCount; i++) {
       const p = this.activeScratch[i];
       const t = p.age / p.life;
 
-      // Expansão lateral orgânica a partir do contato do pneu e decaimento suave de alpha até sumir
-      const growCurve = 1.0 - Math.pow(1.0 - t, 2.0);
+      // Expansão suave de scale = 0.10 até 0.34 enquanto alpha cai de 0.42 até 0.0 em 0.55 s
+      const growCurve = 1.0 - Math.pow(1.0 - t, 1.8);
       const scale = p.startScale + (p.endScale - p.startScale) * growCurve;
+      const alpha = p.peakAlpha * Math.pow(1.0 - t, 1.35);
 
-      const fadeIn = smoothstep(0.0, 0.09, t);
-      const fadeOut = Math.pow(1.0 - smoothstep(0.14, 1.0, t), 1.65);
-      const alpha = p.peakAlpha * fadeIn * fadeOut;
+      const cosR = Math.cos(p.rotZ);
+      const sinR = Math.sin(p.rotZ);
+      const sx = scale * p.aspectX;
+      const sy = scale * p.aspectY;
 
-      const lateralSpread = 1.0 + t * 0.34;
-      _scaleVec.set(
-        scale * p.aspectX * lateralSpread,
-        scale * p.aspectY * (1.0 - t * 0.14),
-        scale * p.aspectZ * lateralSpread,
-      );
-      Quaternion.RotationYawPitchRollToRef(p.rotY, p.rotX, p.rotZ, _rotQuat);
-      Matrix.ComposeToRef(_scaleVec, _rotQuat, p.pos, _mat4);
-      _mat4.copyToArray(this.matrices, i * 16);
+      const mIdx = i * 16;
+      this.matrices[mIdx + 0] = (camRightX * cosR + camUpX * sinR) * sx;
+      this.matrices[mIdx + 1] = (camRightY * cosR + camUpY * sinR) * sx;
+      this.matrices[mIdx + 2] = (camRightZ * cosR + camUpZ * sinR) * sx;
+      this.matrices[mIdx + 3] = 0;
+      this.matrices[mIdx + 4] = (-camRightX * sinR + camUpX * cosR) * sy;
+      this.matrices[mIdx + 5] = (-camRightY * sinR + camUpY * cosR) * sy;
+      this.matrices[mIdx + 6] = (-camRightZ * sinR + camUpZ * cosR) * sy;
+      this.matrices[mIdx + 7] = 0;
+      this.matrices[mIdx + 8] = camFwdX;
+      this.matrices[mIdx + 9] = camFwdY;
+      this.matrices[mIdx + 10] = camFwdZ;
+      this.matrices[mIdx + 11] = 0;
+      this.matrices[mIdx + 12] = p.pos.x;
+      this.matrices[mIdx + 13] = p.pos.y;
+      this.matrices[mIdx + 14] = p.pos.z;
+      this.matrices[mIdx + 15] = 1;
 
       const cIdx = i * 4;
       this.colors[cIdx] = p.r;

@@ -319,6 +319,7 @@ export interface MiniMapData {
   svgPath: string;
   viewBox: string;
   bayPath: string;
+  finishLine: { x1: number; y1: number; x2: number; y2: number };
 }
 
 export function getMiniMapData(): MiniMapData {
@@ -333,12 +334,26 @@ export function getMiniMapData(): MiniMapData {
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${(-pt.z).toFixed(1)}`)
       .join(' ') + ' Z';
 
+  const finishPt = getCurvePointAt(FINISH_T);
+  const finishTan = getCurveTangentAt(FINISH_T);
+  const svgRightX = -finishTan.z;
+  const svgRightY = -finishTan.x;
+  const finishSvgX = finishPt.x;
+  const finishSvgY = -finishPt.z;
+  const halfGate = 24;
+
   const bayPath = 'M 380 68 Q 505 52 625 68 L 625 212 Q 505 228 380 208 Q 345 140 380 68 Z';
 
   return {
     svgPath: d,
     viewBox: `${minX} ${-maxZ} ${maxX - minX} ${maxZ - minZ}`,
     bayPath,
+    finishLine: {
+      x1: finishSvgX - svgRightX * halfGate,
+      y1: finishSvgY - svgRightY * halfGate,
+      x2: finishSvgX + svgRightX * halfGate,
+      y2: finishSvgY + svgRightY * halfGate,
+    },
   };
 }
 

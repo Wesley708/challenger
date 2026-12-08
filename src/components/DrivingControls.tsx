@@ -865,22 +865,43 @@ export const PedalsControl = React.memo(function PedalsControl({
   const [holdingNitro, setHoldingNitro] = useState(false);
   const [holdingBrake, setHoldingBrake] = useState(false);
   const [holdingGas, setHoldingGas] = useState(false);
+  const lastGasTapMsRef = useRef(0);
+  const doubleTapGasNitroRef = useRef(false);
 
   const isDrifting = handbrakeActive || holdingDrift;
-  const isNitroBoost = nitroActive || (holdingNitro && nitroLevel > 0.01);
-  const hasNitro = nitroLevel > 0.01;
+  const isNitroBoost = nitroActive || (holdingNitro && nitroLevel > 0.15);
+  const hasNitro = nitroLevel > 0.15 || nitroActive;
   const isBraking = brakeActive > 0.05 || holdingBrake;
   const isGassing = throttleActive > 0.05 || holdingGas;
+
+  useEffect(() => {
+    if (doubleTapGasNitroRef.current && nitroLevel <= 0.001) {
+      doubleTapGasNitroRef.current = false;
+      onNitroChange?.(false);
+    }
+  }, [nitroLevel, onNitroChange]);
+
+  const cancelDoubleTapNitro = () => {
+    if (doubleTapGasNitroRef.current) {
+      doubleTapGasNitroRef.current = false;
+      if (!holdingNitro) {
+        onNitroChange?.(false);
+      }
+    }
+  };
 
   const bindHold = (
     setHeld: (held: boolean) => void,
     onChange: (v: number) => void,
+    onExtraDown?: () => void,
+    onExtraUp?: () => void,
   ) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       setHeld(true);
       onChange(1);
+      onExtraDown?.();
     },
     onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -888,14 +909,17 @@ export const PedalsControl = React.memo(function PedalsControl({
       }
       setHeld(false);
       onChange(0);
+      onExtraUp?.();
     },
     onPointerCancel: () => {
       setHeld(false);
       onChange(0);
+      onExtraUp?.();
     },
     onLostPointerCapture: () => {
       setHeld(false);
       onChange(0);
+      onExtraUp?.();
     },
   });
 
@@ -972,6 +996,7 @@ export const PedalsControl = React.memo(function PedalsControl({
               onPointerDown={(e) => {
                 e.preventDefault();
                 e.currentTarget.setPointerCapture(e.pointerId);
+                cancelDoubleTapNitro();
                 setHoldingDrift(true);
                 onHandbrakeChange(true);
               }}
@@ -1048,7 +1073,7 @@ export const PedalsControl = React.memo(function PedalsControl({
         type="button"
         aria-label="Pedal do Freio"
         title="Freio (S ou ↓)"
-        {...bindHold(setHoldingBrake, onBrakeChange)}
+        {...bindHold(setHoldingBrake, onBrakeChange, cancelDoubleTapNitro)}
         className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
           compact ? 'w-[58px] h-[78px] p-2' : 'w-[68px] h-[90px] sm:w-[76px] sm:h-[100px] p-2.5'
         } ${
@@ -1084,8 +1109,20 @@ export const PedalsControl = React.memo(function PedalsControl({
       <button
         type="button"
         aria-label="Pedal do Acelerador"
-        title="Acelerador (W ou ↑)"
-        {...bindHold(setHoldingGas, onThrottleChange)}
+        title="Acelerador (W / ↑ — Toque duplo para Nitro)"
+        {...bindHold(
+          setHoldingGas,
+          onThrottleChange,
+          () => {
+            const now = performance.now();
+            if (now - lastGasTapMsRef.current <= 320 && nitroLevel > 0.15) {
+              doubleTapGasNitroRef.current = true;
+              onNitroChange?.(true);
+            }
+            lastGasTapMsRef.current = now;
+          },
+          cancelDoubleTapNitro,
+        )}
         className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer overflow-hidden ${
           compact ? 'w-[56px] h-[112px] p-2' : 'w-[66px] h-[134px] sm:w-[74px] sm:h-[148px] p-2.5'
         } ${
@@ -1406,7 +1443,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
           } font-display font-extrabold italic tracking-[0.16em] uppercase shrink-0 transition-colors ${
             nitroActive
               ? 'text-cyan-200'
-              : nitro > 0.05
+              : nitro > 0.15
                 ? 'text-sky-200/95'
                 : 'text-white/45'
           }`}
@@ -1433,7 +1470,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
                 ? 'bg-gradient-to-r from-sky-300 via-cyan-300 to-white shadow-[0_0_12px_rgba(125,211,252,0.95)]'
                 : 'bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-300'
             }`}
-            style={{ width: `${Math.round(Math.max(0, Math.min(1, nitro)) * 100)}%` }}
+            style={{ width: `${(Math.max(0, Math.min(1, nitro)) * 100).toFixed(1)}%` }}
           />
         </div>
       </div>
@@ -1987,7 +2024,7 @@ export const MiniMapRadar = React.memo(function MiniMapRadar({
   const mapData = useMemo(() => getMiniMapData(), []);
   const carSvgX = posX;
   const carSvgY = -posZ;
-  const carRotDeg = -(yawRad * 180) / Math.PI;
+  const carRotDeg = (yawRad * 180) / Math.PI;
 
   return (
     <div
@@ -2017,10 +2054,10 @@ export const MiniMapRadar = React.memo(function MiniMapRadar({
         />
         {/* Subtle Start / Finish Line Marker */}
         <line
-          x1="-24"
-          y1="0"
-          x2="24"
-          y2="0"
+          x1={mapData.finishLine.x1.toFixed(1)}
+          y1={mapData.finishLine.y1.toFixed(1)}
+          x2={mapData.finishLine.x2.toFixed(1)}
+          y2={mapData.finishLine.y2.toFixed(1)}
           stroke="#67e8f9"
           strokeWidth="12"
           strokeLinecap="round"
