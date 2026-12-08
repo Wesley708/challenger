@@ -1,4 +1,5 @@
 import {
+  AbstractMesh,
   Color3,
   Curve3,
   DynamicTexture,
@@ -297,7 +298,35 @@ export function aplicarEstiloLowPoly(
             mat.emissiveIntensity = isTaillight ? 1.8 : 2.2;
           }
         }
+      } else if (
+        !isCarro &&
+        !preserveEmissive &&
+        mat instanceof PBRMaterial &&
+        !mat.isFrozen &&
+        !mat.emissiveTexture &&
+        (!mat.emissiveColor ||
+          (mat.emissiveColor.r <= 0.01 && mat.emissiveColor.g <= 0.01 && mat.emissiveColor.b <= 0.01)) &&
+        !nome.includes('amber') &&
+        !nome.includes('beacon') &&
+        !nome.includes('sig') &&
+        !nome.includes('led') &&
+        !nome.includes('pod') &&
+        !nome.includes('sign') &&
+        !nome.includes('delin') &&
+        !nome.includes('bulb') &&
+        !nome.includes('lamp') &&
+        !nome.includes('poste') &&
+        !nome.includes('emissive')
+      ) {
+        mat.freeze();
       }
+    }
+
+    mesh.cullingStrategy = AbstractMesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY;
+    if (!isCarro && !mesh.infiniteDistance) {
+      mesh.isPickable = false;
+      mesh.computeWorldMatrix(true);
+      mesh.freezeWorldMatrix();
     }
   });
 }
@@ -1642,6 +1671,30 @@ function formatChronoMs(ms: number): string {
 /**
  * Active LED Chronometer, Race Telemetry & Start Light Sync Screen for the Start/Finish Gantry.
  */
+let cachedLedBackdrop: HTMLCanvasElement | null = null;
+
+function getLedBackdropCanvas(w: number, h: number): HTMLCanvasElement {
+  if (cachedLedBackdrop && cachedLedBackdrop.width === w && cachedLedBackdrop.height === h) {
+    return cachedLedBackdrop;
+  }
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const bctx = c.getContext('2d');
+  if (bctx) {
+    bctx.fillStyle = '#050811';
+    bctx.fillRect(0, 0, w, h);
+    bctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    for (let x = 6; x < w; x += 12) {
+      for (let y = 6; y < h; y += 12) {
+        bctx.fillRect(x, y, 6, 6);
+      }
+    }
+  }
+  cachedLedBackdrop = c;
+  return c;
+}
+
 function drawStartChronoScreen(
   tex: DynamicTexture,
   state: GantryTelemetryState,
@@ -1650,16 +1703,7 @@ function drawStartChronoScreen(
   const W = 1024;
   const H = 320;
 
-  ctx.fillStyle = '#050811';
-  ctx.fillRect(0, 0, W, H);
-
-  // Subtle LED dot matrix backdrop
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-  for (let x = 6; x < W; x += 12) {
-    for (let y = 6; y < H; y += 12) {
-      ctx.fillRect(x, y, 6, 6);
-    }
-  }
+  ctx.drawImage(getLedBackdropCanvas(W, H), 0, 0);
 
   let borderColor = '#f59e0b';
   let topBg = 'rgba(245, 158, 11, 0.16)';
@@ -1832,7 +1876,7 @@ function drawTimingScoreboard(
 }
 
 function createLedScreenTexture(scene: Scene, maxAniso: number): DynamicTexture {
-  const tex = new DynamicTexture('gantryLedTex', { width: 1024, height: 320 }, scene, true);
+  const tex = new DynamicTexture('gantryLedTex', { width: 1024, height: 320 }, scene, false);
   drawStartChronoScreen(tex, {
     phase: 'ready',
     litRedCount: 0,
@@ -3476,6 +3520,8 @@ export function buildDrivingWorld(
   let lastLightKey = '';
   let lastScreenKey = '';
   let lastScreenDrawMs = 0;
+  let lastSectorDrawMs = 0;
+  let lastSectorMetaKey = '';
   let lastTelemetry: Partial<GantryTelemetryState> | undefined;
 
   const defaultGantryTelemetry: GantryTelemetryState = {
@@ -3599,14 +3645,15 @@ export function buildDrivingWorld(
 
     const chronoBucket =
       phase === 'racing'
-        ? Math.floor(fullState.lapTimeMs / 60)
+        ? Math.floor(fullState.lapTimeMs / 100)
         : 0;
-    const screenKey = `${lightKey}|${chronoBucket}|${fullState.lap}|${fullState.position}|${fullState.raceFinished ? 1 : 0}`;
+    const metaKey = `${lightKey}|${fullState.lap}|${fullState.position}|${fullState.raceFinished ? 1 : 0}`;
+    const screenKey = `${metaKey}|${chronoBucket}`;
     const nowMs = performance.now();
 
     if (
       screenKey !== lastScreenKey &&
-      (lightChanged || fullState.raceFinished || nowMs - lastScreenDrawMs >= 65)
+      (lightChanged || fullState.raceFinished || nowMs - lastScreenDrawMs >= 100)
     ) {
       lastScreenKey = screenKey;
       lastScreenDrawMs = nowMs;
@@ -3617,9 +3664,13 @@ export function buildDrivingWorld(
       if (towerLedTex) {
         drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', fullState, '#38bdf8');
       }
-      for (let i = 0; i < sectorScoreboards.length; i++) {
-        const sb = sectorScoreboards[i];
-        drawTimingScoreboard(sb.tex, sb.title, fullState, sb.accent);
+      if (metaKey !== lastSectorMetaKey || nowMs - lastSectorDrawMs >= 250) {
+        lastSectorMetaKey = metaKey;
+        lastSectorDrawMs = nowMs;
+        for (let i = 0; i < sectorScoreboards.length; i++) {
+          const sb = sectorScoreboards[i];
+          drawTimingScoreboard(sb.tex, sb.title, fullState, sb.accent);
+        }
       }
     }
   };
@@ -3797,7 +3848,7 @@ export function buildDrivingWorld(
       applyStartGantryState('ready', 0, false);
     } else {
       // Live functional sector timing & chronometer scoreboards across the circuit
-      const sectorTex = new DynamicTexture(`${name}_sectorTex`, { width: 512, height: 160 }, scene, true);
+      const sectorTex = new DynamicTexture(`${name}_sectorTex`, { width: 512, height: 160 }, scene, false);
       sectorTex.anisotropicFilteringLevel = maxAniso;
       const accent = bg === '#14532d' ? '#4ade80' : bg === '#7c2d12' ? '#fb923c' : '#38bdf8';
       drawTimingScoreboard(sectorTex, title, defaultGantryTelemetry, accent);
@@ -4086,7 +4137,7 @@ export function buildDrivingWorld(
   towerBeaconR.material = redBeaconMat;
 
   // Live digital LED timing scoreboards on the Control Tower (facing the track & approaching pit straight)
-  towerLedTex = new DynamicTexture('towerLedTex', { width: 512, height: 160 }, scene, true);
+  towerLedTex = new DynamicTexture('towerLedTex', { width: 512, height: 160 }, scene, false);
   towerLedTex.anisotropicFilteringLevel = maxAniso;
   drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', defaultGantryTelemetry, '#38bdf8');
   const towerSignMat = new PBRMaterial('towerSignMat', scene);
@@ -5712,9 +5763,6 @@ export function buildDrivingWorld(
     }
   }
   applyThinInstances(pebbleMesh, pebbleInst);
-  if (pebbleInst.length > 0) {
-    shadowCasters.push(pebbleMesh);
-  }
 
   // 19. Roadside Delineators (Flexible white highway guide posts with amber reflectors)
   const delinPostMesh = MeshBuilder.CreateCylinder(

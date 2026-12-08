@@ -4,20 +4,20 @@ import {
   Color3,
   Mesh,
   PBRMaterial,
-  PhysicsBody,
-  PhysicsMotionType,
-  PhysicsShapeBox,
   Quaternion,
   Scene,
   ShadowGenerator,
   TransformNode,
-  Vector3,
 } from '@babylonjs/core';
 import {
-  extractYawFromQuat,
-  upgradeChallengerGeometryAndOutlines,
-  upgradeChallengerPaintAndGlass,
+  CAR_SPECS,
+  type CarControlFlags,
+  type CarInputState,
+  ChallengerMechanicsController,
+  extractCarRig,
+  isCarShadowCasterMesh,
 } from './carMechanics';
+import type { DestructibleVehicleCollider } from './destructibleProps';
 import type { ExhaustVehicleSource } from './exhaustSmoke';
 import {
   driveSurfaceHeightAt,
@@ -93,7 +93,15 @@ const NPC_SPECS: NpcSpec[] = [
   },
 ];
 
-const _tmpVel = new Vector3();
+const DEG2RAD = Math.PI / 180;
+
+const NPC_FLAGS: CarControlFlags = {
+  doorsOpen: false,
+  headlightsOn: true,
+  hazardsOn: false,
+  transmissionMode: 'auto',
+  driveMode: 'normal',
+};
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -103,28 +111,21 @@ function damp(current: number, target: number, lambda: number, dt: number): numb
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
+function wrapAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 interface NpcCarInstance {
   spec: NpcSpec;
-  root: TransformNode;
+  controller: ChallengerMechanicsController;
   blobShadow: Mesh;
-  bodyShell: TransformNode | null;
-  physNode: TransformNode;
-  physBody: PhysicsBody;
-  steerFL: TransformNode | null;
-  steerFR: TransformNode | null;
-  wheelFL: TransformNode | null;
-  wheelFR: TransformNode | null;
-  wheelRL: TransformNode | null;
-  wheelRR: TransformNode | null;
-  pos: { x: number; y: number; z: number };
+  shadowCasters: AbstractMesh[];
+  inShadowRange: boolean;
   prevX: number;
   prevZ: number;
-  yaw: number;
-  speed: number;
-  steerAngle: number;
-  throttleEst: number;
-  driftFactor: number;
-  wheelSpin: number;
   trackIdx: number;
   laneOffset: number;
   avoidOffset: number;
@@ -132,19 +133,30 @@ interface NpcCarInstance {
   lapProgress: number;
   prevLapProgress: number;
   checkpointMask: number;
-  pitchRad: number;
-  rollRad: number;
-  needsPreStepSync: boolean;
+  lastInput: CarInputState;
+  lastRpm: number;
+  lastGear: number;
+  heatBurst: number;
 }
 
 export class NpcRacerManager {
   private npcs: NpcCarInstance[] = [];
+  private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
+  private destructibleCollidersBuf: DestructibleVehicleCollider[] = [];
+  private telemetryDotsBuf: NpcTelemetryDot[] = [];
   private readonly totalLen = getCircuitLength();
+  private readonly isSoftwareGl: boolean;
   private raceElapsed = 0;
   private playerWpHint = 0;
   private playerTotalProgress = 0;
 
-  constructor(scene: Scene, container: AssetContainer, shadowGenerator: ShadowGenerator | null = null) {
+  constructor(
+    scene: Scene,
+    container: AssetContainer,
+    shadowGenerator: ShadowGenerator | null = null,
+    isSoftwareGl = false,
+  ) {
+    this.isSoftwareGl = isSoftwareGl;
     this.spawnNpcs(scene, container, shadowGenerator);
   }
 
@@ -156,7 +168,7 @@ export class NpcRacerManager {
     const casters: AbstractMesh[] = [];
     for (const npc of this.npcs) {
       const prefix = `npc${npc.spec.id}_`;
-      for (const mesh of npc.root.getChildMeshes(false)) {
+      for (const mesh of npc.controller.rig.root.getChildMeshes(false)) {
         const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
         if (clean.includes('Glass') || clean.includes('CreaseLines') || clean === 'blobShadow') continue;
         casters.push(mesh);
@@ -177,64 +189,61 @@ export class NpcRacerManager {
       const root = (inst.rootNodes[0] as TransformNode) ?? new TransformNode(`${prefix}root`, scene);
       root.rotationQuaternion = Quaternion.Identity();
 
-      const allDescendants = [root, ...root.getDescendants(false)];
-      const nodeByName = new Map<string, TransformNode>();
+      // Clone paint & lamp materials per NPC so paint color and independent brake lights never bleed across cars
+      const customMatCache = new Map<string, PBRMaterial>();
+      for (const node of [root, ...root.getDescendants(false)]) {
+        if (!(node instanceof AbstractMesh)) continue;
+        node.receiveShadows = true;
+        const m = node.material;
+        if (!(m instanceof PBRMaterial)) continue;
 
-      // Clone only paint & lamp materials per NPC (share interior/chrome/rubber across all cars!)
-      const customPaintCache = new Map<string, PBRMaterial>();
-
-      for (const node of allDescendants) {
-        const clean = node.name.startsWith(prefix) ? node.name.slice(prefix.length) : node.name;
-        if (node instanceof TransformNode) {
-          nodeByName.set(clean, node);
-        }
-        if (node instanceof AbstractMesh) {
-          node.receiveShadows = true;
-          const m = node.material;
-          if (m && m instanceof PBRMaterial) {
-            if (m.name === 'CarPaint_Crimson') {
-              let painted = customPaintCache.get(m.name);
-              if (!painted) {
-                painted = m.clone(`${prefix}Paint`);
-                painted.albedoColor = Color3.FromHexString(spec.cssHex);
-                painted.roughness = 0.35;
-                painted.metallic = 0.2;
-                painted.environmentIntensity = 0.4;
-                painted.clearCoat.isEnabled = false;
-                customPaintCache.set(m.name, painted);
-              }
-              node.material = painted;
-            } else if (m.name === 'Lamp_Headlight') {
-              let hl = customPaintCache.get(m.name);
-              if (!hl) {
-                hl = m.clone(`${prefix}Headlight`);
-                hl.emissiveColor = Color3.FromHexString('#ffeed2');
-                hl.emissiveIntensity = 1.6;
-                customPaintCache.set(m.name, hl);
-              }
-              node.material = hl;
-            } else if (m.name === 'Lamp_Taillight') {
-              let tl = customPaintCache.get(m.name);
-              if (!tl) {
-                tl = m.clone(`${prefix}Taillight`);
-                tl.albedoColor = Color3.FromHexString('#4a0602');
-                tl.emissiveColor = Color3.FromHexString('#ff2a00');
-                tl.emissiveIntensity = 1.8;
-                customPaintCache.set(m.name, tl);
-              }
-              node.material = tl;
-            }
+        if (m.name === 'CarPaint_Crimson') {
+          let painted = customMatCache.get(m.name);
+          if (!painted) {
+            painted = m.clone(`${prefix}Paint`);
+            painted.albedoColor = Color3.FromHexString(spec.cssHex);
+            painted.roughness = 0.35;
+            painted.metallic = 0.2;
+            painted.environmentIntensity = 0.4;
+            painted.clearCoat.isEnabled = false;
+            customMatCache.set(m.name, painted);
           }
+          node.material = painted;
+        } else if (m.name === 'Lamp_Headlight') {
+          let hl = customMatCache.get(m.name);
+          if (!hl) {
+            hl = m.clone(`${prefix}Headlight`);
+            hl.emissiveColor = Color3.FromHexString('#fff2d4');
+            hl.emissiveIntensity = 1.6;
+            customMatCache.set(m.name, hl);
+          }
+          node.material = hl;
+        } else if (m.name === 'Lamp_Taillight') {
+          let tl = customMatCache.get(m.name);
+          if (!tl) {
+            tl = m.clone(`${prefix}Taillight`);
+            tl.albedoColor = Color3.FromHexString('#4a0602');
+            tl.emissiveColor = Color3.FromHexString('#ff2a00');
+            tl.emissiveIntensity = 1.6;
+            customMatCache.set(m.name, tl);
+          }
+          node.material = tl;
+        } else if (m.name === 'Lamp_Marker' || m.name === 'Lamp_RearMarker') {
+          let mk = customMatCache.get(m.name);
+          if (!mk) {
+            mk = m.clone(`${prefix}${m.name}`);
+            customMatCache.set(m.name, mk);
+          }
+          node.material = mk;
         }
       }
 
-      upgradeChallengerPaintAndGlass(root);
-      upgradeChallengerGeometryAndOutlines(root, scene, prefix);
+      const rig = extractCarRig(root, prefix);
       aplicarEstiloLowPoly(root.getChildMeshes(false), {
         isCarro: true,
-        gerarSombra: true,
+        gerarSombra: false,
         receberSombra: true,
-        shadowGenerator,
+        shadowGenerator: null,
         preserveEmissive: true,
       });
 
@@ -254,77 +263,56 @@ export class NpcRacerManager {
         }
       }
 
+      const controller = new ChallengerMechanicsController(
+        rig,
+        scene,
+        this.isSoftwareGl,
+        CAR_SPECS.challenger,
+        {
+          enableHeadlightSpots: false,
+          initialX: spec.startX,
+          initialZ: spec.startZ,
+          physPrefix: prefix,
+        },
+      );
+
       const blobShadow = criarSombraContato(scene, 2.65, 5.45);
-      blobShadow.parent = root;
+      blobShadow.parent = rig.root;
       blobShadow.position.set(0, 0.02, 0);
       blobShadow.rotationQuaternion = Quaternion.Identity();
 
-      const clearQuat = (n: TransformNode | null) => {
-        if (!n) return;
-        if (n.rotationQuaternion) {
-          n.rotation = n.rotationQuaternion.toEulerAngles();
-          n.rotationQuaternion = null;
-        }
+      const idleInput: CarInputState = {
+        throttle: 0,
+        brake: 0,
+        steerInput: 0,
+        handbrake: true,
+        revBlip: false,
       };
+      controller.postPhysicsSync(1 / 60, idleInput, NPC_FLAGS, this.isSoftwareGl);
 
-      const bodyShell = nodeByName.get('BodyShell') ?? null;
-      const steerFL = nodeByName.get('SteerKnuckle_FL') ?? null;
-      const steerFR = nodeByName.get('SteerKnuckle_FR') ?? null;
-      const wheelFL = nodeByName.get('Wheel_FL') ?? null;
-      const wheelFR = nodeByName.get('Wheel_FR') ?? null;
-      const wheelRL = nodeByName.get('Wheel_RL') ?? null;
-      const wheelRR = nodeByName.get('Wheel_RR') ?? null;
-      [steerFL, steerFR, wheelFL, wheelFR, wheelRL, wheelRR].forEach(clearQuat);
+      const npcShadowCasters: AbstractMesh[] = [];
+      const inShadowRange =
+        Boolean(shadowGenerator) &&
+        Math.abs(spec.startX) <= 44 &&
+        Math.abs(spec.startZ) <= 44;
+      for (const mesh of root.getChildMeshes(false)) {
+        if (isCarShadowCasterMesh(mesh, prefix)) {
+          npcShadowCasters.push(mesh);
+          if (inShadowRange && shadowGenerator) {
+            shadowGenerator.addShadowCaster(mesh, false);
+          }
+        }
+      }
 
-      const y = driveSurfaceHeightAt(spec.startX, spec.startZ).y;
       const startInfo = this.getProgressFromXZ(spec.startX, spec.startZ);
-
-      // Havok Dynamic Body for real multi-car & barrier physics
-      const physNode = new TransformNode(`${prefix}phys`, scene);
-      physNode.position.set(spec.startX, y, spec.startZ);
-      physNode.rotationQuaternion = Quaternion.Identity();
-
-      const physBody = new PhysicsBody(physNode, PhysicsMotionType.DYNAMIC, false, scene);
-      const shape = new PhysicsShapeBox(
-        new Vector3(0, 0.72, 0),
-        Quaternion.Identity(),
-        new Vector3(2.08, 1.15, 4.84),
-        scene,
-      );
-      shape.material = { restitution: 0.25, friction: 0.1 };
-      physBody.shape = shape;
-      physBody.setMassProperties({
-        mass: 1650,
-        centerOfMass: new Vector3(0, 0.55, 0),
-        inertia: new Vector3(1e9, 3800, 1e9),
-      });
-      physBody.setGravityFactor(0);
-      physBody.setLinearDamping(0);
-      physBody.setAngularDamping(2.0);
-      physBody.disablePreStep = true;
-
-      const npc: NpcCarInstance = {
+      this.npcs.push({
         spec,
-        root,
+        controller,
         blobShadow,
-        bodyShell,
-        physNode,
-        physBody,
-        steerFL,
-        steerFR,
-        wheelFL,
-        wheelFR,
-        wheelRL,
-        wheelRR,
-        pos: { x: spec.startX, y, z: spec.startZ },
+        shadowCasters: npcShadowCasters,
+        inShadowRange,
         prevX: spec.startX,
         prevZ: spec.startZ,
-        yaw: 0,
-        speed: 0,
-        steerAngle: 0,
-        throttleEst: 0.12,
-        driftFactor: 0,
-        wheelSpin: 0,
         trackIdx: startInfo.wpIdx,
         laneOffset: spec.preferredLane,
         avoidOffset: 0,
@@ -332,12 +320,34 @@ export class NpcRacerManager {
         lapProgress: startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress,
         prevLapProgress: startInfo.progress,
         checkpointMask: 0,
-        pitchRad: 0,
-        rollRad: 0,
-        needsPreStepSync: false,
-      };
-      this.syncNpcVisuals(npc);
-      this.npcs.push(npc);
+        lastInput: idleInput,
+        lastRpm: 840,
+        lastGear: 1,
+        heatBurst: 0,
+      });
+    }
+  }
+
+  public updateShadowCasters(
+    playerX: number,
+    playerZ: number,
+    shadowGenerator: ShadowGenerator | null,
+  ) {
+    if (!shadowGenerator) return;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      const inRange =
+        Math.abs(npc.controller.pos.x - playerX) <= 44 &&
+        Math.abs(npc.controller.pos.z - playerZ) <= 44;
+      if (inRange === npc.inShadowRange) continue;
+      npc.inShadowRange = inRange;
+      for (let m = 0; m < npc.shadowCasters.length; m++) {
+        if (inRange) {
+          shadowGenerator.addShadowCaster(npc.shadowCasters[m], false);
+        } else {
+          shadowGenerator.removeShadowCaster(npc.shadowCasters[m], false);
+        }
+      }
     }
   }
 
@@ -345,16 +355,17 @@ export class NpcRacerManager {
     this.raceElapsed = 0;
     this.playerWpHint = 0;
     this.playerTotalProgress = 0;
+    const idleInput: CarInputState = {
+      throttle: 0,
+      brake: 0,
+      steerInput: 0,
+      handbrake: true,
+      revBlip: false,
+    };
     for (const npc of this.npcs) {
-      const y = driveSurfaceHeightAt(npc.spec.startX, npc.spec.startZ).y;
-      npc.pos.x = npc.spec.startX;
-      npc.pos.y = y;
-      npc.pos.z = npc.spec.startZ;
+      npc.controller.resetPosition(npc.spec.startX, npc.spec.startZ);
       npc.prevX = npc.spec.startX;
       npc.prevZ = npc.spec.startZ;
-      npc.yaw = 0;
-      npc.speed = 0;
-      npc.steerAngle = 0;
       npc.avoidOffset = 0;
       npc.completedLaps = 0;
       const startInfo = this.getProgressFromXZ(npc.spec.startX, npc.spec.startZ);
@@ -362,16 +373,11 @@ export class NpcRacerManager {
       npc.lapProgress = startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress;
       npc.prevLapProgress = npc.lapProgress;
       npc.checkpointMask = 0;
-
-      npc.physBody.disablePreStep = false;
-      npc.needsPreStepSync = true;
-      npc.physNode.position.set(npc.spec.startX, y, npc.spec.startZ);
-      if (npc.physNode.rotationQuaternion) {
-        npc.physNode.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
-      }
-      npc.physBody.setLinearVelocity(Vector3.Zero());
-      npc.physBody.setAngularVelocity(Vector3.Zero());
-      this.syncNpcVisuals(npc);
+      npc.lastInput = idleInput;
+      npc.lastRpm = 840;
+      npc.lastGear = 1;
+      npc.heatBurst = 0;
+      npc.controller.postPhysicsSync(1 / 60, idleInput, NPC_FLAGS, this.isSoftwareGl);
     }
   }
 
@@ -401,20 +407,9 @@ export class NpcRacerManager {
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      if (npc.needsPreStepSync) {
-        npc.needsPreStepSync = false;
-      } else {
-        npc.physBody.disablePreStep = true;
-      }
-
-      // Read post-Havok position & yaw from last physics step
-      npc.prevX = npc.pos.x;
-      npc.prevZ = npc.pos.z;
-      npc.pos.x = npc.physNode.position.x;
-      npc.pos.z = npc.physNode.position.z;
-      if (npc.physNode.rotationQuaternion) {
-        npc.yaw = extractYawFromQuat(npc.physNode.rotationQuaternion);
-      }
+      const ctrl = npc.controller;
+      npc.prevX = ctrl.pos.x;
+      npc.prevZ = ctrl.pos.z;
 
       // Competitive pace adjustment (catch-up when trailing far behind, slight cap if way ahead)
       const npcTotalProg = npc.completedLaps + npc.lapProgress;
@@ -428,90 +423,78 @@ export class NpcRacerManager {
               : 1.0
           : 1.0;
 
-      const effectiveTopSpeed = npc.spec.baseTopSpeedMs * paceMult;
+      const maxCarTop = ctrl.spec.gearMaxSpeeds[3];
+      const effectiveTopSpeed = clamp(npc.spec.baseTopSpeedMs * paceMult, 36, maxCarTop);
 
-      npc.physBody.getLinearVelocityToRef(_tmpVel);
-      if (raceStarted) {
-        const fwdSpeed = _tmpVel.x * Math.sin(npc.yaw) + _tmpVel.z * Math.cos(npc.yaw);
-        if (Math.hypot(_tmpVel.x, _tmpVel.z) > 0.2) {
-          npc.speed = clamp(fwdSpeed, 0, effectiveTopSpeed);
-        }
-      }
-
-      npc.trackIdx = findNearestWaypointIdx(npc.pos.x, npc.pos.z, npc.trackIdx);
+      npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
       const currWp = TRACK_WAYPOINTS[npc.trackIdx];
-      const currLat = (npc.pos.x - currWp.x) * currWp.rightX + (npc.pos.z - currWp.z) * currWp.rightZ;
+      const currLat = (ctrl.pos.x - currWp.x) * currWp.rightX + (ctrl.pos.z - currWp.z) * currWp.rightZ;
 
-      // Safety recovery if violently knocked far off-track
-      if (Math.abs(currLat) > 6.4) {
-        const clampedLat = clamp(currLat, -5.6, 5.6);
-        npc.physBody.disablePreStep = false;
-        npc.needsPreStepSync = true;
-        npc.pos.x = currWp.x + currWp.rightX * clampedLat;
-        npc.pos.z = currWp.z + currWp.rightZ * clampedLat;
-        npc.physNode.position.x = npc.pos.x;
-        npc.physNode.position.z = npc.pos.z;
+      // Safety recovery only if violently knocked past the runoff verge
+      if (Math.abs(currLat) > 8.6) {
+        const clampedLat = clamp(currLat, -5.8, 5.8);
         const wpYaw = Math.atan2(currWp.tanX, currWp.tanZ);
-        let yDiff = wpYaw - npc.yaw;
-        while (yDiff > Math.PI) yDiff -= Math.PI * 2;
-        while (yDiff < -Math.PI) yDiff += Math.PI * 2;
-        npc.yaw += yDiff * 0.4;
-        if (npc.physNode.rotationQuaternion) {
-          Quaternion.RotationYawPitchRollToRef(npc.yaw, 0, 0, npc.physNode.rotationQuaternion);
-        }
+        const yDiff = wrapAngle(wpYaw - ctrl.yaw);
+        ctrl.syncExternalPose(
+          currWp.x + currWp.rightX * clampedLat,
+          currWp.z + currWp.rightZ * clampedLat,
+          ctrl.yaw + yDiff * 0.45,
+          0.72,
+        );
       }
 
-      const lookMeters = isLaunchPhase ? 16.0 : 11.5 + Math.min(16.0, npc.speed * 0.34);
+      const absSpeed = Math.abs(ctrl.speed);
+      const lookMeters = isLaunchPhase ? 16.0 : 12.0 + Math.min(18.0, absSpeed * 0.36);
       const lookSteps = Math.max(2, Math.round(lookMeters / segLen));
       const targetWp = TRACK_WAYPOINTS[(npc.trackIdx + lookSteps) % n];
 
-      // Sample upcoming track curvature 12m..105m ahead for aggressive competitive cornering speed
-      let minCornerSpeed = effectiveTopSpeed;
-      const maxCheckSteps = Math.round(105 / segLen);
+      // Sample upcoming track curvature 8m..135m ahead with real braking-distance entry speed
+      let minEntrySpeed = effectiveTopSpeed;
+      const maxCheckSteps = Math.round(135 / segLen);
+      const maxLatGrip = 17.6 * (0.86 + npc.spec.cornerSkill * 0.14) * Math.min(1.06, paceMult);
+      const comfortBrake = 13.8;
       for (let k = 2; k <= maxCheckSteps; k += 2) {
         const w = TRACK_WAYPOINTS[(npc.trackIdx + k) % n];
-        if (w.curvature > 0.0022) {
+        if (w.curvature > 0.0020) {
           const radius = 1 / w.curvature;
-          const gripAccel = (10.8 + npc.spec.cornerSkill * 3.8) * Math.min(1.08, paceMult);
-          const safeV = Math.sqrt(gripAccel * radius);
-          if (safeV < minCornerSpeed) minCornerSpeed = safeV;
+          const apexV = Math.sqrt(maxLatGrip * radius);
+          const distAhead = Math.max(0, k * segLen - 10.0);
+          const entryV = Math.sqrt(apexV * apexV + 2 * comfortBrake * distAhead);
+          if (entryV < minEntrySpeed) minEntrySpeed = entryV;
         }
       }
-      const targetSpeed = raceStarted
-        ? Math.max(16.0, Math.min(effectiveTopSpeed, minCornerSpeed))
-        : 0;
 
-      // Track-frame obstacle & side-by-side avoidance (zero coordinate-sign mismatch!)
+      // Track-frame obstacle & side-by-side avoidance
       let targetAvoid = 0;
       let nearestBlockingDist = 999;
+      let blockingSpeed = effectiveTopSpeed;
 
       if (!isLaunchPhase) {
         let highestThreat = 0;
         const checkObstacleCar = (ox: number, oz: number, oSpeed: number) => {
-          const dx = ox - npc.pos.x;
-          const dz = oz - npc.pos.z;
+          const dx = ox - ctrl.pos.x;
+          const dz = oz - ctrl.pos.z;
           const ahead = dx * currWp.tanX + dz * currWp.tanZ;
-          const latDiff = dx * currWp.rightX + dz * currWp.rightZ; // + means obstacle is to track-right of us
+          const latDiff = dx * currWp.rightX + dz * currWp.rightZ;
           const absLat = Math.abs(latDiff);
 
-          // Side-by-side door-to-door clearance: gentle separation without swerving across track
           if (ahead >= -3.8 && ahead <= 3.8 && absLat < 3.1) {
             const threat = (3.1 - absLat) * 1.4;
             if (threat > highestThreat) {
               highestThreat = threat;
-              const pushSign = latDiff >= 0 ? -1 : 1; // push away from obstacle in currWp.right coords
+              const pushSign = latDiff >= 0 ? -1 : 1;
               targetAvoid = pushSign * 2.2;
             }
-          } else if (ahead > 3.8 && ahead < 24.0 && absLat < 2.8) {
-            // Car ahead in our lane: pick clearest passing side cleanly
+          } else if (ahead > 3.8 && ahead < 26.0 && absLat < 2.8) {
             if (ahead < nearestBlockingDist) {
               nearestBlockingDist = ahead;
+              blockingSpeed = oSpeed;
             }
-            const threat = (24.0 - ahead) / 20.0;
-            if (threat > highestThreat && npc.speed >= oSpeed - 3.0) {
+            const threat = (26.0 - ahead) / 22.0;
+            if (threat > highestThreat && ctrl.speed >= oSpeed - 3.0) {
               highestThreat = threat;
-              const spaceLeft = currLat + 4.8; // room toward -right (track left)
-              const spaceRight = 4.8 - currLat; // room toward +right (track right)
+              const spaceLeft = currLat + 4.8;
+              const spaceRight = 4.8 - currLat;
               let passDir = latDiff >= 0 ? -1 : 1;
               if (passDir < 0 && spaceLeft < 2.2 && spaceRight > 2.2) passDir = 1;
               if (passDir > 0 && spaceRight < 2.2 && spaceLeft > 2.2) passDir = -1;
@@ -523,14 +506,13 @@ export class NpcRacerManager {
         checkObstacleCar(playerPos.x, playerPos.z, playerPos.speed);
         for (let j = 0; j < this.npcs.length; j++) {
           if (i !== j) {
-            checkObstacleCar(this.npcs[j].pos.x, this.npcs[j].pos.z, this.npcs[j].speed);
+            checkObstacleCar(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z, this.npcs[j].controller.speed);
           }
         }
       }
 
-      npc.avoidOffset = damp(npc.avoidOffset, targetAvoid, targetAvoid !== 0 ? 3.2 : 1.8, safeDt);
+      npc.avoidOffset = damp(npc.avoidOffset, targetAvoid, targetAvoid !== 0 ? 3.4 : 2.0, safeDt);
 
-      // Hold straight grid lane cleanly off the start, then blend smoothly to preferred lane + avoidance
       const desiredLane = isLaunchPhase
         ? clamp(npc.spec.preferredLane, -4.4, 4.4)
         : Math.abs(currLat) > 4.6
@@ -540,50 +522,67 @@ export class NpcRacerManager {
       const aimX = targetWp.x + targetWp.rightX * desiredLane;
       const aimZ = targetWp.z + targetWp.rightZ * desiredLane;
 
-      const dxAim = aimX - npc.pos.x;
-      const dzAim = aimZ - npc.pos.z;
+      const dxAim = aimX - ctrl.pos.x;
+      const dzAim = aimZ - ctrl.pos.z;
       const lookDist = Math.max(4.5, Math.hypot(dxAim, dzAim));
       const desiredYaw = Math.atan2(dxAim, dzAim);
-      let alpha = desiredYaw - npc.yaw;
-      while (alpha > Math.PI) alpha -= Math.PI * 2;
-      while (alpha < -Math.PI) alpha += Math.PI * 2;
+      const alpha = wrapAngle(desiredYaw - ctrl.yaw);
 
-      const purePursuitSteer = Math.atan((2 * 2.8 * Math.sin(alpha)) / lookDist);
-      const maxSteerAtSpeed = 0.18 + 0.48 * Math.exp(-npc.speed / 24.0);
-      const clampedSteer = clamp(purePursuitSteer, -maxSteerAtSpeed, maxSteerAtSpeed);
-      npc.steerAngle = damp(npc.steerAngle, clampedSteer, 8.5, safeDt);
+      // Compute steering wheel demand and invert player steering curve so AI obeys identical steering authority & grip
+      const purePursuitSteerRad = Math.atan((2 * ctrl.spec.wheelbase * Math.sin(alpha)) / lookDist);
+      const counterSteerRad =
+        Math.abs(ctrl.slipAngleRad) > 0.05 ? -ctrl.slipAngleRad * 0.42 : 0;
+      const desiredSteerRad = purePursuitSteerRad + counterSteerRad;
 
-      if (raceStarted) {
-        const closingPenalty = !isLaunchPhase && nearestBlockingDist < 5.8 ? 0.84 : 1.0;
-        const offTrackPenalty = Math.abs(currLat) > 5.8 ? 0.72 : 1.0;
-        const goalV = targetSpeed * closingPenalty * offTrackPenalty;
-        const speedDiff = goalV - npc.speed;
-        const accel =
-          speedDiff >= 0 ? Math.min(14.8 * paceMult, speedDiff * 2.2) : Math.max(-24.0, speedDiff * 3.2);
-        npc.speed = clamp(npc.speed + accel * safeDt, 0, effectiveTopSpeed);
-        npc.throttleEst = clamp(
-          accel > 0.2 ? 0.42 + accel / 14.5 : (npc.speed / effectiveTopSpeed) * 0.52,
-          0.16,
-          1.0,
-        );
-        npc.driftFactor =
-          Math.abs(npc.steerAngle) > 0.14 && npc.speed > 26
-            ? clamp((Math.abs(npc.steerAngle) - 0.14) * 3.0, 0, 0.48)
-            : 0;
+      const maxSteerRad = ctrl.spec.maxSteerDeg * DEG2RAD;
+      const steerSpeedFactor = 0.41 + 0.59 * Math.exp(-absSpeed / 25.5);
+      const shapedTarget = clamp(desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor), -1, 1);
+      const absShaped = Math.abs(shapedTarget);
+      const rawMagnitude = (Math.sqrt(0.48 * 0.48 + 4 * 0.52 * absShaped) - 0.48) / (2 * 0.52);
+      const steerInput = Math.sign(shapedTarget) * clamp(rawMagnitude, 0, 1);
+
+      let npcInput: CarInputState;
+      if (!raceStarted) {
+        npcInput = {
+          throttle: 0,
+          brake: 0,
+          steerInput: 0,
+          handbrake: true,
+          revBlip: false,
+        };
       } else {
-        npc.speed = 0;
-        npc.throttleEst = 0.12;
-        npc.driftFactor = 0;
+        let goalV = Math.max(15.5, Math.min(effectiveTopSpeed, minEntrySpeed));
+        if (!isLaunchPhase && nearestBlockingDist < 12.0 && ctrl.speed > blockingSpeed + 1.5) {
+          const gapRatio = clamp((nearestBlockingDist - 4.0) / 8.0, 0, 1);
+          const trafficCap = Math.max(12.0, blockingSpeed * (0.86 + 0.14 * gapRatio));
+          goalV = Math.min(goalV, trafficCap);
+        }
+        if (Math.abs(currLat) > 6.2) {
+          goalV *= 0.82;
+        }
+
+        const speedDiff = goalV - ctrl.speed;
+        let throttle = 0;
+        let brake = 0;
+        if (speedDiff > 0.45) {
+          throttle = clamp(speedDiff / 3.6, 0.28, 1.0);
+        } else if (speedDiff >= -0.9) {
+          throttle = clamp(0.18 + speedDiff * 0.18, 0, 0.45);
+        } else {
+          brake = clamp((-speedDiff - 0.9) / 7.5, 0.18, 1.0);
+        }
+
+        npcInput = {
+          throttle,
+          brake,
+          steerInput,
+          handbrake: false,
+          revBlip: false,
+        };
       }
 
-      let yawRate = 0;
-      if (Math.abs(npc.speed) > 0.1 && Math.abs(npc.steerAngle) > 0.0015) {
-        yawRate = (npc.speed / 2.8) * Math.tan(npc.steerAngle);
-      }
-
-      const vy = (driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.physNode.position.y) * 24.0;
-      npc.physBody.setLinearVelocity(new Vector3(Math.sin(npc.yaw) * npc.speed, vy, Math.cos(npc.yaw) * npc.speed));
-      npc.physBody.setAngularVelocity(new Vector3(0, yawRate, 0));
+      npc.lastInput = npcInput;
+      ctrl.prePhysicsStep(safeDt, npcInput, NPC_FLAGS);
     }
   }
 
@@ -593,13 +592,20 @@ export class NpcRacerManager {
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      npc.pos.x = npc.physNode.position.x;
-      npc.pos.z = npc.physNode.position.z;
-      if (npc.physNode.rotationQuaternion) {
-        npc.yaw = extractYawFromQuat(npc.physNode.rotationQuaternion);
+      const ctrl = npc.controller;
+      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, NPC_FLAGS, this.isSoftwareGl);
+      npc.lastRpm = telemetry.rpm;
+      if (telemetry.gear > npc.lastGear && npc.lastInput.throttle > 0.35) {
+        npc.heatBurst = 1.0;
+      } else {
+        npc.heatBurst = Math.max(0, npc.heatBurst - safeDt * 3.8);
       }
+      npc.lastGear = telemetry.gear;
 
-      npc.trackIdx = findNearestWaypointIdx(npc.pos.x, npc.pos.z, npc.trackIdx);
+      const groundDeltaY = driveSurfaceHeightAt(ctrl.pos.x, ctrl.pos.z).y - ctrl.rig.root.position.y;
+      npc.blobShadow.position.y = Math.max(0.02, groundDeltaY + 0.02);
+
+      npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
       const rawU = (npc.trackIdx / n - FINISH_T + 1) % 1;
       if (npc.prevLapProgress > 0.9 && rawU < 0.15 && npc.checkpointMask === 0b111) {
         npc.completedLaps += 1;
@@ -614,99 +620,126 @@ export class NpcRacerManager {
       npc.lapProgress =
         npc.completedLaps === 0 && npc.checkpointMask === 0 && rawU > 0.9 ? rawU - 1 : rawU;
       npc.prevLapProgress = rawU;
-
-      npc.wheelSpin += (npc.speed * safeDt) / 0.35;
-      const sinY = Math.sin(npc.yaw);
-      const cosY = Math.cos(npc.yaw);
-      const hFront = driveSurfaceHeightAt(npc.pos.x + sinY * 1.4, npc.pos.z + cosY * 1.4).y;
-      const hRear = driveSurfaceHeightAt(npc.pos.x - sinY * 1.4, npc.pos.z - cosY * 1.4).y;
-      const hLeft = driveSurfaceHeightAt(npc.pos.x + cosY * 0.92, npc.pos.z - sinY * 0.92).y;
-      const hRight = driveSurfaceHeightAt(npc.pos.x - cosY * 0.92, npc.pos.z + sinY * 0.92).y;
-      npc.pos.y = damp(npc.pos.y, (hFront + hRear + hLeft + hRight) * 0.25, 18, safeDt);
-
-      const targetPitch = -Math.atan2(hFront - hRear, 2.8);
-      const targetRoll =
-        Math.atan2(hLeft - hRight, 1.84) + npc.steerAngle * Math.min(1, npc.speed / 28) * 0.055;
-      npc.pitchRad = damp(npc.pitchRad, targetPitch, 10, safeDt);
-      npc.rollRad = damp(npc.rollRad, targetRoll, 10, safeDt);
-
-      this.syncNpcVisuals(npc);
     }
-  }
-
-  private syncNpcVisuals(npc: NpcCarInstance) {
-    npc.root.position.set(npc.pos.x, npc.pos.y, npc.pos.z);
-    if (npc.root.rotationQuaternion) {
-      Quaternion.RotationYawPitchRollToRef(
-        npc.yaw,
-        npc.pitchRad,
-        npc.rollRad,
-        npc.root.rotationQuaternion,
-      );
-    }
-
-    const groundDeltaY = driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.pos.y;
-    npc.blobShadow.position.y = Math.max(0.02, groundDeltaY + 0.02);
-
-    if (npc.steerFL) npc.steerFL.rotation.y = npc.steerAngle;
-    if (npc.steerFR) npc.steerFR.rotation.y = npc.steerAngle * 0.92;
-
-    if (npc.wheelFL) npc.wheelFL.rotation.x = npc.wheelSpin;
-    if (npc.wheelFR) npc.wheelFR.rotation.x = npc.wheelSpin;
-    if (npc.wheelRL) npc.wheelRL.rotation.x = npc.wheelSpin;
-    if (npc.wheelRR) npc.wheelRR.rotation.x = npc.wheelSpin;
   }
 
   public getExhaustSources(): ExhaustVehicleSource[] {
-    return this.npcs.map((n) => ({
-      id: `npc_${n.spec.id}`,
-      bodyShell: n.bodyShell,
-      root: n.root,
-      speed: n.speed,
-      rpmNorm: clamp((n.speed / n.spec.baseTopSpeedMs) * 0.85 + n.throttleEst * 0.25, 0.14, 1.0),
-      throttle: n.throttleEst,
-      driftFactor: n.driftFactor,
-      heatBurst: n.throttleEst > 0.88 ? 0.35 : 0,
-      isPlayer: false,
-    }));
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const ctrl = n.controller;
+      const absSpd = Math.abs(ctrl.speed);
+      const driftFactor =
+        absSpd > 4.5 && ctrl.slipRatio > 0.16 ? clamp((ctrl.slipRatio - 0.14) / 0.72, 0, 1) : 0;
+      const rpmNorm = clamp((n.lastRpm - 750) / 5750, 0.05, 1.0);
+      let entry = this.exhaustSourcesBuf[i];
+      if (!entry) {
+        entry = {
+          id: `npc_${n.spec.id}`,
+          bodyShell: ctrl.rig.bodyShell,
+          root: ctrl.rig.root,
+          speed: ctrl.speed,
+          rpmNorm,
+          throttle: n.lastInput.throttle,
+          driftFactor,
+          heatBurst: n.heatBurst,
+          isPlayer: false,
+          exhaustTipOffsets: ctrl.spec.exhaustTips,
+          rearTireOffsets: ctrl.spec.rearTireSmokeOffsets,
+        };
+        this.exhaustSourcesBuf[i] = entry;
+      } else {
+        entry.speed = ctrl.speed;
+        entry.rpmNorm = rpmNorm;
+        entry.throttle = n.lastInput.throttle;
+        entry.driftFactor = driftFactor;
+        entry.heatBurst = n.heatBurst;
+      }
+    }
+    this.exhaustSourcesBuf.length = this.npcs.length;
+    return this.exhaustSourcesBuf;
   }
 
-  public getDestructibleColliders() {
-    return this.npcs.map((n) => ({
-      id: n.spec.id,
-      x: n.pos.x,
-      z: n.pos.z,
-      prevX: n.prevX,
-      prevZ: n.prevZ,
-      yaw: n.yaw,
-      speed: n.speed,
-      vx: Math.sin(n.yaw) * n.speed,
-      vz: Math.cos(n.yaw) * n.speed,
-    }));
+  public getDestructibleColliders(): DestructibleVehicleCollider[] {
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const ctrl = n.controller;
+      const cmdVel = ctrl.getCommandedVelocity();
+      let entry = this.destructibleCollidersBuf[i];
+      if (!entry) {
+        entry = {
+          id: n.spec.id,
+          x: ctrl.pos.x,
+          z: ctrl.pos.z,
+          prevX: n.prevX,
+          prevZ: n.prevZ,
+          yaw: ctrl.yaw,
+          speed: ctrl.speed,
+          vx: cmdVel.vx,
+          vz: cmdVel.vz,
+        };
+        this.destructibleCollidersBuf[i] = entry;
+      } else {
+        entry.x = ctrl.pos.x;
+        entry.z = ctrl.pos.z;
+        entry.prevX = n.prevX;
+        entry.prevZ = n.prevZ;
+        entry.yaw = ctrl.yaw;
+        entry.speed = ctrl.speed;
+        entry.vx = cmdVel.vx;
+        entry.vz = cmdVel.vz;
+      }
+    }
+    this.destructibleCollidersBuf.length = this.npcs.length;
+    return this.destructibleCollidersBuf;
   }
 
-  public applyPropSlowdown(npcId: number, speedFactor: number, flatLossMs: number) {
+  public applyPropSlowdown(
+    npcId: number,
+    speedFactor: number,
+    flatLossMs: number,
+    lateralOffsetNorm = 0,
+    joltStrength = 0.6,
+  ) {
     const npc = this.npcs.find((n) => n.spec.id === npcId);
     if (!npc) return;
-    const absSpd = Math.abs(npc.speed);
-    if (absSpd > 0.3) {
-      npc.speed = Math.max(0.8, absSpd * speedFactor - flatLossMs);
-      const vy = (driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.physNode.position.y) * 24.0;
-      npc.physBody.setLinearVelocity(
-        new Vector3(Math.sin(npc.yaw) * npc.speed, vy, Math.cos(npc.yaw) * npc.speed),
-      );
-    }
+    npc.controller.applyPropImpact(speedFactor, flatLossMs, lateralOffsetNorm, joltStrength);
   }
 
   public getTelemetryDots(): NpcTelemetryDot[] {
-    return this.npcs.map((n) => ({
-      id: n.spec.id,
-      name: n.spec.name,
-      colorHex: n.spec.cssHex,
-      posX: n.pos.x,
-      posZ: n.pos.z,
-      yawRad: n.yaw,
-      totalProgress: n.completedLaps + n.lapProgress,
-    }));
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const totalProgress = n.completedLaps + n.lapProgress;
+      let entry = this.telemetryDotsBuf[i];
+      if (!entry) {
+        entry = {
+          id: n.spec.id,
+          name: n.spec.name,
+          colorHex: n.spec.cssHex,
+          posX: n.controller.pos.x,
+          posZ: n.controller.pos.z,
+          yawRad: n.controller.yaw,
+          totalProgress,
+        };
+        this.telemetryDotsBuf[i] = entry;
+      } else {
+        entry.posX = n.controller.pos.x;
+        entry.posZ = n.controller.pos.z;
+        entry.yawRad = n.controller.yaw;
+        entry.totalProgress = totalProgress;
+      }
+    }
+    this.telemetryDotsBuf.length = this.npcs.length;
+    return this.telemetryDotsBuf;
+  }
+
+  public dispose() {
+    for (const npc of this.npcs) {
+      npc.blobShadow.dispose();
+      npc.controller.dispose();
+    }
+    this.npcs = [];
+    this.exhaustSourcesBuf = [];
+    this.destructibleCollidersBuf = [];
+    this.telemetryDotsBuf = [];
   }
 }

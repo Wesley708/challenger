@@ -227,31 +227,35 @@ Após realizar uma volta completa de testes por todos os setores do circuito (da
 
 ---
 
-## 10. Lista Priorizada de Melhorias Recomendadas
+## 10. Lista Priorizada de Melhorias Recomendadas & Evoluções Recalibradas (Padrão Forza Horizon 5)
 
-Abaixo está o roteiro sugerido de melhorias técnicas e de jogabilidade que qualquer LLM ou desenvolvedor pode priorizar nas próximas fases:
+Abaixo está o roteiro de melhorias técnicas e físicas integradas recentemente e projetadas para as próximas iterações:
 
-### Prioridade Alta (Impacto Imediato na Imersão)
-1. **Marcas de Pneu Dinâmicas no Asfalto (*Skidmarks*)**:
-   - Gerar fitas de malha (*mesh ribbon*) dinâmicas coladas no asfalto quando `slipRatio > 0.20` ou durante frenagens com pneus travados e burnouts.
-2. **Áudio Posicional 3D para os Carros Rivais (NPCs)**:
-   - Atualmente, os 4 carros rivais se movem silenciosamente perto do jogador. Adicionar nós `PannerNode` ou nós de áudio 3D do Babylon.js para que o jogador escute o motor dos oponentes se aproximando pela esquerda, direita ou traseira.
-3. **Efeito Vácuo (*Drafting / Slipstream*)**:
-   - Quando o jogador se posicionar de 5m a 35m diretamente atrás de um NPC em velocidades acima de 100 km/h, reduzir o coeficiente de arrasto aerodinâmico em 25% e aumentar a aceleração, acompanhado de um som de sucção de ar.
+### Prioridade Alta (Física, Direção e Transmissão)
+1. **Recalibragem de Aderência e Frenagem (Peso Real de Muscle Car)**:
+   - Redução de `peakLatAccel` para `[normal: 14.8, sport: 16.2, drift: 14.0]` m/s² e `peakBrakeDecel` base para `[normal: 13.8, sport: 15.0, drift: 13.0]`, eliminando o efeito de "trilho/F1" e exigindo pontos reais de frenagem antes das curvas.
+2. **Guinada Baseada em Aderência Dianteira vs. Traseira (Subesterço e Sobresterço)**:
+   - Implementação de `frontYawCap` dinâmico em relação ao eixo dianteiro. Excesso de esterço em alta velocidade sem frear gera subesterço progressivo, enquanto perdas de aderência traseira (*power-on oversteer*) liberam rotação orgânica.
+3. **Transmissão de 6 Marchas, Curva de Torque por RPM e Wheelspin**:
+   - Evolução para câmbio de 6 marchas (`gearRatios: [3.36, 2.38, 1.78, 1.38, 1.10, 0.88]`, `finalDrive: 3.45`), curva de torque baseada em faixa de RPM e patinagem real de arrancada.
+4. **Transferência de Peso com Atraso de Suspensão & Scandinavian Flick**:
+   - Amortecimento inercial (`smoothLongAccel` e `smoothLatAccel`) e bônus transitório de rotação em reversões rápidas de esterço.
 
-### Prioridade Média (Polimento Visual e Simulação)
-4. **Espelho Retrovisor ou Botão "Olhar para Trás" (Rear-View Mirror / Look Back)**:
-   - Adicionar tecla (ex: `KeyB`) ou botão no HUD para inverter temporariamente a câmera de perseguição em 180°, permitindo ver a perseguição dos rivais.
-5. **Seletor de Clima e Horário (Dia, Pôr do Sol, Noite, Chuva)**:
-   - A física de pista já suporta atrito dinâmico. Um modo noturno com os faróis duplos redondos do Challenger iluminando o asfalto via cones de luz e piso molhado com reflexos adicionaria enorme apelo estético.
-6. **Comparador de Setor de Volta (*Split Times HUD*)**:
-   - Exibir no topo do HUD a diferença de tempo em tempo real com relação à melhor volta (`+0.35s` em vermelho, `-0.18s` em verde) ao cruzar checkpoints intermediários.
+### Prioridade Média (Drift, Direção e Assistências)
+5. **Curva de Drift Progressiva (Pacejka Estendido)**:
+   - Extensão de `peakSlipRad` e `maxSlipAngleRad` para permitir drifts longos, controláveis e fluidos com escorregamento controlado.
+6. **Assistência de Direção e Caster (Forza Style)**:
+   - Torque de auto-alinhamento (`selfAlignRate`) que busca o ângulo de equilíbrio da traseira quando o jogador solta o volante durante uma derrapagem.
+7. **Modos de Condução Distintos (Normal, Sport, Drift)**:
+   - Calibragens de TCS/STM, limites de ângulo de deriva e comportamento de diferencial blocado independentes para cada modo.
 
-### Prioridade Baixa (Customização e Recursos Adicionais)
-7. **Oficina de Pintura (*Custom Paint Shop*)**:
-   - Permitir trocar a cor do Dodge Challenger entre cores clássicas da Mopar: *Plum Crazy Purple*, *HEMI Orange*, *Sublime Green*, *Panther Pink*, *B5 Blue* e *Pitch Black*.
-8. **Modo Replay com Câmeras de TV de Bordo de Pista (*Trackside TV Cameras*)**:
-   - Gravação dos últimos 60 segundos de telemetria para reprodução com câmeras estáticas cinematográficas posicionadas nas zebras e curvas.
+### Prioridade Baixa (Câmera, Polimento Visual e Ambiente)
+8. **Dinâmica de Câmera Chase com Atraso de Guinada e G-Force**:
+   - Atraso angular amortecido na câmera de perseguição e deslocamento longitudinal proporcional à aceleração.
+9. **Física de Zebras e Off-Road Solto com Amortecimento Vertical**:
+   - Suavização da mola vertical do Havok e comportamento deslizante progressivo em superfícies de terra/grama.
+10. **Marcas de Pneu Dinâmicas (*Skidmarks*) e Áudio Posicional 3D para NPCs**:
+    - Gerenciamento de fitas de malha no asfalto e spatial audio para os oponentes.
 
 ---
 

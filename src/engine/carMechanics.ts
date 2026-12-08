@@ -1,18 +1,18 @@
 import { getAssetUrl } from '../utils/assets';
 import {
   AbstractMesh,
-  Axis,
+  AssetContainer,
   Color3,
+  Geometry,
   LinesMesh,
   Material,
-  Matrix,
   Mesh,
   MeshBuilder,
+  Node,
   PBRMaterial,
   PhysicsBody,
   PhysicsMotionType,
   PhysicsShapeBox,
-  PointLight,
   Quaternion,
   Scene,
   SpotLight,
@@ -33,17 +33,8 @@ export { driveSurfaceHeightAt, groundHeightAt };
 export interface CarRig {
   root: TransformNode;
   bodyShell: TransformNode | null;
-  interiorGroup: TransformNode | null;
-  chassisFrame: TransformNode | null;
-  hoodPivot: TransformNode | null;
   doorFL: TransformNode | null;
   doorFR: TransformNode | null;
-  engineAssembly: TransformNode | null;
-  engineFan: TransformNode | null;
-  shakerScoop: TransformNode | null;
-  driveshaft: TransformNode | null;
-  steeringWheel: TransformNode | null;
-  steeringWheelBaseQuat: Quaternion;
   steerFL: TransformNode | null;
   steerFR: TransformNode | null;
   wheelFL: TransformNode | null;
@@ -54,24 +45,16 @@ export interface CarRig {
   suspFR: TransformNode | null;
   suspRL: TransformNode | null;
   suspRR: TransformNode | null;
-  rearAxle: TransformNode | null;
   headlightMat: PBRMaterial | null;
   taillightMat: PBRMaterial | null;
   markerMat: PBRMaterial | null;
   rearMarkerMat: PBRMaterial | null;
-  exteriorPaintMeshes: AbstractMesh[];
-  solidMaterials: Map<AbstractMesh, Material>;
-  xrayMaterials: Map<AbstractMesh, Material>;
-  creaseOutlineMeshes: LinesMesh[];
   baseHeights: {
     suspFL: number;
     suspFR: number;
     suspRL: number;
     suspRR: number;
-    rearAxle: number;
     bodyY: number;
-    engineY: number;
-    engineZ: number;
   };
 }
 
@@ -80,10 +63,8 @@ export type TransmissionMode = 'auto' | 'manual';
 export type DriveMode = 'normal' | 'sport' | 'drift';
 
 export interface CarControlFlags {
-  hoodOpen: boolean;
   doorsOpen: boolean;
   headlightsOn: boolean;
-  xrayMode: boolean;
   hazardsOn: boolean;
   transmissionMode: TransmissionMode;
   driveMode: DriveMode;
@@ -286,7 +267,6 @@ const REAR_RADIUS = 0.355;
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
-const _tmpQuat = new Quaternion();
 const _tmpVel = new Vector3();
 const _tmpFwd = new Vector3();
 
@@ -305,44 +285,158 @@ export function extractYawFromQuat(q: Quaternion): number {
   return Math.atan2(_tmpFwd.x, _tmpFwd.z);
 }
 
-const EXTERIOR_XRAY_NAMES = new Set([
-  'CarBody_Main',
-  'Widebody_Flares',
-  'Hood_Panel',
-  'Roof_And_Pillars',
-  'Door_FL_Panel',
-  'Door_FR_Panel',
-  'FrontBumper_Fascia',
-  'FrontSplitter_Lip',
-  'RearSpoiler_Ducktail',
-  'RearSpoiler_Wing',
-  'RearSpoiler_ThirdBrake',
-  'Roof_SharkFinAntenna',
-  'RearHatch_Wiper',
-  'RearHatch_Emblem',
-  'Rear_LicensePlate',
-  'RearDiffuser_MatteBlack',
-  'RearDiffuser_RedStripe',
-  'FrontGrille_Backing',
-  'FrontGrille_Emblem',
-  'Trim_GrilleBezel',
-  'Trim_Windshield',
-  'Trim_WindowFrame_L',
-  'Trim_WindowFrame_R',
-  'Trim_BPillar_L',
-  'Trim_BPillar_R',
-  'Trim_CPillarDivider_L',
-  'Trim_CPillarDivider_R',
-  'Headlight_Bezels',
-  'TaillightReverseStrip',
-  'WheelWells_Inner',
-  'Windshield_And_Glass',
-  'Door_FL_Glass',
-  'Door_FR_Glass',
-]);
-
 function stripPrefix(name: string, prefix: string): string {
   return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+const UNSEEN_INTERNAL_NODE_NAMES = new Set([
+  'InteriorGroup',
+  'Cabin_Seats_And_Dash',
+  'Hurst_Shifter',
+  'Sport_Shifter',
+  'SteeringWheelPivot',
+  'Steering_Column',
+  'SteeringWheel_Rim',
+  'SteeringWheel_Spokes',
+  'MechanicsGroup',
+  'Chassis_Frame',
+  'EngineAssembly',
+  'V8_EngineBlock',
+  'V8_ValveCovers',
+  'V8_IntakeAndPulleys',
+  'EngineFanPivot',
+  'Engine_CoolingFan',
+  'ShakerScoopPivot',
+  'Engine_AirCleaner',
+  'I4_EngineBlock',
+  'I4_IntakeAndTurbo',
+  'I4_TurboValveCover',
+  'Exhaust_Headers_And_RearPipes',
+  'Exhaust_RearMufflers',
+  'Exhaust_Midpipe',
+  'Exhaust_RearMuffler',
+  'Transmission_4Speed',
+  'DriveshaftPivot',
+  'Driveshaft_Tube',
+  'Front_Halfshafts',
+  'RearAxleAssembly',
+  'Rear_LiveAxle_And_Leafs',
+  'Rear_MultiLinkBeam',
+  'ControlArms_FL',
+  'ControlArms_FR',
+  'CoilSpring_FL',
+  'CoilSpring_FR',
+]);
+
+function isUnseenInternalNode(node: Node): boolean {
+  let cur: Node | null = node;
+  while (cur) {
+    const baseName = (cur.name || '').replace(/_primitive\d+$/, '');
+    const lower = baseName.toLowerCase();
+    if (
+      UNSEEN_INTERNAL_NODE_NAMES.has(baseName) ||
+      lower.includes('creaselines') ||
+      lower.includes('outline')
+    ) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+export function pruneUnseenInternalCarParts(container: AssetContainer): void {
+  const prunedMeshes = container.meshes.filter((m) => isUnseenInternalNode(m));
+  const prunedNodes = container.transformNodes.filter((n) => isUnseenInternalNode(n));
+
+  container.meshes = container.meshes.filter((m) => !isUnseenInternalNode(m));
+  container.transformNodes = container.transformNodes.filter((n) => !isUnseenInternalNode(n));
+  container.rootNodes = container.rootNodes.filter((n) => !isUnseenInternalNode(n));
+
+  for (const m of prunedMeshes) {
+    m.dispose(true, false);
+  }
+  for (const n of prunedNodes) {
+    n.dispose(true, false);
+  }
+
+  const usedGeometries = new Set<Geometry>();
+  const usedMaterials = new Set<Material>();
+  for (const m of container.meshes) {
+    if (m instanceof Mesh && m.geometry) {
+      usedGeometries.add(m.geometry);
+    }
+    const mat = m.material;
+    if (mat) {
+      usedMaterials.add(mat);
+      if ('subMaterials' in mat && Array.isArray((mat as { subMaterials?: (Material | null)[] }).subMaterials)) {
+        for (const sub of (mat as { subMaterials: (Material | null)[] }).subMaterials) {
+          if (sub) usedMaterials.add(sub);
+        }
+      }
+    }
+  }
+
+  const unusedGeometries = container.geometries.filter((g) => !usedGeometries.has(g));
+  container.geometries = container.geometries.filter((g) => usedGeometries.has(g));
+  for (const g of unusedGeometries) {
+    g.dispose();
+  }
+
+  const unusedMaterials = container.materials.filter((mat) => !usedMaterials.has(mat));
+  container.materials = container.materials.filter((mat) => usedMaterials.has(mat));
+  for (const mat of unusedMaterials) {
+    mat.dispose(false, false);
+  }
+}
+
+const INTERNAL_CAR_SHADOW_PARENTS = new Set([
+  'InteriorGroup',
+  'MechanicsGroup',
+  'EngineAssembly',
+  'Chassis_Frame',
+  'Suspension_FL',
+  'Suspension_FR',
+  'Suspension_RL',
+  'Suspension_RR',
+  'RearAxleAssembly',
+  'DriveshaftPivot',
+  'SteeringWheelPivot',
+]);
+
+export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boolean {
+  const clean = stripPrefix(mesh.name || '', prefix);
+  const lower = clean.toLowerCase();
+  if (
+    lower.includes('glass') ||
+    lower.includes('lamp') ||
+    lower.includes('marker') ||
+    lower.includes('reverse') ||
+    lower.includes('lugnuts') ||
+    lower.includes('bigrotor') ||
+    lower.includes('deepdishbarrel') ||
+    lower.includes('blackspokes') ||
+    lower.includes('caliper') ||
+    lower.includes('creaselines') ||
+    lower.includes('blobshadow') ||
+    lower.includes('wiper') ||
+    lower.includes('plate') ||
+    lower.includes('emblem') ||
+    lower.includes('antenna') ||
+    lower.includes('trim_')
+  ) {
+    return false;
+  }
+
+  let cur = mesh.parent;
+  while (cur) {
+    const parentClean = stripPrefix(cur.name || '', prefix);
+    if (INTERNAL_CAR_SHADOW_PARENTS.has(parentClean)) {
+      return false;
+    }
+    cur = cur.parent;
+  }
+  return true;
 }
 
 function clearQuatForEuler(node: TransformNode | null) {
@@ -1271,10 +1365,10 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.albedoColor = Color3.FromHexString('#1a1f29');
       mat.metallic = 0.08;
       mat.roughness = 0.15;
-      mat.alpha = 0.94;
-      mat.transparencyMode = Material.MATERIAL_ALPHABLEND;
+      mat.alpha = 1.0;
+      mat.transparencyMode = Material.MATERIAL_OPAQUE;
       mat.environmentIntensity = 0.65;
-      mat.zOffset = -2;
+      mat.zOffset = 0;
       mat.clearCoat.isEnabled = true;
       mat.clearCoat.intensity = 0.45;
       mat.clearCoat.roughness = 0.08;
@@ -1567,7 +1661,17 @@ export function upgradeChallengerWheels(
   }
 }
 
-export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarRig {
+export interface ChallengerControllerOptions {
+  enableHeadlightSpots?: boolean;
+  initialX?: number;
+  initialZ?: number;
+  physPrefix?: string;
+}
+
+export function extractCarRig(
+  rootNode: TransformNode,
+  prefix = 'player_',
+): CarRig {
   const allNodes = [rootNode, ...rootNode.getDescendants(false)];
   const nodeMap = new Map<string, TransformNode>();
   const meshMap = new Map<string, AbstractMesh>();
@@ -1585,29 +1689,13 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
   const byName = (name: string): TransformNode | null => nodeMap.get(name) ?? null;
   const meshByName = (name: string): AbstractMesh | null => meshMap.get(name) ?? null;
 
-  const sw = byName('SteeringWheelPivot');
-  const steeringWheelBaseQuat = sw?.rotationQuaternion
-    ? sw.rotationQuaternion.clone()
-    : Quaternion.Identity();
-  if (sw && !sw.rotationQuaternion) {
-    sw.rotationQuaternion = steeringWheelBaseQuat.clone();
-  }
-
   const suspFL = byName('Suspension_FL');
   const suspFR = byName('Suspension_FR');
   const suspRL = byName('Suspension_RL');
   const suspRR = byName('Suspension_RR');
-  const rearAxle = byName('RearAxleAssembly');
   const bodyShell = byName('BodyShell');
-  const interiorGroup = byName('InteriorGroup');
-  const chassisFrame = byName('Chassis_Frame');
-  const hoodPivot = byName('HoodPivot');
   const doorFL = byName('Door_FL_Pivot');
   const doorFR = byName('Door_FR_Pivot');
-  const engineAssembly = byName('EngineAssembly');
-  const engineFan = byName('EngineFanPivot');
-  const shakerScoop = byName('ShakerScoopPivot');
-  const driveshaft = byName('DriveshaftPivot');
   const steerFL = byName('SteerKnuckle_FL');
   const steerFR = byName('SteerKnuckle_FR');
   const wheelFL = byName('Wheel_FL');
@@ -1618,36 +1706,24 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
   // Clear glTF quaternions on Euler-animated nodes once at setup
   [
     bodyShell,
-    interiorGroup,
-    chassisFrame,
-    hoodPivot,
     doorFL,
     doorFR,
-    engineAssembly,
-    engineFan,
-    shakerScoop,
-    driveshaft,
     steerFL,
     steerFR,
     wheelFL,
     wheelFR,
     wheelRL,
     wheelRR,
-    rearAxle,
   ].forEach(clearQuatForEuler);
 
-  const exteriorPaintMeshes: AbstractMesh[] = [];
-  const solidMaterials = new Map<AbstractMesh, Material>();
-  const xrayMaterials = new Map<AbstractMesh, Material>();
-
   upgradeChallengerPaintAndGlass(rootNode);
-  const creaseOutlineMeshes = upgradeChallengerGeometryAndOutlines(
+  upgradeChallengerGeometryAndOutlines(
     rootNode,
     rootNode.getScene(),
     prefix,
   );
 
-  for (const [cleanName, mesh] of meshMap.entries()) {
+  for (const mesh of meshMap.values()) {
     mesh.receiveShadows = true;
     const mat = mesh.material;
     if (
@@ -1656,7 +1732,6 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
       !mat.name.includes('CarPaint_Crimson') &&
       !mat.name.includes('CarPaint_PerformanceBlue') &&
       !mat.name.includes('Accent_SportRed') &&
-      !mat.name.includes('Engine_TurboRed') &&
       !mat.name.includes('Wheel_DarkPocket') &&
       !mat.name.includes('Plate_White') &&
       !mat.name.includes('Lamp_WhiteReverse') &&
@@ -1665,23 +1740,9 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
       !mat.name.includes('RacingStripe') &&
       !mat.name.includes('TailPanel_MatteBlack') &&
       !mat.name.includes('Trim_DarkAnodized') &&
-      !mat.name.includes('Engine_CastAluminum') &&
       !mat.name.includes('Tire_Rubber')
     ) {
       mat.environmentIntensity = 0.4;
-    }
-
-    const baseCleanName = cleanName.replace(/_primitive\d+$/, '');
-    if (EXTERIOR_XRAY_NAMES.has(baseCleanName) && mat) {
-      exteriorPaintMeshes.push(mesh);
-      solidMaterials.set(mesh, mat);
-      const xrayClone = mat.clone(`${mesh.name}_xray`);
-      if (xrayClone) {
-        xrayClone.alpha = 0.16;
-        xrayClone.transparencyMode = Material.MATERIAL_ALPHABLEND;
-        xrayClone.disableDepthWrite = true;
-        xrayMaterials.set(mesh, xrayClone);
-      }
     }
   }
 
@@ -1701,17 +1762,8 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
   return {
     root: rootNode,
     bodyShell,
-    interiorGroup,
-    chassisFrame,
-    hoodPivot,
     doorFL,
     doorFR,
-    engineAssembly,
-    engineFan,
-    shakerScoop,
-    driveshaft,
-    steeringWheel: sw,
-    steeringWheelBaseQuat,
     steerFL,
     steerFR,
     wheelFL,
@@ -1722,24 +1774,16 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
     suspFR,
     suspRL,
     suspRR,
-    rearAxle,
     headlightMat: getEmissiveMat('HeadlightLamps', '#fff2d4'),
     taillightMat: getEmissiveMat('TaillightLamps', '#ff2a00'),
     markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
     rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
-    exteriorPaintMeshes,
-    solidMaterials,
-    xrayMaterials,
-    creaseOutlineMeshes,
     baseHeights: {
       suspFL: suspFL ? suspFL.position.y : FRONT_RADIUS,
       suspFR: suspFR ? suspFR.position.y : FRONT_RADIUS,
       suspRL: suspRL ? suspRL.position.y : REAR_RADIUS,
       suspRR: suspRR ? suspRR.position.y : REAR_RADIUS,
-      rearAxle: rearAxle ? rearAxle.position.y : REAR_RADIUS,
       bodyY: bodyShell ? bodyShell.position.y : 0,
-      engineY: engineAssembly ? engineAssembly.position.y : 0.47,
-      engineZ: engineAssembly ? engineAssembly.position.z : 1.36,
     },
   };
 }
@@ -1760,7 +1804,6 @@ export class ChallengerMechanicsController {
   public rpm = 840;
   public gear = 1; // 1..4, 0 = N, -1 = R
 
-  private hoodAnim = 0;
   private doorAnim = 0;
   private pitchRad = 0;
   private rollRad = 0;
@@ -1772,23 +1815,21 @@ export class ChallengerMechanicsController {
   private smoothLongAccel = 0;
   private smoothBrake = 0;
   private shiftDipTimer = 0;
+  private autoShiftCooldown = 0;
   private lastGear = 1;
   private curbBlend = 0;
   private offRoadBlend = 0;
   private wheelspinSlip = 0;
   private visualSteer = 0;
-  private fanAngle = 0;
-  private driveshaftAngle = 0;
   private wheelAngleFront = 0;
   private wheelAngleRear = 0;
-  private engineTorqueRock = 0;
-  private currentXray = false;
   private elapsed = 0;
   private suspOffsets: [number, number, number, number] = [0, 0, 0, 0];
 
-  private headlightLeftSpot: SpotLight;
-  private headlightRightSpot: SpotLight;
-  private taillightReflectLight: PointLight;
+  private headlightLeftSpot: SpotLight | null = null;
+  private headlightRightSpot: SpotLight | null = null;
+  private readonly initialX: number;
+  private readonly initialZ: number;
   private impactCooldown = 0;
   private lastCommandedVx = 0;
   private lastCommandedVz = 0;
@@ -1804,16 +1845,21 @@ export class ChallengerMechanicsController {
     scene: Scene,
     isSoftwareGl: boolean,
     spec: VehicleSpec = CAR_SPECS.challenger,
+    options: ChallengerControllerOptions = {},
   ) {
     this.spec = spec;
     this.rig = rig;
-    const startY = driveSurfaceHeightAt(0, 0).y;
-    this.pos.set(0, startY, 0);
+    this.initialX = options.initialX ?? 0;
+    this.initialZ = options.initialZ ?? 0;
+    const physPrefix = options.physPrefix ?? 'player_';
+    const enableHeadlightSpots = options.enableHeadlightSpots ?? true;
+    const startY = driveSurfaceHeightAt(this.initialX, this.initialZ).y;
+    this.pos.set(this.initialX, startY, this.initialZ);
     this.heaveY = startY;
 
     // Dedicated Havok Dynamic Rigid Body node
-    this.physNode = new TransformNode(`player_phys_${spec.id}`, scene);
-    this.physNode.position.set(0, startY, 0);
+    this.physNode = new TransformNode(`${physPrefix}phys_${spec.id}`, scene);
+    this.physNode.position.set(this.initialX, startY, this.initialZ);
     this.physNode.rotationQuaternion = Quaternion.Identity();
 
     const [bx, by, bz] = spec.physBoxSize;
@@ -1837,71 +1883,50 @@ export class ChallengerMechanicsController {
     this.physBody.setAngularDamping(2.0);
     this.physBody.disablePreStep = true;
 
-    const [hx, hy, hz] = spec.headlightPos;
-    this.headlightLeftSpot = new SpotLight(
-      'headlightL',
-      new Vector3(hx, hy, hz),
-      new Vector3(0, -0.04, 1).normalize(),
-      Math.PI / 4.2,
-      10,
-      scene,
-    );
-    this.headlightLeftSpot.parent = rig.root;
-    this.headlightLeftSpot.diffuse = Color3.FromHexString('#fff1d6');
-    this.headlightLeftSpot.intensity = isSoftwareGl ? 0 : 38;
-    this.headlightLeftSpot.range = 36;
-    this.headlightLeftSpot.setEnabled(!isSoftwareGl);
+    if (enableHeadlightSpots) {
+      const [hx, hy, hz] = spec.headlightPos;
+      this.headlightLeftSpot = new SpotLight(
+        'headlightL',
+        new Vector3(hx, hy, hz),
+        new Vector3(0, -0.04, 1).normalize(),
+        Math.PI / 4.2,
+        10,
+        scene,
+      );
+      this.headlightLeftSpot.parent = rig.root;
+      this.headlightLeftSpot.diffuse = Color3.FromHexString('#fff1d6');
+      this.headlightLeftSpot.intensity = isSoftwareGl ? 0 : 38;
+      this.headlightLeftSpot.range = 36;
+      this.headlightLeftSpot.setEnabled(!isSoftwareGl);
 
-    this.headlightRightSpot = new SpotLight(
-      'headlightR',
-      new Vector3(-hx, hy, hz),
-      new Vector3(0, -0.04, 1).normalize(),
-      Math.PI / 4.2,
-      10,
-      scene,
-    );
-    this.headlightRightSpot.parent = rig.root;
-    this.headlightRightSpot.diffuse = Color3.FromHexString('#fff1d6');
-    this.headlightRightSpot.intensity = isSoftwareGl ? 0 : 38;
-    this.headlightRightSpot.range = 36;
-    this.headlightRightSpot.setEnabled(!isSoftwareGl);
-
-    // Rear taillight PointLight casting soft red specular reflection onto textured asphalt
-    this.taillightReflectLight = new PointLight(
-      'taillightReflectLight',
-      new Vector3(0, spec.taillightY, spec.taillightZ),
-      scene,
-    );
-    this.taillightReflectLight.parent = rig.root;
-    this.taillightReflectLight.diffuse = Color3.FromHexString('#ff2212');
-    this.taillightReflectLight.specular = Color3.FromHexString('#ff3e24');
-    this.taillightReflectLight.intensity = isSoftwareGl ? 0 : 4.2;
-    this.taillightReflectLight.range = 10.5;
-    this.taillightReflectLight.setEnabled(!isSoftwareGl);
+      this.headlightRightSpot = new SpotLight(
+        'headlightR',
+        new Vector3(-hx, hy, hz),
+        new Vector3(0, -0.04, 1).normalize(),
+        Math.PI / 4.2,
+        10,
+        scene,
+      );
+      this.headlightRightSpot.parent = rig.root;
+      this.headlightRightSpot.diffuse = Color3.FromHexString('#fff1d6');
+      this.headlightRightSpot.intensity = isSoftwareGl ? 0 : 38;
+      this.headlightRightSpot.range = 36;
+      this.headlightRightSpot.setEnabled(!isSoftwareGl);
+    }
   }
 
   public dispose() {
-    this.setXray(false);
-    this.headlightLeftSpot.dispose();
-    this.headlightRightSpot.dispose();
-    this.taillightReflectLight.dispose();
+    this.headlightLeftSpot?.dispose();
+    this.headlightRightSpot?.dispose();
     this.physBody.shape?.dispose();
     this.physBody.dispose();
     this.physNode.dispose();
-    for (const outline of this.rig.creaseOutlineMeshes) {
-      outline.dispose();
-    }
-    for (const mat of this.rig.xrayMaterials.values()) {
-      mat.dispose();
-    }
-    this.rig.xrayMaterials.clear();
-    this.rig.solidMaterials.clear();
     this.rig.root.dispose(false, false);
   }
 
-  public resetPosition() {
-    const startY = driveSurfaceHeightAt(0, 0).y;
-    this.pos.set(0, startY, 0);
+  public resetPosition(x = this.initialX, z = this.initialZ) {
+    const startY = driveSurfaceHeightAt(x, z).y;
+    this.pos.set(x, startY, z);
     this.yaw = 0;
     this.speed = 0;
     this.latVel = 0;
@@ -1911,6 +1936,7 @@ export class ChallengerMechanicsController {
     this.smoothLongAccel = 0;
     this.smoothBrake = 0;
     this.shiftDipTimer = 0;
+    this.autoShiftCooldown = 0;
     this.lastGear = 1;
     this.curbBlend = 0;
     this.offRoadBlend = 0;
@@ -1934,12 +1960,26 @@ export class ChallengerMechanicsController {
 
     this.physBody.disablePreStep = false;
     this.needsPreStepSync = true;
-    this.physNode.position.set(0, startY, 0);
+    this.physNode.position.set(x, startY, z);
     if (this.physNode.rotationQuaternion) {
       this.physNode.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
     }
     this.physBody.setLinearVelocity(Vector3.Zero());
     this.physBody.setAngularVelocity(Vector3.Zero());
+  }
+
+  public syncExternalPose(x: number, z: number, yaw: number, speedScale = 0.85) {
+    const y = driveSurfaceHeightAt(x, z).y;
+    this.pos.set(x, y, z);
+    this.yaw = yaw;
+    this.speed *= speedScale;
+    this.latVel *= 0.4;
+    this.physBody.disablePreStep = false;
+    this.needsPreStepSync = true;
+    this.physNode.position.set(x, y, z);
+    if (this.physNode.rotationQuaternion) {
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.physNode.rotationQuaternion);
+    }
   }
 
   public getCommandedVelocity(): { vx: number; vz: number } {
@@ -1981,7 +2021,7 @@ export class ChallengerMechanicsController {
     const vx = sinY * this.speed + cosY * this.latVel;
     const vz = cosY * this.speed - sinY * this.latVel;
     const targetGroundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
-    const vy = (targetGroundY - this.physNode.position.y) * 24.0;
+    const vy = clamp((targetGroundY - this.physNode.position.y) * 18.0, -12, 12);
     this.lastCommandedVx = vx;
     this.lastCommandedVz = vz;
     this.physBody.setLinearVelocity(new Vector3(vx, vy, vz));
@@ -1998,20 +2038,6 @@ export class ChallengerMechanicsController {
       this.gear -= 1;
     } else if (this.gear === 0 && this.speed < 2.2) {
       this.gear = -1;
-    }
-  }
-
-  public setXray(enabled: boolean) {
-    if (this.currentXray === enabled) return;
-    this.currentXray = enabled;
-    for (const mesh of this.rig.exteriorPaintMeshes) {
-      const target = enabled
-        ? this.rig.xrayMaterials.get(mesh)
-        : this.rig.solidMaterials.get(mesh);
-      if (target) mesh.material = target;
-    }
-    for (const outline of this.rig.creaseOutlineMeshes) {
-      outline.isVisible = !enabled;
     }
   }
 
@@ -2032,8 +2058,7 @@ export class ChallengerMechanicsController {
     const safeDt = Math.min(dt, 0.05);
     this.elapsed += safeDt;
     if (this.impactCooldown > 0) this.impactCooldown = Math.max(0, this.impactCooldown - safeDt);
-
-    this.setXray(flags.xrayMode);
+    if (this.autoShiftCooldown > 0) this.autoShiftCooldown = Math.max(0, this.autoShiftCooldown - safeDt);
 
     if (this.needsPreStepSync) {
       this.needsPreStepSync = false;
@@ -2058,10 +2083,10 @@ export class ChallengerMechanicsController {
         this.pendingImpactSpeed = deltaV;
         this.impactCooldown = 0.16;
       }
-      if (deltaV > 0.45) {
+      if (deltaV > 1.15) {
         const sinPre = Math.sin(this.yaw);
         const cosPre = Math.cos(this.yaw);
-        this.speed = clamp(_tmpVel.x * sinPre + _tmpVel.z * cosPre, -15, 65);
+        this.speed = clamp(_tmpVel.x * sinPre + _tmpVel.z * cosPre, -15, 65.5);
         this.latVel = clamp(_tmpVel.x * cosPre - _tmpVel.z * sinPre, -24, 24);
       }
     }
@@ -2130,7 +2155,11 @@ export class ChallengerMechanicsController {
     this.visualSteer = damp(this.visualSteer, targetVisualSteer, 15.0, safeDt);
 
     // 2. 4-Speed Gearbox (Auto OR Pushbutton Manual) + Progressive ABS Braking
-    this.smoothBrake = damp(this.smoothBrake, input.brake, 20.0, safeDt);
+    if (input.throttle > 0.02 && input.brake <= 0.02) {
+      this.smoothBrake = 0;
+    } else {
+      this.smoothBrake = damp(this.smoothBrake, input.brake, 20.0, safeDt);
+    }
     const absMod = 0.92 + 0.08 * Math.exp(-absSpeed / 28.0);
     const peakBrakeDecel = (isSport ? 20.2 : isDrift ? 17.6 : 18.8) * absMod * surfaceGrip;
 
@@ -2146,8 +2175,8 @@ export class ChallengerMechanicsController {
     if (input.handbrake) {
       brakeDecel = isDrift ? 7.6 : 13.8;
     } else if (isManual) {
-      if (input.brake > 0.02 || this.smoothBrake > 0.02) {
-        brakeDecel = peakBrakeDecel * this.smoothBrake;
+      if (input.brake > 0.02 || (this.smoothBrake > 0.02 && input.throttle <= 0.02)) {
+        brakeDecel = peakBrakeDecel * (input.brake > 0.02 ? Math.max(input.brake, this.smoothBrake) : this.smoothBrake);
       } else if (this.gear === 0) {
         engineAccel = 0;
       } else if (this.gear === -1) {
@@ -2178,9 +2207,9 @@ export class ChallengerMechanicsController {
           brakeDecel = (4 - gearIdx) * 0.36;
         }
       }
-    } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45)) {
+    } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && input.throttle <= 0.02)) {
       if (this.gear !== -1 && this.speed > 0.45) {
-        brakeDecel = peakBrakeDecel * this.smoothBrake;
+        brakeDecel = peakBrakeDecel * (input.brake > 0.02 ? Math.max(input.brake, this.smoothBrake) : this.smoothBrake);
         // FH5-style performance auto-downshift under braking so corners exit in the powerband
         if (this.speed < 12.2) this.gear = 1;
         else if (this.speed < 24.5 && this.gear > 2) this.gear = 2;
@@ -2197,12 +2226,18 @@ export class ChallengerMechanicsController {
         if (this.gear < 1) this.gear = 1;
         const fwd = Math.max(0, this.speed);
         const shiftBias = isSport ? 1.08 : 1.0;
-        if (this.gear === 1 && fwd > 16.2 * shiftBias) this.gear = 2;
-        else if (this.gear === 2 && fwd > 28.8 * shiftBias) this.gear = 3;
-        else if (this.gear === 3 && fwd > 42.6 * shiftBias) this.gear = 4;
-        else if (this.gear === 4 && fwd < 36.5 + kickdown * 4.5) this.gear = 3;
-        else if (this.gear === 3 && fwd < 23.0 + kickdown * 3.5) this.gear = 2;
-        else if (this.gear === 2 && fwd < 11.8 + kickdown * 2.5) this.gear = 1;
+        if (this.autoShiftCooldown <= 0) {
+          const prevGear = this.gear;
+          if (this.gear === 1 && fwd > 16.8 * shiftBias) this.gear = 2;
+          else if (this.gear === 2 && fwd > 29.4 * shiftBias) this.gear = 3;
+          else if (this.gear === 3 && fwd > 43.0 * shiftBias) this.gear = 4;
+          else if (this.gear === 4 && fwd < 35.0 + kickdown * 2.4) this.gear = 3;
+          else if (this.gear === 3 && fwd < 22.2 + kickdown * 2.0) this.gear = 2;
+          else if (this.gear === 2 && fwd < 10.8 + kickdown * 1.6) this.gear = 1;
+          if (this.gear !== prevGear) {
+            this.autoShiftCooldown = 0.45;
+          }
+        }
 
         const gearIdx = this.gear - 1;
         const maxGearSpd = gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0);
@@ -2216,14 +2251,14 @@ export class ChallengerMechanicsController {
       else if (this.speed < 37.0) this.gear = 3;
     }
 
-    // Authentic mechanical upshift torque dip pulse
+    // Subtle smooth upshift transition without bucking or dropping momentum
     if (this.gear > this.lastGear && this.gear >= 2 && input.throttle > 0.35) {
-      this.shiftDipTimer = 0.085;
+      this.shiftDipTimer = 0.045;
     }
     this.lastGear = this.gear;
     if (this.shiftDipTimer > 0) {
       this.shiftDipTimer = Math.max(0, this.shiftDipTimer - safeDt);
-      engineAccel *= 0.28;
+      engineAccel *= 0.82;
     }
 
     // 3. Dynamic Weight Transfer (Trail Braking & Throttle Squat)
@@ -2392,7 +2427,7 @@ export class ChallengerMechanicsController {
     const vx = sinY * this.speed + cosY * this.latVel;
     const vz = cosY * this.speed - sinY * this.latVel;
     const targetGroundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
-    const vy = (targetGroundY - this.physNode.position.y) * 24.0;
+    const vy = clamp((targetGroundY - this.physNode.position.y) * 18.0, -12, 12);
 
     this.lastCommandedVx = vx;
     this.lastCommandedVz = vz;
@@ -2450,11 +2485,6 @@ export class ChallengerMechanicsController {
     if (this.rig.steerFL) this.rig.steerFL.rotation.y = flAngle;
     if (this.rig.steerFR) this.rig.steerFR.rotation.y = frAngle;
 
-    if (this.rig.steeringWheel && this.rig.steeringWheel.rotationQuaternion) {
-      Quaternion.RotationAxisToRef(Axis.Y, -this.visualSteer * 6.5, _tmpQuat);
-      this.rig.steeringWheelBaseQuat.multiplyToRef(_tmpQuat, this.rig.steeringWheel.rotationQuaternion);
-    }
-
     // 5. Wheel Spin & Gearbox Engine RPM
     const absSpeed = Math.abs(this.speed);
     const frontRollSpeed = input.brake > 0.65 ? this.speed * 0.28 : this.speed;
@@ -2475,9 +2505,6 @@ export class ChallengerMechanicsController {
     if (this.rig.wheelRL) this.rig.wheelRL.rotation.x = this.wheelAngleRear;
     if (this.rig.wheelRR) this.rig.wheelRR.rotation.x = this.wheelAngleRear;
 
-    this.driveshaftAngle += (isBurnout ? 22.0 : wheelOmegaRear) * this.spec.finalDrive * safeDt;
-    if (this.rig.driveshaft) this.rig.driveshaft.rotation.z = this.driveshaftAngle;
-
     let targetRpm = 840;
     if (
       input.revBlip ||
@@ -2495,23 +2522,6 @@ export class ChallengerMechanicsController {
     }
     targetRpm = clamp(targetRpm, 800, 6500);
     this.rpm = damp(this.rpm, targetRpm, input.throttle > 0.1 || input.revBlip ? 9.5 : 4.2, safeDt);
-
-    this.fanAngle += (this.rpm / 60) * Math.PI * 2 * 0.22 * safeDt;
-    if (this.rig.engineFan) this.rig.engineFan.rotation.z = this.fanAngle;
-
-    // 6. Engine Torque Rock & Shaker Hood Scoop Vibration
-    const torqueImpulse = (input.revBlip ? 1.0 : input.throttle) * 0.042;
-    const camIdleLope = Math.sin(this.elapsed * 28.0) * 0.004 + Math.sin(this.elapsed * 43.0) * 0.002;
-    const highRpmBuzz =
-      Math.sin(this.elapsed * (40 + this.rpm * 0.02)) * (0.0015 + (this.rpm / 6500) * 0.004);
-    this.engineTorqueRock = damp(this.engineTorqueRock, torqueImpulse, 10.0, safeDt);
-
-    if (this.rig.engineAssembly) {
-      this.rig.engineAssembly.rotation.z = -(this.engineTorqueRock + camIdleLope + highRpmBuzz);
-    }
-    if (this.rig.shakerScoop) {
-      this.rig.shakerScoop.rotation.z = -(this.engineTorqueRock * 0.65 + highRpmBuzz * 1.2);
-    }
 
     // 7. 4-Corner Tire Footprint Sampling (including 3D Curbs) & Suspension Articulation + Pitch/Roll
     const getCornerWorld = (lx: number, lz: number) => ({
@@ -2641,29 +2651,9 @@ export class ChallengerMechanicsController {
     if (this.rig.suspRL) this.rig.suspRL.position.y = this.rig.baseHeights.suspRL + tRL;
     if (this.rig.suspRR) this.rig.suspRR.position.y = this.rig.baseHeights.suspRR + tRR;
 
-    if (this.rig.rearAxle) {
-      this.rig.rearAxle.position.y = this.rig.baseHeights.rearAxle + (tRL + tRR) * 0.5;
-      this.rig.rearAxle.rotation.z = Math.atan2(tRL - tRR, rearHalfTrack * 2);
-    }
-
-    this.suspOffsets = [
-      (dFL - this.pitchRad * 1.15 + this.rollRad * 0.72) * 1000,
-      (dFR - this.pitchRad * 1.15 - this.rollRad * 0.72) * 1000,
-      (dRL + this.pitchRad * 1.15 + this.rollRad * 0.72) * 1000,
-      (dRR + this.pitchRad * 1.15 - this.rollRad * 0.72) * 1000,
-    ];
-
-    for (const node of [this.rig.bodyShell, this.rig.interiorGroup, this.rig.chassisFrame]) {
-      if (node) {
-        node.rotation.x = this.pitchRad;
-        node.rotation.z = this.rollRad;
-      }
-    }
-    if (this.rig.engineAssembly) {
-      this.rig.engineAssembly.rotation.x = this.pitchRad;
-      this.rig.engineAssembly.rotation.z = this.rollRad;
-      this.rig.engineAssembly.position.y =
-        this.rig.baseHeights.engineY - this.rig.baseHeights.engineZ * Math.sin(this.pitchRad);
+    if (this.rig.bodyShell) {
+      this.rig.bodyShell.rotation.x = this.pitchRad;
+      this.rig.bodyShell.rotation.z = this.rollRad;
     }
 
     // Apply visual car root transform (true physical yaw + ground slope)
@@ -2677,18 +2667,18 @@ export class ChallengerMechanicsController {
       );
     }
 
-    // 8. Articulated Hood & Doors
-    this.hoodAnim = damp(this.hoodAnim, flags.hoodOpen ? 1.0 : 0.0, 6.5, safeDt);
-    this.doorAnim = damp(this.doorAnim, flags.doorsOpen ? 1.0 : 0.0, 6.5, safeDt);
-
-    if (this.rig.hoodPivot) {
-      this.rig.hoodPivot.rotation.x = -this.hoodAnim * 48 * DEG2RAD;
-    }
-    if (this.rig.doorFL) {
-      this.rig.doorFL.rotation.y = -this.doorAnim * 56 * DEG2RAD;
-    }
-    if (this.rig.doorFR) {
-      this.rig.doorFR.rotation.y = this.doorAnim * 56 * DEG2RAD;
+    // 8. Articulated Doors (only animate when open or closing)
+    if (flags.doorsOpen || this.doorAnim > 0.001) {
+      this.doorAnim = damp(this.doorAnim, flags.doorsOpen ? 1.0 : 0.0, 6.5, safeDt);
+      if (this.doorAnim <= 0.001 && !flags.doorsOpen) {
+        this.doorAnim = 0;
+      }
+      if (this.rig.doorFL) {
+        this.rig.doorFL.rotation.y = -this.doorAnim * 56 * DEG2RAD;
+      }
+      if (this.rig.doorFR) {
+        this.rig.doorFR.rotation.y = this.doorAnim * 56 * DEG2RAD;
+      }
     }
 
     // 9. Headlights, Taillights, Brake Lights & Hazard Blinkers
@@ -2697,21 +2687,15 @@ export class ChallengerMechanicsController {
       this.rig.headlightMat.emissiveIntensity = flags.headlightsOn ? 3.4 : 0.4;
     }
     const spotEnabled = flags.headlightsOn && !isSoftwareGl;
-    if (this.headlightLeftSpot.isEnabled() !== spotEnabled) {
+    if (this.headlightLeftSpot && this.headlightLeftSpot.isEnabled() !== spotEnabled) {
       this.headlightLeftSpot.setEnabled(spotEnabled);
+    }
+    if (this.headlightRightSpot && this.headlightRightSpot.isEnabled() !== spotEnabled) {
       this.headlightRightSpot.setEnabled(spotEnabled);
     }
 
     if (this.rig.taillightMat) {
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.25 : flags.headlightsOn ? 1.8 : 1.1;
-    }
-
-    const tailReflectEnabled = !isSoftwareGl && (flags.headlightsOn || isBraking);
-    if (this.taillightReflectLight.isEnabled() !== tailReflectEnabled) {
-      this.taillightReflectLight.setEnabled(tailReflectEnabled);
-    }
-    if (tailReflectEnabled) {
-      this.taillightReflectLight.intensity = isBraking ? 10.5 : 4.2;
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 3.2 : flags.headlightsOn ? 1.6 : 1.0;
     }
 
     const blinkOn = flags.hazardsOn && Math.floor(this.elapsed * 2.4) % 2 === 0;

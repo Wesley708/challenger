@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Video, Volume2, VolumeX } from 'lucide-react';
+import { Activity, Maximize, Minimize, Pause, Play, RotateCcw, Video, Volume2, VolumeX } from 'lucide-react';
 import {
   ArrowSteeringControl,
   MiniMapRadar,
@@ -10,7 +10,7 @@ import {
 import { CAR_SPECS, type CarControlFlags, type CarTelemetry } from './engine/carMechanics';
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 
-const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'engine', 'suspension'];
+const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
 
 const INITIAL_TELEMETRY: CarTelemetry = {
   speedKmh: 0,
@@ -56,6 +56,15 @@ export default function App() {
   const [, setCameraPreset] = useState<CameraPreset>('chase');
   const [audioOn, setAudioOn] = useState(true);
   const [paused, setPaused] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFps, setShowFps] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('challenger_show_fps') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [fps, setFps] = useState(60);
   const [handbrakeHeld, setHandbrakeHeld] = useState(false);
   const [compactHud, setCompactHud] = useState(() =>
     typeof window !== 'undefined'
@@ -64,10 +73,8 @@ export default function App() {
   );
 
   const [flags, setFlags] = useState<CarControlFlags>({
-    hoodOpen: false,
     doorsOpen: false,
     headlightsOn: true,
-    xrayMode: false,
     hazardsOn: false,
     transmissionMode: 'auto',
     driveMode: 'normal',
@@ -98,6 +105,44 @@ export default function App() {
     setAudioOn((prev) => {
       const next = !prev;
       return sceneRef.current?.toggleAudio(next) ?? next;
+    });
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      const rootEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      const activeEl = document.fullscreenElement || doc.webkitFullscreenElement;
+      if (activeEl) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else if (rootEl.requestFullscreen) {
+        await rootEl.requestFullscreen();
+      } else if (rootEl.webkitRequestFullscreen) {
+        await rootEl.webkitRequestFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen is blocked by browser or iframe policy
+    }
+  }, []);
+
+  const handleToggleFps = useCallback(() => {
+    setShowFps((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('challenger_show_fps', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
     });
   }, []);
 
@@ -176,8 +221,19 @@ export default function App() {
       const next = window.innerWidth < 768 || window.innerHeight <= 560;
       setCompactHud((prev) => (prev === next ? prev : next));
     };
+    const onFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    onFullscreenChange();
+    return () => {
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -194,6 +250,19 @@ export default function App() {
   }, [loaded, audioOn, paused]);
 
   useEffect(() => {
+    if (!loaded || !showFps) return;
+    const sample = () => {
+      const nextFps = sceneRef.current?.getFps();
+      if (typeof nextFps === 'number' && Number.isFinite(nextFps) && nextFps > 0) {
+        setFps(nextFps);
+      }
+    };
+    sample();
+    const timer = window.setInterval(sample, 250);
+    return () => window.clearInterval(timer);
+  }, [loaded, showFps]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -205,10 +274,6 @@ export default function App() {
         cycleCamera();
       } else if (e.code === 'KeyL') {
         updateFlags({ headlightsOn: !flags.headlightsOn });
-      } else if (e.code === 'KeyF') {
-        updateFlags({ hoodOpen: !flags.hoodOpen });
-      } else if (e.code === 'KeyX') {
-        updateFlags({ xrayMode: !flags.xrayMode });
       } else if (e.code === 'KeyB') {
         handleHorn();
       } else if (e.code === 'Space') {
@@ -222,8 +287,6 @@ export default function App() {
   }, [
     cycleCamera,
     flags.headlightsOn,
-    flags.hoodOpen,
-    flags.xrayMode,
     handleHorn,
     handleStartRace,
     handleTogglePause,
@@ -290,62 +353,113 @@ export default function App() {
       {/* Top-Right Minimalist Translucent Glassmorphism Circular Buttons */}
       {loaded && (
         <div
-          className={`fixed top-0 right-0 z-20 flex items-center ${
-            compactHud ? 'p-3 gap-2.5' : 'p-4 sm:p-5 gap-3'
+          className={`fixed top-0 right-0 z-20 flex flex-col items-end ${
+            compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
           }`}
         >
-          <button
-            type="button"
-            onClick={cycleCamera}
-            aria-label="Alternar câmera"
-            title="Câmera (C)"
-            className={`${
-              compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
-          >
-            <Video
-              className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
-              strokeWidth={1.8}
-            />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleAudio}
-            aria-label={audioOn ? 'Desativar som' : 'Ativar som'}
-            title={audioOn ? 'Som ativado' : 'Som desativado'}
-            className={`${
-              compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
-          >
-            {audioOn ? (
-              <Volume2 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-            ) : (
-              <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTogglePause}
-            aria-label={paused ? 'Retomar corrida' : 'Pausar corrida'}
-            title={paused ? 'Retomar (Esc)' : 'Pausar (Esc)'}
-            className={`${
-              compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
-          >
-            {paused ? (
-              <Play
-                className={compactHud ? 'w-4 h-4 fill-white ml-0.5' : 'w-5 h-5 fill-white ml-0.5'}
-                strokeWidth={2}
-              />
-            ) : (
-              <Pause
+          <div className={`flex items-center ${compactHud ? 'gap-2.5' : 'gap-3'}`}>
+            <button
+              type="button"
+              onClick={cycleCamera}
+              aria-label="Alternar câmera"
+              title="Câmera (C)"
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+            >
+              <Video
                 className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
-                strokeWidth={2}
+                strokeWidth={1.8}
               />
-            )}
-          </button>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleAudio}
+              aria-label={audioOn ? 'Desativar som' : 'Ativar som'}
+              title={audioOn ? 'Som ativado' : 'Som desativado'}
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+            >
+              {audioOn ? (
+                <Volume2 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+              ) : (
+                <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggleFullscreen()}
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+            >
+              {isFullscreen ? (
+                <Minimize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+              ) : (
+                <Maximize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTogglePause}
+              aria-label={paused ? 'Retomar corrida' : 'Pausar corrida'}
+              title={paused ? 'Retomar (Esc)' : 'Pausar (Esc)'}
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+            >
+              {paused ? (
+                <Play
+                  className={compactHud ? 'w-4 h-4 fill-white ml-0.5' : 'w-5 h-5 fill-white ml-0.5'}
+                  strokeWidth={2}
+                />
+              ) : (
+                <Pause
+                  className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
+                  strokeWidth={2}
+                />
+              )}
+            </button>
+          </div>
+
+          {showFps && (
+            <div
+              className="pointer-events-none select-none flex items-baseline gap-1 font-display italic pr-0.5"
+              style={{ filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.9))' }}
+            >
+              <span
+                className={`${
+                  compactHud ? 'text-[14px]' : 'text-[16px] sm:text-[18px]'
+                } font-bold tracking-wider ${
+                  fps >= 50 ? 'text-[#e4fbff]' : fps >= 30 ? 'text-[#fef08a]' : 'text-[#fca5a5]'
+                }`}
+                style={{
+                  fontVariantNumeric: 'tabular-nums',
+                  textShadow:
+                    fps >= 50
+                      ? '0 0 10px rgba(34, 211, 238, 0.78), 0 0 2px rgba(255, 255, 255, 0.9)'
+                      : fps >= 30
+                        ? '0 0 10px rgba(250, 204, 21, 0.72), 0 0 2px rgba(255, 255, 255, 0.75)'
+                        : '0 0 10px rgba(248, 113, 113, 0.78), 0 0 2px rgba(255, 255, 255, 0.75)',
+                }}
+              >
+                {fps}
+              </span>
+              <span
+                className={`${
+                  compactHud ? 'text-[11px]' : 'text-[12px] sm:text-[13px]'
+                } font-semibold tracking-wider text-zinc-100/95`}
+              >
+                FPS
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -354,7 +468,11 @@ export default function App() {
         <RaceStartBanner
           racePhase={telemetry.racePhase}
           countdownLights={telemetry.countdownLights}
-          totalRaceMs={telemetry.totalRaceMs}
+          totalRaceMs={
+            telemetry.racePhase === 'racing' && telemetry.totalRaceMs >= 2100
+              ? 3000
+              : telemetry.totalRaceMs
+          }
           onStartRace={handleStartRace}
           compact={compactHud}
         />
@@ -368,7 +486,7 @@ export default function App() {
           }`}
         >
           <ArrowSteeringControl
-            steerDeg={telemetry.steerDeg}
+            steerDeg={telemetry.steerDeg > 2 ? 10 : telemetry.steerDeg < -2 ? -10 : 0}
             onSteerChange={handleSteerChange}
             compact={compactHud}
           />
@@ -383,8 +501,8 @@ export default function App() {
           }`}
         >
           <PedalsControl
-            throttleActive={telemetry.throttle}
-            brakeActive={telemetry.brake}
+            throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
+            brakeActive={telemetry.brake > 0.05 ? 1 : 0}
             onThrottleChange={handleThrottleChange}
             onBrakeChange={handleBrakeChange}
             handbrakeActive={handbrakeHeld}
@@ -417,6 +535,31 @@ export default function App() {
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>REINICIAR</span>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showFps}
+                onClick={handleToggleFps}
+                className="w-full rounded-xl border border-white/25 bg-black/30 hover:bg-black/45 px-4 py-2.5 font-display text-sm font-semibold tracking-wider text-zinc-100 flex items-center justify-between transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-cyan-300" />
+                  <span>MEDIDOR FPS</span>
+                </span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                    showFps
+                      ? 'border-cyan-200/70 bg-cyan-400/75 shadow-[0_0_10px_rgba(34,211,238,0.55)]'
+                      : 'border-white/25 bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                      showFps ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
               </button>
             </div>
           </div>

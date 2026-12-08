@@ -291,18 +291,19 @@ export class VolumetricExhaustSmokeSystem {
     // 1. Emitir esferas facetadas low poly pelos dois escapamentos e pneus traseiros no drift
     for (let v = 0; v < vehicles.length; v++) {
       const src = vehicles[v];
+      const rootPos = src.root.position;
+      const dxApprox = rootPos.x - camPos.x;
+      const dyApprox = rootPos.y - camPos.y;
+      const dzApprox = rootPos.z - camPos.z;
+      const carDistSq = dxApprox * dxApprox + dyApprox * dyApprox + dzApprox * dzApprox;
+      if (!src.isPlayer && carDistSq > 145 * 145) {
+        continue;
+      }
+
       src.root.computeWorldMatrix(true);
       const anchor = src.bodyShell ?? src.root;
       anchor.computeWorldMatrix(true);
       const bodyMat = anchor.getWorldMatrix();
-
-      const dxCam = anchor.absolutePosition.x - camPos.x;
-      const dyCam = anchor.absolutePosition.y - camPos.y;
-      const dzCam = anchor.absolutePosition.z - camPos.z;
-      const carDistSq = dxCam * dxCam + dyCam * dyCam + dzCam * dzCam;
-      if (!src.isPlayer && carDistSq > 145 * 145) {
-        continue;
-      }
 
       Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
       _worldBack.normalize();
@@ -389,16 +390,18 @@ export class VolumetricExhaustSmokeSystem {
       while (acc >= 1.0) {
         acc -= 1.0;
 
-        // Emite sempre nos dois lados (esquerdo e direito)
-        let emitIndices: number[];
-        if (tips.length <= 2) {
-          emitIndices = tips.length === 1 ? [0] : [0, 1];
+        // Emite sempre nos dois lados (esquerdo e direito) sem alocar arrays temporários
+        if (tips.length <= 1) {
+          spawnExhaustPuff(0, 0);
+        } else if (tips.length === 2) {
+          spawnExhaustPuff(0, 0);
+          spawnExhaustPuff(1, 0);
+        } else if (Math.random() < 0.5) {
+          spawnExhaustPuff(0, 0);
+          spawnExhaustPuff(2, 0);
         } else {
-          emitIndices = Math.random() < 0.5 ? [0, 2] : [1, 3];
-        }
-
-        for (let k = 0; k < emitIndices.length; k++) {
-          spawnExhaustPuff(emitIndices[k], 0);
+          spawnExhaustPuff(1, 0);
+          spawnExhaustPuff(3, 0);
         }
       }
       this.emitAccumByVehicle.set(src.id, acc);

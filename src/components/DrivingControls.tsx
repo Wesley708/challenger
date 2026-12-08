@@ -264,7 +264,7 @@ export function SteeringWheelControl({
   );
 }
 
-export function ArrowSteeringControl({
+export const ArrowSteeringControl = React.memo(function ArrowSteeringControl({
   steerDeg,
   onSteerChange,
   compact = false,
@@ -359,7 +359,7 @@ export function ArrowSteeringControl({
       {renderBevelButton(-1, rightActive, 'Virar à Direita', 'Direita (D ou →)')}
     </div>
   );
-}
+});
 
 export function SliderSteeringControl({
   steerDeg,
@@ -846,7 +846,7 @@ interface PedalsProps {
   compact?: boolean;
 }
 
-export function PedalsControl({
+export const PedalsControl = React.memo(function PedalsControl({
   throttleActive,
   brakeActive,
   onThrottleChange,
@@ -1047,7 +1047,7 @@ export function PedalsControl({
       </button>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*            AUTHENTIC AUTOMOTIVE DUAL ANALOG INSTRUMENT CLUSTER            */
@@ -1584,7 +1584,7 @@ interface MiniMapProps {
   compact?: boolean;
 }
 
-export function MiniMapRadar({
+export const MiniMapRadar = React.memo(function MiniMapRadar({
   posX,
   posZ,
   yawRad,
@@ -1661,7 +1661,7 @@ export function MiniMapRadar({
       </svg>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*                               RACE HUD STRIP                               */
@@ -1692,7 +1692,7 @@ interface RaceHudStripProps {
   compact?: boolean;
 }
 
-export function RaceHudStrip({
+export const RaceHudStrip = React.memo(function RaceHudStrip({
   lap,
   totalLaps,
   position,
@@ -1774,7 +1774,7 @@ export function RaceHudStrip({
       </div>
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*                     FLOATING TRANSLUCENT START BANNER                      */
@@ -1788,7 +1788,7 @@ interface RaceStartBannerProps {
   compact?: boolean;
 }
 
-export function RaceStartBanner({
+export const RaceStartBanner = React.memo(function RaceStartBanner({
   racePhase,
   countdownLights,
   totalRaceMs,
@@ -1884,7 +1884,7 @@ export function RaceStartBanner({
       )}
     </div>
   );
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /*                            RACE FINISH OVERLAY                             */
