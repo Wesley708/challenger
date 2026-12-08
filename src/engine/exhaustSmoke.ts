@@ -26,6 +26,8 @@ export interface ExhaustVehicleSource {
   driftFactor: number; // 0..1 (burnout / tire slip)
   heatBurst: number; // 0..1 (upshift / rev blip)
   isPlayer: boolean;
+  exhaustTipOffsets?: ReadonlyArray<readonly [number, number, number]>;
+  rearTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
 }
 
 interface PuffParticle {
@@ -487,8 +489,11 @@ export class VolumetricExhaustSmokeSystem {
       const load = Math.max(src.throttle, src.rpmNorm * 0.72, src.heatBurst);
       const isIdling = load < 0.25 && Math.abs(src.speed) < 2.5;
 
+      const tips = src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0 ? src.exhaustTipOffsets : QUAD_TIP_OFFSETS;
+      const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
+
       const spawnExhaustPuff = (tipIdx: number, preAge = 0) => {
-        const tip = QUAD_TIP_OFFSETS[tipIdx];
+        const tip = tips[tipIdx % tips.length];
         const slot = this.allocSlot();
         if (!slot) return;
 
@@ -542,7 +547,7 @@ export class VolumetricExhaustSmokeSystem {
       if (!this.seededVehicles.has(src.id)) {
         this.seededVehicles.add(src.id);
         spawnExhaustPuff(0, 0.12);
-        spawnExhaustPuff(3, 0.20);
+        spawnExhaustPuff(tips.length - 1, 0.20);
       }
 
       const baseHz = src.isPlayer ? 3.2 + load * 7.2 : 2.2 + load * 4.4;
@@ -554,12 +559,24 @@ export class VolumetricExhaustSmokeSystem {
       while (acc >= 1.0) {
         acc -= 1.0;
 
-        const emitIndices =
-          src.heatBurst > 0.2 || (src.isPlayer && load > 0.88)
-            ? [0, 1, 2, 3]
-            : Math.random() < 0.5
-              ? [0, 2]
-              : [1, 3];
+        let emitIndices: number[];
+        if (tips.length <= 2) {
+          emitIndices =
+            tips.length === 1
+              ? [0]
+              : src.heatBurst > 0.2 || (src.isPlayer && load > 0.45)
+                ? [0, 1]
+                : Math.random() < 0.5
+                  ? [0]
+                  : [1];
+        } else {
+          emitIndices =
+            src.heatBurst > 0.2 || (src.isPlayer && load > 0.88)
+              ? [0, 1, 2, 3]
+              : Math.random() < 0.5
+                ? [0, 2]
+                : [1, 3];
+        }
 
         for (let k = 0; k < emitIndices.length; k++) {
           spawnExhaustPuff(emitIndices[k], 0);
@@ -576,8 +593,8 @@ export class VolumetricExhaustSmokeSystem {
 
         while (tireAcc >= 1.0) {
           tireAcc -= 1.0;
-          for (let t = 0; t < REAR_TIRE_OFFSETS.length; t++) {
-            const tp = REAR_TIRE_OFFSETS[t];
+          for (let t = 0; t < rearTires.length; t++) {
+            const tp = rearTires[t];
             const slot = this.allocSlot();
             if (!slot) break;
 

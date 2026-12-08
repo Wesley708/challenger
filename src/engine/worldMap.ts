@@ -27,6 +27,7 @@ import {
 } from '@babylonjs/core';
 import { DestructibleWorldManager } from './destructibleProps';
 import {
+  clearCurbSurfaces,
   getBridgeSpineSamples,
   getCircuitLength,
   getCurvePointAt,
@@ -35,6 +36,7 @@ import {
   groundHeightAt,
   isBridgeCorridor,
   isOverBridgeDeck,
+  registerCurbSurfaceQuad,
   ROAD_WIDTH,
   terrainBedHeightAt,
   TRACK_WAYPOINTS,
@@ -2146,6 +2148,7 @@ export function buildDrivingWorld(
   isMobile: boolean,
   isSoftwareGl: boolean,
 ): WorldBuildResult {
+  clearCurbSurfaces();
   const worldRoot = new TransformNode('DrivingWorld', scene);
   const colliderRoot = new TransformNode('StaticColliders', scene);
   const destructibleWorld = new DestructibleWorldManager(scene, worldRoot);
@@ -3105,6 +3108,9 @@ export function buildDrivingWorld(
           emitCurbQuad(bucket, sa[0], sa[1], sb[0], sb[1]);
           emitCurbQuad(bucket, sa[1], sa[2], sb[1], sb[2]);
           emitCurbQuad(bucket, sa[2], sa[3], sb[2], sb[3]);
+          registerCurbSurfaceQuad(sa[0], sa[1], sb[0], sb[1]);
+          registerCurbSurfaceQuad(sa[1], sa[2], sb[1], sb[2]);
+          registerCurbSurfaceQuad(sa[2], sa[3], sb[2], sb[3]);
         }
       }
     }

@@ -813,7 +813,7 @@ interface PedalsProps {
   onThrottleChange: (value: number) => void;
   onBrakeChange: (value: number) => void;
   handbrakeActive?: boolean;
-  onToggleHandbrake?: () => void;
+  onHandbrakeChange?: (active: boolean) => void;
   compact?: boolean;
 }
 
@@ -823,7 +823,7 @@ export function PedalsControl({
   onThrottleChange,
   onBrakeChange,
   handbrakeActive = false,
-  onToggleHandbrake,
+  onHandbrakeChange,
   compact = false,
 }: PedalsProps) {
   const isBraking = brakeActive > 0.05;
@@ -846,14 +846,26 @@ export function PedalsControl({
 
   return (
     <div className={`select-none touch-none flex items-end ${compact ? 'gap-1' : 'gap-2 sm:gap-3'}`}>
-      {/* Handbrake / Emergency Brake Button */}
-      {onToggleHandbrake && (
+      {/* Drift Handbrake Button (Hold to engage, release to disengage) */}
+      {onHandbrakeChange && (
         <button
           type="button"
-          onClick={onToggleHandbrake}
-          aria-label="Freio de Mão"
-          title="Freio de Mão (Espaço)"
-          className={`${
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            onHandbrakeChange(true);
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            onHandbrakeChange(false);
+          }}
+          onPointerCancel={() => onHandbrakeChange(false)}
+          onLostPointerCapture={() => onHandbrakeChange(false)}
+          aria-label="Freio de Mão Drift"
+          title="Freio de Mão Drift — Segurar (Espaço)"
+          className={`touch-none select-none ${
             compact ? 'h-14 w-8 rounded-xl gap-0.5' : 'h-20 w-14 sm:h-24 sm:w-16 rounded-2xl gap-1'
           } border flex flex-col items-center justify-center transition-all cursor-pointer shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${
             handbrakeActive
@@ -869,7 +881,7 @@ export function PedalsControl({
             P
           </div>
           <span className={`${compact ? 'text-[7px]' : 'text-[9px]'} font-bold tracking-wider`}>
-            PARK
+            DRIFT
           </span>
         </button>
       )}
@@ -982,7 +994,6 @@ export interface SpeedClusterProps {
   compact?: boolean;
   onHorn?: () => void;
   onToggleHazards?: () => void;
-  onToggleHandbrake?: () => void;
 }
 
 export function CarInstrumentCluster({
@@ -1495,6 +1506,7 @@ interface MiniMapProps {
   posZ: number;
   yawRad: number;
   npcDots?: RaceNpcDot[];
+  playerColor?: string;
   compact?: boolean;
 }
 
@@ -1503,6 +1515,7 @@ export function MiniMapRadar({
   posZ,
   yawRad,
   npcDots = [],
+  playerColor = '#ef4444',
   compact = false,
 }: MiniMapProps) {
   const mapData = useMemo(() => getMiniMapData(), []);
@@ -1564,9 +1577,9 @@ export function MiniMapRadar({
           />
         ))}
 
-        {/* Player Challenger Live Triangle */}
+        {/* Player Live Triangle */}
         <g transform={`translate(${carSvgX.toFixed(1)}, ${carSvgY.toFixed(1)}) rotate(${carRotDeg.toFixed(1)})`}>
-          <polygon points="0,-38 25,28 0,14 -25,28" fill="#ef4444" stroke="#ffffff" strokeWidth="4.8" />
+          <polygon points="0,-38 25,28 0,14 -25,28" fill={playerColor} stroke="#ffffff" strokeWidth="4.8" />
         </g>
       </svg>
     </div>
@@ -1651,6 +1664,7 @@ interface RaceFinishOverlayProps {
   totalRaceMs: number;
   bestLapMs: number | null;
   standings: RaceStandingEntry[];
+  vehicleName?: string;
   onRestart: () => void;
   onContinue: () => void;
 }
@@ -1661,6 +1675,7 @@ export function RaceFinishOverlay({
   totalRaceMs,
   bestLapMs,
   standings,
+  vehicleName = 'Dodge Challenger R/T 426',
   onRestart,
   onContinue,
 }: RaceFinishOverlayProps) {
@@ -1683,7 +1698,7 @@ export function RaceFinishOverlay({
             </h2>
             <p className="text-xs text-zinc-400">
               {isVictory
-                ? 'Você venceu a corrida de 3 voltas no Challenger R/T 426!'
+                ? `Você venceu a corrida de 3 voltas no ${vehicleName}!`
                 : 'Bandeira quadriculada! Tente novamente para alcançar a liderança.'}
             </p>
           </div>

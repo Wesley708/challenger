@@ -29,22 +29,25 @@ import {
   SteeringWheelControl,
   type GyroPermissionResult,
 } from './components/DrivingControls';
-import type {
-  CarControlFlags,
-  CarTelemetry,
-  DriveMode,
-  RacePhase,
-  SteeringControlMode,
-  TransmissionMode,
+import {
+  CAR_LIST,
+  CAR_SPECS,
+  type CarControlFlags,
+  type CarModelId,
+  type CarTelemetry,
+  type DriveMode,
+  type RacePhase,
+  type SteeringControlMode,
+  type TransmissionMode,
 } from './engine/carMechanics';
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'engine', 'suspension'];
-const CAMERA_LABELS: Record<CameraPreset, string> = {
+const BASE_CAMERA_LABELS: Record<CameraPreset, string> = {
   chase: 'Perseguição',
   hood: 'Capô',
   studio: 'Estúdio',
-  engine: 'Motor V8',
+  engine: 'Motor',
   suspension: 'Suspensão',
 };
 
@@ -89,6 +92,8 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
 
   const [telemetry, setTelemetry] = useState<CarTelemetry>(INITIAL_TELEMETRY);
+  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('challenger');
+  const [carSwitching, setCarSwitching] = useState(false);
   const [steeringMode, setSteeringMode] = useState<SteeringControlMode>('slider');
   const [gyroPermission, setGyroPermission] = useState<GyroPermissionResult>(() =>
     getInitialGyroPermission(),
@@ -128,7 +133,9 @@ export default function App() {
 
   const [virtualThrottle, setVirtualThrottle] = useState(0);
   const [virtualBrake, setVirtualBrake] = useState(0);
-  const [handbrakeActive, setHandbrakeActive] = useState(false);
+  const [virtualHandbrake, setVirtualHandbrake] = useState(false);
+  const [spaceHandbrake, setSpaceHandbrake] = useState(false);
+  const handbrakeActive = virtualHandbrake || spaceHandbrake;
 
   const updateFlags = useCallback((patch: Partial<CarControlFlags>) => {
     setFlags((prev) => {
@@ -138,12 +145,9 @@ export default function App() {
     });
   }, []);
 
-  const toggleHandbrake = useCallback(() => {
-    setHandbrakeActive((prev) => {
-      const next = !prev;
-      sceneRef.current?.setVirtualInput({ handbrake: next });
-      return next;
-    });
+  const handleHandbrakeChange = useCallback((active: boolean) => {
+    setVirtualHandbrake(active);
+    sceneRef.current?.setVirtualInput({ handbrake: active });
   }, []);
 
   const handleHorn = useCallback(() => {
@@ -164,9 +168,22 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectCar = useCallback(async (carId: CarModelId) => {
+    if (telemetry.racePhase !== 'ready') return;
+    setSelectedCarId(carId);
+    if (!sceneRef.current) return;
+    setCarSwitching(true);
+    try {
+      await sceneRef.current.setPlayerCar(carId);
+    } finally {
+      setCarSwitching(false);
+    }
+  }, [telemetry.racePhase]);
+
   const handleStartRace = useCallback(() => {
+    if (carSwitching) return;
     sceneRef.current?.startRaceCountdown();
-  }, []);
+  }, [carSwitching]);
 
   const handleRestartRace = useCallback(() => {
     setFinishDismissed(false);
@@ -303,11 +320,28 @@ export default function App() {
       } else if (e.code === 'KeyB') {
         handleHorn();
       } else if (e.code === 'Space') {
-        toggleHandbrake();
+        e.preventDefault();
+        setSpaceHandbrake(true);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setSpaceHandbrake(false);
+      }
+    };
+    const onWindowBlur = () => {
+      setSpaceHandbrake(false);
+      setVirtualHandbrake(false);
+      sceneRef.current?.setVirtualInput({ handbrake: false });
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [
     cycleCamera,
     flags.headlightsOn,
@@ -317,7 +351,6 @@ export default function App() {
     handleStartRace,
     loaded,
     telemetry.racePhase,
-    toggleHandbrake,
     updateFlags,
   ]);
 
@@ -352,6 +385,12 @@ export default function App() {
     setVirtualBrake(value);
     sceneRef.current?.setVirtualInput({ brake: value });
   }, []);
+
+  const activeCarSpec = CAR_SPECS[selectedCarId];
+  const cameraLabels: Record<CameraPreset, string> = {
+    ...BASE_CAMERA_LABELS,
+    engine: selectedCarId === 'i30' ? 'Motor 2.0T' : 'Motor V8',
+  };
 
   return (
     <div className="relative w-full h-full bg-[#0d0f13] overflow-hidden select-none">
@@ -426,9 +465,49 @@ export default function App() {
                 posZ={telemetry.posZ}
                 yawRad={telemetry.yawRad}
                 npcDots={telemetry.npcDots}
+                playerColor={activeCarSpec.standingsColor}
                 compact={viewportMetrics.compactHud}
               />
             </div>
+
+            {/* Desktop Pre-Race Vehicle Selector (top-center open sky, hidden once race starts) */}
+            {telemetry.racePhase === 'ready' && !modesOpen && (
+              <div
+                role="radiogroup"
+                aria-label="Selecionar veículo para a corrida"
+                className="pointer-events-auto hidden lg:flex items-stretch rounded-xl border border-white/15 bg-[#0e121b]/88 backdrop-blur-md p-1 gap-1 shadow-[0_12px_28px_rgba(0,0,0,0.68)]"
+              >
+                {CAR_LIST.map((car) => {
+                  const active = selectedCarId === car.id;
+                  return (
+                    <button
+                      key={car.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={carSwitching}
+                      onClick={() => void handleSelectCar(car.id)}
+                      className={`flex items-center text-left transition-all cursor-pointer whitespace-nowrap disabled:opacity-65 min-h-[42px] px-3 py-1.5 rounded-lg gap-2 ${
+                        active
+                          ? 'bg-white/12 border border-white/30 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'border border-transparent text-zinc-300 hover:bg-white/6 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-5 rounded-sm shrink-0 border border-white/20"
+                        style={{ backgroundColor: car.swatchHex }}
+                      />
+                      <div className="flex flex-col leading-tight">
+                        <span className="font-display font-bold tracking-wide text-xs">
+                          {car.shortName}
+                        </span>
+                        <span className="text-[10px] text-zinc-400">{car.subtitle}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Top-Right Compact Utility Toolbar */}
             <div
@@ -441,13 +520,13 @@ export default function App() {
               <button
                 type="button"
                 onClick={cycleCamera}
-                title={`Câmera: ${CAMERA_LABELS[cameraPreset]} (C)`}
+                title={`Câmera: ${cameraLabels[cameraPreset]} (C)`}
                 className={`${
                   viewportMetrics.compactHud ? 'h-8 px-2 text-[11px] rounded-lg' : 'h-9 sm:h-10 px-2.5 sm:px-3 text-xs rounded-xl'
                 } border border-white/15 bg-[#10131a]/80 backdrop-blur-sm font-medium text-zinc-200 hover:border-white/30 hover:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap`}
               >
                 <Camera className={viewportMetrics.compactHud ? 'w-3.5 h-3.5 text-amber-400' : 'w-4 h-4 text-amber-400'} />
-                <span className="hidden min-[520px]:inline">{CAMERA_LABELS[cameraPreset]}</span>
+                <span className="hidden min-[520px]:inline">{cameraLabels[cameraPreset]}</span>
               </button>
 
               <button
@@ -667,7 +746,7 @@ export default function App() {
                           : 'bg-[#181d29] border-white/10 text-zinc-300 hover:border-white/25'
                       }`}
                     >
-                      {CAMERA_LABELS[preset]}
+                      {cameraLabels[preset]}
                     </button>
                   ))}
                 </div>
@@ -728,20 +807,67 @@ export default function App() {
 
           {/* Bottom Controls Dock: Pre-race Start Action + Left Steering + Center Cluster + Right Pedals */}
           <div className="flex flex-col gap-2">
-            {/* Start Race Button / Countdown Caption placed cleanly below the 3D Portal & Lights */}
+            {/* Pre-Race Vehicle Selector (compact/mobile) + Start Race Action */}
             {telemetry.racePhase === 'ready' && !modesOpen && (
-              <div className="pointer-events-auto self-center mb-0.5 flex flex-col items-center gap-1">
+              <div className="pointer-events-auto self-center mb-0.5 flex flex-col items-center gap-1.5">
+                <div
+                  role="radiogroup"
+                  aria-label="Selecionar veículo para a corrida"
+                  className={`flex lg:hidden items-stretch rounded-xl border border-white/15 bg-[#0e121b]/88 backdrop-blur-md shadow-[0_12px_28px_rgba(0,0,0,0.68)] ${
+                    viewportMetrics.compactHud ? 'p-1 gap-1' : 'p-1.5 gap-1.5'
+                  }`}
+                >
+                  {CAR_LIST.map((car) => {
+                    const active = selectedCarId === car.id;
+                    return (
+                      <button
+                        key={car.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={carSwitching}
+                        onClick={() => void handleSelectCar(car.id)}
+                        className={`flex items-center text-left transition-all cursor-pointer whitespace-nowrap disabled:opacity-65 ${
+                          viewportMetrics.compactHud
+                            ? 'min-h-[40px] px-2.5 py-1.5 rounded-lg gap-2'
+                            : 'min-h-[44px] px-3 py-1.5 rounded-lg gap-2'
+                        } ${
+                          active
+                            ? 'bg-white/12 border border-white/30 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                            : 'border border-transparent text-zinc-300 hover:bg-white/6 hover:text-white'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-5 rounded-sm shrink-0 border border-white/20"
+                          style={{ backgroundColor: car.swatchHex }}
+                        />
+                        <div className="flex flex-col leading-tight">
+                          <span
+                            className={`font-display font-bold tracking-wide ${
+                              viewportMetrics.compactHud ? 'text-xs' : 'text-[13px]'
+                            }`}
+                          >
+                            {car.shortName}
+                          </span>
+                          <span className="text-[10px] text-zinc-400">{car.subtitle}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <button
                   type="button"
+                  disabled={carSwitching}
                   onClick={handleStartRace}
                   className={`${
                     viewportMetrics.compactHud
                       ? 'px-5 py-2 text-xs rounded-xl gap-2'
-                      : 'px-7 py-3 text-sm sm:text-base rounded-2xl gap-2.5'
-                  } font-display font-bold tracking-wider text-white bg-gradient-to-r from-red-600 via-red-500 to-amber-500 border border-amber-300/60 shadow-[0_12px_32px_rgba(220,38,38,0.55)] hover:brightness-110 active:scale-95 transition-all flex items-center cursor-pointer`}
+                      : 'px-7 py-2.5 text-sm sm:text-base rounded-2xl gap-2.5'
+                  } font-display font-bold tracking-wider text-white bg-gradient-to-r from-red-600 via-red-500 to-amber-500 border border-amber-300/60 shadow-[0_12px_32px_rgba(220,38,38,0.55)] hover:brightness-110 active:scale-95 transition-all flex items-center cursor-pointer disabled:opacity-60`}
                 >
                   <Play className={viewportMetrics.compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'} />
-                  <span>INICIAR CORRIDA</span>
+                  <span>{carSwitching ? 'CARREGANDO CARRO...' : 'INICIAR CORRIDA'}</span>
                 </button>
               </div>
             )}
@@ -770,7 +896,6 @@ export default function App() {
                   handbrake={handbrakeActive}
                   compact
                   onHorn={handleHorn}
-                  onToggleHandbrake={toggleHandbrake}
                 />
               </div>
             )}
@@ -843,11 +968,10 @@ export default function App() {
                     handbrake={handbrakeActive}
                     compact={viewportMetrics.compactHud}
                     onHorn={handleHorn}
-                    onToggleHandbrake={toggleHandbrake}
                   />
                   {!viewportMetrics.compactHud && (
                     <div className="hidden lg:block text-[11px] text-zinc-400/90">
-                      WASD / Setas para dirigir · Espaço freio de mão · B buzina · C câmera
+                      WASD / Setas para dirigir · Espaço (segurar) freio de mão · B buzina · C câmera
                     </div>
                   )}
                 </div>
@@ -869,7 +993,7 @@ export default function App() {
                   onThrottleChange={handleVirtualThrottle}
                   onBrakeChange={handleVirtualBrake}
                   handbrakeActive={handbrakeActive}
-                  onToggleHandbrake={toggleHandbrake}
+                  onHandbrakeChange={handleHandbrakeChange}
                   compact={viewportMetrics.compactHud}
                 />
               </div>
@@ -886,6 +1010,7 @@ export default function App() {
           totalRaceMs={telemetry.totalRaceMs}
           bestLapMs={telemetry.bestLapMs}
           standings={telemetry.standings}
+          vehicleName={activeCarSpec.name}
           onRestart={handleRestartRace}
           onContinue={() => setFinishDismissed(true)}
         />

@@ -18,11 +18,11 @@ import {
 } from './carMechanics';
 import type { ExhaustVehicleSource } from './exhaustSmoke';
 import {
+  driveSurfaceHeightAt,
   findNearestWaypointIdx,
   FINISH_T,
   getCircuitLength,
   getTrackProgressFromXZ,
-  groundHeightAt,
   TRACK_WAYPOINTS,
 } from './mapLayout';
 
@@ -244,7 +244,7 @@ export class NpcRacerManager {
       const wheelRR = nodeByName.get('Wheel_RR') ?? null;
       [steerFL, steerFR, wheelFL, wheelFR, wheelRL, wheelRR].forEach(clearQuat);
 
-      const y = groundHeightAt(spec.startX, spec.startZ);
+      const y = driveSurfaceHeightAt(spec.startX, spec.startZ).y;
       const startInfo = this.getProgressFromXZ(spec.startX, spec.startZ);
 
       // Havok Dynamic Body for real multi-car & barrier physics
@@ -313,7 +313,7 @@ export class NpcRacerManager {
     this.playerWpHint = 0;
     this.playerTotalProgress = 0;
     for (const npc of this.npcs) {
-      const y = groundHeightAt(npc.spec.startX, npc.spec.startZ);
+      const y = driveSurfaceHeightAt(npc.spec.startX, npc.spec.startZ).y;
       npc.pos.x = npc.spec.startX;
       npc.pos.y = y;
       npc.pos.z = npc.spec.startZ;
@@ -548,7 +548,7 @@ export class NpcRacerManager {
         yawRate = (npc.speed / 2.8) * Math.tan(npc.steerAngle);
       }
 
-      const vy = (groundHeightAt(npc.pos.x, npc.pos.z) - npc.physNode.position.y) * 24.0;
+      const vy = (driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.physNode.position.y) * 24.0;
       npc.physBody.setLinearVelocity(new Vector3(Math.sin(npc.yaw) * npc.speed, vy, Math.cos(npc.yaw) * npc.speed));
       npc.physBody.setAngularVelocity(new Vector3(0, yawRate, 0));
     }
@@ -562,7 +562,6 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       npc.pos.x = npc.physNode.position.x;
       npc.pos.z = npc.physNode.position.z;
-      npc.pos.y = groundHeightAt(npc.pos.x, npc.pos.z);
       if (npc.physNode.rotationQuaternion) {
         npc.yaw = extractYawFromQuat(npc.physNode.rotationQuaternion);
       }
@@ -586,14 +585,15 @@ export class NpcRacerManager {
       npc.wheelSpin += (npc.speed * safeDt) / 0.35;
       const sinY = Math.sin(npc.yaw);
       const cosY = Math.cos(npc.yaw);
-      const hFront = groundHeightAt(npc.pos.x + sinY * 1.4, npc.pos.z + cosY * 1.4);
-      const hRear = groundHeightAt(npc.pos.x - sinY * 1.4, npc.pos.z - cosY * 1.4);
-      const hLeft = groundHeightAt(npc.pos.x + cosY * 0.85, npc.pos.z - sinY * 0.85);
-      const hRight = groundHeightAt(npc.pos.x - cosY * 0.85, npc.pos.z + sinY * 0.85);
+      const hFront = driveSurfaceHeightAt(npc.pos.x + sinY * 1.4, npc.pos.z + cosY * 1.4).y;
+      const hRear = driveSurfaceHeightAt(npc.pos.x - sinY * 1.4, npc.pos.z - cosY * 1.4).y;
+      const hLeft = driveSurfaceHeightAt(npc.pos.x + cosY * 0.92, npc.pos.z - sinY * 0.92).y;
+      const hRight = driveSurfaceHeightAt(npc.pos.x - cosY * 0.92, npc.pos.z + sinY * 0.92).y;
+      npc.pos.y = damp(npc.pos.y, (hFront + hRear + hLeft + hRight) * 0.25, 18, safeDt);
 
       const targetPitch = -Math.atan2(hFront - hRear, 2.8);
       const targetRoll =
-        Math.atan2(hLeft - hRight, 1.7) + npc.steerAngle * Math.min(1, npc.speed / 28) * 0.055;
+        Math.atan2(hLeft - hRight, 1.84) + npc.steerAngle * Math.min(1, npc.speed / 28) * 0.055;
       npc.pitchRad = damp(npc.pitchRad, targetPitch, 10, safeDt);
       npc.rollRad = damp(npc.rollRad, targetRoll, 10, safeDt);
 
@@ -655,7 +655,7 @@ export class NpcRacerManager {
     const absSpd = Math.abs(npc.speed);
     if (absSpd > 0.3) {
       npc.speed = Math.max(0.8, absSpd * speedFactor - flatLossMs);
-      const vy = (groundHeightAt(npc.pos.x, npc.pos.z) - npc.physNode.position.y) * 24.0;
+      const vy = (driveSurfaceHeightAt(npc.pos.x, npc.pos.z).y - npc.physNode.position.y) * 24.0;
       npc.physBody.setLinearVelocity(
         new Vector3(Math.sin(npc.yaw) * npc.speed, vy, Math.cos(npc.yaw) * npc.speed),
       );

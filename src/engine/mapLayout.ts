@@ -420,3 +420,211 @@ export function groundHeightAt(x: number, z: number): number {
 
   return Math.max(WATER_LEVEL + 0.15, h);
 }
+
+interface CurbSurfaceQuad {
+  ax0: number;
+  ay0: number;
+  az0: number;
+  ax1: number;
+  ay1: number;
+  az1: number;
+  bx0: number;
+  by0: number;
+  bz0: number;
+  bx1: number;
+  by1: number;
+  bz1: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const CURB_CELL_SIZE = 4.0;
+const CURB_CELL_INV = 1 / CURB_CELL_SIZE;
+const curbQuads: CurbSurfaceQuad[] = [];
+const curbGrid = new Map<number, number[]>();
+
+function curbCellKey(gx: number, gz: number): number {
+  return ((gx + 2048) << 12) | ((gz + 2048) & 0xfff);
+}
+
+export function clearCurbSurfaces(): void {
+  curbQuads.length = 0;
+  curbGrid.clear();
+}
+
+export function registerCurbSurfaceQuad(
+  a0: readonly [number, number, number],
+  a1: readonly [number, number, number],
+  b0: readonly [number, number, number],
+  b1: readonly [number, number, number],
+): void {
+  const minX = Math.min(a0[0], a1[0], b0[0], b1[0]) - 0.02;
+  const maxX = Math.max(a0[0], a1[0], b0[0], b1[0]) + 0.02;
+  const minZ = Math.min(a0[2], a1[2], b0[2], b1[2]) - 0.02;
+  const maxZ = Math.max(a0[2], a1[2], b0[2], b1[2]) + 0.02;
+
+  const qIdx = curbQuads.length;
+  curbQuads.push({
+    ax0: a0[0],
+    ay0: a0[1],
+    az0: a0[2],
+    ax1: a1[0],
+    ay1: a1[1],
+    az1: a1[2],
+    bx0: b0[0],
+    by0: b0[1],
+    bz0: b0[2],
+    bx1: b1[0],
+    by1: b1[1],
+    bz1: b1[2],
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+  });
+
+  const gx0 = Math.floor(minX * CURB_CELL_INV);
+  const gx1 = Math.floor(maxX * CURB_CELL_INV);
+  const gz0 = Math.floor(minZ * CURB_CELL_INV);
+  const gz1 = Math.floor(maxZ * CURB_CELL_INV);
+  for (let gx = gx0; gx <= gx1; gx++) {
+    for (let gz = gz0; gz <= gz1; gz++) {
+      const key = curbCellKey(gx, gz);
+      let list = curbGrid.get(key);
+      if (!list) {
+        list = [];
+        curbGrid.set(key, list);
+      }
+      list.push(qIdx);
+    }
+  }
+}
+
+function evalTriHeightXZ(
+  x: number,
+  z: number,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  x2: number,
+  y2: number,
+  z2: number,
+): number | null {
+  const v0x = x2 - x0;
+  const v0z = z2 - z0;
+  const v1x = x1 - x0;
+  const v1z = z1 - z0;
+  const v2x = x - x0;
+  const v2z = z - z0;
+
+  const dot00 = v0x * v0x + v0z * v0z;
+  const dot01 = v0x * v1x + v0z * v1z;
+  const dot02 = v0x * v2x + v0z * v2z;
+  const dot11 = v1x * v1x + v1z * v1z;
+  const dot12 = v1x * v2x + v1z * v2z;
+
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-9) return null;
+  const invDenom = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+  const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+
+  const eps = -1.5e-3;
+  if (u >= eps && v >= eps && u + v <= 1 - eps) {
+    const cu = Math.max(0, Math.min(1, u));
+    const cv = Math.max(0, Math.min(1, v));
+    const cw = Math.max(0, 1 - cu - cv);
+    const sum = cu + cv + cw;
+    return (cw * y0 + cv * y1 + cu * y2) / sum;
+  }
+  return null;
+}
+
+export function sampleCurbSurfaceAt(x: number, z: number): number | null {
+  if (curbGrid.size === 0) return null;
+  const gx = Math.floor(x * CURB_CELL_INV);
+  const gz = Math.floor(z * CURB_CELL_INV);
+  const list = curbGrid.get(curbCellKey(gx, gz));
+  if (!list) return null;
+
+  let bestY: number | null = null;
+  for (let i = 0; i < list.length; i++) {
+    const q = curbQuads[list[i]];
+    if (x < q.minX || x > q.maxX || z < q.minZ || z > q.maxZ) continue;
+
+    const yA = evalTriHeightXZ(
+      x,
+      z,
+      q.ax0,
+      q.ay0,
+      q.az0,
+      q.ax1,
+      q.ay1,
+      q.az1,
+      q.bx1,
+      q.by1,
+      q.bz1,
+    );
+    if (yA !== null && (bestY === null || yA > bestY)) {
+      bestY = yA;
+    }
+
+    const yB = evalTriHeightXZ(
+      x,
+      z,
+      q.ax0,
+      q.ay0,
+      q.az0,
+      q.bx1,
+      q.by1,
+      q.bz1,
+      q.bx0,
+      q.by0,
+      q.bz0,
+    );
+    if (yB !== null && (bestY === null || yB > bestY)) {
+      bestY = yB;
+    }
+  }
+  return bestY;
+}
+
+export interface DriveSurfaceSample {
+  y: number;
+  curbFactor: number;
+}
+
+export function driveSurfaceHeightAt(x: number, z: number): DriveSurfaceSample {
+  const baseH = groundHeightAt(x, z);
+  const roadDist = distToRoadXZ(x, z);
+
+  // Asphalt roadRibbon sits at +0.035m; gravel shoulder tapers from +0.015m down to 0
+  let roadLift = 0;
+  if (roadDist <= 7.25) {
+    roadLift = 0.035;
+  } else if (roadDist < 10.6) {
+    if (roadDist < 7.45) {
+      const t = (roadDist - 7.25) / 0.2;
+      roadLift = 0.035 * (1 - t) + 0.015 * t;
+    } else {
+      const t = (roadDist - 7.45) / (10.6 - 7.45);
+      roadLift = 0.015 * (1 - t);
+    }
+  }
+
+  const baseSurfaceY = baseH + roadLift;
+  const curbY = sampleCurbSurfaceAt(x, z);
+  if (curbY !== null && curbY > baseSurfaceY - 0.005) {
+    const lift = Math.max(0, curbY - (baseH + 0.036));
+    const curbFactor = Math.min(1, lift / 0.055);
+    return { y: Math.max(baseSurfaceY, curbY), curbFactor };
+  }
+
+  return { y: baseSurfaceY, curbFactor: 0 };
+}
+

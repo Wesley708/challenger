@@ -1,6 +1,8 @@
 import '@babylonjs/loaders/glTF';
 import {
+  AbstractMesh,
   ArcRotateCamera,
+  AssetContainer,
   Color3,
   Color4,
   DefaultRenderingPipeline,
@@ -25,8 +27,10 @@ import {
 import HavokPhysics from '@babylonjs/havok';
 import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
+  CAR_SPECS,
   CarControlFlags,
   CarInputState,
+  type CarModelId,
   CarTelemetry,
   ChallengerMechanicsController,
   extractCarRig,
@@ -37,7 +41,12 @@ import {
   DestructibleWorldManager,
 } from './destructibleProps';
 import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from './exhaustSmoke';
-import { getTrackProgressFromXZ, groundHeightAt, terrainBedHeightAt } from './mapLayout';
+import {
+  driveSurfaceHeightAt,
+  getTrackProgressFromXZ,
+  groundHeightAt,
+  terrainBedHeightAt,
+} from './mapLayout';
 import { NpcRacerManager } from './npcRacers';
 import { V8SoundEngine } from './soundEngine';
 import {
@@ -154,6 +163,10 @@ export class ChallengerStudioScene {
   private playerHeatBurst = 0;
 
   private controller: ChallengerMechanicsController | null = null;
+  private selectedCarId: CarModelId = 'challenger';
+  private pendingCarId: CarModelId = 'challenger';
+  private carContainers = new Map<CarModelId, AssetContainer>();
+  private playerCastMeshes: AbstractMesh[] = [];
   private npcManager: NpcRacerManager | null = null;
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
@@ -397,7 +410,7 @@ export class ChallengerStudioScene {
         { width: 2.65, height: 5.45, subdivisions: 1 },
         this.scene,
       );
-      this.contactShadow.position.y = groundHeightAt(0, 0) + 0.055;
+      this.contactShadow.position.y = driveSurfaceHeightAt(0, 0).y + 0.015;
       this.contactShadow.rotationQuaternion = Quaternion.Identity();
       this.contactShadow.isPickable = false;
       const shadowMat = new StandardMaterial('contactShadowMat', this.scene);
@@ -435,30 +448,16 @@ export class ChallengerStudioScene {
       }
 
       // 7. Load 1970 Dodge Challenger R/T GLB once and instantiate Player + 4 NPCs
-      const container = await LoadAssetContainerAsync('/models/challenger_rt.glb', this.scene);
+      const container = await LoadAssetContainerAsync(CAR_SPECS.challenger.glbPath, this.scene);
       if (this.disposed) {
         container.dispose();
         return;
       }
-
-      const playerEntries = container.instantiateModelsToScene(
-        (name) => `player_${name}`,
-        true,
-        { doNotInstantiate: true },
-      );
-      const playerRoot =
-        (playerEntries.rootNodes[0] as TransformNode) ?? new TransformNode('player_root', this.scene);
-      const rig = extractCarRig(playerRoot, 'player_');
-      this.controller = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl);
+      this.carContainers.set('challenger', container);
+      this.mountPlayerCar('challenger', container);
       this.npcManager = new NpcRacerManager(this.scene, container);
 
       if (this.shadowGenerator) {
-        // Add complete opaque car (body, chassis floor, wheels, engine, interior) so shadows are solid
-        for (const mesh of playerRoot.getChildMeshes(false)) {
-          const clean = mesh.name.startsWith('player_') ? mesh.name.slice(7) : mesh.name;
-          if (clean.includes('Glass') || clean.includes('CreaseLines')) continue;
-          this.shadowGenerator.addShadowCaster(mesh, false);
-        }
         for (const npcCaster of this.npcManager.getShadowCasterMeshes()) {
           this.shadowGenerator.addShadowCaster(npcCaster, false);
         }
@@ -536,11 +535,12 @@ export class ChallengerStudioScene {
           : rawU;
       const playerTotalProg = this.playerCompletedLaps + signedU;
 
+      const playerSpec = this.controller.spec;
       const npcDots = this.npcManager.getTelemetryDots();
       const allRacers = [
         {
-          name: 'Você (R/T)',
-          colorHex: '#ef4444',
+          name: playerSpec.standingsName,
+          colorHex: playerSpec.standingsColor,
           isPlayer: true,
           position: 1,
           totalProgress: playerTotalProg,
@@ -639,6 +639,8 @@ export class ChallengerStudioScene {
           driftFactor: driftSlipFactor,
           heatBurst: this.playerHeatBurst,
           isPlayer: true,
+          exhaustTipOffsets: this.controller.spec.exhaustTips,
+          rearTireOffsets: this.controller.spec.rearTireSmokeOffsets,
         },
       ];
       if (this.npcManager) {
@@ -674,7 +676,7 @@ export class ChallengerStudioScene {
 
     // Contact shadow & directional keyLight follow player car (including drift slip & road height)
     const { pos } = this.controller;
-    const contactY = Math.max(pos.y, groundHeightAt(pos.x, pos.z)) + 0.055;
+    const contactY = Math.max(pos.y, driveSurfaceHeightAt(pos.x, pos.z).y) + 0.015;
     this.contactShadow.position.set(pos.x, contactY, pos.z);
     if (this.contactShadow.rotationQuaternion && this.controller.rig.root.rotationQuaternion) {
       this.contactShadow.rotationQuaternion.copyFrom(this.controller.rig.root.rotationQuaternion);
@@ -697,6 +699,7 @@ export class ChallengerStudioScene {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
     this.canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
   }
@@ -730,6 +733,89 @@ export class ChallengerStudioScene {
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
   };
+
+  private onBlur = () => {
+    this.keys.clear();
+  };
+
+  private mountPlayerCar(carId: CarModelId, container: AssetContainer): ChallengerMechanicsController {
+    const spec = CAR_SPECS[carId];
+    const prefix = `player_${carId}_`;
+    const playerEntries = container.instantiateModelsToScene(
+      (name) => `${prefix}${name}`,
+      true,
+      { doNotInstantiate: true },
+    );
+    const playerRoot =
+      (playerEntries.rootNodes[0] as TransformNode) ?? new TransformNode(`${prefix}root`, this.scene);
+    const rig = extractCarRig(playerRoot, prefix);
+    const ctrl = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
+    this.controller = ctrl;
+    this.selectedCarId = carId;
+
+    this.playerCastMeshes = [];
+    if (this.shadowGenerator) {
+      for (const mesh of playerRoot.getChildMeshes(false)) {
+        const clean = mesh.name.startsWith(prefix) ? mesh.name.slice(prefix.length) : mesh.name;
+        if (clean.includes('Glass') || clean.includes('CreaseLines')) continue;
+        this.shadowGenerator.addShadowCaster(mesh, false);
+        this.playerCastMeshes.push(mesh);
+      }
+    }
+
+    if (this.contactShadow) {
+      const [cw, ch] = spec.contactShadowSize;
+      this.contactShadow.scaling.set(cw / 2.65, 1, ch / 5.45);
+    }
+    return ctrl;
+  }
+
+  public async setPlayerCar(carId: CarModelId): Promise<void> {
+    if (this.disposed || this.racePhase !== 'ready') return;
+    this.pendingCarId = carId;
+    if (this.selectedCarId === carId) return;
+
+    const spec = CAR_SPECS[carId];
+    let container = this.carContainers.get(carId);
+    if (!container) {
+      container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
+      if (this.disposed) {
+        container.dispose();
+        return;
+      }
+      this.carContainers.set(carId, container);
+    }
+
+    if (
+      this.disposed ||
+      this.racePhase !== 'ready' ||
+      this.pendingCarId !== carId ||
+      this.selectedCarId === carId
+    ) {
+      return;
+    }
+
+    if (this.shadowGenerator) {
+      for (const mesh of this.playerCastMeshes) {
+        this.shadowGenerator.removeShadowCaster(mesh, false);
+      }
+    }
+    this.playerCastMeshes = [];
+    this.controller?.dispose();
+    this.controller = null;
+
+    const nextCtrl = this.mountPlayerCar(carId, container);
+    nextCtrl.resetPosition();
+    this.smokeSystem?.reset();
+    this.prevPlayerGear = 1;
+    this.playerHeatBurst = 0;
+    this.prevPlayerX = 0;
+    this.prevPlayerZ = 0;
+    const startProg = getTrackProgressFromXZ(0, 0);
+    this.playerWpIdx = startProg.wpIdx;
+    this.playerPrevProgress = startProg.progress;
+    this.cameraTransitionActive = true;
+  }
 
   public setFlags(next: Partial<CarControlFlags>) {
     this.flags = { ...this.flags, ...next };
@@ -896,17 +982,18 @@ export class ChallengerStudioScene {
       const targetAccelPull = preRaceView ? 0 : clamp(longAccel * 0.036, -0.34, 0.52);
       this.camAccelOffset = damp(this.camAccelOffset, targetAccelPull, 4.8, dt);
 
-      const baseDist = preRaceView
-        ? isPortrait
-          ? 7.2
-          : isCompactLandscape
-            ? 6.3
-            : 6.6
-        : isPortrait
-          ? 5.55
-          : isCompactLandscape
-            ? 4.95
-            : 5.10;
+      const baseDist =
+        (preRaceView
+          ? isPortrait
+            ? 7.2
+            : isCompactLandscape
+              ? 6.3
+              : 6.6
+          : isPortrait
+            ? 5.55
+            : isCompactLandscape
+              ? 4.95
+              : 5.10) + this.controller.spec.cameraBaseDistOffset;
       const dist = baseDist + Math.min(Math.abs(speed) * 0.028, 1.35) + this.camAccelOffset;
       const camX = pos.x - sinCam * dist;
       const camZ = pos.z - cosCam * dist;
@@ -1008,12 +1095,13 @@ export class ChallengerStudioScene {
         );
         _camLookAt.set(pos.x, pos.y + 0.58, pos.z + 0.05);
       } else if (this.cameraPreset === 'engine') {
+        const engZ = this.controller.rig.baseHeights.engineZ;
         _camTargetPos.set(
           pos.x + (1.45 * cosY + 2.75 * sinY) * dMul,
           pos.y + 1.55,
           pos.z + (-1.45 * sinY + 2.75 * cosY) * dMul,
         );
-        _camLookAt.set(pos.x + 1.38 * sinY, pos.y + 0.65, pos.z + 1.38 * cosY);
+        _camLookAt.set(pos.x + engZ * sinY, pos.y + 0.65, pos.z + engZ * cosY);
       } else {
         _camTargetPos.set(
           pos.x + (2.25 * cosY + 1.95 * sinY) * dMul,
@@ -1247,9 +1335,16 @@ export class ChallengerStudioScene {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
 
+    this.controller?.dispose();
+    this.controller = null;
+    for (const container of this.carContainers.values()) {
+      container.dispose();
+    }
+    this.carContainers.clear();
     this.destructibleWorld?.dispose();
     this.smokeSystem?.dispose();
     this.soundEngine.dispose();
