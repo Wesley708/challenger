@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Maximize, Minimize, Pause, Play, RotateCcw, Video, Volume2, VolumeX } from 'lucide-react';
 import {
+  ArcTachometerHud,
   ArrowSteeringControl,
   MiniMapRadar,
   PedalsControl,
@@ -28,6 +29,7 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   posZ: 0,
   yawRad: 0,
   impactSpeed: 0,
+  impactLateralScrape: 0,
   lap: 1,
   totalLaps: 3,
   position: 3,
@@ -494,22 +496,32 @@ export default function App() {
         </div>
       )}
 
-      {/* Bottom-Right AAA Translucent Drift, Brake & Throttle Pedals */}
+      {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
       {loaded && !paused && (
         <div
-          className={`fixed bottom-0 right-0 z-20 ${
-            compactHud ? 'p-3' : 'p-4 sm:p-5'
+          className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
+            compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
           }`}
         >
-          <PedalsControl
-            throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
-            brakeActive={telemetry.brake > 0.05 ? 1 : 0}
-            onThrottleChange={handleThrottleChange}
-            onBrakeChange={handleBrakeChange}
-            handbrakeActive={handbrakeHeld}
-            onHandbrakeChange={handleHandbrakeChange}
+          <ArcTachometerHud
+            speedKmh={telemetry.speedKmh}
+            rpm={telemetry.rpm}
+            gear={telemetry.gear}
+            gearLabel={telemetry.gearLabel}
+            throttle={telemetry.throttle}
             compact={compactHud}
           />
+          <div className="pointer-events-auto">
+            <PedalsControl
+              throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
+              brakeActive={telemetry.brake > 0.05 ? 1 : 0}
+              onThrottleChange={handleThrottleChange}
+              onBrakeChange={handleBrakeChange}
+              handbrakeActive={handbrakeHeld}
+              onHandbrakeChange={handleHandbrakeChange}
+              compact={compactHud}
+            />
+          </div>
         </div>
       )}
 

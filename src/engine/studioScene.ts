@@ -51,7 +51,7 @@ import {
   terrainBedHeightAt,
 } from './mapLayout';
 import { NpcRacerManager } from './npcRacers';
-import { V8SoundEngine } from './soundEngine';
+import { type AudioListenerState, V8SoundEngine } from './soundEngine';
 import {
   aplicarEstiloLowPoly,
   buildDrivingWorld,
@@ -167,6 +167,21 @@ export class ChallengerStudioScene {
   private cameraYawLag = 0;
   private camLatOffset = 0;
   private camAccelOffset = 0;
+  private prevListenerCamX = 0;
+  private prevListenerCamY = 2.0;
+  private prevListenerCamZ = -5.5;
+  private hasPrevListenerCam = false;
+  private audioListenerBuf: AudioListenerState = {
+    posX: 0,
+    posY: 2.0,
+    posZ: -5.5,
+    fwdX: 0,
+    fwdY: 0,
+    fwdZ: 1,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  };
   private latestInput: CarInputState = {
     throttle: 0,
     brake: 0,
@@ -320,29 +335,31 @@ export class ChallengerStudioScene {
 
       this.keyLight = new DirectionalLight(
         'sunLight',
-        new Vector3(-0.65, -0.26, 0.71).normalize(),
+        new Vector3(0.84, -0.19, 0.51).normalize(),
         this.scene,
       );
-      this.keyLight.position = new Vector3(55.25, 22.1, -60.35);
+      this.keyLight.position = new Vector3(-79.8, 18.05, -48.45);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 2.6;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
       this.keyLight.shadowMinZ = 2;
-      this.keyLight.shadowMaxZ = 160;
-      this.keyLight.orthoLeft = -35;
-      this.keyLight.orthoRight = 35;
-      this.keyLight.orthoTop = 35;
-      this.keyLight.orthoBottom = -35;
+      this.keyLight.shadowMaxZ = 210;
+      this.keyLight.orthoLeft = -58;
+      this.keyLight.orthoRight = 58;
+      this.keyLight.orthoTop = 58;
+      this.keyLight.orthoBottom = -58;
 
       if (!this.isSoftwareGl) {
         this.shadowGenerator = new ShadowGenerator(this.isMobile ? 1024 : 2048, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
-        this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.0005;
-        this.shadowGenerator.normalBias = 0.015;
-        this.shadowGenerator.setDarkness(0.15);
+        this.shadowGenerator.filteringQuality = this.isMobile
+          ? ShadowGenerator.QUALITY_LOW
+          : ShadowGenerator.QUALITY_MEDIUM;
+        this.shadowGenerator.bias = 0.0004;
+        this.shadowGenerator.normalBias = 0.012;
+        this.shadowGenerator.setDarkness(0.08);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
@@ -404,7 +421,7 @@ export class ChallengerStudioScene {
       this.freezeStaticWorldResources();
 
       // --- 7. SOMBRA DE CONTATO NO CHÃO (BLOB SHADOW) ---
-      this.contactShadow = criarSombraContato(this.scene, 2.3, 4.6);
+      this.contactShadow = criarSombraContato(this.scene, 2.78, 5.6);
       this.contactShadow.position.set(0, 0.02, 0);
       this.contactShadow.rotationQuaternion = Quaternion.Identity();
 
@@ -629,6 +646,40 @@ export class ChallengerStudioScene {
           : 0;
     const driftSlipFactor = Math.max(dynamicSlipSmoke, burnoutSmoke);
 
+    const maxSpeedMs =
+      this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
+
+    const camPos = this.camera.position;
+    const camTarget = this.camera.target;
+    const fdx = camTarget.x - camPos.x;
+    const fdy = camTarget.y - camPos.y;
+    const fdz = camTarget.z - camPos.z;
+    const fLen = Math.hypot(fdx, fdy, fdz) || 1;
+    const safeDtCam = Math.max(0.004, Math.min(0.05, dt));
+    let camVx = 0;
+    let camVy = 0;
+    let camVz = 0;
+    if (this.hasPrevListenerCam) {
+      camVx = clamp((camPos.x - this.prevListenerCamX) / safeDtCam, -75, 75);
+      camVy = clamp((camPos.y - this.prevListenerCamY) / safeDtCam, -35, 35);
+      camVz = clamp((camPos.z - this.prevListenerCamZ) / safeDtCam, -75, 75);
+    } else {
+      this.hasPrevListenerCam = true;
+    }
+    this.prevListenerCamX = camPos.x;
+    this.prevListenerCamY = camPos.y;
+    this.prevListenerCamZ = camPos.z;
+
+    this.audioListenerBuf.posX = camPos.x;
+    this.audioListenerBuf.posY = camPos.y;
+    this.audioListenerBuf.posZ = camPos.z;
+    this.audioListenerBuf.fwdX = fdx / fLen;
+    this.audioListenerBuf.fwdY = fdy / fLen;
+    this.audioListenerBuf.fwdZ = fdz / fLen;
+    this.audioListenerBuf.vx = camVx;
+    this.audioListenerBuf.vy = camVy;
+    this.audioListenerBuf.vz = camVz;
+
     this.soundEngine.update(
       telemetry.rpm,
       Math.max(input.throttle, input.revBlip ? 1 : 0),
@@ -641,9 +692,12 @@ export class ChallengerStudioScene {
       this.cameraPreset === 'hood',
       telemetry.latAccel,
       input.handbrake,
+      maxSpeedMs,
+      this.npcManager?.getAudioSources(),
+      this.audioListenerBuf,
     );
-    if (telemetry.impactSpeed > 0) {
-      this.soundEngine.playImpact(telemetry.impactSpeed);
+    if (telemetry.impactSpeed > 2.2) {
+      this.soundEngine.playImpact(telemetry.impactSpeed, telemetry.impactLateralScrape);
     }
 
     // Track upshift / rev-blip combustion burst, exhaust bark & procedural backfire
@@ -738,9 +792,9 @@ export class ChallengerStudioScene {
     const { pos } = this.controller;
     if (this.contactShadow) {
       const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
-      this.contactShadow.position.set(0, Math.max(0.02, groundDeltaY + 0.02), 0);
+      this.contactShadow.position.set(0, Math.max(0.015, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(pos.x + 55.25, pos.y + 22.1, pos.z - 60.35);
+    this.keyLight.position.set(pos.x - 79.8, pos.y + 18.05, pos.z - 48.45);
 
     this.updateCamera(dt, telemetry);
 
@@ -854,7 +908,7 @@ export class ChallengerStudioScene {
       if (this.contactShadow.rotationQuaternion) {
         this.contactShadow.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
       }
-      this.contactShadow.scaling.set(cw / 2.3, 1, ch / 4.6);
+      this.contactShadow.scaling.set(cw / 2.78, 1, ch / 5.6);
     }
     return ctrl;
   }

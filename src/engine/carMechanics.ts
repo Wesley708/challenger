@@ -113,6 +113,7 @@ export interface CarTelemetry {
   posZ: number;
   yawRad: number;
   impactSpeed: number;
+  impactLateralScrape: number;
   lap: number;
   totalLaps: number;
   position: number;
@@ -200,7 +201,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     physBoxSize: [2.08, 1.15, 4.84],
     mass: 1650,
     yawInertia: 3800,
-    contactShadowSize: [2.65, 5.45],
+    contactShadowSize: [2.78, 5.6],
     headlightPos: [0.61, 0.51, 2.38],
     taillightZ: -2.65,
     taillightY: 0.58,
@@ -245,7 +246,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     physBoxSize: [1.88, 1.24, 4.34],
     mass: 1420,
     yawInertia: 3100,
-    contactShadowSize: [2.35, 4.75],
+    contactShadowSize: [2.48, 4.92],
     headlightPos: [0.54, 0.62, 2.08],
     taillightZ: -2.3,
     taillightY: 0.72,
@@ -1846,6 +1847,7 @@ export class ChallengerMechanicsController {
   private lastCommandedVz = 0;
   private hasPrevCommand = false;
   private pendingImpactSpeed = 0;
+  private pendingImpactScrape = 0;
   private needsPreStepSync = false;
   private impactPitchJolt = 0;
   private impactRollJolt = 0;
@@ -1973,6 +1975,7 @@ export class ChallengerMechanicsController {
     this.lastCommandedVx = 0;
     this.lastCommandedVz = 0;
     this.pendingImpactSpeed = 0;
+    this.pendingImpactScrape = 0;
     this.impactPitchJolt = 0;
     this.impactRollJolt = 0;
     this.prevWheelCurb = [0, 0, 0, 0];
@@ -2104,12 +2107,26 @@ export class ChallengerMechanicsController {
 
     this.physBody.getLinearVelocityToRef(_tmpVel);
     this.pendingImpactSpeed = 0;
+    this.pendingImpactScrape = 0;
+    const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     if (this.hasPrevCommand) {
       const dvx = _tmpVel.x - this.lastCommandedVx;
       const dvz = _tmpVel.z - this.lastCommandedVz;
       const deltaV = Math.hypot(dvx, dvz);
       if (deltaV > 2.2 && this.impactCooldown <= 0) {
         this.pendingImpactSpeed = deltaV;
+        const sinPre = Math.sin(this.yaw);
+        const cosPre = Math.cos(this.yaw);
+        const preSpeed = this.lastCommandedVx * sinPre + this.lastCommandedVz * cosPre;
+        const longImpulseRatio = Math.abs(dvx * sinPre + dvz * cosPre) / deltaV;
+        const latImpulseRatio = Math.abs(dvx * cosPre - dvz * sinPre) / deltaV;
+        const nearBarrier = roadDist >= 6.8;
+        const lateralContact = longImpulseRatio < 0.78 && latImpulseRatio > 0.40;
+        const slideFactor = clamp((Math.abs(preSpeed) - 2.0) / 14.0, 0, 1);
+        this.pendingImpactScrape =
+          nearBarrier && lateralContact && slideFactor > 0.05
+            ? clamp(latImpulseRatio * (0.45 + 0.55 * slideFactor), 0.15, 1.0)
+            : 0;
         this.impactCooldown = 0.16;
       }
       if (deltaV > 1.15) {
@@ -2155,7 +2172,6 @@ export class ChallengerMechanicsController {
     const isManual = flags.transmissionMode === 'manual';
 
     // Surface detection: crisp asphalt vs curbs ("zebras") vs Horizon off-road grass/verge
-    const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     this.curbBlend = clamp(1.0 - Math.abs(roadDist - 7.85) / 0.62, 0, 1);
     this.offRoadBlend = clamp((roadDist - 8.45) / 2.1, 0, 1);
     const surfaceGrip = 1.0 - this.offRoadBlend * 0.30 - this.curbBlend * 0.04;
@@ -2973,6 +2989,7 @@ export class ChallengerMechanicsController {
       posZ: this.pos.z,
       yawRad: this.yaw,
       impactSpeed: this.pendingImpactSpeed,
+      impactLateralScrape: this.pendingImpactScrape,
       lap: 1,
       totalLaps: 3,
       position: 1,

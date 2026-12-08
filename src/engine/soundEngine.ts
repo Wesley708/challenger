@@ -1,4 +1,5 @@
 import { getAssetUrl } from '../utils/assets';
+import type { NpcAudioSource } from './npcRacers';
 
 type AudioAssetKey =
   | 'v8_on_840'
@@ -104,6 +105,26 @@ interface EngineBandPair {
   offGain: GainNode;
 }
 
+export interface AudioListenerState {
+  posX: number;
+  posY: number;
+  posZ: number;
+  fwdX: number;
+  fwdY: number;
+  fwdZ: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface NpcEngineVoice {
+  id: number;
+  source: AudioBufferSourceNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  panner: PannerNode;
+}
+
 export class V8SoundEngine {
   private ctx: AudioContext | null = null;
   private buffers = new Map<AudioAssetKey, AudioBuffer>();
@@ -115,15 +136,29 @@ export class V8SoundEngine {
   private skidToneFilter: BiquadFilterNode | null = null;
   private roadChannel: LoopChannel | null = null;
   private windChannel: LoopChannel | null = null;
+  private windHighshelf: BiquadFilterNode | null = null;
   private gravelChannel: LoopChannel | null = null;
+  private gravelToneFilter: BiquadFilterNode | null = null;
+  private transOsc: OscillatorNode | null = null;
+  private diffOsc: OscillatorNode | null = null;
+  private transFilter: BiquadFilterNode | null = null;
+  private transGain: GainNode | null = null;
 
   private enginePreDrive: GainNode | null = null;
   private loadLowpass: BiquadFilterNode | null = null;
   private blockMidLowPeak: BiquadFilterNode | null = null;
   private perspectiveLowpass: BiquadFilterNode | null = null;
   private masterGain: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private ambienceBus: GainNode | null = null;
+  private ambienceDry: GainNode | null = null;
+  private ambienceConvolver: ConvolverNode | null = null;
+  private ambienceWet: GainNode | null = null;
+  private ambienceIrBuf: AudioBuffer | null = null;
+  private npcVoices = new Map<number, NpcEngineVoice>();
 
   private backfireNoiseBuf: AudioBuffer | null = null;
+  private scrapeNoiseBuf: AudioBuffer | null = null;
   private backfireShaper: WaveShaperNode | null = null;
   private backfireMasterGain: GainNode | null = null;
   private backfireEchoDelay: DelayNode | null = null;
@@ -141,6 +176,9 @@ export class V8SoundEngine {
   private lastBarkAtMs = 0;
   private lastStarterAtMs = 0;
   private curbPhase = 0;
+  private curbBlockPhase = 0;
+  private lastCurbPulseAtMs = 0;
+  private wasOnCurb = false;
   private pendingStarter = false;
 
   private ensureContext(): AudioContext | null {
@@ -233,6 +271,70 @@ export class V8SoundEngine {
     return buf;
   }
 
+  private ensureScrapeNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.scrapeNoiseBuf && this.scrapeNoiseBuf.sampleRate === ctx.sampleRate) {
+      return this.scrapeNoiseBuf;
+    }
+    const len = ctx.sampleRate;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let hpPrev = 0;
+    let prevIn = 0;
+    for (let i = 0; i < len; i++) {
+      const w = Math.random() * 2 - 1;
+      // Emphasize crisp metallic grit while suppressing sub-mud
+      const hp = 0.85 * (hpPrev + w - prevIn);
+      hpPrev = hp;
+      prevIn = w;
+      const rasp = 0.72 + 0.28 * Math.sin(i * 0.19);
+      data[i] = Math.max(-1, Math.min(1, (hp * 0.75 + w * 0.45) * rasp));
+    }
+    this.scrapeNoiseBuf = buf;
+    return buf;
+  }
+
+  private ensureAmbienceImpulseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.ambienceIrBuf && this.ambienceIrBuf.sampleRate === ctx.sampleRate) {
+      return this.ambienceIrBuf;
+    }
+    const sr = ctx.sampleRate;
+    const durSec = 0.62;
+    const len = Math.max(1, Math.floor(sr * durSec));
+    const ir = ctx.createBuffer(2, len, sr);
+    const earlyTaps = [
+      { ms: 21, amp: 0.48, pan: -0.6 },
+      { ms: 37, amp: 0.38, pan: 0.55 },
+      { ms: 53, amp: 0.28, pan: -0.35 },
+      { ms: 72, amp: 0.21, pan: 0.4 },
+      { ms: 94, amp: 0.15, pan: 0.0 },
+    ];
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = ir.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.pow(1 - t, 2.8) * 0.34;
+        const n = (Math.random() * 2 - 1) * env;
+        lp = 0.65 * lp + 0.35 * n;
+        data[i] = lp;
+      }
+      // Open-track & grandstand canopy discrete early reflections
+      for (const tap of earlyTaps) {
+        const idx = Math.floor((tap.ms / 1000) * sr);
+        if (idx >= 0 && idx < len - 8) {
+          const chWeight = ch === 0 ? 1 - Math.max(0, tap.pan) * 0.45 : 1 + Math.min(0, tap.pan) * 0.45;
+          const val = tap.amp * chWeight;
+          data[idx] += val;
+          data[idx + 2] += val * 0.45;
+          data[idx + 5] -= val * 0.25;
+        }
+      }
+    }
+    this.ambienceIrBuf = ir;
+    return ir;
+  }
+
   private createStartedLoop(
     ctx: AudioContext,
     key: AudioAssetKey,
@@ -265,6 +367,34 @@ export class V8SoundEngine {
     if (this.loopsActive || !this.ctx || !this.enabled) return;
     const ctx = this.ctx;
     if (!this.hasAllEngineStems()) return;
+
+    const masterCompressor = ctx.createDynamicsCompressor();
+    masterCompressor.threshold.value = -10;
+    masterCompressor.knee.value = 8;
+    masterCompressor.ratio.value = 4;
+    masterCompressor.attack.value = 0.004;
+    masterCompressor.release.value = 0.14;
+    masterCompressor.connect(ctx.destination);
+
+    // Ambient mix ConvolverNode (open-track / grandstand IR at 12% wet)
+    const ambienceBus = ctx.createGain();
+    ambienceBus.gain.value = 1.0;
+
+    const ambienceDry = ctx.createGain();
+    ambienceDry.gain.value = 0.88;
+
+    const ambienceConvolver = ctx.createConvolver();
+    ambienceConvolver.normalize = true;
+    ambienceConvolver.buffer = this.ensureAmbienceImpulseBuffer(ctx);
+
+    const ambienceWet = ctx.createGain();
+    ambienceWet.gain.value = 0.12;
+
+    ambienceBus.connect(ambienceDry);
+    ambienceDry.connect(masterCompressor);
+    ambienceBus.connect(ambienceConvolver);
+    ambienceConvolver.connect(ambienceWet);
+    ambienceWet.connect(masterCompressor);
 
     const master = ctx.createGain();
     master.gain.value = 0.0;
@@ -317,7 +447,7 @@ export class V8SoundEngine {
     blockMidLowPeak.connect(perspectiveLowpass);
     perspectiveLowpass.connect(compressor);
     compressor.connect(master);
-    master.connect(ctx.destination);
+    master.connect(masterCompressor);
 
     // Procedural Backfire (Pop & Bang) Subgraph: strong saturation + 65 ms short canyon/pipe echo
     this.ensureBackfireNoiseBuffer(ctx);
@@ -342,13 +472,13 @@ export class V8SoundEngine {
     backfireEchoWet.gain.value = 0.44;
 
     backfireShaper.connect(backfireMasterGain);
-    backfireMasterGain.connect(ctx.destination);
+    backfireMasterGain.connect(ambienceBus);
     backfireMasterGain.connect(backfireEchoDelay);
     backfireEchoDelay.connect(backfireEchoFilter);
     backfireEchoFilter.connect(backfireEchoFeedback);
     backfireEchoFeedback.connect(backfireEchoDelay);
     backfireEchoFilter.connect(backfireEchoWet);
-    backfireEchoWet.connect(ctx.destination);
+    backfireEchoWet.connect(ambienceBus);
 
     // Start all 7 dual-layer pairs at the exact same AudioContext timestamp for phase-locked alignment
     const syncStartAt = ctx.currentTime + 0.025;
@@ -400,7 +530,7 @@ export class V8SoundEngine {
       const gain = ctx.createGain();
       gain.gain.value = 0.0;
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(ambienceBus);
       src.start(syncStartAt);
       chirpChannel = { source: src, gain };
     }
@@ -420,15 +550,83 @@ export class V8SoundEngine {
       gain.gain.value = 0.0;
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(ambienceBus);
       src.start(syncStartAt);
       skidChannel = { source: src, gain };
       skidToneFilter = filter;
     }
 
-    const roadChannel = this.createStartedLoop(ctx, 'road_roll', ctx.destination, 0.0);
-    const windChannel = this.createStartedLoop(ctx, 'wind_rush', ctx.destination, 0.0);
-    const gravelChannel = this.createStartedLoop(ctx, 'gravel_curb', ctx.destination, 0.0);
+    const roadChannel = this.createStartedLoop(ctx, 'road_roll', ambienceBus, 0.0);
+
+    const windBuf = this.buffers.get('wind_rush');
+    let windChannel: LoopChannel | null = null;
+    let windHighshelf: BiquadFilterNode | null = null;
+    if (windBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = windBuf;
+      src.loop = true;
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 2800;
+      shelf.gain.value = 0.0;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0;
+      src.connect(shelf);
+      shelf.connect(gain);
+      gain.connect(ambienceBus);
+      src.start(syncStartAt);
+      windChannel = { source: src, gain };
+      windHighshelf = shelf;
+    }
+
+    // Transmission & differential gear whine synth (triangle + sine -> 900-2600 Hz bandpass)
+    const transOsc = ctx.createOscillator();
+    transOsc.type = 'triangle';
+    transOsc.frequency.setValueAtTime(900, syncStartAt);
+
+    const diffOsc = ctx.createOscillator();
+    diffOsc.type = 'sine';
+    diffOsc.frequency.setValueAtTime(450, syncStartAt);
+
+    const diffSubGain = ctx.createGain();
+    diffSubGain.gain.value = 0.35;
+
+    const transFilter = ctx.createBiquadFilter();
+    transFilter.type = 'bandpass';
+    transFilter.frequency.value = 900;
+    transFilter.Q.value = 2.6;
+
+    const transGain = ctx.createGain();
+    transGain.gain.value = 0.0;
+
+    transOsc.connect(transFilter);
+    diffOsc.connect(diffSubGain);
+    diffSubGain.connect(transFilter);
+    transFilter.connect(transGain);
+    transGain.connect(ambienceBus);
+    transOsc.start(syncStartAt);
+    diffOsc.start(syncStartAt);
+
+    const gravelBuf = this.buffers.get('gravel_curb');
+    let gravelChannel: LoopChannel | null = null;
+    let gravelToneFilter: BiquadFilterNode | null = null;
+    if (gravelBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = gravelBuf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1800;
+      filter.Q.value = 0.85;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ambienceBus);
+      src.start(syncStartAt);
+      gravelChannel = { source: src, gain };
+      gravelToneFilter = filter;
+    }
 
     this.engineBands = engineBands;
     this.chirpChannel = chirpChannel;
@@ -436,12 +634,23 @@ export class V8SoundEngine {
     this.skidToneFilter = skidToneFilter;
     this.roadChannel = roadChannel;
     this.windChannel = windChannel;
+    this.windHighshelf = windHighshelf;
     this.gravelChannel = gravelChannel;
+    this.gravelToneFilter = gravelToneFilter;
+    this.transOsc = transOsc;
+    this.diffOsc = diffOsc;
+    this.transFilter = transFilter;
+    this.transGain = transGain;
     this.enginePreDrive = enginePreDrive;
     this.loadLowpass = loadLowpass;
     this.blockMidLowPeak = blockMidLowPeak;
     this.perspectiveLowpass = perspectiveLowpass;
     this.masterGain = master;
+    this.masterCompressor = masterCompressor;
+    this.ambienceBus = ambienceBus;
+    this.ambienceDry = ambienceDry;
+    this.ambienceConvolver = ambienceConvolver;
+    this.ambienceWet = ambienceWet;
     this.backfireShaper = backfireShaper;
     this.backfireMasterGain = backfireMasterGain;
     this.backfireEchoDelay = backfireEchoDelay;
@@ -465,6 +674,15 @@ export class V8SoundEngine {
           ch.gain.gain.setTargetAtTime(0, now, 0.03);
         }
       }
+      if (this.transGain && this.ctx) {
+        this.transGain.gain.setTargetAtTime(0, now, 0.03);
+      }
+      for (const voice of this.npcVoices.values()) {
+        if (this.ctx) {
+          voice.gain.gain.setTargetAtTime(0, now, 0.025);
+        }
+        voice.source.stop(stopAt);
+      }
       for (const band of this.engineBands) {
         band.onSource.stop(stopAt);
         band.offSource.stop(stopAt);
@@ -474,21 +692,37 @@ export class V8SoundEngine {
       this.roadChannel?.source.stop(stopAt);
       this.windChannel?.source.stop(stopAt);
       this.gravelChannel?.source.stop(stopAt);
+      this.transOsc?.stop(stopAt);
+      this.diffOsc?.stop(stopAt);
     } catch {
       // ignore stop errors
     }
+    this.npcVoices.clear();
     this.engineBands = [];
     this.chirpChannel = null;
     this.skidChannel = null;
     this.skidToneFilter = null;
     this.roadChannel = null;
     this.windChannel = null;
+    this.windHighshelf = null;
     this.gravelChannel = null;
+    this.gravelToneFilter = null;
+    this.transOsc = null;
+    this.diffOsc = null;
+    this.transFilter = null;
+    this.transGain = null;
+    this.curbBlockPhase = 0;
+    this.wasOnCurb = false;
     this.enginePreDrive = null;
     this.loadLowpass = null;
     this.blockMidLowPeak = null;
     this.perspectiveLowpass = null;
     this.masterGain = null;
+    this.masterCompressor = null;
+    this.ambienceBus = null;
+    this.ambienceDry = null;
+    this.ambienceConvolver = null;
+    this.ambienceWet = null;
     this.backfireShaper = null;
     this.backfireMasterGain = null;
     this.backfireEchoDelay = null;
@@ -523,7 +757,7 @@ export class V8SoundEngine {
       }
 
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterCompressor ?? ctx.destination);
       src.start(startAt);
       if (maxDurSec) {
         src.stop(startAt + maxDurSec + 0.02);
@@ -545,6 +779,8 @@ export class V8SoundEngine {
     this.prevThrottle = 0;
     this.prevRpm = 840;
     this.overrunBurble = 0;
+    this.curbBlockPhase = 0;
+    this.wasOnCurb = false;
 
     void this.ensureBuffersLoaded().then(() => {
       if (this.enabled && !this.loopsActive) {
@@ -627,6 +863,151 @@ export class V8SoundEngine {
     }
   }
 
+  private fireCurbBassPulse(curbBlend: number, speedNorm: number) {
+    if (!this.ctx || !this.enabled) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    try {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      // Short low-end chassis thump strictly inside 55-95 Hz synced to zebra block spacing
+      const startHz = 68 + speedNorm * 27; // 68..95 Hz
+      const endHz = 55 + speedNorm * 13; // 55..68 Hz
+      osc.frequency.setValueAtTime(startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.026);
+
+      const gain = ctx.createGain();
+      const perspectiveScale = this.isInteriorCamera ? 1.12 : 0.96;
+      const peak = Math.min(0.25, (0.085 + speedNorm * 0.145) * Math.min(1, curbBlend) * perspectiveScale);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(peak, t0 + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.044);
+
+      osc.connect(gain);
+      gain.connect(this.masterCompressor ?? ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.05);
+    } catch {
+      // ignore transient curb pulse errors
+    }
+  }
+
+  private getOrCreateNpcVoice(id: number): NpcEngineVoice | null {
+    if (!this.ctx || !this.ambienceBus || !this.loopsActive) return null;
+    const existing = this.npcVoices.get(id);
+    if (existing) return existing;
+
+    const buf = this.buffers.get('v8_on_2100') ?? this.buffers.get('v8_on_1400');
+    if (!buf) return null;
+
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1400;
+    filter.Q.value = 0.7;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0;
+
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 5.5;
+    panner.maxDistance = 140;
+    panner.rolloffFactor = 1.45;
+    panner.coneInnerAngle = 360;
+    panner.coneOuterAngle = 360;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.ambienceBus);
+
+    const phaseOffset = (id * 0.43) % Math.max(0.2, buf.duration);
+    src.start(ctx.currentTime + 0.01, phaseOffset);
+
+    const voice: NpcEngineVoice = { id, source: src, filter, gain, panner };
+    this.npcVoices.set(id, voice);
+    return voice;
+  }
+
+  private updateNpcSpatialAudio(rivals: NpcAudioSource[], listener: AudioListenerState, now: number) {
+    if (!this.ctx || !this.loopsActive) return;
+    const audioListener = this.ctx.listener;
+
+    try {
+      if (audioListener.positionX) {
+        audioListener.positionX.setTargetAtTime(listener.posX, now, 0.02);
+        audioListener.positionY.setTargetAtTime(listener.posY, now, 0.02);
+        audioListener.positionZ.setTargetAtTime(listener.posZ, now, 0.02);
+        audioListener.forwardX.setTargetAtTime(listener.fwdX, now, 0.02);
+        audioListener.forwardY.setTargetAtTime(listener.fwdY, now, 0.02);
+        audioListener.forwardZ.setTargetAtTime(listener.fwdZ, now, 0.02);
+        audioListener.upX.setValueAtTime(0, now);
+        audioListener.upY.setValueAtTime(1, now);
+        audioListener.upZ.setValueAtTime(0, now);
+      } else {
+        audioListener.setPosition(listener.posX, listener.posY, listener.posZ);
+        audioListener.setOrientation(listener.fwdX, listener.fwdY, listener.fwdZ, 0, 1, 0);
+      }
+    } catch {
+      // ignore unsupported listener setters
+    }
+
+    const SPEED_OF_SOUND = 343.0;
+    for (let i = 0; i < rivals.length; i++) {
+      const rival = rivals[i];
+      const voice = this.getOrCreateNpcVoice(rival.id);
+      if (!voice) continue;
+
+      const dx = rival.posX - listener.posX;
+      const dy = rival.posY - listener.posY;
+      const dz = rival.posZ - listener.posZ;
+      const dist = Math.hypot(dx, dy, dz);
+
+      if (voice.panner.positionX) {
+        voice.panner.positionX.setTargetAtTime(rival.posX, now, 0.02);
+        voice.panner.positionY.setTargetAtTime(rival.posY, now, 0.02);
+        voice.panner.positionZ.setTargetAtTime(rival.posZ, now, 0.02);
+      } else {
+        voice.panner.setPosition(rival.posX, rival.posY, rival.posZ);
+      }
+
+      // Relative radial closing velocity for Doppler shift: f' = f * c / (c - vClosing)
+      let vClosing = 0;
+      if (dist > 0.05) {
+        const invD = 1 / dist;
+        vClosing =
+          (listener.vx - rival.vx) * (dx * invD) +
+          listener.vy * (dy * invD) +
+          (listener.vz - rival.vz) * (dz * invD);
+      }
+      const clampedV = Math.max(-95, Math.min(95, vClosing));
+      const dopplerFactor = Math.max(
+        0.72,
+        Math.min(1.38, SPEED_OF_SOUND / Math.max(120, SPEED_OF_SOUND - clampedV)),
+      );
+
+      const baseRate = Math.max(0.38, Math.min(3.2, rival.rpm / 2100));
+      const finalRate = baseRate * dopplerFactor;
+      const distFade = dist > 110 ? Math.max(0, 1 - (dist - 110) / 30) : 1;
+      const thr = Math.max(0, Math.min(1, rival.throttle));
+      const targetVol = distFade * (0.14 + thr * 0.14);
+      const airCutoff = Math.max(
+        460,
+        (1050 + thr * 1750) * (1 - Math.min(0.62, dist / 140)) * Math.min(1.18, dopplerFactor),
+      );
+
+      voice.source.playbackRate.setTargetAtTime(finalRate, now, 0.03);
+      voice.filter.frequency.setTargetAtTime(airCutoff, now, 0.04);
+      voice.gain.gain.setTargetAtTime(targetVol, now, 0.04);
+    }
+  }
+
   private scheduleBackfireSequence(minCount: number, maxCount: number, intensity: number) {
     if (!this.ctx || !this.backfireShaper || !this.enabled) return;
     const count = minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
@@ -687,6 +1068,9 @@ export class V8SoundEngine {
     isInteriorCamera?: boolean,
     latAccel = 0,
     handbrake = false,
+    maxSpeedMs = 64.5,
+    rivals?: NpcAudioSource[],
+    listener?: AudioListenerState,
   ) {
     if (
       !this.enabled ||
@@ -802,27 +1186,80 @@ export class V8SoundEngine {
       this.roadChannel.gain.gain.setTargetAtTime(roadVol, now, 0.06);
     }
 
-    // High-speed aerodynamic cockpit wind rush (> ~40 km/h)
+    // Transmission & differential whine: filtered triangle+sine oscillator (bandpass 900-2600 Hz, 8%-14% vol)
+    const safeMaxSpeed = Math.max(30, maxSpeedMs);
+    const wheelSpeedRatio = Math.max(0, Math.min(1, absSpeed / safeMaxSpeed));
+    if (this.transOsc && this.diffOsc && this.transFilter && this.transGain) {
+      const gearEngaged = gear !== 0;
+      const gearNorm = (gearIndex - 1) / 5;
+      const transMix = Math.min(1, wheelSpeedRatio * 0.72 + gearNorm * 0.28 * Math.min(1, absSpeed / 6));
+      const transHz = Math.max(900, Math.min(2600, 900 + transMix * (2600 - 900)));
+      const rollingGate = gearEngaged ? Math.max(0, Math.min(1, (absSpeed - 1.0) / 5.0)) : 0;
+      const transVol = rollingGate * (0.08 + 0.06 * Math.min(1, wheelSpeedRatio * 0.65 + thrLoad * 0.35));
+
+      this.transOsc.frequency.setTargetAtTime(transHz, now, 0.04);
+      this.diffOsc.frequency.setTargetAtTime(transHz * 0.5, now, 0.04);
+      this.transFilter.frequency.setTargetAtTime(transHz, now, 0.04);
+      this.transGain.gain.setTargetAtTime(transVol, now, 0.045);
+    }
+
+    // Aerodynamics: wind_rush.wav scales cubically ((speed / maxSpeed)^3) + opens highshelf > 140 km/h
     if (this.windChannel) {
-      const windGate = Math.max(0, (speedNorm - 0.18) / 0.82);
-      const windVol = windGate * windGate * 0.24;
-      const windRate = 0.76 + speedNorm * 0.56;
-      this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.08);
-      this.windChannel.gain.gain.setTargetAtTime(windVol, now, 0.08);
+      const aeroRatio = Math.max(0, Math.min(1.08, absSpeed / safeMaxSpeed));
+      const windVol = Math.min(0.42, Math.pow(aeroRatio, 3) * 0.36);
+      const windRate = 0.72 + Math.min(1, aeroRatio) * 0.66;
+      const speedKmh = absSpeed * 3.6;
+      const highSpeedOpen = Math.max(0, Math.min(1, (speedKmh - 140) / 85));
+
+      this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.06);
+      this.windChannel.gain.gain.setTargetAtTime(windVol, now, 0.06);
+      if (this.windHighshelf) {
+        this.windHighshelf.gain.setTargetAtTime(highSpeedOpen * 11.5, now, 0.07);
+        this.windHighshelf.frequency.setTargetAtTime(2800 - highSpeedOpen * 850, now, 0.07);
+      }
     }
 
     // Surface-reactive gravel crunch & rhythmic zebra curb rumble
     if (this.gravelChannel) {
-      this.curbPhase += Math.min(dt, 0.05) * absSpeed * 4.4;
-      const curbPulse = 0.45 + 0.55 * Math.sin(this.curbPhase);
-      const gravelAmt = Math.min(
-        1,
-        offRoadBlend * 0.95 + curbBlend * curbPulse * 0.85,
-      );
-      const gravelVol = gravelAmt * Math.min(1, absSpeed / 7.5) * 0.30;
-      const gravelRate = 0.78 + speedNorm * 0.48 + offRoadBlend * 0.10;
-      this.gravelChannel.source.playbackRate.setTargetAtTime(gravelRate, now, 0.04);
+      const curbActive = curbBlend > 0.1;
+      this.curbPhase += safeDt * absSpeed * 4.4;
+      const curbRipple = 0.80 + 0.20 * Math.sin(this.curbPhase);
+      const speedGate = Math.min(1, absSpeed / 7.5);
+
+      const curbVol = curbActive ? Math.min(1, curbBlend) * speedGate * (0.14 + speedNorm * 0.24) * curbRipple : 0;
+      const offRoadVol = offRoadBlend * 0.92 * speedGate * 0.28;
+      const gravelVol = Math.min(0.38, Math.max(curbVol, offRoadVol) + Math.min(curbVol, offRoadVol) * 0.22);
+
+      // Modulate gravel_curb.wav frequency (playbackRate + lowpass tone) directly by car speed when curbBlend > 0.1
+      const gravelRate = curbActive
+        ? 0.68 + speedNorm * 0.82
+        : 0.78 + speedNorm * 0.45 + offRoadBlend * 0.10;
+      this.gravelChannel.source.playbackRate.setTargetAtTime(gravelRate, now, 0.035);
       this.gravelChannel.gain.gain.setTargetAtTime(gravelVol, now, 0.03);
+      if (this.gravelToneFilter) {
+        const filterHz = curbActive ? 850 + speedNorm * 3100 : 1850 + speedNorm * 1350;
+        this.gravelToneFilter.frequency.setTargetAtTime(filterHz, now, 0.04);
+      }
+
+      // Synchronized short low-end pulses (55-95 Hz) locked to 2.2m zebra curb block traversal
+      if (curbActive && absSpeed > 1.8) {
+        if (!this.wasOnCurb) {
+          this.curbBlockPhase = 0.92;
+          this.wasOnCurb = true;
+        }
+        const zebraBlockLenM = 2.2;
+        this.curbBlockPhase += (absSpeed * safeDt) / zebraBlockLenM;
+        if (this.curbBlockPhase >= 1.0) {
+          this.curbBlockPhase -= Math.floor(this.curbBlockPhase);
+          if (nowMs - this.lastCurbPulseAtMs >= 26) {
+            this.lastCurbPulseAtMs = nowMs;
+            this.fireCurbBassPulse(curbBlend, speedNorm);
+          }
+        }
+      } else {
+        this.wasOnCurb = false;
+        this.curbBlockPhase = 0;
+      }
     }
 
     // Progressive tire audio: slipRatio 55%–85% triggers tire_chirp; >85% or handbrake crossfades to tire_skid modulated by latAccel G-force
@@ -848,6 +1285,10 @@ export class V8SoundEngine {
       this.skidToneFilter.frequency.setTargetAtTime(latFilterHz, now, 0.04);
       this.skidChannel.gain.gain.setTargetAtTime(targetSkidVol, now, 0.035);
     }
+
+    if (rivals && listener) {
+      this.updateNpcSpatialAudio(rivals, listener, now);
+    }
   }
 
   public playUpshiftBark() {
@@ -871,10 +1312,65 @@ export class V8SoundEngine {
     this.playBufferOneShot('engine_start', 0.30, 1.0);
   }
 
-  public playImpact(impactSpeedMs: number) {
-    if (!this.enabled || impactSpeedMs < 1.2) return;
-    const strength = Math.min(1, impactSpeedMs / 22);
-    this.playBufferOneShot('impact_heavy', 0.20 + strength * 0.36, 0.92 + Math.random() * 0.14);
+  public playImpact(impactSpeedMs: number, lateralScrape = 0) {
+    if (!this.enabled || impactSpeedMs <= 2.2) return;
+    const ctx = this.ensureContext();
+    const strength = Math.max(0.14, Math.min(1, (impactSpeedMs - 2.0) / 20.0));
+
+    // Layer 1a: Heavy sample crunch texture scaled by impact force
+    this.playBufferOneShot('impact_heavy', 0.10 + strength * 0.22, 0.90 + Math.random() * 0.14);
+
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+
+    try {
+      // Layer 1b: Synthesized mass impact (70 Hz with downward pitch drop) proportional to impact strength
+      const massOsc = ctx.createOscillator();
+      massOsc.type = 'sine';
+      massOsc.frequency.setValueAtTime(70, t0);
+      massOsc.frequency.exponentialRampToValueAtTime(30, t0 + 0.16);
+
+      const massGain = ctx.createGain();
+      const massPeak = Math.min(0.68, 0.22 + strength * 0.44);
+      massGain.gain.setValueAtTime(0.001, t0);
+      massGain.gain.linearRampToValueAtTime(massPeak, t0 + 0.004);
+      massGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.18 + strength * 0.12);
+
+      massOsc.connect(massGain);
+      massGain.connect(this.masterCompressor ?? ctx.destination);
+      massOsc.start(t0);
+      massOsc.stop(t0 + 0.34);
+
+      // Layer 2: Filtered metallic scrape (1200-3200 Hz) if there is lateral barrier friction
+      if (lateralScrape > 0.05) {
+        const scrapeBuf = this.ensureScrapeNoiseBuffer(ctx);
+        const scrapeSrc = ctx.createBufferSource();
+        scrapeSrc.buffer = scrapeBuf;
+        scrapeSrc.playbackRate.setValueAtTime(0.92 + strength * 0.30, t0);
+
+        const scrapeDur = 0.18 + strength * 0.18;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        const startHz = Math.min(3200, 2100 + strength * 1100);
+        const endHz = Math.max(1200, 1260 + strength * 460);
+        bp.frequency.setValueAtTime(startHz, t0);
+        bp.frequency.exponentialRampToValueAtTime(endHz, t0 + scrapeDur);
+        bp.Q.setValueAtTime(2.4, t0);
+
+        const scrapeGain = ctx.createGain();
+        const scrapePeak = Math.min(0.46, (0.14 + strength * 0.30) * Math.min(1, lateralScrape));
+        scrapeGain.gain.setValueAtTime(0.001, t0);
+        scrapeGain.gain.linearRampToValueAtTime(scrapePeak, t0 + 0.006);
+        scrapeGain.gain.exponentialRampToValueAtTime(0.001, t0 + scrapeDur);
+
+        scrapeSrc.connect(bp);
+        bp.connect(scrapeGain);
+        scrapeGain.connect(this.masterCompressor ?? ctx.destination);
+        scrapeSrc.start(t0, Math.random() * 0.35, scrapeDur + 0.04);
+      }
+    } catch {
+      // ignore transient synthesis errors
+    }
   }
 
   public playPoleCrash(impactSpeedMs: number) {

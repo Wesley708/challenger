@@ -39,6 +39,17 @@ export interface NpcTelemetryDot {
   totalProgress: number;
 }
 
+export interface NpcAudioSource {
+  id: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+  vx: number;
+  vz: number;
+  rpm: number;
+  throttle: number;
+}
+
 interface NpcSpec {
   id: number;
   name: string;
@@ -103,6 +114,14 @@ const NPC_FLAGS: CarControlFlags = {
   driveMode: 'normal',
 };
 
+const NPC_SLIPSTREAM_FLAGS: CarControlFlags = {
+  doorsOpen: false,
+  headlightsOn: true,
+  hazardsOn: false,
+  transmissionMode: 'auto',
+  driveMode: 'sport',
+};
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -128,7 +147,11 @@ interface NpcCarInstance {
   prevZ: number;
   trackIdx: number;
   laneOffset: number;
+  apexBias: number;
   avoidOffset: number;
+  avoidLockTimer: number;
+  lockedAvoidOffset: number;
+  slipstreamTimer: number;
   completedLaps: number;
   lapProgress: number;
   prevLapProgress: number;
@@ -141,12 +164,27 @@ interface NpcCarInstance {
   reverseTimer: number;
 }
 
+interface ObstacleSample {
+  ahead: number;
+  latDiff: number;
+  oLat: number;
+  speed: number;
+}
+
 export class NpcRacerManager {
   private npcs: NpcCarInstance[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
   private destructibleCollidersBuf: DestructibleVehicleCollider[] = [];
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
+  private audioSourcesBuf: NpcAudioSource[] = [];
+  private obstaclesBuf: ObstacleSample[] = Array.from({ length: 6 }, () => ({
+    ahead: 0,
+    latDiff: 0,
+    oLat: 0,
+    speed: 0,
+  }));
   private readonly totalLen = getCircuitLength();
+  private readonly signedCurvatures: number[];
   private readonly isSoftwareGl: boolean;
   private raceElapsed = 0;
   private playerWpHint = 0;
@@ -159,6 +197,16 @@ export class NpcRacerManager {
     isSoftwareGl = false,
   ) {
     this.isSoftwareGl = isSoftwareGl;
+    const n = TRACK_WAYPOINTS.length;
+    const segLen = this.totalLen / n;
+    this.signedCurvatures = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const w = TRACK_WAYPOINTS[i];
+      const prev = TRACK_WAYPOINTS[(i - 1 + n) % n];
+      const next = TRACK_WAYPOINTS[(i + 1) % n];
+      this.signedCurvatures[i] =
+        ((next.tanX - prev.tanX) * w.rightX + (next.tanZ - prev.tanZ) * w.rightZ) / (2 * segLen);
+    }
     this.spawnNpcs(scene, container, shadowGenerator);
   }
 
@@ -278,7 +326,7 @@ export class NpcRacerManager {
         },
       );
 
-      const blobShadow = criarSombraContato(scene, 2.65, 5.45);
+      const blobShadow = criarSombraContato(scene, 2.78, 5.6);
       blobShadow.parent = rig.root;
       blobShadow.position.set(0, 0.02, 0);
       blobShadow.rotationQuaternion = Quaternion.Identity();
@@ -295,8 +343,8 @@ export class NpcRacerManager {
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
         Boolean(shadowGenerator) &&
-        Math.abs(spec.startX) <= 44 &&
-        Math.abs(spec.startZ) <= 44;
+        Math.abs(spec.startX) <= 64 &&
+        Math.abs(spec.startZ) <= 64;
       for (const mesh of root.getChildMeshes(false)) {
         if (isCarShadowCasterMesh(mesh, prefix)) {
           npcShadowCasters.push(mesh);
@@ -317,7 +365,11 @@ export class NpcRacerManager {
         prevZ: spec.startZ,
         trackIdx: startInfo.wpIdx,
         laneOffset: spec.preferredLane,
+        apexBias: 0,
         avoidOffset: 0,
+        avoidLockTimer: 0,
+        lockedAvoidOffset: 0,
+        slipstreamTimer: 0,
         completedLaps: 0,
         lapProgress: startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress,
         prevLapProgress: startInfo.progress,
@@ -341,8 +393,8 @@ export class NpcRacerManager {
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       const inRange =
-        Math.abs(npc.controller.pos.x - playerX) <= 44 &&
-        Math.abs(npc.controller.pos.z - playerZ) <= 44;
+        Math.abs(npc.controller.pos.x - playerX) <= 64 &&
+        Math.abs(npc.controller.pos.z - playerZ) <= 64;
       if (inRange === npc.inShadowRange) continue;
       npc.inShadowRange = inRange;
       for (let m = 0; m < npc.shadowCasters.length; m++) {
@@ -370,7 +422,11 @@ export class NpcRacerManager {
       npc.controller.resetPosition(npc.spec.startX, npc.spec.startZ);
       npc.prevX = npc.spec.startX;
       npc.prevZ = npc.spec.startZ;
+      npc.apexBias = 0;
       npc.avoidOffset = 0;
+      npc.avoidLockTimer = 0;
+      npc.lockedAvoidOffset = 0;
+      npc.slipstreamTimer = 0;
       npc.completedLaps = 0;
       const startInfo = this.getProgressFromXZ(npc.spec.startX, npc.spec.startZ);
       npc.trackIdx = startInfo.wpIdx;
@@ -429,18 +485,16 @@ export class NpcRacerManager {
               : 1.0
           : 1.0;
 
-      const maxCarTop = ctrl.spec.gearMaxSpeeds[ctrl.spec.gearMaxSpeeds.length - 1];
-      const effectiveTopSpeed = clamp(npc.spec.baseTopSpeedMs * paceMult, 48, maxCarTop);
-
       npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
       const currWp = TRACK_WAYPOINTS[npc.trackIdx];
       const currLat = (ctrl.pos.x - currWp.x) * currWp.rightX + (ctrl.pos.z - currWp.z) * currWp.rightZ;
 
-      // Emergency failsafe ONLY if a car physically clips outside the perimeter barriers (never on normal wall hits)
+      // Emergency failsafe ONLY if a car physically clips outside the perimeter barriers (> 11.5 m normal track)
       const inPitZone = Math.abs(ctrl.pos.x) < 35 && ctrl.pos.z > -62 && ctrl.pos.z < 68;
-      const maxBarrierLat = inPitZone ? 33.5 : 16.2;
+      const maxBarrierLat = inPitZone ? 33.5 : 14.8;
       if (Math.abs(currLat) > maxBarrierLat) {
-        const clampedLat = clamp(currLat, -12.0, 12.0);
+        const safeLat = inPitZone ? 31.0 : 12.6;
+        const clampedLat = clamp(currLat, -safeLat, safeLat);
         const wpYaw = Math.atan2(currWp.tanX, currWp.tanZ);
         const yDiff = wrapAngle(wpYaw - ctrl.yaw);
         ctrl.syncExternalPose(
@@ -453,9 +507,49 @@ export class NpcRacerManager {
 
       const absSpeed = Math.abs(ctrl.speed);
       const baseLookMeters = isLaunchPhase ? 12.0 : clamp(6.8 + absSpeed * 0.22, 6.8, 19.5);
-      const lookMeters = Math.abs(currLat) > 4.2 ? clamp(baseLookMeters * 0.65, 5.5, 11.5) : baseLookMeters;
+      const lookMeters = Math.abs(currLat) > 6.6 ? clamp(baseLookMeters * 0.65, 5.5, 11.5) : baseLookMeters;
       const lookSteps = Math.max(1, Math.round(lookMeters / segLen));
       const targetWp = TRACK_WAYPOINTS[(npc.trackIdx + lookSteps) % n];
+
+      // Sample nearby traffic & slipstream alignment in track coordinates
+      let obsCount = 0;
+      let inSlipstreamNow = false;
+      const sampleObstacleCar = (ox: number, oz: number, oSpeed: number) => {
+        const dx = ox - ctrl.pos.x;
+        const dz = oz - ctrl.pos.z;
+        const ahead = dx * currWp.tanX + dz * currWp.tanZ;
+        const latDiff = dx * currWp.rightX + dz * currWp.rightZ;
+        if (ahead >= -4.5 && ahead <= 34.0) {
+          const slot = this.obstaclesBuf[obsCount++];
+          slot.ahead = ahead;
+          slot.latDiff = latDiff;
+          slot.oLat = currLat + latDiff;
+          slot.speed = oSpeed;
+        }
+        if (!isLaunchPhase && ahead >= 4.0 && ahead <= 22.0 && Math.abs(latDiff) < 1.35 && ctrl.speed > 18.0) {
+          inSlipstreamNow = true;
+        }
+      };
+
+      sampleObstacleCar(playerPos.x, playerPos.z, playerPos.speed);
+      for (let j = 0; j < this.npcs.length; j++) {
+        if (i !== j) {
+          sampleObstacleCar(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z, this.npcs[j].controller.speed);
+        }
+      }
+
+      if (inSlipstreamNow) {
+        npc.slipstreamTimer = 0.45;
+      } else {
+        npc.slipstreamTimer = Math.max(0, npc.slipstreamTimer - safeDt);
+      }
+      const hasSlipstream = npc.slipstreamTimer > 0;
+      const maxCarTop = ctrl.spec.gearMaxSpeeds[ctrl.spec.gearMaxSpeeds.length - 1];
+      const effectiveTopSpeed = clamp(
+        npc.spec.baseTopSpeedMs * paceMult * (hasSlipstream ? 1.06 : 1.0),
+        48,
+        hasSlipstream ? maxCarTop * 1.06 : maxCarTop,
+      );
 
       // Sample every upcoming waypoint up to ~125m ahead with true car braking & lateral grip
       let minEntrySpeed = effectiveTopSpeed;
@@ -464,7 +558,7 @@ export class NpcRacerManager {
         ctrl.spec.peakLatAccel.normal *
         (0.93 + (npc.spec.cornerSkill - 0.99) * 0.72) *
         Math.min(1.05, paceMult);
-      const comfortBrake = 15.2;
+      const comfortBrake = clamp(11.8 + (npc.spec.cornerSkill - 0.98) * 10.5, 11.8, 13.2);
       for (let k = 1; k <= maxCheckSteps; k++) {
         const w = TRACK_WAYPOINTS[(npc.trackIdx + k) % n];
         if (w.curvature > 0.0022) {
@@ -476,70 +570,169 @@ export class NpcRacerManager {
         }
       }
 
-      // Compute inside-apex racing line bias so cars hug the inside of bends and stay far from outside edges
-      const apexCheckWp = TRACK_WAYPOINTS[(npc.trackIdx + Math.max(3, lookSteps + 2)) % n];
-      const dTanX = apexCheckWp.tanX - currWp.tanX;
-      const dTanZ = apexCheckWp.tanZ - currWp.tanZ;
-      const curveAlongRight = dTanX * currWp.rightX + dTanZ * currWp.rightZ;
-      const apexBias = clamp(curveAlongRight * 9.5, -2.4, 2.4);
+      // True Outside-Inside-Outside racing line:
+      // 1) Pre-corner approach (35m - 75m ahead): swing wide to outside (+/-5.2 m)
+      // 2) Corner entry & apex (0m - 30m ahead): cut aggressively to inside apex (-/+5.8 m)
+      // 3) Corner exit (-30m - -4m behind): let the car naturally track out to outside edge
+      const nearEndStep = Math.max(2, Math.round(30 / segLen));
+      let nearPeakSc = 0;
+      for (let k = 0; k <= nearEndStep; k++) {
+        const sc = this.signedCurvatures[(npc.trackIdx + k) % n];
+        if (Math.abs(sc) > Math.abs(nearPeakSc)) nearPeakSc = sc;
+      }
 
-      // Track-frame obstacle & side-by-side avoidance (keep within safe asphalt bounds)
-      let targetAvoid = 0;
+      const farStartStep = Math.max(nearEndStep + 1, Math.round(35 / segLen));
+      const farEndStep = Math.max(farStartStep + 1, Math.round(80 / segLen));
+      let farPeakSc = 0;
+      for (let k = farStartStep; k <= farEndStep; k++) {
+        const dist = k * segLen;
+        const taper = dist > 65 ? clamp(1 - (dist - 65) / 20, 0, 1) : 1;
+        const wsc = this.signedCurvatures[(npc.trackIdx + k) % n] * taper;
+        if (Math.abs(wsc) > Math.abs(farPeakSc)) farPeakSc = wsc;
+      }
+
+      const exitStartStep = Math.max(1, Math.round(4 / segLen));
+      const exitEndStep = Math.max(exitStartStep + 1, Math.round(32 / segLen));
+      let exitPeakSc = 0;
+      for (let k = exitStartStep; k <= exitEndStep; k++) {
+        const sc = this.signedCurvatures[(npc.trackIdx - k + n) % n];
+        if (Math.abs(sc) > Math.abs(exitPeakSc)) exitPeakSc = sc;
+      }
+
+      const nearStrength = clamp((Math.abs(nearPeakSc) - 0.0022) / 0.0085, 0, 1);
+      const farStrength = clamp((Math.abs(farPeakSc) - 0.0024) / 0.0090, 0, 1);
+      const exitStrength = clamp((Math.abs(exitPeakSc) - 0.0030) / 0.0095, 0, 1);
+
+      const insideTarget = Math.sign(nearPeakSc) * nearStrength * 5.8;
+      const outsideTarget = -Math.sign(farPeakSc) * farStrength * 5.2;
+      const exitTarget = -Math.sign(exitPeakSc) * exitStrength * 5.2;
+
+      const exitWeight = exitStrength * (1 - farStrength * 0.72);
+      const outerWeightSum = farStrength + exitWeight;
+      const outerTarget =
+        outerWeightSum > 1e-4 ? (outsideTarget * farStrength + exitTarget * exitWeight) / outerWeightSum : 0;
+      const targetApexBias = outerTarget + (insideTarget - outerTarget) * nearStrength;
+      npc.apexBias = damp(npc.apexBias, targetApexBias, 5.8, safeDt);
+
+      const lineStrength = Math.max(nearStrength, farStrength, exitStrength);
+      const laneBlend = 0.60 - 0.45 * lineStrength;
+      const baseLineLane = clamp(npc.laneOffset * laneBlend + npc.apexBias, -6.2, 6.2);
+
+      // Intelligent overtaking & full-track corridor evaluation (-6.2 m to +6.2 m, up to 32 m ahead)
+      npc.avoidLockTimer = Math.max(0, npc.avoidLockTimer - safeDt);
+      let targetAvoid = npc.avoidLockTimer > 0 ? npc.lockedAvoidOffset : 0;
       let nearestBlockingDist = 999;
       let blockingSpeed = effectiveTopSpeed;
 
       if (!isLaunchPhase) {
-        let highestThreat = 0;
-        const checkObstacleCar = (ox: number, oz: number, oSpeed: number) => {
-          const dx = ox - ctrl.pos.x;
-          const dz = oz - ctrl.pos.z;
-          const ahead = dx * currWp.tanX + dz * currWp.tanZ;
-          const latDiff = dx * currWp.rightX + dz * currWp.rightZ;
-          const absLat = Math.abs(latDiff);
+        let sideThreat = 0;
+        let emergencySideAvoid = 0;
+        let blockerIdx = -1;
+        let closestBlockerAhead = 999;
 
-          if (ahead >= -3.6 && ahead <= 3.6 && absLat < 2.8) {
-            const threat = (2.8 - absLat) * 1.4;
-            if (threat > highestThreat) {
-              highestThreat = threat;
-              const pushSign = latDiff >= 0 ? -1 : 1;
-              targetAvoid = pushSign * 1.9;
-            }
-          } else if (ahead > 3.6 && ahead < 22.0 && absLat < 2.35) {
-            if (ahead < nearestBlockingDist) {
-              nearestBlockingDist = ahead;
-              blockingSpeed = oSpeed;
-            }
-            const threat = (22.0 - ahead) / 18.4;
-            if (threat > highestThreat && ctrl.speed >= oSpeed - 3.5) {
-              highestThreat = threat;
-              const spaceLeft = currLat + 3.8;
-              const spaceRight = 3.8 - currLat;
-              let passDir = latDiff >= 0 ? -1 : 1;
-              if (passDir < 0 && spaceLeft < 1.8 && spaceRight > 1.8) passDir = 1;
-              if (passDir > 0 && spaceRight < 1.8 && spaceLeft > 1.8) passDir = -1;
-              targetAvoid = passDir * 2.4;
+        for (let k = 0; k < obsCount; k++) {
+          const obs = this.obstaclesBuf[k];
+          const absLat = Math.abs(obs.latDiff);
+
+          // Immediate side-by-side contact avoidance
+          if (obs.ahead >= -3.6 && obs.ahead <= 3.6 && absLat < 2.8) {
+            const threat = 2.8 - absLat;
+            if (threat > sideThreat) {
+              sideThreat = threat;
+              const pushSign = obs.latDiff >= 0 ? -1 : 1;
+              emergencySideAvoid = pushSign * 2.0;
             }
           }
-        };
 
-        checkObstacleCar(playerPos.x, playerPos.z, playerPos.speed);
-        for (let j = 0; j < this.npcs.length; j++) {
-          if (i !== j) {
-            checkObstacleCar(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z, this.npcs[j].controller.speed);
+          // Identify closest blocking car ahead within 32 m of our driving path
+          if (
+            obs.ahead > 3.6 &&
+            obs.ahead <= 32.0 &&
+            (absLat < 2.45 || Math.abs(obs.oLat - baseLineLane) < 2.35) &&
+            (ctrl.speed >= obs.speed - 3.5 || obs.ahead < 15.0)
+          ) {
+            if (obs.ahead < closestBlockerAhead) {
+              closestBlockerAhead = obs.ahead;
+              blockerIdx = k;
+            }
           }
+        }
+
+        if (blockerIdx >= 0) {
+          const lead = this.obstaclesBuf[blockerIdx];
+          let leftWall = -6.2;
+          let rightWall = 6.2;
+          for (let m = 0; m < obsCount; m++) {
+            if (m === blockerIdx) continue;
+            const other = this.obstaclesBuf[m];
+            if (other.ahead < -3.0 || other.ahead > 32.0) continue;
+            if (other.oLat < lead.oLat - 0.35) {
+              leftWall = Math.max(leftWall, other.oLat + 1.15);
+            } else if (other.oLat > lead.oLat + 0.35) {
+              rightWall = Math.min(rightWall, other.oLat - 1.15);
+            }
+          }
+
+          const spaceLeft = Math.max(0, lead.oLat - 1.15 - leftWall);
+          const spaceRight = Math.max(0, rightWall - (lead.oLat + 1.15));
+          const canPassLeft = spaceLeft >= 2.8;
+          const canPassRight = spaceRight >= 2.8;
+
+          if (canPassLeft || canPassRight) {
+            // Clear physical corridor available: commit overtake without unnecessary braking.
+            // For near-equal-speed cars 17-32m ahead, ride the slipstream until <=17m to build +6% tow speed before pulling out.
+            const waitForSlipstream =
+              lead.ahead > 17.0 && ctrl.speed < lead.speed + 2.2 && Math.abs(lead.latDiff) < 1.35;
+            if (!waitForSlipstream && npc.avoidLockTimer <= 0) {
+              let passDir = 1;
+              if (canPassLeft && !canPassRight) {
+                passDir = -1;
+              } else if (canPassRight && !canPassLeft) {
+                passDir = 1;
+              } else if (Math.abs(spaceLeft - spaceRight) > 0.6) {
+                passDir = spaceLeft > spaceRight ? -1 : 1;
+              } else if (hasSlipstream && (Math.abs(nearPeakSc) > 0.0022 || Math.abs(farPeakSc) > 0.0024)) {
+                const insideDir = Math.sign(Math.abs(nearPeakSc) > 0.0022 ? nearPeakSc : farPeakSc);
+                passDir = insideDir !== 0 ? insideDir : lead.latDiff >= 0 ? -1 : 1;
+              } else {
+                passDir = lead.latDiff >= 0 ? -1 : 1;
+              }
+
+              const targetPassLane =
+                passDir < 0
+                  ? clamp(Math.min(lead.oLat - 3.0, (leftWall + lead.oLat - 1.15) * 0.5), -6.0, 6.0)
+                  : clamp(Math.max(lead.oLat + 3.0, (rightWall + lead.oLat + 1.15) * 0.5), -6.0, 6.0);
+              const rawOffset = targetPassLane - baseLineLane;
+              const minCommit = passDir * Math.max(2.6, Math.abs(rawOffset));
+              npc.lockedAvoidOffset = clamp(minCommit, -4.6, 4.6);
+              npc.avoidLockTimer = 1.25;
+              targetAvoid = npc.lockedAvoidOffset;
+            }
+          } else {
+            // Both sides genuinely blocked (< 2.8 m corridor): only now reduce goalV
+            nearestBlockingDist = lead.ahead;
+            blockingSpeed = lead.speed;
+          }
+        }
+
+        if (sideThreat > 0.45) {
+          targetAvoid = emergencySideAvoid;
         }
       }
 
-      if (currLat > 3.6 && targetAvoid > 0) targetAvoid = 0;
-      if (currLat < -3.6 && targetAvoid < 0) targetAvoid = 0;
+      if (currLat > 6.2 && targetAvoid > 0) targetAvoid = 0;
+      if (currLat < -6.2 && targetAvoid < 0) targetAvoid = 0;
 
-      npc.avoidOffset = damp(npc.avoidOffset, targetAvoid, targetAvoid !== 0 ? 4.2 : 2.6, safeDt);
+      npc.avoidOffset =
+        npc.avoidLockTimer > 0
+          ? damp(npc.avoidOffset, targetAvoid, 5.4, safeDt)
+          : damp(npc.avoidOffset, targetAvoid, targetAvoid !== 0 ? 4.4 : 2.6, safeDt);
 
       const desiredLane = isLaunchPhase
-        ? clamp(npc.spec.preferredLane, -3.2, 3.2)
-        : Math.abs(currLat) > 4.8
-          ? clamp(currLat * 0.15, -1.2, 1.2)
-          : clamp(npc.laneOffset * 0.45 + apexBias + npc.avoidOffset, -3.4, 3.4);
+        ? clamp(npc.spec.preferredLane, -6.2, 6.2)
+        : Math.abs(currLat) > 6.8
+          ? clamp(Math.sign(currLat) * 4.8, -6.2, 6.2)
+          : clamp(baseLineLane + npc.avoidOffset, -6.2, 6.2);
 
       const aimX = targetWp.x + targetWp.rightX * desiredLane;
       const aimZ = targetWp.z + targetWp.rightZ * desiredLane;
@@ -555,7 +748,7 @@ export class NpcRacerManager {
       const actualTravelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : ctrl.yaw;
       const travelBlendYaw = ctrl.yaw + wrapAngle(actualTravelYaw - ctrl.yaw) * 0.45;
       const alpha = wrapAngle(desiredYaw - travelBlendYaw);
-      const latCorrection = Math.abs(currLat) > 3.5 ? clamp((desiredLane - currLat) * 0.04, -0.25, 0.25) : 0;
+      const latCorrection = Math.abs(currLat) > 6.2 ? clamp((desiredLane - currLat) * 0.055, -0.28, 0.28) : 0;
 
       // Required steering with curvature authority & responsiveness compensation
       const purePursuitSteerRad = Math.atan((2 * ctrl.spec.wheelbase * Math.sin(alpha)) / lookDist) * 1.16 + latCorrection;
@@ -608,26 +801,45 @@ export class NpcRacerManager {
           };
         } else {
           let goalV = Math.max(20.0, Math.min(effectiveTopSpeed, minEntrySpeed));
-          if (!isLaunchPhase && nearestBlockingDist < 8.5 && ctrl.speed > blockingSpeed + 1.5) {
-            const gapRatio = clamp((nearestBlockingDist - 3.5) / 5.0, 0, 1);
-            const trafficCap = Math.max(16.0, blockingSpeed * (0.90 + 0.10 * gapRatio));
+          if (!isLaunchPhase && nearestBlockingDist < 15.0 && ctrl.speed > blockingSpeed + 1.2) {
+            const gapRatio = clamp((nearestBlockingDist - 4.0) / 11.0, 0, 1);
+            const trafficCap = Math.max(15.0, blockingSpeed * (0.88 + 0.12 * gapRatio));
             goalV = Math.min(goalV, trafficCap);
           }
-          if (Math.abs(currLat) > 5.2) {
-            goalV *= clamp(1.0 - (Math.abs(currLat) - 5.2) * 0.10, 0.58, 0.88);
+          if (Math.abs(currLat) > 6.6) {
+            goalV *= clamp(1.0 - (Math.abs(currLat) - 6.6) * 0.12, 0.62, 0.94);
           }
 
           const speedDiff = goalV - ctrl.speed;
           let throttle = 0;
           let brake = 0;
-          if (speedDiff > 1.2) {
+          if (speedDiff > (hasSlipstream ? 0.65 : 1.2)) {
             throttle = 1.0;
           } else if (speedDiff > 0) {
-            throttle = clamp(0.48 + (speedDiff / 1.2) * 0.52, 0.48, 1.0);
+            const slipBoost = hasSlipstream ? 0.15 : 0;
+            throttle = clamp(0.48 + slipBoost + (speedDiff / 1.2) * 0.52, 0.48, 1.0);
           } else if (speedDiff >= -0.8) {
             throttle = clamp(0.32 + speedDiff * 0.40, 0, 0.32);
           } else {
             brake = clamp((-speedDiff - 0.8) / 5.2, 0.18, 1.0);
+          }
+
+          // Trail Braking: when approaching/entering a corner with speedDiff < -3.5 m/s,
+          // apply brake = 1.0 on the straight and smoothly reduce brake (0.15 to 0.45) as steering begins towards apex.
+          const isApproachingCorner = minEntrySpeed < effectiveTopSpeed - 4.0 && speedDiff < -3.5;
+          const cornerEntryProgress = clamp((30 - lookSteps * segLen) / 30, 0, 1);
+          if (isApproachingCorner && Math.abs(steerInput) > 0.08 && cornerEntryProgress > 0) {
+            const trailBrakeWeight = clamp(0.45 - Math.abs(steerInput) * 0.30, 0.15, 0.45);
+            brake = Math.max(brake, trailBrakeWeight);
+            throttle = 0;
+          }
+
+          // Traction Control on Exit: if |ctrl.slipAngleRad| > 0.14 rad, limit throttle (0.55 to 0.85) until wheels align
+          const absSlipRad = Math.abs(ctrl.slipAngleRad);
+          if (absSlipRad > 0.14 && throttle > 0.3) {
+            const slipExcess = clamp((absSlipRad - 0.14) / 0.18, 0, 1);
+            const maxAllowedThrottle = 0.85 - slipExcess * 0.30; // 0.85 down to 0.55
+            throttle = Math.min(throttle, maxAllowedThrottle);
           }
 
           npcInput = {
@@ -640,8 +852,9 @@ export class NpcRacerManager {
         }
       }
 
+      const activeFlags = hasSlipstream ? NPC_SLIPSTREAM_FLAGS : NPC_FLAGS;
       npc.lastInput = npcInput;
-      ctrl.prePhysicsStep(safeDt, npcInput, NPC_FLAGS);
+      ctrl.prePhysicsStep(safeDt, npcInput, activeFlags);
     }
   }
 
@@ -652,7 +865,8 @@ export class NpcRacerManager {
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       const ctrl = npc.controller;
-      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, NPC_FLAGS, this.isSoftwareGl);
+      const activeFlags = npc.slipstreamTimer > 0 ? NPC_SLIPSTREAM_FLAGS : NPC_FLAGS;
+      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, activeFlags, this.isSoftwareGl);
       npc.lastRpm = telemetry.rpm;
       if (telemetry.gear > npc.lastGear && npc.lastInput.throttle > 0.35) {
         npc.heatBurst = 1.0;
@@ -662,7 +876,7 @@ export class NpcRacerManager {
       npc.lastGear = telemetry.gear;
 
       const groundDeltaY = driveSurfaceHeightAt(ctrl.pos.x, ctrl.pos.z).y - ctrl.rig.root.position.y;
-      npc.blobShadow.position.y = Math.max(0.02, groundDeltaY + 0.02);
+      npc.blobShadow.position.y = Math.max(0.015, groundDeltaY + 0.02);
 
       npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
       const rawU = (npc.trackIdx / n - FINISH_T + 1) % 1;
@@ -791,6 +1005,38 @@ export class NpcRacerManager {
     return this.telemetryDotsBuf;
   }
 
+  public getAudioSources(): NpcAudioSource[] {
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const ctrl = n.controller;
+      const cmdVel = ctrl.getCommandedVelocity();
+      let entry = this.audioSourcesBuf[i];
+      if (!entry) {
+        entry = {
+          id: n.spec.id,
+          posX: ctrl.pos.x,
+          posY: ctrl.pos.y,
+          posZ: ctrl.pos.z,
+          vx: cmdVel.vx,
+          vz: cmdVel.vz,
+          rpm: n.lastRpm,
+          throttle: n.lastInput.throttle,
+        };
+        this.audioSourcesBuf[i] = entry;
+      } else {
+        entry.posX = ctrl.pos.x;
+        entry.posY = ctrl.pos.y;
+        entry.posZ = ctrl.pos.z;
+        entry.vx = cmdVel.vx;
+        entry.vz = cmdVel.vz;
+        entry.rpm = n.lastRpm;
+        entry.throttle = n.lastInput.throttle;
+      }
+    }
+    this.audioSourcesBuf.length = this.npcs.length;
+    return this.audioSourcesBuf;
+  }
+
   public dispose() {
     for (const npc of this.npcs) {
       npc.blobShadow.dispose();
@@ -800,5 +1046,6 @@ export class NpcRacerManager {
     this.exhaustSourcesBuf = [];
     this.destructibleCollidersBuf = [];
     this.telemetryDotsBuf = [];
+    this.audioSourcesBuf = [];
   }
 }
