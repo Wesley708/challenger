@@ -843,6 +843,9 @@ interface PedalsProps {
   onBrakeChange: (value: number) => void;
   handbrakeActive?: boolean;
   onHandbrakeChange?: (active: boolean) => void;
+  nitroLevel?: number;
+  nitroActive?: boolean;
+  onNitroChange?: (active: boolean) => void;
   compact?: boolean;
 }
 
@@ -853,13 +856,19 @@ export const PedalsControl = React.memo(function PedalsControl({
   onBrakeChange,
   handbrakeActive = false,
   onHandbrakeChange,
+  nitroLevel = 1,
+  nitroActive = false,
+  onNitroChange,
   compact = false,
 }: PedalsProps) {
   const [holdingDrift, setHoldingDrift] = useState(false);
+  const [holdingNitro, setHoldingNitro] = useState(false);
   const [holdingBrake, setHoldingBrake] = useState(false);
   const [holdingGas, setHoldingGas] = useState(false);
 
   const isDrifting = handbrakeActive || holdingDrift;
+  const isNitroBoost = nitroActive || (holdingNitro && nitroLevel > 0.01);
+  const hasNitro = nitroLevel > 0.01;
   const isBraking = brakeActive > 0.05 || holdingBrake;
   const isGassing = throttleActive > 0.05 || holdingGas;
 
@@ -892,80 +901,146 @@ export const PedalsControl = React.memo(function PedalsControl({
 
   return (
     <div className={`select-none touch-none flex items-end ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}>
-      {/* Smaller Translucent DRIFT Button */}
-      {onHandbrakeChange && (
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            setHoldingDrift(true);
-            onHandbrakeChange(true);
-          }}
-          onPointerUp={(e) => {
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            }
-            setHoldingDrift(false);
-            onHandbrakeChange(false);
-          }}
-          onPointerCancel={() => {
-            setHoldingDrift(false);
-            onHandbrakeChange(false);
-          }}
-          onLostPointerCapture={() => {
-            setHoldingDrift(false);
-            onHandbrakeChange(false);
-          }}
-          aria-label="Freio de Mão Drift"
-          title="Freio de Mão Drift (Espaço)"
-          className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
-            compact ? 'w-[50px] h-[58px] gap-1 px-1' : 'w-[58px] h-[68px] sm:w-[64px] sm:h-[74px] gap-1 px-1.5'
-          } ${
-            isDrifting
-              ? 'scale-95 bg-amber-400/28 border-amber-200/90 text-white shadow-[0_0_18px_rgba(251,191,36,0.48),inset_0_1px_1px_rgba(255,255,255,0.55)]'
-              : 'bg-white/14 border-white/50 text-white hover:bg-white/22 shadow-[0_6px_20px_rgba(0,0,0,0.32),inset_0_1px_1px_rgba(255,255,255,0.45)]'
-          }`}
-        >
-          {/* Minimalist Drift Tire Skid Icon */}
-          <svg
-            viewBox="0 0 28 24"
-            aria-hidden="true"
-            className={compact ? 'w-5 h-4' : 'w-6 h-5'}
-            fill="none"
-          >
-            <path
-              d="M4 19C7.5 15 11.5 12 16.5 11.5"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              opacity="0.7"
-            />
-            <path
-              d="M6.5 21.5C10.5 17 15 14 20.5 13.5"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              opacity="0.95"
-            />
-            <rect
-              x="14"
-              y="3.5"
-              width="10"
-              height="6"
-              rx="2"
-              transform="rotate(-14 14 3.5)"
-              fill="currentColor"
-            />
-          </svg>
-          <span
-            className={`${
-              compact ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
-            } font-display font-bold tracking-[0.12em] uppercase text-white/95 leading-none`}
-          >
-            DRIFT
-          </span>
-        </button>
+      {/* Stacked NITRO + DRIFT Column (Zero Extra Horizontal Width on Mobile) */}
+      {(onNitroChange || onHandbrakeChange) && (
+        <div className={`flex flex-col items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
+          {onNitroChange && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setHoldingNitro(true);
+                onNitroChange(true);
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setHoldingNitro(false);
+                onNitroChange(false);
+              }}
+              onPointerCancel={() => {
+                setHoldingNitro(false);
+                onNitroChange(false);
+              }}
+              onLostPointerCapture={() => {
+                setHoldingNitro(false);
+                onNitroChange(false);
+              }}
+              aria-label="Ativar Nitro Boost"
+              title="Nitro Boost (Shift ou N)"
+              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+                compact
+                  ? 'w-[50px] h-[48px] gap-0.5 px-1'
+                  : 'w-[58px] h-[58px] sm:w-[64px] sm:h-[66px] gap-1 px-1.5'
+              } ${
+                isNitroBoost
+                  ? 'scale-95 bg-cyan-400/35 border-cyan-200 text-white shadow-[0_0_22px_rgba(34,211,238,0.75),inset_0_1px_1px_rgba(255,255,255,0.65)]'
+                  : hasNitro
+                    ? 'bg-cyan-500/18 border-cyan-300/60 text-cyan-50 hover:bg-cyan-400/26 shadow-[0_6px_20px_rgba(0,0,0,0.34),0_0_12px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                    : 'bg-white/10 border-white/25 text-white/45 shadow-[0_6px_16px_rgba(0,0,0,0.28)]'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                className={compact ? 'w-4 h-4' : 'w-5 h-5'}
+                fill="none"
+              >
+                <path
+                  d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z"
+                  fill="currentColor"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              <span
+                className={`${
+                  compact ? 'text-[7.5px]' : 'text-[8.5px] sm:text-[9.5px]'
+                } font-display font-bold tracking-[0.12em] uppercase leading-none`}
+              >
+                NITRO
+              </span>
+            </button>
+          )}
+
+          {onHandbrakeChange && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setHoldingDrift(true);
+                onHandbrakeChange(true);
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+                setHoldingDrift(false);
+                onHandbrakeChange(false);
+              }}
+              onPointerCancel={() => {
+                setHoldingDrift(false);
+                onHandbrakeChange(false);
+              }}
+              onLostPointerCapture={() => {
+                setHoldingDrift(false);
+                onHandbrakeChange(false);
+              }}
+              aria-label="Freio de Mão Drift"
+              title="Freio de Mão Drift (Espaço)"
+              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+                compact ? 'w-[50px] h-[58px] gap-1 px-1' : 'w-[58px] h-[68px] sm:w-[64px] sm:h-[74px] gap-1 px-1.5'
+              } ${
+                isDrifting
+                  ? 'scale-95 bg-amber-400/28 border-amber-200/90 text-white shadow-[0_0_18px_rgba(251,191,36,0.48),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                  : 'bg-white/14 border-white/50 text-white hover:bg-white/22 shadow-[0_6px_20px_rgba(0,0,0,0.32),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+              }`}
+            >
+              {/* Minimalist Drift Tire Skid Icon */}
+              <svg
+                viewBox="0 0 28 24"
+                aria-hidden="true"
+                className={compact ? 'w-5 h-4' : 'w-6 h-5'}
+                fill="none"
+              >
+                <path
+                  d="M4 19C7.5 15 11.5 12 16.5 11.5"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  opacity="0.7"
+                />
+                <path
+                  d="M6.5 21.5C10.5 17 15 14 20.5 13.5"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  opacity="0.95"
+                />
+                <rect
+                  x="14"
+                  y="3.5"
+                  width="10"
+                  height="6"
+                  rx="2"
+                  transform="rotate(-14 14 3.5)"
+                  fill="currentColor"
+                />
+              </svg>
+              <span
+                className={`${
+                  compact ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
+                } font-display font-bold tracking-[0.12em] uppercase text-white/95 leading-none`}
+              >
+                DRIFT
+              </span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Medium Translucent FREIO Pedal */}
@@ -1127,6 +1202,8 @@ export interface ArcTachometerHudProps {
   gear: number;
   gearLabel: string;
   throttle?: number;
+  nitro?: number;
+  nitroActive?: boolean;
   compact?: boolean;
 }
 
@@ -1136,6 +1213,8 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
   gear,
   gearLabel,
   throttle: _throttle = 0,
+  nitro = 1,
+  nitroActive = false,
   compact = false,
 }: ArcTachometerHudProps) {
   const uid = useId().replace(/:/g, '');
@@ -1312,6 +1391,50 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
               KM/H
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Functional NITRO Boost Bar */}
+      <div
+        className={`mt-1 flex items-center gap-2 ${
+          compact ? 'w-[144px]' : 'w-[178px] sm:w-[190px]'
+        }`}
+      >
+        <span
+          className={`${
+            compact ? 'text-[8.5px]' : 'text-[9.5px]'
+          } font-display font-extrabold italic tracking-[0.16em] uppercase shrink-0 transition-colors ${
+            nitroActive
+              ? 'text-cyan-200'
+              : nitro > 0.05
+                ? 'text-sky-200/95'
+                : 'text-white/45'
+          }`}
+          style={{
+            textShadow: nitroActive
+              ? '0 0 10px rgba(34, 211, 238, 0.95)'
+              : '0 1px 4px rgba(0, 0, 0, 0.85)',
+          }}
+        >
+          NITRO
+        </span>
+        <div
+          className={`relative flex-1 overflow-hidden rounded-full border backdrop-blur-sm transition-all ${
+            compact ? 'h-2' : 'h-2.5'
+          } ${
+            nitroActive
+              ? 'border-cyan-200/90 bg-slate-950/65 shadow-[0_0_14px_rgba(34,211,238,0.72)]'
+              : 'border-white/30 bg-slate-950/55 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]'
+          }`}
+        >
+          <div
+            className={`h-full rounded-full transition-[width] duration-75 ${
+              nitroActive
+                ? 'bg-gradient-to-r from-sky-300 via-cyan-300 to-white shadow-[0_0_12px_rgba(125,211,252,0.95)]'
+                : 'bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-300'
+            }`}
+            style={{ width: `${Math.round(Math.max(0, Math.min(1, nitro)) * 100)}%` }}
+          />
         </div>
       </div>
     </div>

@@ -27,6 +27,7 @@ import {
   groundHeightAt,
   MAP_BOUNDS,
 } from './mapLayout';
+import type { CollisionSparkEvent } from './collisionSparks';
 
 export { driveSurfaceHeightAt, groundHeightAt };
 
@@ -76,6 +77,7 @@ export interface CarInputState {
   steerInput: number; // -1 (right) .. +1 (left)
   handbrake: boolean;
   revBlip: boolean;
+  nitro?: boolean;
 }
 
 export interface RaceStandingEntry {
@@ -127,6 +129,8 @@ export interface CarTelemetry {
   raceFinished: boolean;
   isVictory: boolean;
   latAccel: number;
+  nitro: number; // 0..1
+  nitroActive: boolean;
   npcDots: RaceNpcDot[];
   standings: RaceStandingEntry[];
 }
@@ -194,7 +198,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     maxSteerDeg: 38.3,
     gearRatios: [3.36, 2.38, 1.78, 1.38, 1.10, 0.88],
     gearMaxSpeeds: [16.5, 25.0, 34.5, 44.5, 54.5, 64.5],
-    gearTorque: [15.5, 12.6, 10.2, 8.4, 7.0, 5.9],
+    gearTorque: [15.8, 12.9, 10.5, 8.6, 7.2, 6.0],
     finalDrive: 3.45,
     peakLatAccel: { normal: 23.2, sport: 24.5, drift: 19.8 },
     steerRespBoost: 1.0,
@@ -212,8 +216,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
       [0.618, 0.235, -2.51],
     ],
     rearTireSmokeOffsets: [
-      [-0.81, 0.11, -1.42],
-      [0.81, 0.11, -1.42],
+      [-0.92, 0.06, -1.38],
+      [0.92, 0.06, -1.38],
     ],
     cameraBaseDistOffset: 0,
   },
@@ -255,8 +259,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
       [0.51, 0.262, -2.135],
     ],
     rearTireSmokeOffsets: [
-      [-0.808, 0.11, -1.33],
-      [0.808, 0.11, -1.33],
+      [-0.808, 0.06, -1.33],
+      [0.808, 0.06, -1.33],
     ],
     cameraBaseDistOffset: -0.35,
   },
@@ -271,6 +275,8 @@ const RAD2DEG = 180 / Math.PI;
 
 const _tmpVel = new Vector3();
 const _tmpFwd = new Vector3();
+const TAILLIGHT_NORMAL_EMISSIVE = Color3.FromHexString('#cc2900');
+const TAILLIGHT_BRAKE_EMISSIVE = Color3.FromHexString('#ff1100');
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -1377,9 +1383,9 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.clearCoat.indexOfRefraction = 1.5;
       mat.clearCoat.isTintEnabled = false;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
-      mat.albedoColor = Color3.FromHexString('#4a0602');
-      mat.emissiveColor = Color3.FromHexString('#ff2a00');
-      mat.emissiveIntensity = 1.8;
+      mat.albedoColor = Color3.FromHexString('#3a0402');
+      mat.emissiveColor = Color3.FromHexString('#cc2900');
+      mat.emissiveIntensity = 1.2;
       mat.metallic = 0.04;
       mat.roughness = 0.22;
     } else if (mat.name.includes('Chrome_Mirror')) {
@@ -1767,6 +1773,25 @@ export function extractCarRig(
   if (!rootNode.rotationQuaternion) {
     rootNode.rotationQuaternion = Quaternion.Identity();
   }
+  const headlightMat = getEmissiveMat('HeadlightLamps', '#fff2d4');
+  let taillightMat = getEmissiveMat('TaillightLamps', '#cc2900');
+  if (taillightMat) {
+    if (prefix.startsWith('player_') && !taillightMat.name.startsWith(prefix)) {
+      const clonedTailMat = taillightMat.clone(`${prefix}TaillightMat`);
+      const tailMesh = meshByName('TaillightLamps');
+      if (tailMesh) {
+        tailMesh.material = clonedTailMat;
+      }
+      taillightMat = clonedTailMat;
+    }
+    taillightMat.albedoColor = Color3.FromHexString('#3a0402');
+    taillightMat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
+    taillightMat.emissiveIntensity = 1.2;
+    const thirdBrakeMesh = meshByName('RearSpoiler_ThirdBrake');
+    if (thirdBrakeMesh) {
+      thirdBrakeMesh.material = taillightMat;
+    }
+  }
 
   return {
     root: rootNode,
@@ -1783,8 +1808,8 @@ export function extractCarRig(
     suspFR,
     suspRL,
     suspRR,
-    headlightMat: getEmissiveMat('HeadlightLamps', '#fff2d4'),
-    taillightMat: getEmissiveMat('TaillightLamps', '#ff2a00'),
+    headlightMat,
+    taillightMat,
     markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
     rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
     baseHeights: {
@@ -1835,6 +1860,9 @@ export class ChallengerMechanicsController {
   private curbBlend = 0;
   private offRoadBlend = 0;
   private wheelspinSlip = 0;
+  public nitro = 1.0;
+  public nitroActive = false;
+  private nitroTopSpeedBoost = 0;
   private visualSteer = 0;
   private wheelAngleFront = 0;
   private wheelAngleRear = 0;
@@ -1846,11 +1874,24 @@ export class ChallengerMechanicsController {
   private readonly initialX: number;
   private readonly initialZ: number;
   private impactCooldown = 0;
+  private sparkCooldown = 0;
   private lastCommandedVx = 0;
   private lastCommandedVz = 0;
   private hasPrevCommand = false;
   private pendingImpactSpeed = 0;
   private pendingImpactScrape = 0;
+  public readonly pendingSpark: CollisionSparkEvent = {
+    active: false,
+    worldX: 0,
+    worldY: 0,
+    worldZ: 0,
+    normalX: 0,
+    normalZ: 0,
+    carVx: 0,
+    carVz: 0,
+    deltaV: 0,
+    scrapeFactor: 0,
+  };
   private needsPreStepSync = false;
   private impactPitchJolt = 0;
   private impactRollJolt = 0;
@@ -1968,6 +2009,9 @@ export class ChallengerMechanicsController {
     this.offRoadBlend = 0;
     this.wheelspinSlip = 0;
     this.slipRatio = 0;
+    this.nitro = 1.0;
+    this.nitroActive = false;
+    this.nitroTopSpeedBoost = 0;
     this.steer = 0;
     this.visualSteer = 0;
     this.gear = 1;
@@ -1983,6 +2027,8 @@ export class ChallengerMechanicsController {
     this.lastCommandedVz = 0;
     this.pendingImpactSpeed = 0;
     this.pendingImpactScrape = 0;
+    this.pendingSpark.active = false;
+    this.sparkCooldown = 0;
     this.impactPitchJolt = 0;
     this.impactRollJolt = 0;
     this.prevWheelCurb = [0, 0, 0, 0];
@@ -2097,6 +2143,7 @@ export class ChallengerMechanicsController {
     const safeDt = Math.min(dt, 0.05);
     this.elapsed += safeDt;
     if (this.impactCooldown > 0) this.impactCooldown = Math.max(0, this.impactCooldown - safeDt);
+    if (this.sparkCooldown > 0) this.sparkCooldown = Math.max(0, this.sparkCooldown - safeDt);
     if (this.autoShiftCooldown > 0) this.autoShiftCooldown = Math.max(0, this.autoShiftCooldown - safeDt);
 
     if (this.needsPreStepSync) {
@@ -2115,26 +2162,66 @@ export class ChallengerMechanicsController {
     this.physBody.getLinearVelocityToRef(_tmpVel);
     this.pendingImpactSpeed = 0;
     this.pendingImpactScrape = 0;
+    this.pendingSpark.active = false;
     const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     if (this.hasPrevCommand) {
       const dvx = _tmpVel.x - this.lastCommandedVx;
       const dvz = _tmpVel.z - this.lastCommandedVz;
       const deltaV = Math.hypot(dvx, dvz);
-      if (deltaV > 2.2 && this.impactCooldown <= 0) {
-        this.pendingImpactSpeed = deltaV;
+      if (deltaV > 1.2) {
         const sinPre = Math.sin(this.yaw);
         const cosPre = Math.cos(this.yaw);
+        const dvLocalX = dvx * cosPre - dvz * sinPre;
+        const dvLocalZ = dvx * sinPre + dvz * cosPre;
+        const longImpulseRatio = Math.abs(dvLocalZ) / deltaV;
+        const latImpulseRatio = Math.abs(dvLocalX) / deltaV;
+        const nearBarrier = roadDist >= 6.5;
         const preSpeed = this.lastCommandedVx * sinPre + this.lastCommandedVz * cosPre;
-        const longImpulseRatio = Math.abs(dvx * sinPre + dvz * cosPre) / deltaV;
-        const latImpulseRatio = Math.abs(dvx * cosPre - dvz * sinPre) / deltaV;
-        const nearBarrier = roadDist >= 6.8;
-        const lateralContact = longImpulseRatio < 0.78 && latImpulseRatio > 0.40;
-        const slideFactor = clamp((Math.abs(preSpeed) - 2.0) / 14.0, 0, 1);
-        this.pendingImpactScrape =
-          nearBarrier && lateralContact && slideFactor > 0.05
-            ? clamp(latImpulseRatio * (0.45 + 0.55 * slideFactor), 0.15, 1.0)
-            : 0;
-        this.impactCooldown = 0.16;
+        const lateralContact = longImpulseRatio < 0.84 && latImpulseRatio > 0.30;
+        const slideFactor = clamp((Math.abs(preSpeed) - 1.5) / 14.0, 0, 1);
+
+        if (this.sparkCooldown <= 0 && (nearBarrier || (lateralContact && deltaV > 1.6) || deltaV > 2.4)) {
+          const halfW = this.spec.physBoxSize[0] * 0.5;
+          const halfL = this.spec.physBoxSize[2] * 0.5;
+          const localX =
+            Math.abs(dvLocalX) > 0.25
+              ? -Math.sign(dvLocalX) * halfW
+              : (Math.random() - 0.5) * halfW * 1.1;
+          const localZ =
+            Math.abs(dvLocalX) > 0.25
+              ? dvLocalZ < -0.35
+                ? halfL * 0.62
+                : dvLocalZ > 0.35
+                  ? -halfL * 0.58
+                  : (Math.random() - 0.5) * halfL * 0.85
+              : dvLocalZ < 0
+                ? halfL * 0.92
+                : -halfL * 0.92;
+
+          this.pendingSpark.active = true;
+          this.pendingSpark.worldX = this.pos.x + localX * cosPre + localZ * sinPre;
+          this.pendingSpark.worldY = this.pos.y + 0.42 + Math.random() * 0.22;
+          this.pendingSpark.worldZ = this.pos.z - localX * sinPre + localZ * cosPre;
+          this.pendingSpark.normalX = dvx / deltaV;
+          this.pendingSpark.normalZ = dvz / deltaV;
+          this.pendingSpark.carVx = this.lastCommandedVx;
+          this.pendingSpark.carVz = this.lastCommandedVz;
+          this.pendingSpark.deltaV = deltaV;
+          this.pendingSpark.scrapeFactor = nearBarrier
+            ? clamp(latImpulseRatio * (0.4 + 0.6 * slideFactor), 0.15, 1.0)
+            : 0.25;
+          this.sparkCooldown = 0.028;
+        }
+
+        if (deltaV > 2.2 && this.impactCooldown <= 0) {
+          this.pendingImpactSpeed = deltaV;
+          const strictLateral = longImpulseRatio < 0.78 && latImpulseRatio > 0.40;
+          this.pendingImpactScrape =
+            roadDist >= 6.8 && strictLateral && slideFactor > 0.05
+              ? clamp(latImpulseRatio * (0.45 + 0.55 * slideFactor), 0.15, 1.0)
+              : 0;
+          this.impactCooldown = 0.16;
+        }
       }
       if (deltaV > 1.15) {
         const sinPre = Math.sin(this.yaw);
@@ -2144,14 +2231,18 @@ export class ChallengerMechanicsController {
         const postLatVel = _tmpVel.x * cosPre - _tmpVel.z * sinPre;
         const longImpulseRatio = Math.abs(dvx * sinPre + dvz * cosPre) / deltaV;
 
+        const maxAllowedPostSpeed = Math.max(
+          78.0,
+          this.spec.gearMaxSpeeds[this.spec.gearMaxSpeeds.length - 1] * 1.2,
+        );
         if (longImpulseRatio < 0.58 && Math.abs(preSpeed) > 2.0) {
           // Lateral guard-rail graze: preserve 88% of tangential longitudinal speed & damp wall bounce
           const preservedSpeed =
             Math.sign(preSpeed) * Math.max(Math.abs(postLongSpeed), Math.abs(preSpeed) * 0.88);
-          this.speed = clamp(preservedSpeed, -15, 65.5);
+          this.speed = clamp(preservedSpeed, -15, maxAllowedPostSpeed);
           this.latVel = clamp(postLatVel * 0.45, -18, 18);
         } else {
-          this.speed = clamp(postLongSpeed, -15, 65.5);
+          this.speed = clamp(postLongSpeed, -15, maxAllowedPostSpeed);
           this.latVel = clamp(postLatVel, -24, 24);
         }
       }
@@ -2199,43 +2290,59 @@ export class ChallengerMechanicsController {
     const brakeTurnAuthority = input.brake > 0.1 && this.speed > 2.0 ? 0.79 * clamp(input.brake, 0, 1) : 0;
     const steerSpeedFactor = Math.max(baseSteerSpeedFactor, brakeTurnAuthority);
     const currentSlipAngle = absSpeed > 1.8 ? Math.atan2(-this.latVel, absSpeed) : 0;
-    const isCounterSteering =
-      Math.abs(currentSlipAngle) > 0.055 &&
-      absRawSteer > 0.06 &&
-      Math.sign(rawSteer) !== Math.sign(currentSlipAngle);
-    const isHandsOffDrift = Math.abs(currentSlipAngle) > 0.08 && absRawSteer < 0.05;
+    const absSlip = Math.abs(currentSlipAngle);
+    const slipAssistBlend = smoothstep(0.025, 0.11, absSlip);
+    const steerInputPresence = smoothstep(0.03, 0.18, absRawSteer);
+    const opposingSteer =
+      absSlip > 0.01 &&
+      absRawSteer > 0.01 &&
+      Math.sign(rawSteer) !== Math.sign(currentSlipAngle)
+        ? 1
+        : 0;
+    const counterBlend = opposingSteer * steerInputPresence * slipAssistBlend;
+    const handsOffBlend =
+      (1 - smoothstep(0.02, 0.13, absRawSteer)) * smoothstep(0.04, 0.14, absSlip);
+
     const targetCounterSteer = clamp(
       (-currentSlipAngle * 0.85) / Math.max(0.15, maxSteerRad),
       -1,
       1,
     );
-    const targetSteer = isHandsOffDrift
-      ? targetCounterSteer * (isDrift ? 0.92 : isSport ? 0.85 : 0.78)
-      : shapedSteer *
-        (isCounterSteering ? Math.max(steerSpeedFactor, isDrift ? 0.96 : 0.88) : steerSpeedFactor);
+    const counterSpeedFloor = isDrift ? 0.96 : 0.88;
+    const effectiveSteerSpeedFactor =
+      steerSpeedFactor +
+      (Math.max(steerSpeedFactor, counterSpeedFloor) - steerSpeedFactor) * counterBlend;
+    const driverTargetSteer = shapedSteer * effectiveSteerSpeedFactor;
+    const autoCounterSteer =
+      targetCounterSteer * (isDrift ? 0.90 : isSport ? 0.84 : 0.76);
+    const targetSteer =
+      driverTargetSteer + (autoCounterSteer - driverTargetSteer) * handsOffBlend;
+
     const speedNorm = clamp(absSpeed / 52.0, 0, 1);
     const turnInLambda = (17.4 - speedNorm * 4.0) * this.spec.steerRespBoost;
-    const steerLambda = isCounterSteering
-      ? 21.0
-      : isHandsOffDrift
-        ? isDrift
-          ? 12.5
-          : 15.0
-        : absRawSteer < 0.05
-          ? 16.5
-          : isDrift
-            ? Math.max(12.0, turnInLambda + 1.2)
-            : turnInLambda;
+    const centerReturnBlend = 1 - smoothstep(0.02, 0.14, absRawSteer);
+    const baseDriverLambda = isDrift
+      ? Math.max(12.0, turnInLambda + 1.0)
+      : turnInLambda;
+    const activeSteerLambda =
+      baseDriverLambda + (15.5 - baseDriverLambda) * centerReturnBlend;
+    const handsOffLambda = isDrift ? 12.0 : 14.2;
+    const steerLambda =
+      activeSteerLambda +
+      (handsOffLambda - activeSteerLambda) * handsOffBlend +
+      (19.0 - activeSteerLambda) * counterBlend * (1 - handsOffBlend);
     this.steer = damp(this.steer, targetSteer, steerLambda, safeDt);
 
-    // Visual front wheels show driver steering + subtle FH5 caster counter-steer into drifts
+    // Visual front wheels show driver steering + smooth caster alignment during drifts
     const casterRatio = clamp(-currentSlipAngle / (32 * DEG2RAD), -0.65, 0.65);
+    const visualCasterWeight =
+      (1 - smoothstep(0.03, 0.20, absRawSteer)) * (1 - handsOffBlend);
     const targetVisualSteer = clamp(
-      absRawSteer > 0.08 ? this.steer : isHandsOffDrift ? this.steer : this.steer + casterRatio * 0.52,
+      this.steer + casterRatio * 0.52 * visualCasterWeight,
       -1,
       1,
     );
-    this.visualSteer = damp(this.visualSteer, targetVisualSteer, 15.0, safeDt);
+    this.visualSteer = damp(this.visualSteer, targetVisualSteer, 14.5, safeDt);
 
     // 2. 6-Speed Gearbox (Auto OR Pushbutton Manual) + Progressive ABS Braking
     if (input.throttle > 0.02 && input.brake <= 0.02) {
@@ -2246,34 +2353,84 @@ export class ChallengerMechanicsController {
     const absMod = 0.94 + 0.06 * Math.exp(-absSpeed / 28.0);
     const peakBrakeDecel = (isSport ? 22.0 : isDrift ? 18.7 : 20.35) * absMod * surfaceGrip;
 
+    // Nitro boost activation & automatic recharge during drifts and high speed
+    const wantsNitro =
+      Boolean(input.nitro) &&
+      this.nitro > 0.005 &&
+      !input.handbrake &&
+      input.brake <= 0.05 &&
+      this.gear !== -1 &&
+      !(isManual && this.gear === 0) &&
+      this.speed >= -0.25;
+    if (wantsNitro) {
+      this.nitroActive = true;
+      this.nitro = Math.max(0, this.nitro - 0.23 * safeDt);
+      if (this.nitro <= 0.001) {
+        this.nitro = 0;
+      }
+    } else {
+      this.nitroActive = false;
+      let rechargeRate = 0;
+      if (
+        absSpeed > 4.0 &&
+        (this.slipRatio > 0.20 || Math.abs(this.slipAngleRad) > 0.11 || (input.handbrake && absSpeed > 5.0))
+      ) {
+        const driftStrength = clamp(
+          Math.max(this.slipRatio, Math.abs(this.slipAngleRad) / 0.35),
+          0.3,
+          1.0,
+        );
+        rechargeRate += 0.14 * driftStrength;
+      }
+      const speedKmhNow = absSpeed * 3.6;
+      if (speedKmhNow > 105) {
+        rechargeRate += 0.065 * clamp((speedKmhNow - 105) / 95, 0.25, 1.0);
+      }
+      if (rechargeRate > 0) {
+        this.nitro = Math.min(1.0, this.nitro + rechargeRate * safeDt);
+      }
+    }
+
+    const targetNitroBoost = this.nitroActive ? 0.14 : 0;
+    this.nitroTopSpeedBoost = damp(
+      this.nitroTopSpeedBoost,
+      targetNitroBoost,
+      this.nitroActive ? 14.0 : 1.8,
+      safeDt,
+    );
+    const nitroSpeedMult = 1.0 + this.nitroTopSpeedBoost;
+    const driveThrottle = this.nitroActive ? Math.max(input.throttle, 1.0) : input.throttle;
+
     const maxReverseSpeed = 13.5;
     const torqueMult = isSport ? 1.15 : isDrift ? 1.12 : 1.0;
     const gearMaxSpeeds = this.spec.gearMaxSpeeds;
     const gearTorque = this.spec.gearTorque;
     const numGears = gearMaxSpeeds.length;
     const topGearIdx = numGears - 1;
-    const maxCarSpeed = isSport ? gearMaxSpeeds[topGearIdx] * 1.05 : gearMaxSpeeds[topGearIdx];
+    const maxCarSpeed =
+      (isSport ? gearMaxSpeeds[topGearIdx] * 1.05 : gearMaxSpeeds[topGearIdx]) * nitroSpeedMult;
     let engineAccel = 0;
     let brakeDecel = 0;
-    const kickdown = input.throttle > 0.85 ? 1.0 : 0.0;
+    const kickdown = driveThrottle > 0.85 ? 1.0 : 0.0;
 
     const evalV8TorqueCurve = (rawRatio: number): number => {
       const r = clamp(rawRatio, 0.15, 1.0);
-      if (r <= 0.55) {
-        const t = (r - 0.15) / 0.4;
-        return 0.78 + 0.30 * Math.sin(t * Math.PI * 0.5);
+      if (r < 0.55) {
+        const t = (r - 0.15) / 0.40;
+        return 0.74 + 0.38 * Math.sin(t * Math.PI * 0.5);
       }
-      if (r <= 0.8) {
-        return 1.08;
+      if (r <= 0.82) {
+        const mid = 1.0 - Math.abs((r - 0.685) / 0.135);
+        return 1.10 + 0.04 * Math.max(0, mid);
       }
-      const t = (r - 0.8) / 0.2;
-      return 1.08 - 0.18 * (t * t);
+      const t = (r - 0.82) / 0.18;
+      return 1.10 - 0.18 * (t * t);
     };
 
     if (input.handbrake) {
       brakeDecel = isDrift ? 7.6 : 13.8;
     } else if (isManual) {
-      if (input.brake > 0.02 || (this.smoothBrake > 0.02 && input.throttle <= 0.02)) {
+      if (input.brake > 0.02 || (this.smoothBrake > 0.02 && driveThrottle <= 0.02)) {
         brakeDecel = peakBrakeDecel * (input.brake > 0.02 ? Math.max(input.brake, this.smoothBrake) : this.smoothBrake);
       } else if (this.gear === 0) {
         engineAccel = 0;
@@ -2288,24 +2445,25 @@ export class ChallengerMechanicsController {
         }
       } else {
         const gearIdx = clamp(this.gear - 1, 0, topGearIdx);
-        const maxGearSpd = gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0);
+        const maxGearSpd =
+          gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0) * (gearIdx === topGearIdx ? nitroSpeedMult : 1.0);
         const baseTorque = gearTorque[gearIdx] * torqueMult;
-        if (input.throttle > 0.01) {
+        if (driveThrottle > 0.01) {
           if (this.speed < -0.45) {
-            brakeDecel = 16.0 * input.throttle;
+            brakeDecel = 16.0 * driveThrottle;
           } else {
             const fwd = Math.max(0, this.speed);
             const speedRatio = fwd / maxGearSpd;
             const rpmRatio = clamp(0.15 + 0.85 * clamp(speedRatio, 0, 1) + this.wheelspinSlip * 0.18, 0.15, 1.0);
             const torqueCurve = evalV8TorqueCurve(rpmRatio);
             const limiterFade = speedRatio > 0.94 ? Math.max(-0.4, 1.0 - (speedRatio - 0.94) / 0.06) : 1.0;
-            engineAccel = baseTorque * torqueCurve * limiterFade * input.throttle;
+            engineAccel = baseTorque * torqueCurve * limiterFade * driveThrottle;
           }
         } else {
           brakeDecel = (numGears - gearIdx) * 0.30;
         }
       }
-    } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && input.throttle <= 0.02)) {
+    } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && driveThrottle <= 0.02)) {
       if (this.gear !== -1 && this.speed > 0.45) {
         brakeDecel = peakBrakeDecel * (input.brake > 0.02 ? Math.max(input.brake, this.smoothBrake) : this.smoothBrake);
         // FH5-style performance auto-downshift under braking so corners exit in the powerband
@@ -2322,16 +2480,16 @@ export class ChallengerMechanicsController {
         const revRatio = clamp(-this.speed / maxReverseSpeed, 0, 1);
         engineAccel = -9.2 * torqueMult * (1.0 - 0.68 * revRatio) * input.brake;
       }
-    } else if (input.throttle > 0.01) {
+    } else if (driveThrottle > 0.01) {
       if (this.gear === -1 && this.speed < -0.35) {
-        brakeDecel = 16.5 * input.throttle;
+        brakeDecel = 16.5 * driveThrottle;
       } else {
         if (this.gear < 1) this.gear = 1;
         const fwd = Math.max(0, this.speed);
-        const shiftBias = isSport ? 1.08 : 1.0;
+        const shiftBias = isSport || isDrift ? 1.04 : 1.0;
         if (this.autoShiftCooldown <= 0) {
           const prevGear = this.gear;
-          if (this.gear < numGears && fwd > gearMaxSpeeds[this.gear - 1] * 0.92 * shiftBias) {
+          if (this.gear < numGears && fwd > gearMaxSpeeds[this.gear - 1] * 0.93 * shiftBias) {
             this.gear += 1;
           } else if (
             this.gear > 1 &&
@@ -2340,16 +2498,17 @@ export class ChallengerMechanicsController {
             this.gear -= 1;
           }
           if (this.gear !== prevGear) {
-            this.autoShiftCooldown = isSport ? 0.30 : 0.42;
+            this.autoShiftCooldown = isSport || isDrift ? 0.28 : 0.36;
           }
         }
 
         const gearIdx = clamp(this.gear - 1, 0, topGearIdx);
-        const maxGearSpd = gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0);
+        const maxGearSpd =
+          gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0) * (gearIdx === topGearIdx ? nitroSpeedMult : 1.0);
         const baseTorque = gearTorque[gearIdx] * torqueMult;
         const speedRatio = clamp(fwd / maxGearSpd, 0, 1);
         const rpmRatio = clamp(0.15 + 0.85 * speedRatio + this.wheelspinSlip * 0.18, 0.15, 1.0);
-        engineAccel = baseTorque * evalV8TorqueCurve(rpmRatio) * input.throttle;
+        engineAccel = baseTorque * evalV8TorqueCurve(rpmRatio) * driveThrottle;
       }
     } else if (this.speed >= 0) {
       for (let g = 1; g <= numGears; g++) {
@@ -2360,16 +2519,21 @@ export class ChallengerMechanicsController {
       }
     }
 
-    // Subtle smooth upshift transition + downshift rev-match (ponta-taco)
-    if (this.gear > this.lastGear && this.gear >= 2 && input.throttle > 0.35) {
-      this.shiftDipTimer = isSport ? 0.032 : 0.045;
-    } else if (this.gear > 0 && this.lastGear > 0 && this.gear < this.lastGear && this.speed > 4.0) {
-      this.revMatchTimer = 0.22;
+    if (this.nitroActive && engineAccel > 0) {
+      engineAccel *= 1.18;
+    }
+
+    // Crisp 0.05 s physical gear-engagement ignition cut on every shift + downshift rev-match blip
+    if (this.gear !== this.lastGear && this.gear >= 1 && this.lastGear >= 1) {
+      this.shiftDipTimer = 0.05;
+      if (this.gear < this.lastGear && this.speed > 4.0) {
+        this.revMatchTimer = 0.22;
+      }
     }
     this.lastGear = this.gear;
     if (this.shiftDipTimer > 0) {
       this.shiftDipTimer = Math.max(0, this.shiftDipTimer - safeDt);
-      engineAccel *= 0.82;
+      engineAccel *= 0.08;
     }
     if (this.revMatchTimer > 0) {
       this.revMatchTimer = Math.max(0, this.revMatchTimer - safeDt);
@@ -2517,75 +2681,78 @@ export class ChallengerMechanicsController {
         throttleKick *
         handbrakeYawMult;
 
-      // FH5 self-aligning caster torque & intuitive corner stability assist
-      const rawSelfAlign = isHandsOffDrift
-        ? -currentSlipAngle * (isDrift ? 1.55 : isSport ? 2.45 : 3.20)
-        : Math.abs(currentSlipAngle) > 0.035 && absRawSteer < 0.14
-          ? -currentSlipAngle * (isDrift ? 1.75 : 3.30)
-          : 0;
+      // FH5 progressive self-aligning caster torque & smooth counter-steer stabilization (no sudden snaps)
+      const handsOffAlignGain =
+        (isDrift ? 1.45 : isSport ? 2.25 : 2.95) *
+        (1 - smoothstep(0.02, 0.16, absRawSteer)) *
+        smoothstep(0.02, 0.09, absSlip);
+      const counterAssistGain = (isDrift ? 1.15 : 2.05) * counterBlend;
       const offRoadAlignScale = 1.0 - this.offRoadBlend * 0.35;
-      const selfAlignRate = rawSelfAlign * offRoadAlignScale;
-      const counterAssist = isCounterSteering
-        ? -currentSlipAngle * (isDrift ? 1.30 : 2.35)
-        : 0;
+      const stabilizingAlignRate =
+        -currentSlipAngle * (handsOffAlignGain + counterAssistGain) * offRoadAlignScale;
 
-      targetYawRate = balancedDriverYaw + selfAlignRate + counterAssist + this.flickYawBoost;
+      targetYawRate = balancedDriverYaw + stabilizingAlignRate + this.flickYawBoost;
     }
 
-    const yawLambda = input.handbrake ? 16.0 : isCounterSteering ? 18.0 : isSport ? 15.8 : 14.5;
-    this.yawRate = damp(this.yawRate, targetYawRate, yawLambda, safeDt);
-
-    // Normal mode STM smooth stability intervention above 8° slip angle (never chokes braking turn-in)
+    const absSlipAngle = Math.abs(currentSlipAngle);
     const isNormalMode = !isSport && !isDrift;
     const stmSlipStartRad = 8.0 * DEG2RAD;
-    const absSlipAngle = Math.abs(currentSlipAngle);
     const normalStmStrength =
       isNormalMode &&
       nextAbsSpeed > 3.5 &&
       absSlipAngle > stmSlipStartRad &&
       !input.handbrake &&
       input.brake < 0.2
-        ? clamp((absSlipAngle - stmSlipStartRad) / (6.0 * DEG2RAD), 0, 1)
+        ? smoothstep(stmSlipStartRad, stmSlipStartRad + 7.5 * DEG2RAD, absSlipAngle)
         : 0;
-    if (normalStmStrength > 0 && Math.sign(this.yawRate) === Math.sign(currentSlipAngle)) {
-      this.yawRate *= 1 - normalStmStrength * 0.40;
-    }
 
-    // Progressive anti-spin guard starting gently at 78% of maxSlipAngleRad
+    // Progressive anti-spin guard (continuous envelope cushioning inside targetYawRate — zero snap-oversteer)
     const maxSlipAngleRad =
       (isDrift ? 32.0 : isSport ? 16.5 : 10.0) * DEG2RAD + (input.handbrake ? 10.0 * DEG2RAD : 0);
-    const softGuardStart = maxSlipAngleRad * 0.78;
-    if (
-      nextAbsSpeed > 3.5 &&
-      absSlipAngle > softGuardStart &&
-      Math.sign(this.yawRate) === Math.sign(currentSlipAngle)
-    ) {
-      const guardSpan = Math.max(0.045, maxSlipAngleRad * 0.44);
-      const overNorm = clamp((absSlipAngle - softGuardStart) / guardSpan, 0, 1);
-      const smoothStabilize = overNorm * overNorm * (3 - 2 * overNorm);
-      const guardCut = input.brake > 0.2 ? 0.34 : 0.72;
-      this.yawRate *= 1 - smoothStabilize * guardCut;
+    const softGuardStart = maxSlipAngleRad * 0.68;
+    const driftSlipSign = absSlipAngle > 0.001 ? Math.sign(currentSlipAngle) : 0;
+    const intoSpinFactor =
+      driftSlipSign !== 0 ? clamp((targetYawRate * driftSlipSign) / 0.35, 0, 1) : 0;
+
+    if (normalStmStrength > 0 && intoSpinFactor > 0) {
+      targetYawRate *= 1 - normalStmStrength * 0.42 * intoSpinFactor;
     }
+
+    if (nextAbsSpeed > 3.5 && absSlipAngle > softGuardStart) {
+      const guardSpan = Math.max(0.08, maxSlipAngleRad * 0.55);
+      const smoothStabilize = smoothstep(softGuardStart, softGuardStart + guardSpan, absSlipAngle);
+      const guardCut = input.brake > 0.2 ? 0.32 : 0.64;
+      if (intoSpinFactor > 0) {
+        targetYawRate *= 1 - smoothStabilize * guardCut * intoSpinFactor;
+      }
+      targetYawRate += -currentSlipAngle * smoothStabilize * (isDrift ? 0.78 : 1.35);
+    }
+
+    const baseYawLambda = input.handbrake ? 15.0 : isSport ? 15.2 : 14.2;
+    const yawLambda = baseYawLambda + (16.8 - baseYawLambda) * counterBlend;
+    this.yawRate = damp(this.yawRate, targetYawRate, yawLambda, safeDt);
 
     // Coriolis momentum transfer into local lateral axis (+X = left)
     if (nextAbsSpeed > 0.4) {
       this.latVel -= this.speed * this.yawRate * safeDt;
     }
 
-    // Pacejka-style lateral tire force saturation (high cornering bite & composure)
+    // Pacejka-style lateral tire force saturation (progressive drift holding & smooth straight-line exit)
     if (nextAbsSpeed < 1.4 || this.speed < -0.25) {
       this.latVel = damp(this.latVel, 0, 15.0, safeDt);
     } else {
       const handbrakeMul = input.handbrake ? 0.34 : 1.0;
-      const recoveryBonus = absRawSteer < 0.08 && !input.handbrake ? 1.55 : 1.0;
-      const stmGripBonus = 1.0 + normalStmStrength * 0.68;
+      const centerSteerBlend = input.handbrake ? 0 : 1 - smoothstep(0.02, 0.22, absRawSteer);
+      const recoveryBonus = 1.0 + 0.28 * centerSteerBlend;
+      const stmGripBonus = 1.0 + normalStmStrength * 0.48;
 
       let effectiveLatGrip =
         peakLatAccel * rearLoadFactor * powerSlipMul * handbrakeMul * recoveryBonus * stmGripBonus;
 
-      if (Math.abs(currentSlipAngle) > maxSlipAngleRad) {
-        const excess = (Math.abs(currentSlipAngle) - maxSlipAngleRad) / (5.8 * DEG2RAD);
-        effectiveLatGrip *= 1.0 + excess * 1.95;
+      const excessGripStart = maxSlipAngleRad * 0.92;
+      if (absSlipAngle > excessGripStart) {
+        const excessBlend = smoothstep(excessGripStart, excessGripStart + 10.0 * DEG2RAD, absSlipAngle);
+        effectiveLatGrip *= 1.0 + excessBlend * 0.62;
       }
 
       const slipNow = Math.atan2(-this.latVel, Math.max(1.5, nextAbsSpeed));
@@ -2612,9 +2779,15 @@ export class ChallengerMechanicsController {
     const latSlipNorm =
       nextAbsSpeed > 2.5 ? clamp(Math.abs(this.latVel) / Math.max(4.4, nextAbsSpeed * 0.28), 0, 1) : 0;
     const handbrakeSlip = input.handbrake && nextAbsSpeed > 3.5 ? 0.88 : 0;
+    const burnoutSlip =
+      (input.handbrake || (this.gear === 1 && input.brake > 0.2)) &&
+      driveThrottle > 0.25 &&
+      nextAbsSpeed < 1.8
+        ? 0.85
+        : 0;
     this.slipRatio = damp(
       this.slipRatio,
-      Math.max(latSlipNorm, this.wheelspinSlip, handbrakeSlip),
+      Math.max(latSlipNorm, this.wheelspinSlip, handbrakeSlip, burnoutSlip),
       12.0,
       safeDt,
     );
@@ -2692,14 +2865,17 @@ export class ChallengerMechanicsController {
 
     // 5. Wheel Spin & Gearbox Engine RPM
     const absSpeed = Math.abs(this.speed);
+    const effectiveThrottle = this.nitroActive ? Math.max(input.throttle, 1.0) : input.throttle;
     const frontRollSpeed = input.brake > 0.65 ? this.speed * 0.28 : this.speed;
     const wheelOmegaFront = frontRollSpeed / frontRadius;
     const rearSpinBoost =
-      input.throttle > 0.35 && this.slipRatio > 0.15 ? 1.0 + input.throttle * this.slipRatio * 0.42 : 1.0;
+      effectiveThrottle > 0.35 && this.slipRatio > 0.15
+        ? 1.0 + effectiveThrottle * this.slipRatio * 0.42
+        : 1.0;
     const wheelOmegaRear = input.handbrake ? 0 : (this.speed / rearRadius) * rearSpinBoost;
     const isBurnout =
       (input.handbrake || (this.gear === 1 && input.brake > 0.2)) &&
-      input.throttle > 0.25 &&
+      effectiveThrottle > 0.25 &&
       absSpeed < 1.5;
 
     this.wheelAngleFront += wheelOmegaFront * safeDt;
@@ -2715,30 +2891,31 @@ export class ChallengerMechanicsController {
       input.revBlip ||
       this.gear === 0 ||
       isBurnout ||
-      (absSpeed < 0.35 && input.throttle > 0.05 && input.brake < 0.05)
+      (absSpeed < 0.35 && effectiveThrottle > 0.05 && input.brake < 0.05)
     ) {
-      const revInput = input.revBlip ? 1.0 : input.throttle;
+      const revInput = input.revBlip ? 1.0 : effectiveThrottle;
       targetRpm = 840 + revInput * 5450;
     } else {
       const gearIdx = clamp(this.gear - 1, 0, this.spec.gearRatios.length - 1);
       const ratio = this.gear === -1 ? 2.68 : this.spec.gearRatios[gearIdx];
       const wheelRpm = (absSpeed / (2 * Math.PI * rearRadius)) * 60;
       const spinSource = Math.max(this.slipRatio, this.wheelspinSlip);
-      const slipRpmFlare = input.throttle * spinSource * 1150;
+      const slipRpmFlare = effectiveThrottle * spinSource * 1150;
       const revMatchFlare = (this.revMatchTimer / 0.22) * 950;
       targetRpm = Math.max(
         840,
         wheelRpm * ratio * this.spec.finalDrive * 1.07 +
-          input.throttle * 460 +
+          effectiveThrottle * 460 +
           slipRpmFlare +
-          revMatchFlare,
+          revMatchFlare +
+          (this.nitroActive ? 220 : 0),
       );
     }
     targetRpm = clamp(targetRpm, 800, 6500);
     this.rpm = damp(
       this.rpm,
       targetRpm,
-      input.throttle > 0.1 || input.revBlip || this.revMatchTimer > 0.01 ? 10.5 : 4.4,
+      effectiveThrottle > 0.1 || input.revBlip || this.revMatchTimer > 0.01 ? 10.5 : 4.4,
       safeDt,
     );
 
@@ -2843,9 +3020,9 @@ export class ChallengerMechanicsController {
         ? Math.sin(this.elapsed * (22 + absSpeed * 1.1)) * 0.011 * this.offRoadBlend
         : 0;
     const targetPitch = clamp(-longAccel * 0.0062 + this.impactPitchJolt + grassFlutter, -0.095, 0.095);
-    const targetRoll = clamp(latAccel * 0.0095 * rollScale + this.impactRollJolt + curbFlutter, -0.115, 0.115);
+    const targetRoll = clamp(latAccel * 0.0056 * rollScale + this.impactRollJolt + curbFlutter, -0.075, 0.075);
     this.pitchRad = damp(this.pitchRad, targetPitch, 9.5, safeDt);
-    this.rollRad = damp(this.rollRad, targetRoll, 10.0, safeDt);
+    this.rollRad = damp(this.rollRad, targetRoll, 11.5, safeDt);
 
     // Dynamic negative camber (-0.04 rad) on outside wheels proportional to lateral acceleration
     const camberLatNorm = clamp((this.smoothLatAccel * 0.65 + latAccel * 0.35) / 14.0, -1, 1);
@@ -2938,7 +3115,7 @@ export class ChallengerMechanicsController {
     }
 
     // 9. Headlights, Taillights, Brake Lights & Hazard Blinkers
-    const isBraking = (input.brake > 0.05 && this.speed > 0.45) || input.handbrake;
+    const isBraking = input.brake > 0.05 || (input.handbrake && absSpeed > 0.45);
     if (this.rig.headlightMat) {
       this.rig.headlightMat.emissiveIntensity = flags.headlightsOn ? 3.4 : 0.4;
     }
@@ -2951,7 +3128,10 @@ export class ChallengerMechanicsController {
     }
 
     if (this.rig.taillightMat) {
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 3.2 : flags.headlightsOn ? 1.6 : 1.0;
+      this.rig.taillightMat.emissiveColor.copyFrom(
+        isBraking ? TAILLIGHT_BRAKE_EMISSIVE : TAILLIGHT_NORMAL_EMISSIVE,
+      );
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 3.2 : 1.2;
     }
 
     const blinkOn = flags.hazardsOn && Math.floor(this.elapsed * 2.4) % 2 === 0;
@@ -2962,7 +3142,7 @@ export class ChallengerMechanicsController {
       this.rig.rearMarkerMat.emissiveIntensity = blinkOn ? 3.5 : flags.headlightsOn ? 1.2 : 0.3;
     }
 
-    const isParked = absSpeed < 0.15 && input.throttle < 0.05 && input.brake < 0.05;
+    const isParked = absSpeed < 0.15 && effectiveThrottle < 0.05 && input.brake < 0.05;
     const gearLabel = isManual
       ? this.gear === -1
         ? 'R'
@@ -3010,6 +3190,8 @@ export class ChallengerMechanicsController {
       raceFinished: false,
       isVictory: false,
       latAccel: this.speed * this.yawRate,
+      nitro: Number(this.nitro.toFixed(3)),
+      nitroActive: this.nitroActive,
       npcDots: [],
       standings: [],
     };

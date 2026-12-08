@@ -43,6 +43,8 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   raceFinished: false,
   isVictory: false,
   latAccel: 0,
+  nitro: 1,
+  nitroActive: false,
   npcDots: [],
   standings: [],
 };
@@ -159,6 +161,7 @@ export default function App() {
           brake: 0,
           steerInput: 0,
           handbrake: false,
+          nitro: false,
         });
       }
       sceneRef.current?.setPaused(next);
@@ -174,6 +177,7 @@ export default function App() {
       brake: 0,
       steerInput: 0,
       handbrake: false,
+      nitro: false,
     });
     sceneRef.current?.setPaused(false);
     sceneRef.current?.resetCar();
@@ -198,6 +202,10 @@ export default function App() {
   const handleHandbrakeChange = useCallback((handbrake: boolean) => {
     setHandbrakeHeld(handbrake);
     sceneRef.current?.setVirtualInput({ handbrake });
+  }, []);
+
+  const handleNitroChange = useCallback((nitro: boolean) => {
+    sceneRef.current?.setVirtualInput({ nitro });
   }, []);
 
   useEffect(() => {
@@ -509,6 +517,8 @@ export default function App() {
             gear={telemetry.gear}
             gearLabel={telemetry.gearLabel}
             throttle={telemetry.throttle}
+            nitro={telemetry.nitro}
+            nitroActive={telemetry.nitroActive}
             compact={compactHud}
           />
           <div className="pointer-events-auto">
@@ -519,6 +529,9 @@ export default function App() {
               onBrakeChange={handleBrakeChange}
               handbrakeActive={handbrakeHeld}
               onHandbrakeChange={handleHandbrakeChange}
+              nitroLevel={telemetry.nitro}
+              nitroActive={telemetry.nitroActive}
+              onNitroChange={handleNitroChange}
               compact={compactHud}
             />
           </div>

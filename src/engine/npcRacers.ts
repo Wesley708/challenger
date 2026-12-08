@@ -17,8 +17,10 @@ import {
   extractCarRig,
   isCarShadowCasterMesh,
 } from './carMechanics';
+import type { CollisionSparkEvent } from './collisionSparks';
 import type { DestructibleVehicleCollider } from './destructibleProps';
 import type { ExhaustVehicleSource } from './exhaustSmoke';
+import type { SkidVehicleSource } from './skidMarks';
 import {
   driveSurfaceHeightAt,
   findNearestWaypointIdx,
@@ -189,6 +191,8 @@ interface NpcCarInstance {
   lastInput: CarInputState;
   lastRpm: number;
   lastGear: number;
+  prevThrottle: number;
+  backfireCooldown: number;
   heatBurst: number;
   stuckTimer: number;
   reverseTimer: number;
@@ -324,9 +328,11 @@ interface ObstacleSample {
 export class NpcRacerManager {
   private npcs: NpcCarInstance[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
+  private skidSourcesBuf: SkidVehicleSource[] = [];
   private destructibleCollidersBuf: DestructibleVehicleCollider[] = [];
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
   private audioSourcesBuf: NpcAudioSource[] = [];
+  private sparkEventsBuf: CollisionSparkEvent[] = [];
   private obstaclesBuf: ObstacleSample[] = Array.from({ length: 6 }, () => ({
     ahead: 0,
     latDiff: 0,
@@ -418,9 +424,9 @@ export class NpcRacerManager {
           let tl = customMatCache.get(m.name);
           if (!tl) {
             tl = m.clone(`${prefix}Taillight`);
-            tl.albedoColor = Color3.FromHexString('#4a0602');
-            tl.emissiveColor = Color3.FromHexString('#ff2a00');
-            tl.emissiveIntensity = 1.6;
+            tl.albedoColor = Color3.FromHexString('#3a0402');
+            tl.emissiveColor = Color3.FromHexString('#cc2900');
+            tl.emissiveIntensity = 1.2;
             customMatCache.set(m.name, tl);
           }
           node.material = tl;
@@ -532,6 +538,8 @@ export class NpcRacerManager {
         lastInput: idleInput,
         lastRpm: 840,
         lastGear: 1,
+        prevThrottle: 0,
+        backfireCooldown: 0,
         heatBurst: 0,
         stuckTimer: 0,
         reverseTimer: 0,
@@ -601,6 +609,8 @@ export class NpcRacerManager {
       npc.lastInput = idleInput;
       npc.lastRpm = 840;
       npc.lastGear = 1;
+      npc.prevThrottle = 0;
+      npc.backfireCooldown = 0;
       npc.heatBurst = 0;
       npc.stuckTimer = 0;
       npc.reverseTimer = 0;
@@ -1262,15 +1272,26 @@ export class NpcRacerManager {
       const activeFlags = npc.slipstreamTimer > 0 ? NPC_SLIPSTREAM_FLAGS : NPC_FLAGS;
       const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, activeFlags, this.isSoftwareGl);
       npc.lastRpm = telemetry.rpm;
-      if (telemetry.gear > npc.lastGear && npc.lastInput.throttle > 0.35) {
+      npc.backfireCooldown = Math.max(0, npc.backfireCooldown - safeDt);
+      const npcShiftPop =
+        (telemetry.gear > npc.lastGear && npc.lastInput.throttle > 0.32) ||
+        (telemetry.gear > 0 && npc.lastGear > 0 && telemetry.gear < npc.lastGear && telemetry.rpm > 2800);
+      const npcLiftPop =
+        npc.prevThrottle > 0.42 &&
+        npc.lastInput.throttle <= 0.14 &&
+        telemetry.rpm > 3700 &&
+        npc.backfireCooldown <= 0;
+      if (npcShiftPop || npcLiftPop) {
         npc.heatBurst = 1.0;
+        npc.backfireCooldown = 0.25;
       } else {
         npc.heatBurst = Math.max(0, npc.heatBurst - safeDt * 3.8);
       }
+      npc.prevThrottle = npc.lastInput.throttle;
       npc.lastGear = telemetry.gear;
 
       const groundDeltaY = driveSurfaceHeightAt(ctrl.pos.x, ctrl.pos.z).y - ctrl.rig.root.position.y;
-      npc.blobShadow.position.y = Math.max(0.015, groundDeltaY + 0.02);
+      npc.blobShadow.position.y = Math.max(-0.08, groundDeltaY + 0.02);
 
       npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
       const rawU = (npc.trackIdx / n - FINISH_T + 1) % 1;
@@ -1295,8 +1316,9 @@ export class NpcRacerManager {
       const n = this.npcs[i];
       const ctrl = n.controller;
       const absSpd = Math.abs(ctrl.speed);
+      const slipRatio = absSpd > 2.5 ? ctrl.slipRatio : 0;
       const driftFactor =
-        absSpd > 4.5 && ctrl.slipRatio > 0.16 ? clamp((ctrl.slipRatio - 0.14) / 0.72, 0, 1) : 0;
+        slipRatio > 0.25 ? clamp((slipRatio - 0.25) / 0.65, 0.15, 1) : 0;
       const rpmNorm = clamp((n.lastRpm - 750) / 5750, 0.05, 1.0);
       let entry = this.exhaustSourcesBuf[i];
       if (!entry) {
@@ -1308,6 +1330,7 @@ export class NpcRacerManager {
           rpmNorm,
           throttle: n.lastInput.throttle,
           driftFactor,
+          slipRatio,
           heatBurst: n.heatBurst,
           isPlayer: false,
           exhaustTipOffsets: ctrl.spec.exhaustTips,
@@ -1319,11 +1342,53 @@ export class NpcRacerManager {
         entry.rpmNorm = rpmNorm;
         entry.throttle = n.lastInput.throttle;
         entry.driftFactor = driftFactor;
+        entry.slipRatio = slipRatio;
         entry.heatBurst = n.heatBurst;
       }
     }
     this.exhaustSourcesBuf.length = this.npcs.length;
     return this.exhaustSourcesBuf;
+  }
+
+  public getSkidSources(): SkidVehicleSource[] {
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const ctrl = n.controller;
+      let entry = this.skidSourcesBuf[i];
+      if (!entry) {
+        entry = {
+          id: `npc_${n.spec.id}`,
+          root: ctrl.rig.root,
+          speed: ctrl.speed,
+          slipRatio: ctrl.slipRatio,
+          brake: n.lastInput.brake,
+          handbrake: n.lastInput.handbrake,
+          isPlayer: false,
+          tireWidth: ctrl.spec.rearHalfTireW * 2,
+          rearTireOffsets: ctrl.spec.rearTireSmokeOffsets,
+        };
+        this.skidSourcesBuf[i] = entry;
+      } else {
+        entry.speed = ctrl.speed;
+        entry.slipRatio = ctrl.slipRatio;
+        entry.brake = n.lastInput.brake;
+        entry.handbrake = n.lastInput.handbrake;
+      }
+    }
+    this.skidSourcesBuf.length = this.npcs.length;
+    return this.skidSourcesBuf;
+  }
+
+  public getPendingSparks(): CollisionSparkEvent[] {
+    let count = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const sp = this.npcs[i].controller.pendingSpark;
+      if (sp.active) {
+        this.sparkEventsBuf[count++] = sp;
+      }
+    }
+    this.sparkEventsBuf.length = count;
+    return this.sparkEventsBuf;
   }
 
   public getDestructibleColliders(): DestructibleVehicleCollider[] {
@@ -1438,6 +1503,8 @@ export class NpcRacerManager {
     }
     this.npcs = [];
     this.exhaustSourcesBuf = [];
+    this.skidSourcesBuf = [];
+    this.sparkEventsBuf = [];
     this.destructibleCollidersBuf = [];
     this.telemetryDotsBuf = [];
     this.audioSourcesBuf = [];

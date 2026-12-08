@@ -152,6 +152,9 @@ export function aplicarEstiloLowPoly(
       if (!geometriasConvertidas.has(geom.id) || isCarro) {
         try {
           mesh.convertToFlatShadedMesh();
+          if (mesh.hasThinInstances) {
+            mesh.thinInstanceRefreshBoundingInfo(false);
+          }
           if (mesh.geometry) {
             geometriasConvertidas.add(mesh.geometry.id);
           }
@@ -378,42 +381,42 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     const ctx = tex.getContext();
     ctx.clearRect(0, 0, size, size);
 
-    // 1. Soft under-chassis footprint envelope (radial falloff transparent at outer perimeter)
-    const outerGrad = ctx.createRadialGradient(half, half, 18, half, half, half);
-    outerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.96)');
-    outerGrad.addColorStop(0.42, 'rgba(0, 0, 0, 0.88)');
-    outerGrad.addColorStop(0.68, 'rgba(0, 0, 0, 0.54)');
-    outerGrad.addColorStop(0.86, 'rgba(0, 0, 0, 0.18)');
+    // 1. Soft under-chassis radial footprint envelope (transparent at outer perimeter)
+    const outerGrad = ctx.createRadialGradient(half, half, 14, half, half, half);
+    outerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
+    outerGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.84)');
+    outerGrad.addColorStop(0.70, 'rgba(0, 0, 0, 0.48)');
+    outerGrad.addColorStop(0.88, 'rgba(0, 0, 0, 0.14)');
     outerGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = outerGrad;
     ctx.fillRect(0, 0, size, size);
 
-    // 2. Dense rectangular-rounded chassis core + 4 tire-to-asphalt contact pools
+    // 2. Dense underbody core + 4 tire-to-asphalt contact pools aligned to chassis footprint
     ctx.save();
     ctx.translate(half, half);
-    ctx.scale(0.82, 0.92);
-    const coreGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, half * 0.82);
+    ctx.scale(0.76, 0.92);
+    const coreGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, half * 0.84);
     coreGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.96)');
-    coreGrad.addColorStop(0.58, 'rgba(0, 0, 0, 0.82)');
-    coreGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.32)');
+    coreGrad.addColorStop(0.56, 'rgba(0, 0, 0, 0.82)');
+    coreGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.28)');
     coreGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = coreGrad;
     ctx.fillRect(-half, -half, size, size);
     ctx.restore();
 
     const wheelCoords: ReadonlyArray<readonly [number, number]> = [
-      [half * 0.44, half * 0.56],
-      [half * 1.56, half * 0.56],
-      [half * 0.44, half * 1.44],
-      [half * 1.56, half * 1.44],
+      [size * 0.22, size * 0.26],
+      [size * 0.78, size * 0.26],
+      [size * 0.22, size * 0.74],
+      [size * 0.78, size * 0.74],
     ];
     for (const [wx, wy] of wheelCoords) {
-      const wGrad = ctx.createRadialGradient(wx, wy, 3, wx, wy, 44);
-      wGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.92)');
-      wGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.45)');
+      const wGrad = ctx.createRadialGradient(wx, wy, 3, wx, wy, 42);
+      wGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
+      wGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.48)');
       wGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
       ctx.fillStyle = wGrad;
-      ctx.fillRect(wx - 44, wy - 44, 88, 88);
+      ctx.fillRect(wx - 42, wy - 42, 84, 84);
     }
 
     tex.hasAlpha = true;
@@ -429,7 +432,7 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     mat.disableLighting = true;
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
-    mat.zOffset = -4;
+    mat.zOffset = -5;
     blobShadowMatCache.set(scene, mat);
   }
 
@@ -445,19 +448,20 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
 function criarNuvensLowPoly(scene: Scene): Mesh | null {
   const cloudMat = new StandardMaterial('lowPolyCloudMat', scene);
   cloudMat.diffuseColor = Color3.FromHexString('#ffd6b3');
-  cloudMat.emissiveColor = Color3.FromHexString('#d6a384');
+  cloudMat.emissiveColor = Color3.FromHexString('#6b4735');
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
+  cloudMat.maxSimultaneousLights = 4;
 
   const cloudParts: Mesh[] = [];
-  // 6 volumetric low-poly clouds evenly spread high across the sunset sky (zero dark underside shadows)
+  // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
   const cloudConfigs = [
-    { az: 0.72, dist: 285, y: 98, puffs: 4, spread: 27, scale: 1.08 },
-    { az: 1.65, dist: 295, y: 112, puffs: 4, spread: 28, scale: 1.12 },
-    { az: 2.68, dist: 305, y: 96, puffs: 3, spread: 24, scale: 1.02 },
-    { az: 3.74, dist: 292, y: 116, puffs: 4, spread: 29, scale: 1.15 },
-    { az: 4.78, dist: 308, y: 94, puffs: 3, spread: 23, scale: 0.98 },
-    { az: 5.78, dist: 288, y: 108, puffs: 4, spread: 27, scale: 1.08 },
+    { az: 0.56, dist: 255, y: 42, puffs: 4, spread: 25, scale: 1.06 },
+    { az: 1.24, dist: 270, y: 48, puffs: 4, spread: 28, scale: 1.12 },
+    { az: 2.06, dist: 262, y: 38, puffs: 3, spread: 22, scale: 0.98 },
+    { az: 3.16, dist: 278, y: 54, puffs: 4, spread: 29, scale: 1.14 },
+    { az: 4.24, dist: 258, y: 40, puffs: 3, spread: 21, scale: 0.96 },
+    { az: 5.36, dist: 266, y: 50, puffs: 4, spread: 26, scale: 1.08 },
   ];
 
   for (let i = 0; i < cloudConfigs.length; i++) {
@@ -469,20 +473,20 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
 
     for (let p = 0; p < cfg.puffs; p++) {
       const t = cfg.puffs === 1 ? 0 : p / (cfg.puffs - 1) - 0.5;
-      const centerWeight = 1 - Math.abs(t) * 0.45;
-      const puffRad = centerWeight * (11.5 + ((i + p) % 3) * 1.8) * cfg.scale;
+      const centerWeight = 1 - Math.abs(t) * 0.48;
+      const puffRad = centerWeight * (10.5 + ((i * 2 + p) % 3) * 1.9) * cfg.scale;
       const ico = MeshBuilder.CreateIcoSphere(
         `cloudPuff_${i}_${p}`,
         { radius: 1, subdivisions: 1 },
         scene,
       );
       ico.convertToFlatShadedMesh();
-      ico.scaling.set(puffRad * 1.18, puffRad * 0.92, puffRad * 1.04);
+      ico.scaling.set(puffRad * 1.28, puffRad * 0.72, puffRad * 1.02);
       const lateral = t * cfg.spread;
-      const depthJitter = (p % 2 === 0 ? 1 : -1) * 4.5 * cfg.scale;
+      const depthJitter = (p % 2 === 0 ? 1 : -1) * 4.2 * cfg.scale;
       ico.position.set(
         dirX * (cfg.dist + depthJitter) + tanX * lateral,
-        cfg.y + centerWeight * 6.5 * cfg.scale,
+        cfg.y + centerWeight * 5.2 * cfg.scale,
         dirZ * (cfg.dist + depthJitter) + tanZ * lateral,
       );
       ico.rotation.y = -cfg.az + p * 0.65;
@@ -1649,21 +1653,50 @@ function formatChronoMs(ms: number): string {
 
 function drawStartChronoPanel(tex: DynamicTexture, formattedTime = '00:00.00'): void {
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  const W = 1024;
+  const H = 320;
+
+  ctx.fillStyle = '#070b14';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.strokeStyle = 'rgba(255, 207, 112, 0.38)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+
+  ctx.fillStyle = '#ffcf70';
+  ctx.font = 'bold 166px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(formattedTime, W / 2, H / 2 + 8);
+  ctx.textBaseline = 'alphabetic';
+
+  tex.update(true);
+}
+
+function drawStartBannerPanel(tex: DynamicTexture, title: string, subtitle: string, bg: string): void {
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   const W = 512;
   const H = 160;
 
-  ctx.fillStyle = '#0c1018';
+  ctx.fillStyle = '#090d16';
   ctx.fillRect(0, 0, W, H);
 
-  ctx.strokeStyle = 'rgba(255, 207, 112, 0.28)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(8, 8, W - 16, H - 16);
+  ctx.fillStyle = bg;
+  ctx.fillRect(10, 10, W - 20, H - 20);
 
-  ctx.fillStyle = '#ffcf70';
-  ctx.font = 'bold 78px monospace';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, W - 20, H - 20);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 34px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(formattedTime, W / 2, H / 2 + 4);
+  ctx.fillText(title, W / 2, 62);
+
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(subtitle, W / 2, 112);
   ctx.textBaseline = 'alphabetic';
 
   tex.update(true);
@@ -3556,7 +3589,45 @@ export function buildDrivingWorld(
               m.setEnabled(false);
               continue;
             }
-            if (m instanceof Mesh) gantryMeshes.push(m);
+            if (m instanceof Mesh) {
+              if (isStartFinish && (m.name.includes('Gantry_DarkSteel') || m.name.includes('Gantry_Steel'))) {
+                if (m.geometry) {
+                  m.geometry.copy(`${name}_${m.name}_uniq`).applyToMesh(m);
+                }
+                g.computeWorldMatrix(true);
+                m.computeWorldMatrix(true);
+                const toGantryLocal = m.getWorldMatrix().multiply(Matrix.Invert(g.getWorldMatrix()));
+                const positions = m.getVerticesData(VertexBuffer.PositionKind);
+                const indices = m.getIndices();
+                if (positions && indices && indices.length >= 3) {
+                  const v0 = new Vector3();
+                  const v1 = new Vector3();
+                  const v2 = new Vector3();
+                  const filteredIndices: number[] = [];
+                  for (let idx = 0; idx + 2 < indices.length; idx += 3) {
+                    const i0 = indices[idx];
+                    const i1 = indices[idx + 1];
+                    const i2 = indices[idx + 2];
+                    v0.set(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
+                    v1.set(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
+                    v2.set(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
+                    Vector3.TransformCoordinatesToRef(v0, toGantryLocal, v0);
+                    Vector3.TransformCoordinatesToRef(v1, toGantryLocal, v1);
+                    Vector3.TransformCoordinatesToRef(v2, toGantryLocal, v2);
+                    const cx = (v0.x + v1.x + v2.x) / 3;
+                    const cy = (v0.y + v1.y + v2.y) / 3;
+                    // Remove the two split flanking timer housings (LeftTimer & RightTimer) on the start gantry
+                    if (cy < 6.66 && Math.abs(cx) > 2.48 && Math.abs(cx) < 8.4) {
+                      continue;
+                    }
+                    filteredIndices.push(i0, i1, i2);
+                  }
+                  m.setIndices(filteredIndices, null, false);
+                  m.refreshBoundingInfo();
+                }
+              }
+              gantryMeshes.push(m);
+            }
             m.receiveShadows = true;
             if (m.material && 'maxSimultaneousLights' in m.material) {
               (m.material as any).maxSimultaneousLights = 4;
@@ -3610,10 +3681,33 @@ export function buildDrivingWorld(
       });
 
     if (isStartFinish) {
-      // Centered digital chronometer screen (512x160 DynamicTexture) seated inside the main gantry housing below the 3 lights
+      // Top centered race banner inside SponsorFrame (y = 7.45) using upright CreateBox F/B orientation
+      const bannerTex = new DynamicTexture(`${name}_bannerTex`, { width: 512, height: 160 }, scene, false);
+      bannerTex.anisotropicFilteringLevel = maxAniso;
+      drawStartBannerPanel(bannerTex, title, _subtitle, bg);
+
+      const bannerMat = new PBRMaterial(`${name}_bannerMat`, scene);
+      bannerMat.albedoTexture = bannerTex;
+      bannerMat.emissiveTexture = bannerTex;
+      bannerMat.emissiveColor = new Color3(0.55, 0.55, 0.55);
+      bannerMat.roughness = 0.42;
+      bannerMat.metallic = 0.06;
+
+      const bannerF = MeshBuilder.CreateBox(`${name}_bannerF`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      bannerF.parent = g;
+      bannerF.position.set(0, 7.45, 0.56);
+      bannerF.material = bannerMat;
+
+      const bannerB = MeshBuilder.CreateBox(`${name}_bannerB`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      bannerB.parent = g;
+      bannerB.position.set(0, 7.45, -0.56);
+      bannerB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      bannerB.material = bannerMat;
+
+      // Single centered digital chronometer panel (MM:SS.cc) replacing the 3 split displays (00 0:00 00)
       startChronoTex = new DynamicTexture(
         `${name}_chronoTex`,
-        { width: 512, height: 160 },
+        { width: 1024, height: 320 },
         scene,
         false,
       );
@@ -3624,82 +3718,37 @@ export function buildDrivingWorld(
       const chronoMat = new PBRMaterial(`${name}_chronoMat`, scene);
       chronoMat.albedoTexture = startChronoTex;
       chronoMat.emissiveTexture = startChronoTex;
-      chronoMat.emissiveColor = new Color3(0.95, 0.95, 0.95);
-      chronoMat.roughness = 0.35;
+      chronoMat.emissiveColor = new Color3(0.92, 0.92, 0.92);
+      chronoMat.emissiveIntensity = 1.25;
+      chronoMat.roughness = 0.34;
       chronoMat.metallic = 0.05;
 
-      const chronoScreenF = MeshBuilder.CreatePlane(
+      const chronoScreenF = MeshBuilder.CreateBox(
         `${name}_chronoF`,
-        { width: 4.56, height: 1.48, sideOrientation: Mesh.FRONTSIDE },
+        { width: 4.44, height: 1.42, depth: 0.08 },
         scene,
       );
       chronoScreenF.parent = g;
-      chronoScreenF.position.set(0, 7.45, -0.545);
+      chronoScreenF.position.set(0, 5.82, 0.265);
       chronoScreenF.material = chronoMat;
 
-      const chronoScreenB = MeshBuilder.CreatePlane(
+      const chronoScreenB = MeshBuilder.CreateBox(
         `${name}_chronoB`,
-        { width: 4.56, height: 1.48, sideOrientation: Mesh.FRONTSIDE },
+        { width: 4.44, height: 1.42, depth: 0.08 },
         scene,
       );
       chronoScreenB.parent = g;
-      chronoScreenB.position.set(0, 7.45, 0.545);
+      chronoScreenB.position.set(0, 5.82, -0.265);
       chronoScreenB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       chronoScreenB.material = chronoMat;
 
-      // Clean dark matte inserts inside the lower suspended bezel units (CenterTimer, LeftTimer & RightTimer)
-      const sideFrameMat = new PBRMaterial(`${name}_sideFrameMat`, scene);
-      sideFrameMat.albedoColor = Color3.FromHexString('#181a1f');
-      sideFrameMat.roughness = 0.72;
-      sideFrameMat.metallic = 0.08;
-
-      const centerDarkF = MeshBuilder.CreatePlane(
-        `${name}_centerDarkF`,
-        { width: 4.4, height: 1.1, sideOrientation: Mesh.FRONTSIDE },
-        scene,
-      );
-      centerDarkF.parent = g;
-      centerDarkF.position.set(0, 5.82, -0.292);
-      centerDarkF.material = sideFrameMat;
-
-      const centerDarkB = MeshBuilder.CreatePlane(
-        `${name}_centerDarkB`,
-        { width: 4.4, height: 1.1, sideOrientation: Mesh.FRONTSIDE },
-        scene,
-      );
-      centerDarkB.parent = g;
-      centerDarkB.position.set(0, 5.82, 0.292);
-      centerDarkB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
-      centerDarkB.material = sideFrameMat;
-
-      for (const sideX of [-4.05, 4.05]) {
-        const sideF = MeshBuilder.CreatePlane(
-          `${name}_sideDarkF_${sideX}`,
-          { width: 2.25, height: 1.04, sideOrientation: Mesh.FRONTSIDE },
-          scene,
-        );
-        sideF.parent = g;
-        sideF.position.set(sideX, 5.96, -0.262);
-        sideF.material = sideFrameMat;
-
-        const sideB = MeshBuilder.CreatePlane(
-          `${name}_sideDarkB_${sideX}`,
-          { width: 2.25, height: 1.04, sideOrientation: Mesh.FRONTSIDE },
-          scene,
-        );
-        sideB.parent = g;
-        sideB.position.set(sideX, 5.96, 0.262);
-        sideB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
-        sideB.material = sideFrameMat;
-      }
-
-      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below CenterTimer so it never clips the chronometer
+      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the centered chronometer
       const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
       bridgeHousingMat.albedoColor = Color3.FromHexString('#090d16');
       bridgeHousingMat.roughness = 0.48;
       bridgeHousingMat.metallic = 0.5;
 
-      const lightBarY = 4.42;
+      const lightBarY = 4.34;
       const lightBar = MeshBuilder.CreateBox(
         `${name}_lightBar`,
         { width: 6.1, height: 0.94, depth: 0.38 },
@@ -3716,7 +3765,7 @@ export function buildDrivingWorld(
           scene,
         );
         hanger.parent = g;
-        hanger.position.set(hx, 4.96, -0.4);
+        hanger.position.set(hx, 4.88, -0.4);
         hanger.material = bridgeHousingMat;
       }
 
@@ -4345,10 +4394,10 @@ export function buildDrivingWorld(
       });
       if (poleMesh) {
         destructibleWorld.registerLampTemplates(poleMesh, bulbMesh, lampInstances.length);
-        applyThinInstances(poleMesh, lampInstances, false, false);
+        applyThinInstances(poleMesh, lampInstances, true, false);
       }
       if (bulbMesh) {
-        applyThinInstances(bulbMesh, lampInstances, false, false);
+        applyThinInstances(bulbMesh, lampInstances, true, false);
       }
       destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
     })
@@ -4836,7 +4885,7 @@ export function buildDrivingWorld(
           (bodyMesh.material as any).maxSimultaneousLights = 4;
         }
         barrierMeshes.push(bodyMesh);
-        applyThinInstances(bodyMesh, guardrailInstances);
+        applyThinInstances(bodyMesh, guardrailInstances, true);
       }
       if (sponsorMesh) {
         sponsorMesh.computeWorldMatrix(true);
@@ -4850,7 +4899,7 @@ export function buildDrivingWorld(
           (sponsorMesh.material as any).maxSimultaneousLights = 4;
         }
         barrierMeshes.push(sponsorMesh);
-        applyThinInstances(sponsorMesh, guardrailInstances);
+        applyThinInstances(sponsorMesh, guardrailInstances, true);
       }
       aplicarEstiloLowPoly(barrierMeshes, {
         isCarro: false,
@@ -4890,7 +4939,7 @@ export function buildDrivingWorld(
           (beamMesh.material as any).maxSimultaneousLights = 4;
         }
         railMeshes.push(beamMesh);
-        applyThinInstances(beamMesh, wBeamInstances);
+        applyThinInstances(beamMesh, wBeamInstances, true);
       }
       if (postsMesh) {
         postsMesh.computeWorldMatrix(true);
@@ -4904,7 +4953,7 @@ export function buildDrivingWorld(
           (postsMesh.material as any).maxSimultaneousLights = 4;
         }
         railMeshes.push(postsMesh);
-        applyThinInstances(postsMesh, wBeamInstances);
+        applyThinInstances(postsMesh, wBeamInstances, true);
       }
       aplicarEstiloLowPoly(railMeshes, {
         isCarro: false,
@@ -4939,7 +4988,7 @@ export function buildDrivingWorld(
           (frameMesh.material as any).maxSimultaneousLights = 4;
         }
         fenceMeshes.push(frameMesh);
-        applyThinInstances(frameMesh, catchFenceInstances);
+        applyThinInstances(frameMesh, catchFenceInstances, true);
       }
       if (latticeMesh) {
         latticeMesh.computeWorldMatrix(true);
@@ -4953,7 +5002,7 @@ export function buildDrivingWorld(
           (latticeMesh.material as any).maxSimultaneousLights = 4;
         }
         fenceMeshes.push(latticeMesh);
-        applyThinInstances(latticeMesh, catchFenceInstances);
+        applyThinInstances(latticeMesh, catchFenceInstances, true);
       }
       aplicarEstiloLowPoly(fenceMeshes, {
         isCarro: false,
@@ -4973,7 +5022,8 @@ export function buildDrivingWorld(
   );
   chevPostMesh.bakeTransformIntoVertices(Matrix.Translation(0, 1.2, 0));
   chevPostMesh.material = steelMat;
-  applyThinInstances(chevPostMesh, chevronPostInstances, false, false);
+  applyThinInstances(chevPostMesh, chevronPostInstances, true, false);
+  chevPostMesh.receiveShadows = true;
 
   const chevLeftTex = createChevronTexture(scene, maxAniso, 'left');
   const chevLeftMat = new PBRMaterial('chevLeftMat', scene);
@@ -4998,7 +5048,8 @@ export function buildDrivingWorld(
   );
   chevPanelLeftMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
   chevPanelLeftMesh.material = chevLeftMat;
-  applyThinInstances(chevPanelLeftMesh, chevronLeftInstances, false, false);
+  applyThinInstances(chevPanelLeftMesh, chevronLeftInstances, true, false);
+  chevPanelLeftMesh.receiveShadows = true;
 
   const chevPanelRightMesh = MeshBuilder.CreateBox(
     'chevPanelsRight',
@@ -5007,7 +5058,8 @@ export function buildDrivingWorld(
   );
   chevPanelRightMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
   chevPanelRightMesh.material = chevRightMat;
-  applyThinInstances(chevPanelRightMesh, chevronRightInstances, false, false);
+  applyThinInstances(chevPanelRightMesh, chevronRightInstances, true, false);
+  chevPanelRightMesh.receiveShadows = true;
   shadowCasters.push(chevPostMesh, chevPanelLeftMesh, chevPanelRightMesh);
 
   destructibleWorld.bindChevronMeshes(
@@ -5034,6 +5086,7 @@ export function buildDrivingWorld(
     pst.parent = grp;
     pst.position.set(0, 1.2, 0);
     pst.material = steelMat;
+    pst.receiveShadows = true;
 
     const bMat = new PBRMaterial(`dMat_${label}_${z}`, scene);
     bMat.albedoTexture = createDistanceBoardTexture(scene, label, maxAniso);
@@ -5043,6 +5096,8 @@ export function buildDrivingWorld(
     brd.parent = grp;
     brd.position.set(0, 2.1, 0);
     brd.material = bMat;
+    brd.receiveShadows = true;
+    shadowCasters.push(pst, brd);
     destructibleWorld.registerProp({
       kind: 'distBoard',
       x,

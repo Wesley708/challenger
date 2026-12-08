@@ -5,6 +5,7 @@ import {
   AssetContainer,
   Color3,
   Color4,
+  Constants,
   DefaultRenderingPipeline,
   DirectionalLight,
   DynamicTexture,
@@ -14,6 +15,7 @@ import {
   HemisphericLight,
   ImageProcessingConfiguration,
   LoadAssetContainerAsync,
+  Matrix,
   Mesh,
   PBRMaterial,
   PointerEventTypes,
@@ -52,7 +54,10 @@ import {
   terrainBedHeightAt,
 } from './mapLayout';
 import { NpcRacerManager } from './npcRacers';
+import { CollisionSparksSystem } from './collisionSparks';
 import { type AudioListenerState, V8SoundEngine } from './soundEngine';
+import { SkidMarkSystem, type SkidVehicleSource } from './skidMarks';
+import { SpeedLinesSystem } from './speedLines';
 import {
   aplicarEstiloLowPoly,
   buildDrivingWorld,
@@ -74,8 +79,10 @@ const DEG2RAD = Math.PI / 180;
 const _camTargetPos = new Vector3();
 const _camLookAt = new Vector3();
 const _camCurPos = new Vector3();
+const _camCurTarget = new Vector3();
 const _camSetPos = new Vector3();
 const _camSetTarget = new Vector3();
+const _camRollMatrix = new Matrix();
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -122,8 +129,16 @@ export class ChallengerStudioScene {
   private elapsedSec = 0;
 
   private smokeSystem: VolumetricExhaustSmokeSystem | null = null;
+  private collisionSparks: CollisionSparksSystem | null = null;
+  private skidMarkSystem: SkidMarkSystem | null = null;
+  private speedLinesSystem: SpeedLinesSystem | null = null;
   private prevPlayerGear = 1;
   private prevPlayerRpm = 840;
+  private prevPlayerThrottle = 0;
+  private prevPlayerRevBlip = false;
+  private playerBackfireCooldown = 0;
+  private lastVisualBackfireMs = 0;
+  private playerBackfireQueue: Array<{ fireAtMs: number; intensity: number }> = [];
   private playerHeatBurst = 0;
 
   private controller: ChallengerMechanicsController | null = null;
@@ -162,12 +177,16 @@ export class ChallengerStudioScene {
   private lastLivePosition = 1;
   private cachedStandings: RaceStandingEntry[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
+  private skidSourcesBuf: SkidVehicleSource[] = [];
   private destructibleVehiclesBuf: DestructibleVehicleCollider[] = [];
   private prevCarY = groundHeightAt(0, 0);
   private camFollowYaw = 0;
   private cameraYawLag = 0;
   private camLatOffset = 0;
   private camAccelOffset = 0;
+  private camNitroFov = 0;
+  private prevCamCarPos = new Vector3();
+  private hasPrevCamCarPos = false;
   private prevListenerCamX = 0;
   private prevListenerCamY = 2.0;
   private prevListenerCamZ = -5.5;
@@ -189,6 +208,7 @@ export class ChallengerStudioScene {
     steerInput: 0,
     handbrake: false,
     revBlip: false,
+    nitro: false,
   };
   private latestDt = 1 / 60;
   private latestTelemetry: CarTelemetry | null = null;
@@ -283,25 +303,38 @@ export class ChallengerStudioScene {
       'mainCamera',
       -Math.PI * 0.5,
       1.24,
-      6.6,
-      new Vector3(0, startY + 1.75, 14.5),
+      5.4,
+      new Vector3(0, startY + 1.35, 12.0),
       this.scene,
     );
-    this.camera.fov = 52 * DEG2RAD;
+    this.camera.fov = 0.82;
     this.camera.minZ = 0.15;
     this.camera.maxZ = 3400;
     this.camera.lowerRadiusLimit = 2.0;
     this.camera.upperRadiusLimit = 65.0;
     this.camera.lowerBetaLimit = 0.15;
-    this.camera.upperBetaLimit = Math.PI * 0.495;
+    this.camera.upperBetaLimit = Math.PI * 0.58;
     this.camera.panningSensibility = 0;
     this.camera.inertia = this.isSoftwareGl ? 0 : 0.85;
     this.camera.angularSensibilityX = 850;
     this.camera.angularSensibilityY = 850;
     this.camera.wheelPrecision = 20;
-    this.camera.setPosition(new Vector3(0, startY + 1.65, -6.6));
-    this.camera.setTarget(new Vector3(0, startY + 1.75, 14.5));
+    this.camera.setPosition(new Vector3(0, startY + 1.85, -5.4));
+    this.camera.setTarget(new Vector3(0, startY + 1.35, 12.0));
     this.camera.attachControl(this.canvas, true);
+
+    const baseGetViewMatrix = (
+      this.camera as unknown as { _getViewMatrix: () => Matrix }
+    )._getViewMatrix.bind(this.camera);
+    (this.camera as unknown as { _getViewMatrix: () => Matrix })._getViewMatrix = () => {
+      const view = baseGetViewMatrix();
+      const rz = this.camera.rotation.z;
+      if (Math.abs(rz) > 1e-5) {
+        Matrix.RotationZToRef(rz, _camRollMatrix);
+        view.multiplyToRef(_camRollMatrix, view);
+      }
+      return view;
+    };
 
     this.scene.onPointerObservable.add((pointerInfo) => {
       if (pointerInfo.type === PointerEventTypes.POINTERDOWN) {
@@ -342,12 +375,12 @@ export class ChallengerStudioScene {
       this.keyLight.intensity = 2.6;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
-      this.keyLight.shadowMinZ = 2;
-      this.keyLight.shadowMaxZ = 240;
-      this.keyLight.orthoLeft = -68;
-      this.keyLight.orthoRight = 68;
-      this.keyLight.orthoTop = 68;
-      this.keyLight.orthoBottom = -68;
+      this.keyLight.shadowMinZ = 8;
+      this.keyLight.shadowMaxZ = 210;
+      this.keyLight.orthoLeft = -60;
+      this.keyLight.orthoRight = 60;
+      this.keyLight.orthoTop = 60;
+      this.keyLight.orthoBottom = -60;
 
       if (!this.isSoftwareGl) {
         this.shadowGenerator = new ShadowGenerator(this.isMobile ? 1024 : 2048, this.keyLight);
@@ -355,9 +388,9 @@ export class ChallengerStudioScene {
         this.shadowGenerator.filteringQuality = this.isMobile
           ? ShadowGenerator.QUALITY_LOW
           : ShadowGenerator.QUALITY_MEDIUM;
-        this.shadowGenerator.bias = 0.0004;
-        this.shadowGenerator.normalBias = 0.012;
-        this.shadowGenerator.setDarkness(0.06);
+        this.shadowGenerator.bias = 0.00018;
+        this.shadowGenerator.normalBias = 0.014;
+        this.shadowGenerator.setDarkness(0.0);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
@@ -431,13 +464,34 @@ export class ChallengerStudioScene {
         this.isSoftwareGl,
       );
 
+      // 8. Emissive collision & barrier-scrape sparks with gravity
+      this.collisionSparks = new CollisionSparksSystem(
+        this.scene,
+        this.isMobile,
+        this.isSoftwareGl,
+      );
+
+      // 7. Persistent dynamic asphalt tire skid marks (18s lifetime)
+      this.skidMarkSystem = new SkidMarkSystem(
+        this.scene,
+        this.isMobile,
+        this.isSoftwareGl,
+      );
+
+      // 3. Peripheral high-speed wind streaks (> 115 km/h)
+      this.speedLinesSystem = new SpeedLinesSystem(this.scene);
+
       // --- 5. GLOW LAYER (BRILHO DAS LANTERNAS E POSTES) ---
       if (!this.isSoftwareGl) {
+        const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
           mainTextureFixedSize: 256,
           blurKernelSize: 32,
+          mainTextureType: supportsHalfFloat
+            ? Constants.TEXTURETYPE_HALF_FLOAT
+            : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.intensity = 0.45;
+        this.glowLayer.intensity = 0.5;
         this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (!this.shouldGlowMesh(mesh)) {
@@ -532,7 +586,8 @@ export class ChallengerStudioScene {
       telemetry.speedKmh === 0 &&
       Math.abs(telemetry.steerDeg) < 0.5 &&
       telemetry.throttle < 0.02 &&
-      telemetry.brake < 0.02;
+      telemetry.brake < 0.02 &&
+      !telemetry.nitroActive;
     const emitIntervalMs = isIdleReady ? 300 : this.isMobile ? 95 : 60;
     const willEmitTelemetry = phaseChanged || now - this.lastTelemetryEmit >= emitIntervalMs;
 
@@ -651,17 +706,15 @@ export class ChallengerStudioScene {
     this.latestTelemetry = telemetry;
 
     const absSpeed = Math.abs(this.controller.speed);
-    const dynamicSlipSmoke =
-      absSpeed > 4.5 && this.controller.slipRatio > 0.16
-        ? clamp((this.controller.slipRatio - 0.14) / 0.72, 0, 1)
-        : 0;
     const burnoutSmoke =
       input.throttle > 0.65 && input.brake > 0.5
         ? 0.78
         : input.handbrake && absSpeed > 5.0
           ? 0.85
           : 0;
-    const driftSlipFactor = Math.max(dynamicSlipSmoke, burnoutSmoke);
+    const playerSlipRatio = Math.max(this.controller.slipRatio, burnoutSmoke);
+    const driftSlipFactor =
+      playerSlipRatio > 0.25 ? clamp((playerSlipRatio - 0.25) / 0.65, 0.15, 1) : 0;
 
     const maxSpeedMs =
       this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
@@ -717,23 +770,99 @@ export class ChallengerStudioScene {
       this.soundEngine.playImpact(telemetry.impactSpeed, telemetry.impactLateralScrape);
     }
 
-    // Track upshift / rev-blip combustion burst, exhaust bark & procedural backfire
+    if (this.collisionSparks) {
+      if (this.controller.pendingSpark.active) {
+        this.collisionSparks.emit(this.controller.pendingSpark, true);
+      }
+      if (this.npcManager) {
+        const npcSparks = this.npcManager.getPendingSparks();
+        for (let i = 0; i < npcSparks.length; i++) {
+          this.collisionSparks.emit(npcSparks[i], false);
+        }
+      }
+      this.collisionSparks.update(dt, this.camera);
+    }
+
+    // Track gear shifts (upshift + downshift) & high-RPM throttle lifts for audio + visual backfire
+    this.playerBackfireCooldown = Math.max(0, this.playerBackfireCooldown - dt);
     const peakShiftRpm = Math.max(telemetry.rpm, this.prevPlayerRpm);
-    if (telemetry.gear > this.prevPlayerGear && input.throttle > 0.30) {
+    const gearUpshifted =
+      telemetry.gear > this.prevPlayerGear &&
+      telemetry.gear >= 2 &&
+      (input.throttle > 0.22 || peakShiftRpm > 3000);
+    const gearDownshifted =
+      telemetry.gear > 0 &&
+      this.prevPlayerGear > 0 &&
+      telemetry.gear < this.prevPlayerGear &&
+      peakShiftRpm > 2400;
+    const highRpmThrottleLift =
+      ((this.prevPlayerThrottle > 0.32 && input.throttle <= 0.14) ||
+        (this.prevPlayerRevBlip && !input.revBlip)) &&
+      peakShiftRpm > 3400 &&
+      this.playerBackfireCooldown <= 0;
+
+    let immediateBackfireIntensity = 0;
+    if (gearUpshifted) {
       this.playerHeatBurst = 1.0;
       this.soundEngine.playUpshiftBark();
       if (peakShiftRpm > 3600) {
         this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
       }
+      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.95);
+      if (peakShiftRpm > 4300) {
+        this.playerBackfireQueue.push({ fireAtMs: now + 72, intensity: 0.78 });
+      }
+      this.playerBackfireCooldown = 0.18;
+    } else if (gearDownshifted) {
+      this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
+      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.90);
+      this.playerBackfireQueue.push({ fireAtMs: now + 78, intensity: 0.82 });
+      this.playerBackfireQueue.push({ fireAtMs: now + 155, intensity: 0.68 });
+      this.playerBackfireCooldown = 0.22;
+    } else if (highRpmThrottleLift) {
+      const rpmFactor = clamp((peakShiftRpm - 3200) / 3000, 0.5, 1.1);
+      this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
+      immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.88 * rpmFactor);
+      this.playerBackfireQueue.push({ fireAtMs: now + 74, intensity: 0.80 * rpmFactor });
+      if (peakShiftRpm > 4600) {
+        this.playerBackfireQueue.push({ fireAtMs: now + 150, intensity: 0.72 * rpmFactor });
+      }
+      this.playerBackfireCooldown = 0.24;
     }
+
     this.prevPlayerGear = telemetry.gear;
     this.prevPlayerRpm = telemetry.rpm;
+    this.prevPlayerThrottle = input.throttle;
+    this.prevPlayerRevBlip = input.revBlip;
     if (input.revBlip && telemetry.rpm > 3400) {
       this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.85);
     }
 
-    const backfireFlash = this.soundEngine.consumeBackfireFlashes();
+    // Drain queued visual crackle pops + any audio-scheduled backfire flashes
+    let queuedPopIntensity = 0;
+    if (this.playerBackfireQueue.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this.playerBackfireQueue.length; i++) {
+        const item = this.playerBackfireQueue[i];
+        if (item.fireAtMs <= now) {
+          if (item.intensity > queuedPopIntensity) queuedPopIntensity = item.intensity;
+        } else {
+          this.playerBackfireQueue[writeIdx++] = item;
+        }
+      }
+      this.playerBackfireQueue.length = writeIdx;
+    }
+
+    const audioBackfireFlash = this.soundEngine.consumeBackfireFlashes(now);
+    const dedupAudioFlash =
+      audioBackfireFlash > 0 && now - this.lastVisualBackfireMs > 55 ? audioBackfireFlash : 0;
+    const backfireFlash = Math.max(
+      immediateBackfireIntensity,
+      queuedPopIntensity,
+      dedupAudioFlash,
+    );
     if (backfireFlash > 0) {
+      this.lastVisualBackfireMs = now;
       this.playerHeatBurst = Math.max(this.playerHeatBurst, backfireFlash);
     }
 
@@ -750,7 +879,9 @@ export class ChallengerStudioScene {
           rpmNorm,
           throttle: throttleEff,
           driftFactor: driftSlipFactor,
+          slipRatio: playerSlipRatio,
           heatBurst: this.playerHeatBurst,
+          nitroActive: this.controller.nitroActive,
           isPlayer: true,
           exhaustTipOffsets: this.controller.spec.exhaustTips,
           rearTireOffsets: this.controller.spec.rearTireSmokeOffsets,
@@ -763,7 +894,9 @@ export class ChallengerStudioScene {
         playerSrc.rpmNorm = rpmNorm;
         playerSrc.throttle = throttleEff;
         playerSrc.driftFactor = driftSlipFactor;
+        playerSrc.slipRatio = playerSlipRatio;
         playerSrc.heatBurst = this.playerHeatBurst;
+        playerSrc.nitroActive = this.controller.nitroActive;
         playerSrc.exhaustTipOffsets = this.controller.spec.exhaustTips;
         playerSrc.rearTireOffsets = this.controller.spec.rearTireSmokeOffsets;
       }
@@ -776,11 +909,51 @@ export class ChallengerStudioScene {
       if (this.npcManager) {
         const npcSources = this.npcManager.getExhaustSources();
         for (let i = 0; i < npcSources.length; i++) {
-          this.exhaustSourcesBuf[count++] = npcSources[i];
+          const npcSrc = npcSources[i];
+          this.exhaustSourcesBuf[count++] = npcSrc;
+          if (npcSrc.heatBurst >= 0.999) {
+            this.smokeSystem.triggerBackfireFlame(npcSrc, 0.85);
+          }
         }
       }
       this.exhaustSourcesBuf.length = count;
       this.smokeSystem.update(dt, this.camera, this.exhaustSourcesBuf);
+    }
+
+    if (this.skidMarkSystem) {
+      let playerSkid = this.skidSourcesBuf[0];
+      if (!playerSkid || playerSkid.id !== 'player') {
+        playerSkid = {
+          id: 'player',
+          root: this.controller.rig.root,
+          speed: this.controller.speed,
+          slipRatio: playerSlipRatio,
+          brake: input.brake,
+          handbrake: input.handbrake,
+          isPlayer: true,
+          tireWidth: this.controller.spec.rearHalfTireW * 2,
+          rearTireOffsets: this.controller.spec.rearTireSmokeOffsets,
+        };
+        this.skidSourcesBuf[0] = playerSkid;
+      } else {
+        playerSkid.root = this.controller.rig.root;
+        playerSkid.speed = this.controller.speed;
+        playerSkid.slipRatio = playerSlipRatio;
+        playerSkid.brake = input.brake;
+        playerSkid.handbrake = input.handbrake;
+        playerSkid.tireWidth = this.controller.spec.rearHalfTireW * 2;
+        playerSkid.rearTireOffsets = this.controller.spec.rearTireSmokeOffsets;
+      }
+
+      let skidCount = 1;
+      if (this.npcManager) {
+        const npcSkids = this.npcManager.getSkidSources();
+        for (let i = 0; i < npcSkids.length; i++) {
+          this.skidSourcesBuf[skidCount++] = npcSkids[i];
+        }
+      }
+      this.skidSourcesBuf.length = skidCount;
+      this.skidMarkSystem.update(dt, this.camera, this.skidSourcesBuf);
     }
     this.playerHeatBurst = Math.max(0, this.playerHeatBurst - dt * 3.8);
 
@@ -809,11 +982,26 @@ export class ChallengerStudioScene {
     const { pos } = this.controller;
     if (this.contactShadow) {
       const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
-      this.contactShadow.position.set(0, Math.max(0.015, groundDeltaY + 0.02), 0);
+      this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), 0);
     }
     this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
 
     this.updateCamera(dt, telemetry);
+
+    if (this.speedLinesSystem) {
+      const rw = this.engine.getRenderWidth();
+      const rh = Math.max(1, this.engine.getRenderHeight());
+      const showWindLines =
+        (this.cameraPreset === 'chase' || this.cameraPreset === 'hood') &&
+        this.racePhase === 'racing';
+      this.speedLinesSystem.update(
+        dt,
+        this.camera,
+        rw / rh,
+        Math.abs(this.controller.speed) * 3.6,
+        showWindLines,
+      );
+    }
 
     if (willEmitTelemetry) {
       this.lastTelemetryEmit = now;
@@ -947,6 +1135,7 @@ export class ChallengerStudioScene {
     return (
       lower.includes('headlightlamps') ||
       lower.includes('taillightlamps') ||
+      lower.includes('thirdbrake') ||
       lower.includes('markerlamps') ||
       lower.includes('rearsidemarkers') ||
       lower.includes('sigred') ||
@@ -966,6 +1155,8 @@ export class ChallengerStudioScene {
       lower.includes('destructsparks') ||
       lower.includes('_ledf') ||
       lower.includes('_ledb') ||
+      lower.includes('_chronof') ||
+      lower.includes('_chronob') ||
       lower.includes('_signf') ||
       lower.includes('_signb') ||
       lower.includes('towersign') ||
@@ -986,6 +1177,7 @@ export class ChallengerStudioScene {
       lower.includes('smoke') ||
       lower.includes('speedline') ||
       lower.includes('flame') ||
+      lower.includes('collisionspark') ||
       lower.includes('skid') ||
       lower.includes('water')
     ) {
@@ -1123,8 +1315,14 @@ export class ChallengerStudioScene {
     this.syncGlowLayerMeshes();
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
+    this.collisionSparks?.reset();
+    this.skidMarkSystem?.reset();
     this.prevPlayerGear = 1;
     this.prevPlayerRpm = 840;
+    this.prevPlayerThrottle = 0;
+    this.prevPlayerRevBlip = false;
+    this.playerBackfireCooldown = 0;
+    this.playerBackfireQueue.length = 0;
     this.playerHeatBurst = 0;
     this.prevPlayerX = 0;
     this.prevPlayerZ = 0;
@@ -1135,6 +1333,9 @@ export class ChallengerStudioScene {
     this.cameraYawLag = 0;
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
+    this.camNitroFov = 0;
+    this.camera.rotation.z = 0;
+    this.hasPrevCamCarPos = false;
     this.cameraTransitionActive = true;
   }
 
@@ -1241,6 +1442,16 @@ export class ChallengerStudioScene {
     this.npcManager?.resetRace();
     this.destructibleWorld?.resetAll();
     this.smokeSystem?.reset();
+    this.collisionSparks?.reset();
+    this.skidMarkSystem?.reset();
+    this.speedLinesSystem?.reset();
+    this.prevPlayerGear = 1;
+    this.prevPlayerRpm = 840;
+    this.prevPlayerThrottle = 0;
+    this.prevPlayerRevBlip = false;
+    this.playerBackfireCooldown = 0;
+    this.playerBackfireQueue.length = 0;
+    this.playerHeatBurst = 0;
     this.prevPlayerX = 0;
     this.prevPlayerZ = 0;
     this.racePhase = 'ready';
@@ -1278,6 +1489,10 @@ export class ChallengerStudioScene {
     this.cameraYawLag = 0;
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
+    this.camNitroFov = 0;
+    this.virtualInput.nitro = false;
+    this.camera.rotation.z = 0;
+    this.hasPrevCamCarPos = false;
     this.cameraTransitionActive = true;
   }
 
@@ -1288,6 +1503,8 @@ export class ChallengerStudioScene {
     const rightKey = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const spaceKey = this.keys.has('Space');
     const revKey = this.keys.has('KeyR');
+    const nitroKey =
+      this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN');
 
     return {
       throttle: Math.max(throttleKey, this.virtualInput.throttle ?? 0),
@@ -1295,6 +1512,7 @@ export class ChallengerStudioScene {
       steerInput: clamp(leftKey - rightKey + (this.virtualInput.steerInput ?? 0), -1, 1),
       handbrake: spaceKey || Boolean(this.virtualInput.handbrake),
       revBlip: revKey || Boolean(this.virtualInput.revBlip),
+      nitro: nitroKey || Boolean(this.virtualInput.nitro),
     };
   }
 
@@ -1310,10 +1528,22 @@ export class ChallengerStudioScene {
     const rh = Math.max(1, this.engine.getRenderHeight());
     const aspect = rw / rh;
     const isPortrait = aspect < 1.0;
-    const isCompactLandscape = aspect > 1.75 && this.canvas.clientHeight <= 560;
 
     _camCurPos.copyFrom(this.camera.position);
-    const curTarget = this.camera.target;
+    _camCurTarget.copyFrom(this.camera.target);
+
+    // Shift previous camera position/target by car displacement so damping acts only on relative offset,
+    // preventing speed-dependent longitudinal lag from pulling the chase camera far behind at >120 km/h.
+    let carDx = 0;
+    let carDy = 0;
+    let carDz = 0;
+    let canShiftWithCar = false;
+    if (this.hasPrevCamCarPos) {
+      carDx = pos.x - this.prevCamCarPos.x;
+      carDy = pos.y - this.prevCamCarPos.y;
+      carDz = pos.z - this.prevCamCarPos.z;
+      canShiftWithCar = carDx * carDx + carDy * carDy + carDz * carDz < 100;
+    }
 
     if (this.cameraPreset === 'chase') {
       const preRaceView = this.racePhase !== 'racing';
@@ -1333,67 +1563,56 @@ export class ChallengerStudioScene {
       const cosCam = Math.cos(this.camFollowYaw);
 
       const targetLatOffset =
-        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.06, -0.85, 0.85);
+        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.085, -1.10, 1.10);
       this.camLatOffset = damp(this.camLatOffset, targetLatOffset, 6.5, dt);
 
-      const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.024, -0.25, 0.35);
-      this.camAccelOffset = damp(this.camAccelOffset, targetAccelPull, 5.2, dt);
+      const maxAccelPull = 0.45;
+      const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.036, -0.22, maxAccelPull);
+      this.camAccelOffset = damp(this.camAccelOffset, targetAccelPull, 5.4, dt);
 
-      const baseDist =
-        (preRaceView
-          ? isPortrait
-            ? 7.2
-            : isCompactLandscape
-              ? 6.3
-              : 6.6
-          : isPortrait
-            ? 5.55
-            : isCompactLandscape
-              ? 4.95
-              : 5.10) + this.controller.spec.cameraBaseDistOffset;
-      const dist = baseDist + Math.min(Math.abs(speed) * 0.014, 0.675) + this.camAccelOffset;
+      const baseDist = 5.4 + this.controller.spec.cameraBaseDistOffset;
+      const dist = baseDist + clamp(this.camAccelOffset, -0.22, maxAccelPull);
       const camX = pos.x - sinCam * dist + cosCam * this.camLatOffset;
       const camZ = pos.z - cosCam * dist - sinCam * this.camLatOffset;
       const behindGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
       const slopeLift = Math.sin(slopePitchRad) * dist;
-      const camHeightOffset = preRaceView
-        ? isPortrait
-          ? 1.72
-          : 1.65
-        : isCompactLandscape
-          ? 1.72
-          : 1.68;
+      const camHeightOffset = 1.85;
       const desiredCamY = Math.max(
-        pos.y + camHeightOffset + Math.max(-0.26, slopeLift * 0.72),
+        pos.y + camHeightOffset + Math.max(-0.24, slopeLift * 0.72),
         behindGround + 1.28,
       );
 
-      const lookAhead = preRaceView ? 14.5 : 4.6 + Math.min(Math.abs(speed) * 0.06, 2.8);
+      const lookAhead = preRaceView ? 12.0 : 5.2 + Math.min(Math.abs(speed) * 0.03, 1.8);
       const lookYaw = preRaceView ? yaw : yaw + this.cameraYawLag * 0.52;
       const aheadX = pos.x + Math.sin(lookYaw) * lookAhead;
       const aheadZ = pos.z + Math.cos(lookYaw) * lookAhead;
       const aheadGround = Math.max(groundHeightAt(aheadX, aheadZ), terrainBedHeightAt(aheadX, aheadZ));
       const lookY = preRaceView
-        ? Math.max(pos.y + 1.75, aheadGround + 1.65)
+        ? Math.max(pos.y + 1.35, aheadGround + 1.25)
         : Math.max(
-            pos.y + 0.52 - Math.sin(slopePitchRad) * 0.85,
-            aheadGround + 0.38,
+            pos.y + 0.62 - Math.sin(slopePitchRad) * 0.85,
+            aheadGround + 0.45,
           );
 
       _camTargetPos.set(camX, desiredCamY, camZ);
       _camLookAt.set(aheadX, lookY, aheadZ);
+
+      if (canShiftWithCar) {
+        _camCurPos.addInPlaceFromFloats(carDx, carDy, carDz);
+        _camCurTarget.addInPlaceFromFloats(carDx, carDy, carDz);
+      }
 
       const dxSnap = _camCurPos.x - _camTargetPos.x;
       const dySnap = _camCurPos.y - _camTargetPos.y;
       const dzSnap = _camCurPos.z - _camTargetPos.z;
       const teleportSnap = dxSnap * dxSnap + dySnap * dySnap + dzSnap * dzSnap > 324;
 
-      const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 10.2, dt);
+      const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 11.5, dt);
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 10.8, dt);
-      const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 10.2, dt);
-      const tx = teleportSnap ? _camLookAt.x : damp(curTarget.x, _camLookAt.x, 13.5, dt);
-      const ty = teleportSnap ? _camLookAt.y : damp(curTarget.y, _camLookAt.y, 13.5, dt);
-      const tz = teleportSnap ? _camLookAt.z : damp(curTarget.z, _camLookAt.z, 13.5, dt);
+      const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 11.5, dt);
+      const tx = teleportSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, 14.0, dt);
+      const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
+      const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
 
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
       this.camera.setPosition(_camSetPos.set(nx, ny, nz));
@@ -1401,18 +1620,27 @@ export class ChallengerStudioScene {
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
 
-      const baseFovDeg = preRaceView
-        ? isPortrait
-          ? clamp(48 / Math.max(0.68, aspect * 1.05), 52, 60)
-          : 52
-        : isPortrait
-          ? clamp(45 / Math.max(0.68, aspect * 1.05), 47, 58)
-          : isCompactLandscape
-            ? 47
-            : 46.5;
-      const speedKmh = telemetry?.speedKmh ?? Math.abs(speed) * 3.6;
-      const targetFov = (baseFovDeg + Math.min(speedKmh * 0.036, 7.2)) * DEG2RAD;
+      const maxCarSpeedMs =
+        this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
+      const speedNorm = preRaceView ? 0 : clamp(Math.abs(speed) / maxCarSpeedMs, 0, 1);
+      const targetNitroFov = !preRaceView && this.controller.nitroActive ? 0.08 : 0;
+      this.camNitroFov = damp(
+        this.camNitroFov,
+        targetNitroFov,
+        this.controller.nitroActive ? 8.5 : 4.2,
+        dt,
+      );
+      const targetFov = 0.82 + (1.18 - 0.82) * speedNorm + this.camNitroFov;
       this.camera.fov = damp(this.camera.fov, targetFov, 5.5, dt);
+
+      const steerNorm = clamp(
+        (telemetry?.steerDeg ?? 0) / Math.max(1, this.controller.spec.maxSteerDeg),
+        -1,
+        1,
+      );
+      const speedRollFactor = preRaceView ? 0 : clamp(Math.abs(speed) / 8.0, 0, 1);
+      const targetRollZ = steerNorm * 0.036 * speedRollFactor;
+      this.camera.rotation.z = damp(this.camera.rotation.z, targetRollZ, 6.5, dt);
     } else if (this.cameraPreset === 'hood') {
       const aheadX = pos.x + sinY * 14.0;
       const aheadZ = pos.z + cosY * 14.0;
@@ -1424,6 +1652,11 @@ export class ChallengerStudioScene {
       );
       _camLookAt.set(aheadX, Math.max(pos.y + 0.85, aheadGround + 0.85), aheadZ);
 
+      if (canShiftWithCar) {
+        _camCurPos.addInPlaceFromFloats(carDx, carDy, carDz);
+        _camCurTarget.addInPlaceFromFloats(carDx, carDy, carDz);
+      }
+
       const dxSnap = _camCurPos.x - _camTargetPos.x;
       const dySnap = _camCurPos.y - _camTargetPos.y;
       const dzSnap = _camCurPos.z - _camTargetPos.z;
@@ -1432,17 +1665,25 @@ export class ChallengerStudioScene {
       const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 14.0, dt);
       const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 14.0, dt);
       const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 14.0, dt);
-      const tx = teleportSnap ? _camLookAt.x : damp(curTarget.x, _camLookAt.x, 14.0, dt);
-      const ty = teleportSnap ? _camLookAt.y : damp(curTarget.y, _camLookAt.y, 14.0, dt);
-      const tz = teleportSnap ? _camLookAt.z : damp(curTarget.z, _camLookAt.z, 14.0, dt);
+      const tx = teleportSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, 14.0, dt);
+      const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
+      const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
 
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
       this.camera.setPosition(_camSetPos.set(nx, ny, nz));
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
+      const hoodNitroTarget = this.racePhase === 'racing' && this.controller.nitroActive ? 0.055 : 0;
+      this.camNitroFov = damp(
+        this.camNitroFov,
+        hoodNitroTarget,
+        this.controller.nitroActive ? 8.5 : 4.2,
+        dt,
+      );
       const hoodFovDeg = isPortrait ? 60 : 53;
-      this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD, 6.0, dt);
+      this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD + this.camNitroFov, 6.0, dt);
+      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 8.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
       if (this.cameraPreset === 'studio') {
@@ -1464,13 +1705,14 @@ export class ChallengerStudioScene {
       const nx = damp(_camCurPos.x, _camTargetPos.x, 6.0, dt);
       const ny = damp(_camCurPos.y, _camTargetPos.y, 6.0, dt);
       const nz = damp(_camCurPos.z, _camTargetPos.z, 6.0, dt);
-      const tx = damp(curTarget.x, _camLookAt.x, 7.0, dt);
-      const ty = damp(curTarget.y, _camLookAt.y, 7.0, dt);
-      const tz = damp(curTarget.z, _camLookAt.z, 7.0, dt);
+      const tx = damp(_camCurTarget.x, _camLookAt.x, 7.0, dt);
+      const ty = damp(_camCurTarget.y, _camLookAt.y, 7.0, dt);
+      const tz = damp(_camCurTarget.z, _camLookAt.z, 7.0, dt);
 
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
       this.camera.setPosition(_camSetPos.set(nx, ny, nz));
       this.camera.fov = damp(this.camera.fov, (isPortrait ? 48 : 42) * DEG2RAD, 6.0, dt);
+      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 8.0, dt);
       if (Vector3.Distance(this.camera.position, _camTargetPos) < 0.06) {
         this.cameraTransitionActive = false;
       }
@@ -1480,7 +1722,13 @@ export class ChallengerStudioScene {
       this.camera.target.x += dx;
       this.camera.target.y += dyCar;
       this.camera.target.z += dz;
+      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 8.0, dt);
+    } else {
+      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 8.0, dt);
     }
+
+    this.prevCamCarPos.copyFrom(pos);
+    this.hasPrevCamCarPos = true;
 
     // Hard terrain/road clearance guard
     const camGround = Math.max(
@@ -1519,7 +1767,7 @@ export class ChallengerStudioScene {
   private updateGantryChronoOnRender() {
     if (this.disposed || this.paused || !this.startGantryLights) return;
     const now = performance.now();
-    if (now - this.lastGantryChronoDrawMs < 50) return;
+    if (now - this.lastGantryChronoDrawMs < 33) return;
     this.lastGantryChronoDrawMs = now;
 
     const elapsedMs =
@@ -1602,15 +1850,16 @@ export class ChallengerStudioScene {
         },
       );
 
-      // Hold the car on the starting grid until green light, while allowing V8 revving with throttle or R
+      // Hold the car on the starting grid until green light, while allowing V8 revving with throttle or R and reactive brake lights
       const effectiveInput: CarInputState =
         this.racePhase !== 'racing'
           ? {
               throttle: 0,
-              brake: 0,
+              brake: rawInput.brake,
               steerInput: rawInput.steerInput,
               handbrake: true,
               revBlip: rawInput.revBlip || rawInput.throttle > 0.08,
+              nitro: false,
             }
           : rawInput;
       this.latestInput = effectiveInput;
@@ -1747,6 +1996,12 @@ export class ChallengerStudioScene {
     this.carContainers.clear();
     this.destructibleWorld?.dispose();
     this.smokeSystem?.dispose();
+    this.collisionSparks?.dispose();
+    this.collisionSparks = null;
+    this.skidMarkSystem?.dispose();
+    this.skidMarkSystem = null;
+    this.speedLinesSystem?.dispose();
+    this.speedLinesSystem = null;
     this.soundEngine.dispose();
     this.glowLayer?.dispose();
     this.pipeline?.dispose();

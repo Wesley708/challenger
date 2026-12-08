@@ -19,12 +19,15 @@ interface SpeedStreak {
   speedMul: number;
 }
 
-const STREAK_COUNT = 18;
+const STREAK_COUNT = 22;
 
 const _fwd = new Vector3();
 const _right = new Vector3();
 const _up = new Vector3();
 const _pos = new Vector3();
+const _dir = new Vector3();
+const _sRight = new Vector3();
+const _sUp = new Vector3();
 
 export class SpeedLinesSystem {
   public readonly mesh: Mesh;
@@ -37,7 +40,7 @@ export class SpeedLinesSystem {
     this.material.diffuseColor = Color3.White();
     this.material.emissiveColor = Color3.White();
     this.material.specularColor = Color3.Black();
-    this.material.alpha = 0.25;
+    this.material.alpha = 0;
     this.material.disableLighting = true;
     this.material.fogEnabled = false;
     this.material.disableDepthWrite = true;
@@ -55,11 +58,11 @@ export class SpeedLinesSystem {
     this.mesh.doNotSyncBoundingInfo = true;
     this.mesh.isVisible = false;
 
-    // Distribuir 18 traços finos exclusivamente nas bordas externas do campo de visão
+    // Distribuir 22 traços finos exclusivamente nas bordas externas do campo de visão
     for (let i = 0; i < STREAK_COUNT; i++) {
-      const side = i % 4; // 0: esquerda, 1: direita, 2: canto sup., 3: bordas lat. externas
+      const side = i % 4; // 0: esquerda, 1: direita, 2: canto sup./inf., 3: cantos externos
       const frac = ((i * 0.61803398875) % 1) * 2 - 1; // -1..+1 distribuído
-      const outer = 0.80 + ((i * 7) % 5) * 0.036; // 0.80..0.944 nas bordas externas
+      const outer = 0.82 + ((i * 7) % 5) * 0.032; // 0.82..0.948 nas bordas externas
 
       let nx = 0;
       let ny = 0;
@@ -73,26 +76,31 @@ export class SpeedLinesSystem {
         nx = frac * 0.90;
         ny = i % 8 === 2 ? outer : -outer;
       } else {
-        nx = (i % 2 === 0 ? 1 : -1) * (0.76 + ((i * 3) % 4) * 0.045);
-        ny = (i % 8 < 4 ? 1 : -1) * (0.58 + ((i * 5) % 4) * 0.085);
+        nx = (i % 2 === 0 ? 1 : -1) * (0.78 + ((i * 3) % 4) * 0.045);
+        ny = (i % 8 < 4 ? 1 : -1) * (0.64 + ((i * 5) % 4) * 0.075);
       }
 
-      const zMin = 4.9;
-      const zMax = 9.8;
+      const zMin = 1.25;
+      const zMax = 4.85;
       this.streaks.push({
         nx,
         ny,
         z: zMin + ((i + 0.5) / STREAK_COUNT) * (zMax - zMin),
         zMin,
         zMax,
-        length: 1.15 + (i % 4) * 0.32,
-        thickness: 0.011 + (i % 3) * 0.0025,
+        length: 0.42 + (i % 4) * 0.14,
+        thickness: 0.0038 + (i % 3) * 0.0011,
         speedMul: 0.88 + (i % 5) * 0.08,
       });
     }
 
     this.mesh.thinInstanceSetBuffer('matrix', this.matrices, 16, false);
     this.mesh.thinInstanceCount = STREAK_COUNT;
+  }
+
+  public reset() {
+    this.material.alpha = 0;
+    this.mesh.isVisible = false;
   }
 
   public update(
@@ -102,13 +110,14 @@ export class SpeedLinesSystem {
     speedKmh: number,
     enabled: boolean,
   ) {
-    if (!enabled || speedKmh <= 110) {
+    if (!enabled || speedKmh <= 115) {
+      this.material.alpha = 0;
       this.mesh.isVisible = false;
       return;
     }
 
-    const intensity = Math.min(1, (speedKmh - 110) / 55);
-    this.material.alpha = 0.25 * (0.35 + 0.65 * intensity);
+    const intensity = Math.min(1, (speedKmh - 115) / 65);
+    this.material.alpha = 0.28 * intensity;
 
     const camPos = camera.position;
     const camTarget =
@@ -131,8 +140,7 @@ export class SpeedLinesSystem {
 
     const tanHalfV = Math.tan(camera.fov * 0.5);
     const tanHalfH = tanHalfV * Math.max(0.55, aspect);
-    const zRef = 7.4;
-    const travelSpeed = (22.0 + (speedKmh - 110) * 0.24) * dt;
+    const travelSpeed = (14.5 + (speedKmh - 115) * 0.18) * dt;
     const lenScale = 0.85 + intensity * 0.75;
 
     for (let i = 0; i < STREAK_COUNT; i++) {
@@ -142,32 +150,49 @@ export class SpeedLinesSystem {
         s.z = s.zMax - ((s.zMin - s.z) % (s.zMax - s.zMin));
       }
 
-      const xOff = s.nx * zRef * tanHalfH;
-      const yOff = s.ny * zRef * tanHalfV;
+      const rx = s.nx * tanHalfH;
+      const ry = s.ny * tanHalfV;
+
+      _dir
+        .set(
+          _fwd.x + _right.x * rx + _up.x * ry,
+          _fwd.y + _right.y * rx + _up.y * ry,
+          _fwd.z + _right.z * rx + _up.z * ry,
+        )
+        .normalize();
+
+      Vector3.CrossToRef(_dir, _up, _sRight);
+      if (_sRight.lengthSquared() < 1e-6) {
+        _sRight.copyFrom(_right);
+      } else {
+        _sRight.normalize();
+      }
+      Vector3.CrossToRef(_sRight, _dir, _sUp);
+      _sUp.normalize();
 
       _pos.set(
-        camPos.x + _fwd.x * s.z + _right.x * xOff + _up.x * yOff,
-        camPos.y + _fwd.y * s.z + _right.y * xOff + _up.y * yOff,
-        camPos.z + _fwd.z * s.z + _right.z * xOff + _up.z * yOff,
+        camPos.x + (_fwd.x + _right.x * rx + _up.x * ry) * s.z,
+        camPos.y + (_fwd.y + _right.y * rx + _up.y * ry) * s.z,
+        camPos.z + (_fwd.z + _right.z * rx + _up.z * ry) * s.z,
       );
 
       const t = s.thickness;
       const l = s.length * lenScale;
       const mOff = i * 16;
 
-      this.matrices[mOff] = _right.x * t;
-      this.matrices[mOff + 1] = _right.y * t;
-      this.matrices[mOff + 2] = _right.z * t;
+      this.matrices[mOff] = _sRight.x * t;
+      this.matrices[mOff + 1] = _sRight.y * t;
+      this.matrices[mOff + 2] = _sRight.z * t;
       this.matrices[mOff + 3] = 0;
 
-      this.matrices[mOff + 4] = _up.x * t;
-      this.matrices[mOff + 5] = _up.y * t;
-      this.matrices[mOff + 6] = _up.z * t;
+      this.matrices[mOff + 4] = _sUp.x * t;
+      this.matrices[mOff + 5] = _sUp.y * t;
+      this.matrices[mOff + 6] = _sUp.z * t;
       this.matrices[mOff + 7] = 0;
 
-      this.matrices[mOff + 8] = _fwd.x * l;
-      this.matrices[mOff + 9] = _fwd.y * l;
-      this.matrices[mOff + 10] = _fwd.z * l;
+      this.matrices[mOff + 8] = _dir.x * l;
+      this.matrices[mOff + 9] = _dir.y * l;
+      this.matrices[mOff + 10] = _dir.z * l;
       this.matrices[mOff + 11] = 0;
 
       this.matrices[mOff + 12] = _pos.x;
