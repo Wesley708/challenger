@@ -1,0 +1,224 @@
+# Contexto Completo do Projeto — 1970 Dodge Challenger R/T: 3D Studio & Racing Simulator
+
+> **Objetivo deste documento**: Servir como **contexto mestre (Ground Truth)** para qualquer desenvolvedor ou modelo de linguagem (LLM) que for dar continuidade, expandir, refatorar ou adicionar novos recursos a este simulador. Ele documenta arquitetura, stack técnico, física, renderização, áudio procedural, mapa, inteligência artificial e um relatório completo com oportunidades de melhoria.
+
+---
+
+## 1. Visão Geral do Projeto
+
+Este projeto é um simulador automotivo e estúdio mecânico 3D interativo executado no navegador (Web SPA). O veículo protagonista é um clássico **1970 Dodge Challenger R/T 426 Hemi**, modelado em proporções autênticas através da CLI do Blender e renderizado com **Babylon.js** e motor de física **Havok (WebAssembly)**, com design de dirigibilidade refinado no padrão "simcade" (inspirado na física acessível porém profunda de *Forza Horizon* e *Gran Turismo*).
+
+Além da exploração estética e mecânica (abertura de capô e portas, modo raio-x para ver motor V8, trem de força, diferencial e suspensão de braço duplo articulada), o jogo conta com um **circuito completo de corrida de ~3.7 km** com desfiladeiros, serra montanhosa, descida costeira e uma grande ponte em arco sobre o mar, disputado contra 4 oponentes controlados por IA com física própria, colisão com detritos e árvores, sistema de largada com pórtico semafórico e sistema de áudio integralmente sintetizado via **Csound CLI**.
+
+---
+
+## 2. Stack Tecnológico & Ferramentas
+
+| Camada | Tecnologia | Função Principal |
+| :--- | :--- | :--- |
+| **Framework UI** | React 19 (`react`, `react-dom`) | Interface de controle, HUD, radar de corrida, velocímetro e gerenciamento de estado |
+| **Linguagem** | TypeScript 7+ (`strict: true`) | Tipagem estática rigorosa para física vetorial, shaders e nós de áudio |
+| **Engine 3D** | Babylon.js 9 (`@babylonjs/core`, `@babylonjs/loaders`) | Renderizador WebGL/WebGPU, pipeline PBR, sombras dinâmicas, materiais customizados |
+| **Motor de Física** | Havok Physics WASM (`@babylonjs/havok`) | Colisões de corpo rígido (OBB), física das zebras, impactos contra objetos do cenário |
+| **Estilização** | Tailwind CSS v4 (`@tailwindcss/vite`) | Estilização reativa, temas responsivos para desktop, tablets e smartphones |
+| **Áudio Engine** | Web Audio API + Csound CLI (`csound 6.18`) | Síntese acústica física de motores V8 Hemi, waveguides de escape e SFX procedural |
+| **Modelagem 3D** | Blender CLI (`bpy` / Blender 3.x/4.x em modo headless) | Scripts Python que geram o modelo `.blend` e exportam `.glb` do veículo e adereços |
+| **Build & Dev** | Vite 8 + Node.js (Express server opcional) | Hot dev server na porta 3000 e compilação otimizada para produção |
+
+---
+
+## 3. Estrutura de Arquivos e Diretórios
+
+```
+/
+├── CONTEXTO_PROJETO.md                 # Este documento de referência global
+├── metadata.json                       # Configurações do AI Studio (permissões, capacidades)
+├── package.json                        # Dependências npm
+├── tsconfig.json                       # Configuração TypeScript
+├── vite.config.ts                      # Configuração do Vite + React + Tailwind
+├── public/
+│   ├── audio/                          # 26 arquivos WAV estéreo/mono sintetizados via Csound
+│   │   ├── v8_idle.wav                 # Loop V8 840 RPM (marcha lenta fase-bloqueada)
+│   │   ├── v8_1380.wav, v8_2040.wav    # Loops intermediários de torque
+│   │   ├── v8_2880.wav, v8_3960.wav    # Loops de média-alta rotação
+│   │   ├── v8_5400.wav                 # Loop de potência máxima no corte
+│   │   ├── v8_decel.wav                # Loop de freio-motor e vácuo em desaceleração
+│   │   ├── exhaust_pop1..3.wav         # Estouros de escapamento aleatórios (overrun backfire)
+│   │   ├── upshift_bark.wav            # Ronco seco de corte de ignição na troca de marcha
+│   │   ├── engine_start.wav            # Motor de arranque + ignição do V8
+│   │   ├── tire_screech.wav            # Canto de pneu modal stick-slip em borracha
+│   │   ├── road_roll.wav               # Ruído de rolagem no asfalto dependente de velocidade
+│   │   ├── wind_rush.wav               # Ruído aerodinâmico de vento em cabine (>40 km/h)
+│   │   ├── gravel_curb.wav             # Brita/terra fora da pista e trepidação de zebra
+│   │   ├── gear_shift.wav              # Clunk mecânico da alavanca Hurst de 4 marchas
+│   │   ├── horn.wav                    # Buzina bitonal clássica Chrysler (F4 + A4)
+│   │   ├── impact_heavy/pole/stake.wav # Colisões físicas com postes, barreiras e placas
+│   │   ├── countdown_beep/go.wav       # Bips do pórtico de largada
+│   │   ├── lap_chime/victory_chime.wav # Sininhos melódicos de volta e vitória
+│   │   └── turn_blinker.wav            # Relé mecânico de setas/alerta
+│   └── models/
+│       ├── challenger_rt.glb           # Modelo 3D exportado do Dodge Challenger R/T 1970
+│       └── challenger_rt.blend         # Arquivo fonte do Blender
+├── scripts/
+│   ├── build_car_audio.py              # Script orquestrador que executa Csound CLI e normaliza áudio
+│   ├── build_challenger.py             # Script Blender Python completo que gera o Challenger 3D
+│   ├── csound/                         # Arquivos .csd gerados durante o processo de síntese
+│   ├── generate_start_gantry.py        # Script Blender para pórtico de largada com displays
+│   ├── generate_curbs.py               # Gerador de zebras de curva
+│   ├── generate_guardrail.py           # Guardrails metálicos W-beam
+│   └── generate_trees.py               # Árvores e vegetação procedural
+└── src/
+    ├── App.tsx                         # Componente mestre React, atalhos de teclado, HUD e câmeras
+    ├── index.css                       # CSS global com diretiva Tailwind
+    ├── main.tsx                        # Ponto de entrada React
+    ├── components/
+    │   └── DrivingControls.tsx         # HUD, volantes, sliders de direção, acelerador/freio, radar
+    └── engine/
+        ├── carMechanics.ts             # Controlador físico, Ackermann, suspensão, Havok RigidBody
+        ├── destructibleProps.ts        # Objetos do cenário destrutíveis (postes, placas, cones)
+        ├── exhaustSmoke.ts             # Sistema de partículas volumétricas de escape e fumaça de pneu
+        ├── mapLayout.ts                # Spline Catmull-Rom do circuito, waypoints e altimetria
+        ├── npcRacers.ts                # IA dos 4 carros rivais, linhas de corrida e ultrapassagem
+        ├── soundEngine.ts              # WebAudio Engine: crossfader de 6 faixas, filtros, saturação
+        ├── studioScene.ts              # Cena principal Babylon.js, loop de animação e eventos
+        └── worldMap.ts                 # Construção do mundo 3D: asfalto, pontes, mar, montanhas
+```
+
+---
+
+## 4. Arquitetura da Simulação & Física Veicular
+
+O veículo é gerenciado pela classe `ChallengerMechanicsController` em `src/engine/carMechanics.ts`:
+
+1. **Chassis & Caixa de Colisão (Havok)**:
+   - Um corpo dinâmico `PhysicsBody` com `PhysicsShapeBox` de dimensões autênticas (largura: 2.08m, altura: 1.15m, comprimento: 4.84m) representa o veículo no espaço tridimensional.
+   - O loop de simulação opera em duas etapas sincronizadas para evitar instabilidade:
+     - `prePhysicsStep(dt, input, flags)`: Computa aceleração longitudinal, frenagem, atrito dos pneus, vetor de esterçamento, torque do motor e alimenta a velocidade linear e angular no Havok.
+     - `postPhysicsSync(dt, input, flags)`: Lê do Havok o resultado de colisões contra o cenário e recalcula atitude da carroceria, deslocamento da suspensão e dados de telemetria.
+2. **Direção Progressiva & Assistência de Contra-Esterço (Forza Horizon Style)**:
+   - Resposta não linear `shapedSteer = sign * (0.48 * |s| + 0.52 * |s|²)`, fornecendo alta precisão em retas e autoridade instantânea em curvas travadas.
+   - Sensibilidade adaptativa à velocidade (quanto mais rápido o carro, menor o ângulo máximo de esterço para prevenir capotamentos e subesterço abrupto).
+   - Detecção ativa de ângulo de deriva (`slipAngle`): quando o jogador esterça no sentido oposto à derrapagem (contra-esterço / drift), o sistema aumenta a autoridade da direção para permitir drifts controlados.
+3. **Pneus & Modelo de Atrito**:
+   - Atrito longitudinal e lateral baseado em curvas de transição suave com saturação de aderência.
+   - Burnout ativado ao segurar freio + acelerador (>65% do curso) com o veículo quase parado, gerando fumaça densa e som agudo de borracha queimando.
+   - Freio de mão bloqueia as rodas traseiras, induzindo sobresterço imediato para entrada rápida em grampos (*hairpins*).
+4. **Cinemática da Suspensão Double-Wishbone**:
+   - Braços triangulares dianteiros e eixo traseiro rígido com feixe de molas articulados individualmente.
+   - Cálculo de *dive* (afundamento da frente na frenagem), *squat* (afundamento traseiro em arrancadas fortes) e *body roll* (inclinação lateral por força centrífuga).
+   - O capô e as duas portas possuem eixos de rotação (*hinge pivots*) animados suavemente via `damp()`.
+
+---
+
+## 5. Sistema de Áudio Acústico com Csound
+
+Em vez de sintetizadores por osciladores comuns de WebAudio (que soam artificiais), todo o áudio foi criado e pré-renderizado pelo compilador de áudio **Csound 6.18**:
+
+1. **Modelo Acústico do V8 Hemi (V8_CSD)**:
+   - Utiliza um *opcode* customizado de pulso de escape bifásico (`HemiBlowdownPulse`): uma onda positiva de sopro de combustão com descompressão exponencial seguida por uma onda de rarefação refletida pelo coletor do cabeçote.
+   - Ordem de ignição autêntica do motor Chrysler Hemi: `1-8-4-3-6-5-7-2` em ciclo de 720 graus do virabrequim, distribuída entre dois bancos de cilindros (esquerdo e direito) com linhas de atraso (*waveguide delays*) simulando o tubo primário de escape de aço.
+   - Turbulência estocástica ciclo-a-ciclo por cilindro gerada com ruído interpolado (`randi`), simulando a instabilidade física de um comando de válvulas bravo de corrida.
+   - Filtragem passa-baixa e equalização paramétrica de baixo fator Q com ressonância de peito no escapamento sem frequências estridentes.
+2. **Camadas em Tempo Real no Navegador (`V8SoundEngine`)**:
+   - **Crossfade de Potência Constante em 6 Faixas**: `[840, 1380, 2040, 2880, 3960, 5400]` RPM. A transição entre os arquivos é ponderada por `cos(t)` e `sin(t)` para manter o volume RMS contínuo.
+   - **Saturação Dinâmica**: Um nó `WaveShaperNode` com curva hiperbólica `tanh` aumenta a agressividade do som quando a borboleta do acelerador está 100% aberta (*WOT - Wide Open Throttle*).
+   - **Camada de Freio-Motor (`v8_decel.wav`)**: Entra em ação quando o acelerador é solto em rotações elevadas, simulando a aspiração sob vácuo e compressão no freio-motor.
+   - **Estouros de Escape Aleatórios (`exhaust_pop1..3.wav`)**: Disparados estocasticamente em desacelerações bruscas ou reduções de marcha acima de 2500 RPM.
+   - **Som de Troca de Marcha (`upshift_bark.wav`)**: Estalo de corte momentâneo de ignição ao subir marcha sob forte carga.
+   - **Sons de Ambiente Contínuos**:
+     - `road_roll.wav`: Rolagem dasfalto proporcional à velocidade linear.
+     - `wind_rush.wav`: Vento aerodinâmico na carroceria acima de 40 km/h.
+     - `gravel_curb.wav`: Ativado dinamicamente pela telemetria quando o carro pisa em zebras ou sai para a grama/terra.
+
+---
+
+## 6. Pista, Cenário e Destrutibilidade
+
+1. **Traçado do Circuito (~3.7 km)**:
+   - Modelado em `src/engine/mapLayout.ts` a partir de uma lista de pontos de controle interpolados por spline centripetal Catmull-Rom.
+   - Tabela de busca (*Lookup Table - LUT*) com 2400 amostras calcula comprimento exato e mapeia coordenadas `(x, z)` para progresso normalizado `[0.0 .. 1.0]` e vice-versa.
+   - Altimetria natural: reta dos boxes no nível zero, subida íngreme pelo desfiladeiro norte até o Mirante da Serra (+28m de cota), descida em declive com vista para a baía oceânica e travessia da Grande Ponte em Arco.
+2. **Detecção de Superfície em Tempo Real**:
+   - A distância radial ao eixo da pista é calculada a cada quadro:
+     - `dist <= 7.25m`: Asfalto liso de alta aderência (grip 1.0).
+     - `7.25m < dist <= 8.45m`: Zebras (*curbs*) pintadas em vermelho e branco; adiciona trepidação vertical na suspensão e som rítmico de impacto.
+     - `dist > 8.45m`: Fora da pista (terra/cascalho); reduz aderência em até 30%, aumenta arrasto de rolagem e levanta poeira.
+3. **Props Físicos e Destrutíveis (`destructibleProps.ts`)**:
+   - Ao longo do circuito existem centenas de postes de iluminação pública, bandeiras de patrocinador, placas de distância (150m, 100m, 50m), balizadores refletivos e placas de sinalização de curva (chevrons).
+   - Ao colidir em alta velocidade, o objeto se quebra em pedaços de entulho (*debris*) que recebem impulso cinético, gravidade e rotação angular via Havok, reproduzindo som de impacto metálico ou de fibra.
+
+---
+
+## 7. Inteligência Artificial dos Oponentes (`npcRacers.ts`)
+
+O grid de largada conta com 4 muscle cars rivais com pinturas e comportamentos distintos:
+- **Vortex #17** (Laranja): Pilotagem agressiva, busca tangências perfeitas, alta velocidade em retas.
+- **Plum Fury #44** (Roxo Plum Crazy): Especialista em freadas tardias (*trail braking*), defende a linha interna.
+- **Venom #08** (Verde Sublime): Consistente, mantém bom ritmo em setores sinuosos.
+- **Cobalt #23** (Azul Metálico): Conservador, evita toques, ideal para disputas no meio do pelotão.
+
+Cada NPC possui simulação de aceleração, freio, esterço e desvio de tráfego, além de gerar partículas volumétricas de escape e responder ao semáforo de largada do pórtico.
+
+---
+
+## 8. Relatório da Volta na Pista & Diagnóstico do Jogo
+
+Após realizar uma volta completa de testes por todos os setores do circuito (da largada até a bandeirada final), reunimos uma avaliação detalhada de pontos fortes, pontos fracos e oportunidades de evolução:
+
+### 8.1. Análise Setor por Setor
+
+1. **Reta dos Boxes e Curva 1 (Sul para Norte)**:
+   - *Comportamento*: Aceleração forte de 1ª a 4ª marcha. O motor responde com excelente peso acústico e a fumaça de escape dá ótima sensação de propulsão.
+   - *Observação*: A frenagem para a Curva 1 está equilibrada, mas falta um indicador visual claro de ponto de frenagem (ex: marcas de pneu pretas pré-existentes na pista indicando a zona ideal de frenagem).
+2. **Subida do Desfiladeiro e Mirante da Serra (Noroeste / Cota +28m)**:
+   - *Comportamento*: A transferência de peso nas curvas em "S" em subida transmite bem a inércia dos quase 1.700 kg do Challenger.
+   - *Observação*: As zebras internas são muito divertidas de atacar; o som de impacto das zebras e a resposta da suspensão tornam a pilotagem envolvente.
+3. **Descida Técnica Costeira (Nordeste para Sudeste)**:
+   - *Comportamento*: Ao reduzir de 3ª para 2ª marcha com o acelerador solto, os estouros de escapamento (*backfire*) e o ronco de freio-motor funcionam perfeitamente.
+   - *Observação*: Se o jogador cometer um pequeno excesso e sair na brita, a física de desaceleração puxa o carro de volta com naturalidade.
+4. **Grande Ponte em Arco e Retorno aos Boxes**:
+   - *Comportamento*: Visualmente impressionante com o mar e o reflexo solar na água. A velocidade chega a passar de 210 km/h na 4ª marcha.
+   - *Observação*: Falta um efeito acústico de eco/reverberação quando o carro passa pelas vigas de aço da ponte.
+
+---
+
+## 9. Lista Priorizada de Melhorias Recomendadas
+
+Abaixo está o roteiro sugerido de melhorias técnicas e de jogabilidade que qualquer LLM ou desenvolvedor pode priorizar nas próximas fases:
+
+### Prioridade Alta (Impacto Imediato na Imersão)
+1. **Marcas de Pneu Dinâmicas no Asfalto (*Skidmarks*)**:
+   - Gerar fitas de malha (*mesh ribbon*) dinâmicas coladas no asfalto quando `slipRatio > 0.20` ou durante frenagens com pneus travados e burnouts.
+2. **Áudio Posicional 3D para os Carros Rivais (NPCs)**:
+   - Atualmente, os 4 carros rivais se movem silenciosamente perto do jogador. Adicionar nós `PannerNode` ou nós de áudio 3D do Babylon.js para que o jogador escute o motor dos oponentes se aproximando pela esquerda, direita ou traseira.
+3. **Efeito Vácuo (*Drafting / Slipstream*)**:
+   - Quando o jogador se posicionar de 5m a 35m diretamente atrás de um NPC em velocidades acima de 100 km/h, reduzir o coeficiente de arrasto aerodinâmico em 25% e aumentar a aceleração, acompanhado de um som de sucção de ar.
+
+### Prioridade Média (Polimento Visual e Simulação)
+4. **Espelho Retrovisor ou Botão "Olhar para Trás" (Rear-View Mirror / Look Back)**:
+   - Adicionar tecla (ex: `KeyB`) ou botão no HUD para inverter temporariamente a câmera de perseguição em 180°, permitindo ver a perseguição dos rivais.
+5. **Seletor de Clima e Horário (Dia, Pôr do Sol, Noite, Chuva)**:
+   - A física de pista já suporta atrito dinâmico. Um modo noturno com os faróis duplos redondos do Challenger iluminando o asfalto via cones de luz e piso molhado com reflexos adicionaria enorme apelo estético.
+6. **Comparador de Setor de Volta (*Split Times HUD*)**:
+   - Exibir no topo do HUD a diferença de tempo em tempo real com relação à melhor volta (`+0.35s` em vermelho, `-0.18s` em verde) ao cruzar checkpoints intermediários.
+
+### Prioridade Baixa (Customização e Recursos Adicionais)
+7. **Oficina de Pintura (*Custom Paint Shop*)**:
+   - Permitir trocar a cor do Dodge Challenger entre cores clássicas da Mopar: *Plum Crazy Purple*, *HEMI Orange*, *Sublime Green*, *Panther Pink*, *B5 Blue* e *Pitch Black*.
+8. **Modo Replay com Câmeras de TV de Bordo de Pista (*Trackside TV Cameras*)**:
+   - Gravação dos últimos 60 segundos de telemetria para reprodução com câmeras estáticas cinematográficas posicionadas nas zebras e curvas.
+
+---
+
+## 10. Guia de Continuidade para Outras LLMs
+
+Se você for uma inteligência artificial recebendo este projeto para implementar qualquer alteração:
+
+1. **Nunca quebre o TypeScript**: Sempre compile e verifique com `npx tsc --noEmit` antes de encerrar sua tarefa.
+2. **Respeite os sistemas existentes**:
+   - Para mexer em dirigibilidade, altere `src/engine/carMechanics.ts`.
+   - Para mexer em sons, altere `src/engine/soundEngine.ts` ou execute `python3 scripts/build_car_audio.py` com o Csound instalado.
+   - Para mexer na pista ou no traçado, altere `src/engine/mapLayout.ts` e `src/engine/worldMap.ts`.
+   - Para mexer em câmeras ou loop de cena, altere `src/engine/studioScene.ts`.
+   - Para mexer no HUD ou nos controles em tela, altere `src/components/DrivingControls.tsx` e `src/App.tsx`.
+3. **Mantenha a identidade do projeto**: É um Dodge Challenger R/T 1970 clássico com motor Hemi 426, tração traseira e peso de muscle car americano.
