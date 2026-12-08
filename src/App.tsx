@@ -40,6 +40,7 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   raceStarted: false,
   raceFinished: false,
   isVictory: false,
+  latAccel: 0,
   npcDots: [],
   standings: [],
 };

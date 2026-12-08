@@ -100,7 +100,7 @@ export type RacePhase = 'ready' | 'countdown' | 'racing';
 export interface CarTelemetry {
   speedKmh: number;
   rpm: number;
-  gear: number; // -1 = R, 0 = N, 1..4
+  gear: number; // -1 = R, 0 = N, 1..6
   gearLabel: string;
   steerDeg: number;
   pitchDeg: number;
@@ -125,6 +125,7 @@ export interface CarTelemetry {
   raceStarted: boolean;
   raceFinished: boolean;
   isVictory: boolean;
+  latAccel: number;
   npcDots: RaceNpcDot[];
   standings: RaceStandingEntry[];
 }
@@ -151,9 +152,9 @@ export interface VehicleSpec {
   frontHalfTireW: number;
   rearHalfTireW: number;
   maxSteerDeg: number;
-  gearRatios: readonly [number, number, number, number];
-  gearMaxSpeeds: readonly [number, number, number, number];
-  gearTorque: readonly [number, number, number, number];
+  gearRatios: readonly number[];
+  gearMaxSpeeds: readonly number[];
+  gearTorque: readonly number[];
   finalDrive: number;
   peakLatAccel: { normal: number; sport: number; drift: number };
   steerRespBoost: number;
@@ -189,12 +190,12 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     rearRadius: 0.355,
     frontHalfTireW: 0.1425,
     rearHalfTireW: 0.1725,
-    maxSteerDeg: 29.0,
-    gearRatios: [3.09, 2.19, 1.51, 1.0],
-    gearMaxSpeeds: [18.5, 31.5, 46.0, 62.0],
-    gearTorque: [14.8, 10.9, 8.3, 6.3],
-    finalDrive: 3.55,
-    peakLatAccel: { normal: 23.8, sport: 25.0, drift: 21.0 },
+    maxSteerDeg: 38.3,
+    gearRatios: [3.36, 2.38, 1.78, 1.38, 1.10, 0.88],
+    gearMaxSpeeds: [16.5, 25.0, 34.5, 44.5, 54.5, 64.5],
+    gearTorque: [15.5, 12.6, 10.2, 8.4, 7.0, 5.9],
+    finalDrive: 3.45,
+    peakLatAccel: { normal: 23.2, sport: 24.5, drift: 19.8 },
     steerRespBoost: 1.0,
     physBoxSize: [2.08, 1.15, 4.84],
     mass: 1650,
@@ -234,12 +235,12 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     rearRadius: 0.335,
     frontHalfTireW: 0.1175,
     rearHalfTireW: 0.1175,
-    maxSteerDeg: 30.5,
+    maxSteerDeg: 40.3,
     gearRatios: [3.25, 2.24, 1.56, 1.06],
     gearMaxSpeeds: [18.0, 31.0, 45.5, 61.5],
     gearTorque: [14.5, 11.2, 8.6, 6.6],
     finalDrive: 3.72,
-    peakLatAccel: { normal: 24.8, sport: 26.2, drift: 21.8 },
+    peakLatAccel: { normal: 29.8, sport: 31.2, drift: 25.0 },
     steerRespBoost: 1.08,
     physBoxSize: [1.88, 1.24, 4.34],
     mass: 1420,
@@ -1708,6 +1709,10 @@ export function extractCarRig(
     bodyShell,
     doorFL,
     doorFR,
+    suspFL,
+    suspFR,
+    suspRL,
+    suspRR,
     steerFL,
     steerFR,
     wheelFL,
@@ -1802,7 +1807,7 @@ export class ChallengerMechanicsController {
   public yawRate = 0; // current yaw rate (rad/s)
   public steer = 0; // -1..1 speed-sensitive smoothed
   public rpm = 840;
-  public gear = 1; // 1..4, 0 = N, -1 = R
+  public gear = 1; // 1..6, 0 = N, -1 = R
 
   private doorAnim = 0;
   private pitchRad = 0;
@@ -1811,10 +1816,16 @@ export class ChallengerMechanicsController {
   public slopePitchRad = 0;
   public slopeRollRad = 0;
   private heaveY = groundHeightAt(0, 0);
+  private prevGroundY = groundHeightAt(0, 0);
+  private smoothVy = 0;
   private prevSpeed = 0;
   private smoothLongAccel = 0;
+  private smoothLatAccel = 0;
   private smoothBrake = 0;
+  private prevSteer = 0;
+  private flickYawBoost = 0;
   private shiftDipTimer = 0;
+  private revMatchTimer = 0;
   private autoShiftCooldown = 0;
   private lastGear = 1;
   private curbBlend = 0;
@@ -1856,6 +1867,8 @@ export class ChallengerMechanicsController {
     const startY = driveSurfaceHeightAt(this.initialX, this.initialZ).y;
     this.pos.set(this.initialX, startY, this.initialZ);
     this.heaveY = startY;
+    this.prevGroundY = startY;
+    this.smoothVy = 0;
 
     // Dedicated Havok Dynamic Rigid Body node
     this.physNode = new TransformNode(`${physPrefix}phys_${spec.id}`, scene);
@@ -1870,7 +1883,7 @@ export class ChallengerMechanicsController {
       new Vector3(bx, by, bz),
       scene,
     );
-    carShape.material = { restitution: 0.25, friction: 0.1 };
+    carShape.material = { restitution: 0.12, friction: 0.03 };
     this.physBody.shape = carShape;
     this.physBody.setMassProperties({
       mass: spec.mass,
@@ -1934,8 +1947,12 @@ export class ChallengerMechanicsController {
     this.yawRate = 0;
     this.prevSpeed = 0;
     this.smoothLongAccel = 0;
+    this.smoothLatAccel = 0;
     this.smoothBrake = 0;
+    this.prevSteer = 0;
+    this.flickYawBoost = 0;
     this.shiftDipTimer = 0;
+    this.revMatchTimer = 0;
     this.autoShiftCooldown = 0;
     this.lastGear = 1;
     this.curbBlend = 0;
@@ -1950,6 +1967,8 @@ export class ChallengerMechanicsController {
     this.slopePitchRad = 0;
     this.slopeRollRad = 0;
     this.heaveY = startY;
+    this.prevGroundY = startY;
+    this.smoothVy = 0;
     this.hasPrevCommand = false;
     this.lastCommandedVx = 0;
     this.lastCommandedVz = 0;
@@ -1957,6 +1976,12 @@ export class ChallengerMechanicsController {
     this.impactPitchJolt = 0;
     this.impactRollJolt = 0;
     this.prevWheelCurb = [0, 0, 0, 0];
+    this.suspOffsets = [0, 0, 0, 0];
+    if (this.rig.suspFL) this.rig.suspFL.rotation.z = 0;
+    if (this.rig.suspFR) this.rig.suspFR.rotation.z = 0;
+    if (this.rig.suspRL) this.rig.suspRL.rotation.z = 0;
+    if (this.rig.suspRR) this.rig.suspRR.rotation.z = 0;
+    if (this.rig.bodyShell) this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY;
 
     this.physBody.disablePreStep = false;
     this.needsPreStepSync = true;
@@ -2028,7 +2053,7 @@ export class ChallengerMechanicsController {
   }
 
   public shiftUp() {
-    if (this.gear < 4) {
+    if (this.gear < this.spec.gearMaxSpeeds.length) {
       this.gear += 1;
     }
   }
@@ -2047,6 +2072,10 @@ export class ChallengerMechanicsController {
 
   public get surfaceOffRoad(): number {
     return this.offRoadBlend;
+  }
+
+  public get smoothedLongAccel(): number {
+    return this.smoothLongAccel;
   }
 
   /**
@@ -2086,8 +2115,21 @@ export class ChallengerMechanicsController {
       if (deltaV > 1.15) {
         const sinPre = Math.sin(this.yaw);
         const cosPre = Math.cos(this.yaw);
-        this.speed = clamp(_tmpVel.x * sinPre + _tmpVel.z * cosPre, -15, 65.5);
-        this.latVel = clamp(_tmpVel.x * cosPre - _tmpVel.z * sinPre, -24, 24);
+        const preSpeed = this.lastCommandedVx * sinPre + this.lastCommandedVz * cosPre;
+        const postLongSpeed = _tmpVel.x * sinPre + _tmpVel.z * cosPre;
+        const postLatVel = _tmpVel.x * cosPre - _tmpVel.z * sinPre;
+        const longImpulseRatio = Math.abs(dvx * sinPre + dvz * cosPre) / deltaV;
+
+        if (longImpulseRatio < 0.58 && Math.abs(preSpeed) > 2.0) {
+          // Lateral guard-rail graze: preserve 88% of tangential longitudinal speed & damp wall bounce
+          const preservedSpeed =
+            Math.sign(preSpeed) * Math.max(Math.abs(postLongSpeed), Math.abs(preSpeed) * 0.88);
+          this.speed = clamp(preservedSpeed, -15, 65.5);
+          this.latVel = clamp(postLatVel * 0.45, -18, 18);
+        } else {
+          this.speed = clamp(postLongSpeed, -15, 65.5);
+          this.latVel = clamp(postLatVel, -24, 24);
+        }
       }
     }
 
@@ -2119,58 +2161,91 @@ export class ChallengerMechanicsController {
     const surfaceGrip = 1.0 - this.offRoadBlend * 0.30 - this.curbBlend * 0.04;
     const surfaceRollDrag = this.offRoadBlend * 2.15;
 
-    // 1. Forza Horizon 5 Progressive Non-Linear Steering + Speed-Sensitive Authority & Counter-Steer Assist
+    // 1. Forza Horizon 5 Progressive Non-Linear Steering + Speed-Sensitive Authority & Caster Auto-Align
     const rawSteer = input.steerInput;
     const absRawSteer = Math.abs(rawSteer);
-    // Smooth center precision for straights/sweepers while retaining 100% authority at full lock
-    const shapedSteer = Math.sign(rawSteer) * (0.48 * absRawSteer + 0.52 * absRawSteer * absRawSteer);
-    const steerSpeedFactor =
-      (isDrift ? 0.60 : isSport ? 0.44 : 0.41) +
-      (isDrift ? 0.40 : isSport ? 0.56 : 0.59) * Math.exp(-absSpeed / (isDrift ? 32.0 : isSport ? 28.5 : 25.5));
+    // Surgical center precision on fast sweepers (0.38 linear + 0.62 quadratic) with full lock authority
+    const shapedSteer =
+      Math.sign(rawSteer) * (0.38 * absRawSteer + 0.62 * absRawSteer * absRawSteer);
+    const maxSteerDeg = isDrift ? 55.4 : this.spec.maxSteerDeg;
+    const maxSteerRad = maxSteerDeg * DEG2RAD;
+    const baseSteerSpeedFactor =
+      (isDrift ? 0.80 : isSport ? 0.60 : 0.55) +
+      (isDrift ? 0.20 : isSport ? 0.40 : 0.45) *
+        Math.exp(-absSpeed / (isDrift ? 40.0 : isSport ? 35.5 : 32.0));
+    const brakeTurnAuthority = input.brake > 0.1 && this.speed > 2.0 ? 0.79 * clamp(input.brake, 0, 1) : 0;
+    const steerSpeedFactor = Math.max(baseSteerSpeedFactor, brakeTurnAuthority);
     const currentSlipAngle = absSpeed > 1.8 ? Math.atan2(-this.latVel, absSpeed) : 0;
     const isCounterSteering =
       Math.abs(currentSlipAngle) > 0.055 &&
       absRawSteer > 0.06 &&
       Math.sign(rawSteer) !== Math.sign(currentSlipAngle);
-    const targetSteer =
-      shapedSteer * (isCounterSteering ? Math.max(steerSpeedFactor, isDrift ? 0.96 : 0.88) : steerSpeedFactor);
+    const isHandsOffDrift = Math.abs(currentSlipAngle) > 0.08 && absRawSteer < 0.05;
+    const targetCounterSteer = clamp(
+      (-currentSlipAngle * 0.85) / Math.max(0.15, maxSteerRad),
+      -1,
+      1,
+    );
+    const targetSteer = isHandsOffDrift
+      ? targetCounterSteer * (isDrift ? 0.92 : isSport ? 0.85 : 0.78)
+      : shapedSteer *
+        (isCounterSteering ? Math.max(steerSpeedFactor, isDrift ? 0.96 : 0.88) : steerSpeedFactor);
     const speedNorm = clamp(absSpeed / 52.0, 0, 1);
-    const turnInLambda = (15.8 - speedNorm * 4.0) * this.spec.steerRespBoost;
+    const turnInLambda = (17.4 - speedNorm * 4.0) * this.spec.steerRespBoost;
     const steerLambda = isCounterSteering
       ? 21.0
-      : absRawSteer < 0.05
-        ? 16.5
-        : isDrift
-          ? Math.max(12.0, turnInLambda + 1.2)
-          : turnInLambda;
+      : isHandsOffDrift
+        ? isDrift
+          ? 12.5
+          : 15.0
+        : absRawSteer < 0.05
+          ? 16.5
+          : isDrift
+            ? Math.max(12.0, turnInLambda + 1.2)
+            : turnInLambda;
     this.steer = damp(this.steer, targetSteer, steerLambda, safeDt);
 
     // Visual front wheels show driver steering + subtle FH5 caster counter-steer into drifts
     const casterRatio = clamp(-currentSlipAngle / (32 * DEG2RAD), -0.65, 0.65);
     const targetVisualSteer = clamp(
-      absRawSteer > 0.08 ? this.steer : this.steer + casterRatio * 0.52,
+      absRawSteer > 0.08 ? this.steer : isHandsOffDrift ? this.steer : this.steer + casterRatio * 0.52,
       -1,
       1,
     );
     this.visualSteer = damp(this.visualSteer, targetVisualSteer, 15.0, safeDt);
 
-    // 2. 4-Speed Gearbox (Auto OR Pushbutton Manual) + Progressive ABS Braking
+    // 2. 6-Speed Gearbox (Auto OR Pushbutton Manual) + Progressive ABS Braking
     if (input.throttle > 0.02 && input.brake <= 0.02) {
       this.smoothBrake = 0;
     } else {
       this.smoothBrake = damp(this.smoothBrake, input.brake, 20.0, safeDt);
     }
-    const absMod = 0.92 + 0.08 * Math.exp(-absSpeed / 28.0);
-    const peakBrakeDecel = (isSport ? 20.2 : isDrift ? 17.6 : 18.8) * absMod * surfaceGrip;
+    const absMod = 0.94 + 0.06 * Math.exp(-absSpeed / 28.0);
+    const peakBrakeDecel = (isSport ? 22.0 : isDrift ? 18.7 : 20.35) * absMod * surfaceGrip;
 
     const maxReverseSpeed = 13.5;
     const torqueMult = isSport ? 1.15 : isDrift ? 1.12 : 1.0;
     const gearMaxSpeeds = this.spec.gearMaxSpeeds;
     const gearTorque = this.spec.gearTorque;
-    const maxCarSpeed = isSport ? gearMaxSpeeds[3] * 1.05 : gearMaxSpeeds[3];
+    const numGears = gearMaxSpeeds.length;
+    const topGearIdx = numGears - 1;
+    const maxCarSpeed = isSport ? gearMaxSpeeds[topGearIdx] * 1.05 : gearMaxSpeeds[topGearIdx];
     let engineAccel = 0;
     let brakeDecel = 0;
     const kickdown = input.throttle > 0.85 ? 1.0 : 0.0;
+
+    const evalV8TorqueCurve = (rawRatio: number): number => {
+      const r = clamp(rawRatio, 0.15, 1.0);
+      if (r <= 0.55) {
+        const t = (r - 0.15) / 0.4;
+        return 0.78 + 0.30 * Math.sin(t * Math.PI * 0.5);
+      }
+      if (r <= 0.8) {
+        return 1.08;
+      }
+      const t = (r - 0.8) / 0.2;
+      return 1.08 - 0.18 * (t * t);
+    };
 
     if (input.handbrake) {
       brakeDecel = isDrift ? 7.6 : 13.8;
@@ -2189,7 +2264,7 @@ export class ChallengerMechanicsController {
           }
         }
       } else {
-        const gearIdx = clamp(this.gear - 1, 0, 3);
+        const gearIdx = clamp(this.gear - 1, 0, topGearIdx);
         const maxGearSpd = gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0);
         const baseTorque = gearTorque[gearIdx] * torqueMult;
         if (input.throttle > 0.01) {
@@ -2198,22 +2273,27 @@ export class ChallengerMechanicsController {
           } else {
             const fwd = Math.max(0, this.speed);
             const speedRatio = fwd / maxGearSpd;
-            const lugFactor = gearIdx >= 1 ? 0.58 + 0.42 * Math.min(1, fwd / (maxGearSpd * 0.30)) : 1.0;
+            const rpmRatio = clamp(0.15 + 0.85 * clamp(speedRatio, 0, 1) + this.wheelspinSlip * 0.18, 0.15, 1.0);
+            const torqueCurve = evalV8TorqueCurve(rpmRatio);
             const limiterFade = speedRatio > 0.94 ? Math.max(-0.4, 1.0 - (speedRatio - 0.94) / 0.06) : 1.0;
-            engineAccel =
-              baseTorque * lugFactor * (1.0 - 0.38 * Math.min(1, speedRatio)) * limiterFade * input.throttle;
+            engineAccel = baseTorque * torqueCurve * limiterFade * input.throttle;
           }
         } else {
-          brakeDecel = (4 - gearIdx) * 0.36;
+          brakeDecel = (numGears - gearIdx) * 0.30;
         }
       }
     } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && input.throttle <= 0.02)) {
       if (this.gear !== -1 && this.speed > 0.45) {
         brakeDecel = peakBrakeDecel * (input.brake > 0.02 ? Math.max(input.brake, this.smoothBrake) : this.smoothBrake);
         // FH5-style performance auto-downshift under braking so corners exit in the powerband
-        if (this.speed < 12.2) this.gear = 1;
-        else if (this.speed < 24.5 && this.gear > 2) this.gear = 2;
-        else if (this.speed < 38.0 && this.gear > 3) this.gear = 3;
+        let targetBrakeGear = numGears;
+        for (let g = 1; g <= numGears; g++) {
+          if (this.speed < gearMaxSpeeds[g - 1] * 0.74) {
+            targetBrakeGear = g;
+            break;
+          }
+        }
+        if (targetBrakeGear < this.gear) this.gear = targetBrakeGear;
       } else {
         this.gear = -1;
         const revRatio = clamp(-this.speed / maxReverseSpeed, 0, 1);
@@ -2228,52 +2308,113 @@ export class ChallengerMechanicsController {
         const shiftBias = isSport ? 1.08 : 1.0;
         if (this.autoShiftCooldown <= 0) {
           const prevGear = this.gear;
-          if (this.gear === 1 && fwd > 16.8 * shiftBias) this.gear = 2;
-          else if (this.gear === 2 && fwd > 29.4 * shiftBias) this.gear = 3;
-          else if (this.gear === 3 && fwd > 43.0 * shiftBias) this.gear = 4;
-          else if (this.gear === 4 && fwd < 35.0 + kickdown * 2.4) this.gear = 3;
-          else if (this.gear === 3 && fwd < 22.2 + kickdown * 2.0) this.gear = 2;
-          else if (this.gear === 2 && fwd < 10.8 + kickdown * 1.6) this.gear = 1;
+          if (this.gear < numGears && fwd > gearMaxSpeeds[this.gear - 1] * 0.92 * shiftBias) {
+            this.gear += 1;
+          } else if (
+            this.gear > 1 &&
+            fwd < gearMaxSpeeds[this.gear - 2] * (0.76 + kickdown * 0.08)
+          ) {
+            this.gear -= 1;
+          }
           if (this.gear !== prevGear) {
-            this.autoShiftCooldown = 0.45;
+            this.autoShiftCooldown = isSport ? 0.30 : 0.42;
           }
         }
 
-        const gearIdx = this.gear - 1;
+        const gearIdx = clamp(this.gear - 1, 0, topGearIdx);
         const maxGearSpd = gearMaxSpeeds[gearIdx] * (isSport ? 1.05 : 1.0);
         const baseTorque = gearTorque[gearIdx] * torqueMult;
         const speedRatio = clamp(fwd / maxGearSpd, 0, 1);
-        engineAccel = baseTorque * (1.0 - 0.42 * speedRatio) * input.throttle;
+        const rpmRatio = clamp(0.15 + 0.85 * speedRatio + this.wheelspinSlip * 0.18, 0.15, 1.0);
+        engineAccel = baseTorque * evalV8TorqueCurve(rpmRatio) * input.throttle;
       }
     } else if (this.speed >= 0) {
-      if (this.speed < 11.2) this.gear = 1;
-      else if (this.speed < 23.5) this.gear = 2;
-      else if (this.speed < 37.0) this.gear = 3;
+      for (let g = 1; g <= numGears; g++) {
+        if (this.speed < gearMaxSpeeds[g - 1] * 0.72 || g === numGears) {
+          this.gear = g;
+          break;
+        }
+      }
     }
 
-    // Subtle smooth upshift transition without bucking or dropping momentum
+    // Subtle smooth upshift transition + downshift rev-match (ponta-taco)
     if (this.gear > this.lastGear && this.gear >= 2 && input.throttle > 0.35) {
-      this.shiftDipTimer = 0.045;
+      this.shiftDipTimer = isSport ? 0.032 : 0.045;
+    } else if (this.gear > 0 && this.lastGear > 0 && this.gear < this.lastGear && this.speed > 4.0) {
+      this.revMatchTimer = 0.22;
     }
     this.lastGear = this.gear;
     if (this.shiftDipTimer > 0) {
       this.shiftDipTimer = Math.max(0, this.shiftDipTimer - safeDt);
       engineAccel *= 0.82;
     }
+    if (this.revMatchTimer > 0) {
+      this.revMatchTimer = Math.max(0, this.revMatchTimer - safeDt);
+    }
 
-    // 3. Dynamic Weight Transfer (Trail Braking & Throttle Squat)
+    // 1st & 2nd gear launch wheelspin (Normal TCS limits spin; Sport/Drift unleash rear tires)
+    const launchGearFactor =
+      this.gear === 1
+        ? clamp(1.0 - absSpeed / 16.5, 0, 1)
+        : this.gear === 2
+          ? (isDrift ? 0.70 : isSport ? 0.50 : 0.08) * clamp(1.0 - absSpeed / 23.0, 0, 1)
+          : 0;
+    const rawLaunchWheelspin =
+      this.gear >= 1 &&
+      this.gear <= 2 &&
+      input.throttle > 0.8 &&
+      this.speed >= -0.2 &&
+      !input.handbrake
+        ? (isDrift ? 0.85 : isSport ? 0.68 : 0.16) *
+          ((input.throttle - 0.8) / 0.2) *
+          launchGearFactor
+        : 0;
+    this.wheelspinSlip = damp(this.wheelspinSlip, rawLaunchWheelspin, 11.0, safeDt);
+    if (engineAccel > 0 && this.wheelspinSlip > 0.06) {
+      engineAccel *= 1.0 - clamp(this.wheelspinSlip * 0.30, 0, 0.28);
+    }
+
+    // 3. Dynamic Weight Transfer with Suspension Settling Delay (Trail Braking & Scandinavian Flick)
     const rawLongAccel = engineAccel - Math.sign(this.speed || 1) * brakeDecel;
-    this.smoothLongAccel = damp(this.smoothLongAccel, rawLongAccel, 10.5, safeDt);
-    const weightShift = clamp(-this.smoothLongAccel * 0.028, -0.32, 0.36);
-    const frontLoad = 1.0 + weightShift; // >1 when braking -> extra front turn-in bite
-    const rearLoad = 1.0 - weightShift * 0.85; // <1 when braking -> easier rear rotation
+    const rawLatAccel = absSpeed > 0.25 ? this.speed * this.yawRate : 0;
+    this.smoothLongAccel = damp(this.smoothLongAccel, rawLongAccel, 7.5, safeDt);
+    this.smoothLatAccel = damp(this.smoothLatAccel, rawLatAccel, 8.0, safeDt);
+
+    // Scandinavian flick transient rotation boost on rapid steering reversal at speed
+    const steerDelta = this.steer - this.prevSteer;
+    this.prevSteer = this.steer;
+    const steerDeltaRate = Math.abs(steerDelta) / Math.max(safeDt, 0.008);
+    const isWeightReversal =
+      Math.abs(this.smoothLatAccel) > 3.2 &&
+      Math.sign(steerDelta) !== 0 &&
+      Math.sign(steerDelta) !== Math.sign(this.smoothLatAccel);
+    if (absSpeed > 10.0 && steerDeltaRate > 1.65 && Math.abs(steerDelta) > 0.03) {
+      const speedGain = clamp((absSpeed - 10.0) / 22.0, 0, 1);
+      const flickMag =
+        clamp((steerDeltaRate - 1.65) * 0.075, 0, 0.24) *
+        speedGain *
+        (isWeightReversal ? 1.18 : 0.65);
+      this.flickYawBoost = clamp(
+        this.flickYawBoost + Math.sign(steerDelta) * flickMag,
+        -0.36,
+        0.36,
+      );
+    }
+    this.flickYawBoost = damp(this.flickYawBoost, 0, 8.5, safeDt);
+
+    const weightShift = clamp(-this.smoothLongAccel * 0.036, -0.36, 0.42);
+    const latLoadTransfer = clamp(Math.abs(this.smoothLatAccel) / 18.0, 0, 1) * 0.06;
+    const flickRearUnload = 1.0 - clamp(Math.abs(this.flickYawBoost) * 0.20, 0, 0.10);
+    const frontLoad = clamp(1.0 + weightShift - latLoadTransfer * 0.35, 0.68, 1.44);
+    const rearLoad = clamp((1.0 - weightShift * 0.72 - latLoadTransfer * 0.40) * flickRearUnload, 0.68, 1.32);
 
     // 4. Longitudinal Integration + Tire Scrub & Off-Road Drag
-    const aeroDrag = 0.00052 * absSpeed * absSpeed + 0.020 * absSpeed;
-    const coastDrag = Math.abs(engineAccel) < 0.05 && brakeDecel === 0 ? 0.58 : 0;
-    const cornerScrubDrag = isDrift
-      ? Math.abs(this.latVel) * 0.08
-      : Math.abs(this.latVel) * 0.14;
+    const aeroDrag = 0.00062 * absSpeed * absSpeed + 0.022 * absSpeed;
+    const coastDrag = Math.abs(engineAccel) < 0.05 && brakeDecel === 0 ? 0.72 : 0;
+    const cornerScrubDrag =
+      input.throttle > 0.5
+        ? Math.abs(this.latVel) * (isDrift ? 0.035 : 0.075)
+        : Math.abs(this.latVel) * (isDrift ? 0.08 : 0.14);
 
     this.speed += engineAccel * safeDt;
     const totalDecel = (brakeDecel + aeroDrag + coastDrag + surfaceRollDrag + cornerScrubDrag) * safeDt;
@@ -2286,13 +2427,34 @@ export class ChallengerMechanicsController {
     }
     this.speed = clamp(this.speed, -maxReverseSpeed, maxCarSpeed);
 
-    // 5. Forza Horizon 5 Tire-Force Lateral & Yaw Dynamics (Natural Slip Angle + Trail Braking + Catchable Oversteer)
-    const maxSteerRad = this.spec.maxSteerDeg * DEG2RAD;
+    // 5. Forza Horizon 5 Tire-Force Lateral & Yaw Dynamics (Front/Rear Axle Balance + Trail Braking + Progressive Anti-Spin)
     const wheelbase = this.spec.wheelbase;
     const steerAngleRad = this.steer * maxSteerRad;
     const nextAbsSpeed = Math.abs(this.speed);
     const latSpec = this.spec.peakLatAccel;
     const peakLatAccel = (isDrift ? latSpec.drift : isSport ? latSpec.sport : latSpec.normal) * surfaceGrip;
+
+    const rearLoadFactor = clamp(rearLoad, 0.78, 1.16);
+    const lowGearPowerSlide =
+      this.gear <= 2 &&
+      input.throttle > 0.75 &&
+      nextAbsSpeed > 4.0 &&
+      (Math.abs(this.steer) > 0.22 || Math.abs(currentSlipAngle) > 0.05);
+    const midGearPowerSlide =
+      input.throttle > 0.75 && nextAbsSpeed > 8.0 && Math.abs(currentSlipAngle) > 0.08;
+    const powerSlipMul = lowGearPowerSlide
+      ? isDrift
+        ? 0.68
+        : isSport
+          ? 0.88
+          : 0.97
+      : midGearPowerSlide
+        ? isDrift
+          ? 0.72
+          : isSport
+            ? 0.90
+            : 0.97
+        : 1.0;
 
     let targetYawRate = 0;
     if (this.speed < -0.25) {
@@ -2300,50 +2462,86 @@ export class ChallengerMechanicsController {
       targetYawRate = (this.speed / wheelbase) * Math.tan(steerAngleRad);
     } else if (nextAbsSpeed > 0.12) {
       const kinematicYaw = (this.speed / wheelbase) * Math.tan(steerAngleRad);
+      const absKinYaw = Math.abs(kinematicYaw);
 
-      // ABS keeps front tires gripping under braking so front weight transfer sharpens apex turn-in
-      const trailBrakeBonus = frontLoad > 1.04 ? 1.0 + (frontLoad - 1.0) * 0.42 : 1.0;
+      // Generous front axle turn-in authority + trail-braking bite matched to lateral grip so corners stay composed without drifting wide
+      const isActivelyBraking = brakeDecel > 1.0 && this.speed > 1.5;
+      const trailBrakeBite = isActivelyBraking ? 1.0 + clamp(brakeDecel / 18.0, 0, 1) * 0.26 : 1.0;
+      const frontYawCap =
+        (peakLatAccel * 1.32 * frontLoad * trailBrakeBite) / Math.max(3.6, nextAbsSpeed);
+      const excessFrontTurn =
+        absKinYaw > frontYawCap ? (absKinYaw - frontYawCap) / Math.max(0.25, frontYawCap) : 0;
+      const understeerDrop = isActivelyBraking ? 0 : Math.tanh(excessFrontTurn * 0.25) * 0.05;
+      const frontLimitedYaw =
+        Math.sign(kinematicYaw) * Math.min(absKinYaw, frontYawCap) * (1.0 - understeerDrop);
+
+      const rearUnloadBoost = rearLoadFactor < 0.98 ? (0.98 - rearLoadFactor) * 0.55 : 0;
+      const rearPowerBoost = powerSlipMul < 0.99 ? (1.0 - powerSlipMul) * 0.55 : 0;
       const throttleKick =
         input.throttle > 0.65 && Math.abs(this.steer) > 0.22 && nextAbsSpeed > 6.0
           ? isDrift
-            ? 1.32
+            ? 1.20
             : isSport
-              ? 1.15
-              : 1.05
+              ? 1.03
+              : 1.0
           : 1.0;
-      const handbrakeYawMult = input.handbrake && nextAbsSpeed > 3.0 ? 1.56 : 1.0;
+      const handbrakeYawMult = input.handbrake && nextAbsSpeed > 3.0 ? 1.40 : 1.0;
+      const modeYawAllowance = isDrift ? 1.12 : isSport ? 1.04 : 1.0;
+      const balancedDriverYaw =
+        frontLimitedYaw *
+        modeYawAllowance *
+        (1.0 + rearUnloadBoost + rearPowerBoost) *
+        throttleKick *
+        handbrakeYawMult;
 
-      // Speed-consistent physical grip envelope (prevents multi-G twitchiness at highway speeds)
-      const gripYawCap = (peakLatAccel * frontLoad) / Math.max(4.5, nextAbsSpeed);
-      const modeYawAllowance = isDrift ? 1.34 : isSport ? 1.22 : 1.12;
-      const yawCeiling = gripYawCap * modeYawAllowance * trailBrakeBonus * throttleKick * handbrakeYawMult;
-      const clampedDriverYaw = yawCeiling * Math.tanh(kinematicYaw / Math.max(0.22, yawCeiling));
-
-      // FH5 self-aligning caster torque & counter-steer drift-holding assist
-      const selfAlignRate =
-        Math.abs(currentSlipAngle) > 0.04 && absRawSteer < 0.12
-          ? -currentSlipAngle * (isDrift ? 1.35 : 2.5)
+      // FH5 self-aligning caster torque & intuitive corner stability assist
+      const rawSelfAlign = isHandsOffDrift
+        ? -currentSlipAngle * (isDrift ? 1.55 : isSport ? 2.45 : 3.20)
+        : Math.abs(currentSlipAngle) > 0.035 && absRawSteer < 0.14
+          ? -currentSlipAngle * (isDrift ? 1.75 : 3.30)
           : 0;
+      const offRoadAlignScale = 1.0 - this.offRoadBlend * 0.35;
+      const selfAlignRate = rawSelfAlign * offRoadAlignScale;
       const counterAssist = isCounterSteering
-        ? -currentSlipAngle * (isDrift ? 0.95 : 1.75)
+        ? -currentSlipAngle * (isDrift ? 1.30 : 2.35)
         : 0;
 
-      targetYawRate = clampedDriverYaw + selfAlignRate + counterAssist;
+      targetYawRate = balancedDriverYaw + selfAlignRate + counterAssist + this.flickYawBoost;
     }
 
-    const yawLambda = input.handbrake ? 16.0 : isCounterSteering ? 16.5 : isSport ? 14.5 : 13.0;
+    const yawLambda = input.handbrake ? 16.0 : isCounterSteering ? 18.0 : isSport ? 15.8 : 14.5;
     this.yawRate = damp(this.yawRate, targetYawRate, yawLambda, safeDt);
 
-    // Anti-spin guard: resists yawing deeper into a slide past mode's healthy drift envelope
+    // Normal mode STM smooth stability intervention above 8° slip angle (never chokes braking turn-in)
+    const isNormalMode = !isSport && !isDrift;
+    const stmSlipStartRad = 8.0 * DEG2RAD;
+    const absSlipAngle = Math.abs(currentSlipAngle);
+    const normalStmStrength =
+      isNormalMode &&
+      nextAbsSpeed > 3.5 &&
+      absSlipAngle > stmSlipStartRad &&
+      !input.handbrake &&
+      input.brake < 0.2
+        ? clamp((absSlipAngle - stmSlipStartRad) / (6.0 * DEG2RAD), 0, 1)
+        : 0;
+    if (normalStmStrength > 0 && Math.sign(this.yawRate) === Math.sign(currentSlipAngle)) {
+      this.yawRate *= 1 - normalStmStrength * 0.40;
+    }
+
+    // Progressive anti-spin guard starting gently at 78% of maxSlipAngleRad
     const maxSlipAngleRad =
-      (isDrift ? 36 : isSport ? 22 : 14) * DEG2RAD + (input.handbrake ? 14 * DEG2RAD : 0);
+      (isDrift ? 32.0 : isSport ? 16.5 : 10.0) * DEG2RAD + (input.handbrake ? 10.0 * DEG2RAD : 0);
+    const softGuardStart = maxSlipAngleRad * 0.78;
     if (
       nextAbsSpeed > 3.5 &&
-      Math.abs(currentSlipAngle) > maxSlipAngleRad &&
+      absSlipAngle > softGuardStart &&
       Math.sign(this.yawRate) === Math.sign(currentSlipAngle)
     ) {
-      const overNorm = clamp((Math.abs(currentSlipAngle) - maxSlipAngleRad) / (10 * DEG2RAD), 0, 1);
-      this.yawRate *= 1 - overNorm * 0.78;
+      const guardSpan = Math.max(0.045, maxSlipAngleRad * 0.44);
+      const overNorm = clamp((absSlipAngle - softGuardStart) / guardSpan, 0, 1);
+      const smoothStabilize = overNorm * overNorm * (3 - 2 * overNorm);
+      const guardCut = input.brake > 0.2 ? 0.34 : 0.72;
+      this.yawRate *= 1 - smoothStabilize * guardCut;
     }
 
     // Coriolis momentum transfer into local lateral axis (+X = left)
@@ -2351,47 +2549,29 @@ export class ChallengerMechanicsController {
       this.latVel -= this.speed * this.yawRate * safeDt;
     }
 
-    // Pacejka-style lateral tire force saturation (authentic body slip, grip loading & progressive breakaway)
+    // Pacejka-style lateral tire force saturation (high cornering bite & composure)
     if (nextAbsSpeed < 1.4 || this.speed < -0.25) {
       this.latVel = damp(this.latVel, 0, 15.0, safeDt);
     } else {
-      const rearLoadFactor = clamp(rearLoad, 0.72, 1.16);
-      const lowGearPowerSlide =
-        this.gear <= 2 &&
-        input.throttle > 0.75 &&
-        nextAbsSpeed > 4.0 &&
-        (Math.abs(this.steer) > 0.22 || Math.abs(currentSlipAngle) > 0.05);
-      const midGearPowerSlide =
-        input.throttle > 0.75 && nextAbsSpeed > 8.0 && Math.abs(currentSlipAngle) > 0.08;
-      const powerSlipMul = lowGearPowerSlide
-        ? isDrift
-          ? 0.56
-          : isSport
-            ? 0.74
-            : 0.89
-        : midGearPowerSlide
-          ? isDrift
-            ? 0.64
-            : isSport
-              ? 0.80
-              : 0.92
-          : 1.0;
-      const handbrakeMul = input.handbrake ? 0.26 : 1.0;
-      const recoveryBonus = absRawSteer < 0.08 && !input.handbrake ? 1.28 : 1.0;
+      const handbrakeMul = input.handbrake ? 0.34 : 1.0;
+      const recoveryBonus = absRawSteer < 0.08 && !input.handbrake ? 1.55 : 1.0;
+      const stmGripBonus = 1.0 + normalStmStrength * 0.68;
 
       let effectiveLatGrip =
-        peakLatAccel * rearLoadFactor * powerSlipMul * handbrakeMul * recoveryBonus;
+        peakLatAccel * rearLoadFactor * powerSlipMul * handbrakeMul * recoveryBonus * stmGripBonus;
 
       if (Math.abs(currentSlipAngle) > maxSlipAngleRad) {
-        const excess = (Math.abs(currentSlipAngle) - maxSlipAngleRad) / (10 * DEG2RAD);
-        effectiveLatGrip *= 1.0 + excess * 1.45;
+        const excess = (Math.abs(currentSlipAngle) - maxSlipAngleRad) / (5.8 * DEG2RAD);
+        effectiveLatGrip *= 1.0 + excess * 1.95;
       }
 
       const slipNow = Math.atan2(-this.latVel, Math.max(1.5, nextAbsSpeed));
-      const peakSlipRad = (isDrift ? 12.2 : isSport ? 9.4 : 7.8) * DEG2RAD;
+      const offRoadSlipScale = 1.0 + this.offRoadBlend * 0.45;
+      const peakSlipRad =
+        (isDrift ? 10.6 : isSport ? 7.2 : 5.2) * DEG2RAD * offRoadSlipScale;
       const slipNorm = Math.abs(slipNow) / peakSlipRad;
       const curveFactor =
-        Math.tanh(slipNorm * 1.55) * (1.0 - 0.14 * clamp(slipNorm - 1.15, 0, 2.2));
+        Math.tanh(slipNorm * 2.25) * (1.0 - 0.02 * clamp(slipNorm - 1.2, 0, 2.5));
       const restoreAccel = effectiveLatGrip * curveFactor;
       const stepDv = Math.min(Math.abs(this.latVel), restoreAccel * safeDt);
       const pacejkaLatVel = this.latVel - Math.sign(this.latVel) * stepDv;
@@ -2408,11 +2588,6 @@ export class ChallengerMechanicsController {
     // Tire slip telemetry for smoke & sound
     const latSlipNorm =
       nextAbsSpeed > 2.5 ? clamp(Math.abs(this.latVel) / Math.max(4.4, nextAbsSpeed * 0.28), 0, 1) : 0;
-    const rawLaunchWheelspin =
-      this.gear === 1 && input.throttle > 0.78 && nextAbsSpeed < 14.0 && !input.handbrake
-        ? (isDrift ? 0.74 : isSport ? 0.56 : 0.34) * (1 - nextAbsSpeed / 15.0)
-        : 0;
-    this.wheelspinSlip = damp(this.wheelspinSlip, rawLaunchWheelspin, 10.0, safeDt);
     const handbrakeSlip = input.handbrake && nextAbsSpeed > 3.5 ? 0.88 : 0;
     this.slipRatio = damp(
       this.slipRatio,
@@ -2421,13 +2596,18 @@ export class ChallengerMechanicsController {
       safeDt,
     );
 
-    // Command Havok rigid-body velocities (forward + lateral slip) & smooth ground tracking
+    // Command Havok rigid-body velocities (forward + lateral slip) & damped vertical suspension spring
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const vx = sinY * this.speed + cosY * this.latVel;
     const vz = cosY * this.speed - sinY * this.latVel;
     const targetGroundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
-    const vy = clamp((targetGroundY - this.physNode.position.y) * 18.0, -12, 12);
+    const groundDeltaVel = (targetGroundY - this.prevGroundY) / Math.max(safeDt, 0.008);
+    this.prevGroundY = targetGroundY;
+    const springVy = clamp((targetGroundY - this.physNode.position.y) * 14.5, -10, 10);
+    const dampedTargetVy = springVy + clamp(groundDeltaVel * 0.22, -2.5, 2.5);
+    this.smoothVy = damp(this.smoothVy, dampedTargetVy, 18.0, safeDt);
+    const vy = clamp(this.smoothVy, -10, 10);
 
     this.lastCommandedVx = vx;
     this.lastCommandedVz = vz;
@@ -2452,8 +2632,10 @@ export class ChallengerMechanicsController {
     }
 
     const isSport = flags.driveMode === 'sport';
+    const isDrift = flags.driveMode === 'drift';
     const isManual = flags.transmissionMode === 'manual';
-    const maxSteerRad = this.spec.maxSteerDeg * DEG2RAD;
+    const maxSteerDeg = isDrift ? 55.4 : this.spec.maxSteerDeg;
+    const maxSteerRad = maxSteerDeg * DEG2RAD;
     const wheelbase = this.spec.wheelbase;
     const trackWidth = this.spec.trackWidth;
     const frontHalfTrack = this.spec.frontHalfTrack;
@@ -2515,13 +2697,27 @@ export class ChallengerMechanicsController {
       const revInput = input.revBlip ? 1.0 : input.throttle;
       targetRpm = 840 + revInput * 5450;
     } else {
-      const ratio = this.gear === -1 ? 2.68 : this.spec.gearRatios[this.gear - 1];
+      const gearIdx = clamp(this.gear - 1, 0, this.spec.gearRatios.length - 1);
+      const ratio = this.gear === -1 ? 2.68 : this.spec.gearRatios[gearIdx];
       const wheelRpm = (absSpeed / (2 * Math.PI * rearRadius)) * 60;
-      const slipRpmFlare = input.throttle * this.slipRatio * 950;
-      targetRpm = Math.max(840, wheelRpm * ratio * this.spec.finalDrive * 1.15 + input.throttle * 550 + slipRpmFlare);
+      const spinSource = Math.max(this.slipRatio, this.wheelspinSlip);
+      const slipRpmFlare = input.throttle * spinSource * 1150;
+      const revMatchFlare = (this.revMatchTimer / 0.22) * 950;
+      targetRpm = Math.max(
+        840,
+        wheelRpm * ratio * this.spec.finalDrive * 1.07 +
+          input.throttle * 460 +
+          slipRpmFlare +
+          revMatchFlare,
+      );
     }
     targetRpm = clamp(targetRpm, 800, 6500);
-    this.rpm = damp(this.rpm, targetRpm, input.throttle > 0.1 || input.revBlip ? 9.5 : 4.2, safeDt);
+    this.rpm = damp(
+      this.rpm,
+      targetRpm,
+      input.throttle > 0.1 || input.revBlip || this.revMatchTimer > 0.01 ? 10.5 : 4.4,
+      safeDt,
+    );
 
     // 7. 4-Corner Tire Footprint Sampling (including 3D Curbs) & Suspension Articulation + Pitch/Roll
     const getCornerWorld = (lx: number, lz: number) => ({
@@ -2606,14 +2802,15 @@ export class ChallengerMechanicsController {
     this.slopePitchRad = damp(this.slopePitchRad, targetSlopePitch, 15.0, safeDt);
     this.slopeRollRad = damp(this.slopeRollRad, targetSlopeRoll, 15.0, safeDt);
 
-    const longAccel = (this.speed - this.prevSpeed) / Math.max(safeDt, 0.001);
+    const rawLongAccel = (this.speed - this.prevSpeed) / Math.max(safeDt, 0.001);
     this.prevSpeed = this.speed;
+    const longAccel = clamp(rawLongAccel, -22, 22);
     const latAccel = absSpeed > 0.15 ? this.speed * this.yawRate : 0;
 
     this.impactPitchJolt = damp(this.impactPitchJolt, 0, 11.0, safeDt);
     this.impactRollJolt = damp(this.impactRollJolt, 0, 11.0, safeDt);
 
-    const rollScale = isSport ? 0.90 : 1.12;
+    const rollScale = isSport ? 0.92 : isDrift ? 1.06 : 1.0;
     const curbFlutter =
       this.curbBlend > 0.1 && absSpeed > 3.0
         ? Math.sin(this.elapsed * (32 + absSpeed * 1.4)) * 0.008 * this.curbBlend
@@ -2622,18 +2819,25 @@ export class ChallengerMechanicsController {
       this.offRoadBlend > 0.1 && absSpeed > 3.0
         ? Math.sin(this.elapsed * (22 + absSpeed * 1.1)) * 0.011 * this.offRoadBlend
         : 0;
-    const targetPitch = clamp(-longAccel * 0.0048 + this.impactPitchJolt + grassFlutter, -0.078, 0.078);
-    const targetRoll = clamp(latAccel * 0.0074 * rollScale + this.impactRollJolt + curbFlutter, -0.095, 0.095);
+    const targetPitch = clamp(-longAccel * 0.0062 + this.impactPitchJolt + grassFlutter, -0.095, 0.095);
+    const targetRoll = clamp(latAccel * 0.0095 * rollScale + this.impactRollJolt + curbFlutter, -0.115, 0.115);
     this.pitchRad = damp(this.pitchRad, targetPitch, 9.5, safeDt);
     this.rollRad = damp(this.rollRad, targetRoll, 10.0, safeDt);
+
+    // Dynamic negative camber (-0.04 rad) on outside wheels proportional to lateral acceleration
+    const camberLatNorm = clamp((this.smoothLatAccel * 0.65 + latAccel * 0.35) / 14.0, -1, 1);
+    const camberFL = camberLatNorm < 0 ? -camberLatNorm * 0.04 : 0;
+    const camberFR = camberLatNorm > 0 ? -camberLatNorm * 0.04 : 0;
+    const camberRL = camberLatNorm < 0 ? -camberLatNorm * 0.04 : 0;
+    const camberRR = camberLatNorm > 0 ? -camberLatNorm * 0.04 : 0;
 
     const cornerPlaneFront = -this.slopePitchRad * (wheelbase * 0.5);
     const cornerPlaneLeftF = this.slopeRollRad * frontHalfTrack;
     const cornerPlaneLeftR = this.slopeRollRad * rearHalfTrack;
-    const dFL = clamp(gFL - (this.heaveY + cornerPlaneFront + cornerPlaneLeftF), -0.11, 0.15);
-    const dFR = clamp(gFR - (this.heaveY + cornerPlaneFront - cornerPlaneLeftF), -0.11, 0.15);
-    const dRL = clamp(gRL - (this.heaveY - cornerPlaneFront + cornerPlaneLeftR), -0.11, 0.15);
-    const dRR = clamp(gRR - (this.heaveY - cornerPlaneFront - cornerPlaneLeftR), -0.11, 0.15);
+    const dFL = clamp(gFL - (this.heaveY + cornerPlaneFront + cornerPlaneLeftF), -0.14, 0.18);
+    const dFR = clamp(gFR - (this.heaveY + cornerPlaneFront - cornerPlaneLeftF), -0.14, 0.18);
+    const dRL = clamp(gRL - (this.heaveY - cornerPlaneFront + cornerPlaneLeftR), -0.14, 0.18);
+    const dRR = clamp(gRR - (this.heaveY - cornerPlaneFront - cornerPlaneLeftR), -0.14, 0.18);
 
     const ribFreq = 34 + absSpeed * 1.6;
     const ribFL = sFL.curbFactor > 0.12 && absSpeed > 2.5 ? Math.sin(this.elapsed * ribFreq) * 0.0045 * sFL.curbFactor : 0;
@@ -2641,20 +2845,49 @@ export class ChallengerMechanicsController {
     const ribRL = sRL.curbFactor > 0.12 && absSpeed > 2.5 ? Math.sin(this.elapsed * ribFreq + 1.7) * 0.0045 * sRL.curbFactor : 0;
     const ribRR = sRR.curbFactor > 0.12 && absSpeed > 2.5 ? Math.sin(this.elapsed * ribFreq + 2.5) * 0.0045 * sRR.curbFactor : 0;
 
-    const tFL = dFL + ribFL;
-    const tFR = dFR + ribFR;
-    const tRL = dRL + ribRL + grassFlutter * 0.35;
-    const tRR = dRR + ribRR - grassFlutter * 0.35;
+    // Compensate cambered tire edge drop & loaded outside sidewall flex so tires track heaveY & rollRad without floating or sinking
+    const rollFlexLeft = this.rollRad < 0 ? -clamp(-this.rollRad * 0.025, 0, 0.003) : 0;
+    const rollFlexRight = this.rollRad > 0 ? -clamp(this.rollRad * 0.025, 0, 0.003) : 0;
+    const camberLiftFL = this.spec.frontHalfTireW * Math.sin(Math.abs(camberFL)) + rollFlexLeft;
+    const camberLiftFR = this.spec.frontHalfTireW * Math.sin(Math.abs(camberFR)) + rollFlexRight;
+    const camberLiftRL = this.spec.rearHalfTireW * Math.sin(Math.abs(camberRL)) + rollFlexLeft;
+    const camberLiftRR = this.spec.rearHalfTireW * Math.sin(Math.abs(camberRR)) + rollFlexRight;
 
-    if (this.rig.suspFL) this.rig.suspFL.position.y = this.rig.baseHeights.suspFL + tFL;
-    if (this.rig.suspFR) this.rig.suspFR.position.y = this.rig.baseHeights.suspFR + tFR;
-    if (this.rig.suspRL) this.rig.suspRL.position.y = this.rig.baseHeights.suspRL + tRL;
-    if (this.rig.suspRR) this.rig.suspRR.position.y = this.rig.baseHeights.suspRR + tRR;
+    const tFL = dFL + ribFL + camberLiftFL;
+    const tFR = dFR + ribFR + camberLiftFR;
+    const tRL = dRL + ribRL + camberLiftRL + grassFlutter * 0.35;
+    const tRR = dRR + ribRR + camberLiftRR - grassFlutter * 0.35;
 
+    if (this.rig.suspFL) {
+      this.rig.suspFL.position.y = this.rig.baseHeights.suspFL + tFL;
+      this.rig.suspFL.rotation.z = camberFL;
+    }
+    if (this.rig.suspFR) {
+      this.rig.suspFR.position.y = this.rig.baseHeights.suspFR + tFR;
+      this.rig.suspFR.rotation.z = camberFR;
+    }
+    if (this.rig.suspRL) {
+      this.rig.suspRL.position.y = this.rig.baseHeights.suspRL + tRL;
+      this.rig.suspRL.rotation.z = camberRL;
+    }
+    if (this.rig.suspRR) {
+      this.rig.suspRR.position.y = this.rig.baseHeights.suspRR + tRR;
+      this.rig.suspRR.rotation.z = camberRR;
+    }
+
+    const bodyHeave = -clamp(Math.abs(this.pitchRad) * 0.08 + Math.abs(this.rollRad) * 0.12, 0, 0.022);
     if (this.rig.bodyShell) {
+      this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + bodyHeave;
       this.rig.bodyShell.rotation.x = this.pitchRad;
       this.rig.bodyShell.rotation.z = this.rollRad;
     }
+
+    const bodyCornerFront = -this.pitchRad * (wheelbase * 0.5) + bodyHeave;
+    const bodyCornerRear = this.pitchRad * (wheelbase * 0.5) + bodyHeave;
+    this.suspOffsets[0] = (tFL - (bodyCornerFront + this.rollRad * frontHalfTrack)) * 1000;
+    this.suspOffsets[1] = (tFR - (bodyCornerFront - this.rollRad * frontHalfTrack)) * 1000;
+    this.suspOffsets[2] = (tRL - (bodyCornerRear + this.rollRad * rearHalfTrack)) * 1000;
+    this.suspOffsets[3] = (tRR - (bodyCornerRear - this.rollRad * rearHalfTrack)) * 1000;
 
     // Apply visual car root transform (true physical yaw + ground slope)
     this.rig.root.position.set(this.pos.x, this.heaveY, this.pos.z);
@@ -2752,6 +2985,7 @@ export class ChallengerMechanicsController {
       raceStarted: false,
       raceFinished: false,
       isVictory: false,
+      latAccel: this.speed * this.yawRate,
       npcDots: [],
       standings: [],
     };

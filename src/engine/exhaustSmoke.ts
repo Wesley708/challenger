@@ -53,8 +53,22 @@ interface PuffParticle {
   distSq: number;
 }
 
+interface FlameParticle {
+  active: boolean;
+  pos: Vector3;
+  vel: Vector3;
+  dir: Vector3;
+  age: number;
+  life: number;
+  radiusScale: number;
+  lengthScale: number;
+  intensity: number;
+  seed: number;
+}
+
 const MAX_PUFFS_DESKTOP = 360;
 const MAX_PUFFS_LOW = 180;
+const MAX_FLAMES = 48;
 
 // Exact 1970 Dodge Challenger R/T dual-twin rear exhaust tip bore coordinates in bodyShell space
 const QUAD_TIP_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
@@ -79,7 +93,11 @@ const _worldPt = new Vector3();
 const _worldBack = new Vector3();
 const _worldFwd = new Vector3();
 const _worldRight = new Vector3();
+const _flameUp = new Vector3();
+const _flameRight = new Vector3();
+const _upRef = new Vector3(0, 1, 0);
 const _mat4 = new Matrix();
+const _rotMat = new Matrix();
 const _rotQuat = new Quaternion();
 const _scaleVec = new Vector3();
 
@@ -177,6 +195,62 @@ function registerLowPolySmokeShaders() {
       gl_FragColor = vec4(outColor, alpha);
     }
   `;
+
+  Effect.ShadersStore['lowPolyFlameVertexShader'] = `
+    precision highp float;
+
+    attribute vec3 position;
+    attribute vec4 world0;
+    attribute vec4 world1;
+    attribute vec4 world2;
+    attribute vec4 world3;
+    attribute vec4 aFlameParam;
+
+    uniform mat4 viewProjection;
+
+    varying float vFlameAxial;
+    varying vec4 vFlameParam;
+
+    void main(void) {
+      mat4 instanceWorld = mat4(world0, world1, world2, world3);
+      vec4 worldPos = instanceWorld * vec4(position, 1.0);
+      vFlameAxial = clamp(position.z, 0.0, 1.0);
+      vFlameParam = aFlameParam;
+      gl_Position = viewProjection * worldPos;
+    }
+  `;
+
+  Effect.ShadersStore['lowPolyFlameFragmentShader'] = `
+    precision highp float;
+
+    varying float vFlameAxial;
+    varying vec4 vFlameParam;
+
+    void main(void) {
+      float ageNorm = clamp(vFlameParam.x, 0.0, 1.0);
+      float seed = vFlameParam.y;
+      float intensity = vFlameParam.z;
+
+      float lifeFade = (1.0 - smoothstep(0.12, 1.0, ageNorm));
+      float tipFade = 1.0 - smoothstep(0.18, 1.0, vFlameAxial);
+      float flicker = 0.78 + 0.22 * sin(ageNorm * 42.0 + seed * 31.4 + vFlameAxial * 9.0);
+      float alpha = clamp(lifeFade * tipFade * flicker * intensity, 0.0, 1.0);
+      if (alpha < 0.015) {
+        discard;
+      }
+
+      // Blue unburned-fuel core right at the exhaust tip -> blazing orange/amber flame tongue
+      vec3 blueCore = vec3(0.24, 0.70, 1.00);
+      vec3 orangeMid = vec3(1.00, 0.42, 0.06);
+      vec3 goldTip = vec3(1.00, 0.78, 0.16);
+      float orangeBlend = smoothstep(0.08, 0.44, vFlameAxial + ageNorm * 0.22);
+      float tipBlend = smoothstep(0.45, 0.92, vFlameAxial);
+      vec3 flameCol = mix(blueCore, orangeMid, orangeBlend);
+      flameCol = mix(flameCol, goldTip, tipBlend * 0.65);
+
+      gl_FragColor = vec4(flameCol * (1.25 + intensity * 0.55), alpha);
+    }
+  `;
 }
 
 export class VolumetricExhaustSmokeSystem {
@@ -189,6 +263,12 @@ export class VolumetricExhaustSmokeSystem {
   private matrices: Float32Array;
   private colors: Float32Array;
   private params: Float32Array;
+
+  private flameMesh: Mesh;
+  private flameMaterial: ShaderMaterial;
+  private flamePool: FlameParticle[] = [];
+  private flameMatrices: Float32Array;
+  private flameParams: Float32Array;
 
   private emitAccumByVehicle = new Map<string, number>();
   private tireAccumByVehicle = new Map<string, number>();
@@ -267,6 +347,112 @@ export class VolumetricExhaustSmokeSystem {
     this.mesh.thinInstanceSetBuffer('aSmokeColor', this.colors, 4, false);
     this.mesh.thinInstanceSetBuffer('aSmokeParam', this.params, 4, false);
     this.mesh.thinInstanceCount = 0;
+
+    // Additive Blue/Orange Backfire Exhaust Flame Jets
+    this.flameMatrices = new Float32Array(MAX_FLAMES * 16);
+    this.flameParams = new Float32Array(MAX_FLAMES * 4);
+    this.flameMaterial = new ShaderMaterial(
+      'lowPolyFlameShaderMat',
+      scene,
+      { vertex: 'lowPolyFlame', fragment: 'lowPolyFlame' },
+      {
+        attributes: ['position', 'world0', 'world1', 'world2', 'world3', 'aFlameParam'],
+        uniforms: ['viewProjection'],
+        needAlphaBlending: true,
+      },
+    );
+    this.flameMaterial.alphaMode = Engine.ALPHA_ADD;
+    this.flameMaterial.disableDepthWrite = true;
+    this.flameMaterial.backFaceCulling = false;
+
+    this.flameMesh = MeshBuilder.CreateCylinder(
+      'lowPolyExhaustFlameJets',
+      { diameterTop: 0.018, diameterBottom: 0.16, height: 1.0, tessellation: 7 },
+      scene,
+    );
+    this.flameMesh.bakeTransformIntoVertices(
+      Matrix.RotationX(Math.PI * 0.5).multiply(Matrix.Translation(0, 0, 0.5)),
+    );
+    this.flameMesh.disableEdgesRendering();
+    this.flameMesh.isPickable = false;
+    this.flameMesh.alwaysSelectAsActiveMesh = true;
+    this.flameMesh.doNotSyncBoundingInfo = true;
+    this.flameMesh.receiveShadows = false;
+    this.flameMesh.material = this.flameMaterial;
+    this.flameMesh.isVisible = false;
+
+    for (let i = 0; i < MAX_FLAMES; i++) {
+      this.flamePool.push({
+        active: false,
+        pos: new Vector3(),
+        vel: new Vector3(),
+        dir: new Vector3(0, 0, -1),
+        age: 0,
+        life: 0.09,
+        radiusScale: 1,
+        lengthScale: 0.6,
+        intensity: 1,
+        seed: Math.random(),
+      });
+    }
+    this.flameMesh.thinInstanceSetBuffer('matrix', this.flameMatrices, 16, false);
+    this.flameMesh.thinInstanceSetBuffer('aFlameParam', this.flameParams, 4, false);
+    this.flameMesh.thinInstanceCount = 0;
+  }
+
+  private allocFlameSlot(): FlameParticle | null {
+    let oldest: FlameParticle | null = null;
+    let oldestFrac = -1;
+    for (let i = 0; i < this.flamePool.length; i++) {
+      const f = this.flamePool[i];
+      if (!f.active) return f;
+      const frac = f.age / f.life;
+      if (frac > oldestFrac) {
+        oldestFrac = frac;
+        oldest = f;
+      }
+    }
+    return oldest;
+  }
+
+  public triggerBackfireFlame(src: ExhaustVehicleSource, intensity = 1.0) {
+    src.root.computeWorldMatrix(true);
+    const anchor = src.bodyShell ?? src.root;
+    anchor.computeWorldMatrix(true);
+    const bodyMat = anchor.getWorldMatrix();
+
+    Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
+    _worldBack.normalize();
+    _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
+
+    const tips =
+      src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0
+        ? src.exhaustTipOffsets
+        : QUAD_TIP_OFFSETS;
+
+    for (let i = 0; i < tips.length; i++) {
+      const tip = tips[i];
+      const flame = this.allocFlameSlot();
+      if (!flame) break;
+
+      _localPt.set(tip[0], tip[1], tip[2]);
+      Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
+
+      flame.active = true;
+      flame.age = 0;
+      flame.life = 0.078 + Math.random() * 0.036;
+      flame.radiusScale = 0.88 + Math.random() * 0.36;
+      flame.lengthScale = 0.36 + intensity * 0.44 + Math.random() * 0.24;
+      flame.intensity = Math.max(0.6, Math.min(1.4, intensity * (0.85 + Math.random() * 0.35)));
+      flame.seed = Math.random();
+      flame.pos.copyFrom(_worldPt);
+      flame.dir.copyFrom(_worldBack);
+      flame.vel.set(
+        _worldFwd.x * src.speed * 0.96 + _worldBack.x * 2.2,
+        _worldFwd.y * src.speed * 0.96 + _worldBack.y * 2.2,
+        _worldFwd.z * src.speed * 0.96 + _worldBack.z * 2.2,
+      );
+    }
   }
 
   private allocSlot(): PuffParticle | null {
@@ -355,7 +541,7 @@ export class VolumetricExhaustSmokeSystem {
         slot.g = SMOKE_BASE_COLOR.g * tone;
         slot.b = SMOKE_BASE_COLOR.b * tone;
         slot.peakAlpha =
-          (0.72 + load * 0.18 + src.heatBurst * 0.08) * (src.isPlayer ? 1.0 : 0.85) * 0.65;
+          (0.72 + load * 0.18 + src.heatBurst * 0.08) * (src.isPlayer ? 1.0 : 0.85) * 0.52;
         slot.heat = src.heatBurst > 0.25 ? src.heatBurst * 0.55 : 0;
         slot.seed = Math.random();
         slot.drag = isIdling ? 4.4 : 3.6 + load * 0.9;
@@ -437,7 +623,7 @@ export class VolumetricExhaustSmokeSystem {
             slot.r = SMOKE_BASE_COLOR.r;
             slot.g = SMOKE_BASE_COLOR.g;
             slot.b = SMOKE_BASE_COLOR.b;
-            slot.peakAlpha = 0.66 + src.driftFactor * 0.22;
+            slot.peakAlpha = (0.66 + src.driftFactor * 0.22) * 0.6;
             slot.heat = 0;
             slot.seed = Math.random();
             slot.drag = 2.5;
@@ -537,21 +723,88 @@ export class VolumetricExhaustSmokeSystem {
     this.mesh.thinInstanceBufferUpdated('matrix');
     this.mesh.thinInstanceBufferUpdated('aSmokeColor');
     this.mesh.thinInstanceBufferUpdated('aSmokeParam');
+
+    this.updateFlames(dt);
+  }
+
+  private updateFlames(dt: number) {
+    let flameCount = 0;
+    for (let i = 0; i < this.flamePool.length; i++) {
+      const f = this.flamePool[i];
+      if (!f.active) continue;
+      f.age += dt;
+      if (f.age >= f.life) {
+        f.active = false;
+        continue;
+      }
+
+      f.pos.x += f.vel.x * dt;
+      f.pos.y += f.vel.y * dt;
+      f.pos.z += f.vel.z * dt;
+
+      Vector3.CrossToRef(_upRef, f.dir, _flameRight);
+      if (_flameRight.lengthSquared() < 1e-6) {
+        _flameRight.set(1, 0, 0);
+      } else {
+        _flameRight.normalize();
+      }
+      Vector3.CrossToRef(f.dir, _flameRight, _flameUp);
+      _flameUp.normalize();
+
+      Matrix.FromValuesToRef(
+        _flameRight.x, _flameRight.y, _flameRight.z, 0,
+        _flameUp.x, _flameUp.y, _flameUp.z, 0,
+        f.dir.x, f.dir.y, f.dir.z, 0,
+        0, 0, 0, 1,
+        _rotMat,
+      );
+      Quaternion.FromRotationMatrixToRef(_rotMat, _rotQuat);
+
+      const t = f.age / f.life;
+      const pulse = 1.0 - t * 0.45;
+      _scaleVec.set(f.radiusScale * pulse, f.radiusScale * pulse, f.lengthScale * (0.75 + 0.45 * (1 - t)));
+      Matrix.ComposeToRef(_scaleVec, _rotQuat, f.pos, _mat4);
+      _mat4.copyToArray(this.flameMatrices, flameCount * 16);
+
+      const pIdx = flameCount * 4;
+      this.flameParams[pIdx] = t;
+      this.flameParams[pIdx + 1] = f.seed;
+      this.flameParams[pIdx + 2] = f.intensity;
+      this.flameParams[pIdx + 3] = 1.0;
+      flameCount++;
+    }
+
+    if (flameCount === 0) {
+      this.flameMesh.isVisible = false;
+      this.flameMesh.thinInstanceCount = 0;
+      return;
+    }
+    this.flameMesh.isVisible = true;
+    this.flameMesh.thinInstanceCount = flameCount;
+    this.flameMesh.thinInstanceBufferUpdated('matrix');
+    this.flameMesh.thinInstanceBufferUpdated('aFlameParam');
   }
 
   public reset() {
     for (let i = 0; i < this.pool.length; i++) {
       this.pool[i].active = false;
     }
+    for (let i = 0; i < this.flamePool.length; i++) {
+      this.flamePool[i].active = false;
+    }
     this.emitAccumByVehicle.clear();
     this.tireAccumByVehicle.clear();
     this.seededVehicles.clear();
     this.mesh.isVisible = false;
     this.mesh.thinInstanceCount = 0;
+    this.flameMesh.isVisible = false;
+    this.flameMesh.thinInstanceCount = 0;
   }
 
   public dispose() {
     this.mesh.dispose();
     this.material.dispose();
+    this.flameMesh.dispose();
+    this.flameMaterial.dispose();
   }
 }

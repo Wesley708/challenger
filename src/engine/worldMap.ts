@@ -72,6 +72,7 @@ export interface StartGantryLightsController {
     isGreen: boolean,
     telemetry?: Partial<GantryTelemetryState>,
   ) => void;
+  setChronoTimeMs: (elapsedMs: number) => void;
 }
 
 export interface WorldBuildResult {
@@ -1668,143 +1669,25 @@ function formatChronoMs(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
 
-/**
- * Active LED Chronometer, Race Telemetry & Start Light Sync Screen for the Start/Finish Gantry.
- */
-let cachedLedBackdrop: HTMLCanvasElement | null = null;
-
-function getLedBackdropCanvas(w: number, h: number): HTMLCanvasElement {
-  if (cachedLedBackdrop && cachedLedBackdrop.width === w && cachedLedBackdrop.height === h) {
-    return cachedLedBackdrop;
-  }
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const bctx = c.getContext('2d');
-  if (bctx) {
-    bctx.fillStyle = '#050811';
-    bctx.fillRect(0, 0, w, h);
-    bctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-    for (let x = 6; x < w; x += 12) {
-      for (let y = 6; y < h; y += 12) {
-        bctx.fillRect(x, y, 6, 6);
-      }
-    }
-  }
-  cachedLedBackdrop = c;
-  return c;
-}
-
-function drawStartChronoScreen(
-  tex: DynamicTexture,
-  state: GantryTelemetryState,
-) {
+function drawStartChronoPanel(tex: DynamicTexture, formattedTime = '00:00.00'): void {
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-  const W = 1024;
-  const H = 320;
+  const W = 512;
+  const H = 128;
 
-  ctx.drawImage(getLedBackdropCanvas(W, H), 0, 0);
+  ctx.fillStyle = '#181a1f';
+  ctx.fillRect(0, 0, W, H);
 
-  let borderColor = '#f59e0b';
-  let topBg = 'rgba(245, 158, 11, 0.16)';
-  let topText = `CHALLENGER R/T 426 · GRID DE LARGADA · ${state.totalRacers} CARROS`;
-  let timerText = '00:00.00';
-  let timerColor = '#fbbf24';
-  let bottomLeft = `VOLTA ${state.lap}/${state.totalLaps} · POS ${state.position}º`;
-  let bottomRight = 'CLIQUE EM INICIAR CORRIDA (ENTER)';
-
-  if (state.phase === 'countdown') {
-    borderColor = '#ef4444';
-    topBg = 'rgba(239, 68, 68, 0.22)';
-    topText = `ATENÇÃO NO PORTAL · LUZES ${state.litRedCount}/5`;
-    timerText = '00:00.00';
-    timerColor = '#f87171';
-    bottomLeft = 'SEGURE O CARRO NO GRID';
-    bottomRight = 'AGUARDE O SINAL VERDE!';
-  } else if (state.phase === 'racing' && state.isGreen) {
-    borderColor = '#22c55e';
-    topBg = 'rgba(34, 197, 94, 0.24)';
-    topText = `SINAL VERDE! · LARGADA AUTORIZADA · VOLTA ${state.lap}/${state.totalLaps}`;
-    timerText = formatChronoMs(state.lapTimeMs);
-    timerColor = '#4ade80';
-    bottomLeft = 'VAI! VAI! VAI!';
-    bottomRight = `TOTAL ${formatChronoMs(state.totalRaceMs)}`;
-  } else if (state.raceFinished) {
-    borderColor = '#fbbf24';
-    topBg = 'rgba(251, 191, 36, 0.20)';
-    topText = `FIM DE PROVA · POSIÇÃO FINAL: ${state.position}º / ${state.totalRacers}`;
-    timerText = formatChronoMs(state.totalRaceMs);
-    timerColor = '#fde047';
-    bottomLeft = 'BANDEIRA QUADRICULADA';
-    bottomRight = `MELHOR VOLTA: ${state.bestLapMs ? formatChronoMs(state.bestLapMs) : '--:--.--'}`;
-  } else if (state.phase === 'racing') {
-    borderColor = '#38bdf8';
-    topBg = 'rgba(56, 189, 248, 0.16)';
-    topText = `VOLTA ${state.lap}/${state.totalLaps}   ·   POSIÇÃO ${state.position}º/${state.totalRacers}   ·   ${state.speedKmh} KM/H`;
-    timerText = formatChronoMs(state.lapTimeMs);
-    timerColor = '#f8fafc';
-    bottomLeft = `TOTAL: ${formatChronoMs(state.totalRaceMs)}`;
-    bottomRight = `MELHOR: ${state.bestLapMs ? formatChronoMs(state.bestLapMs) : '--:--.--'}`;
-  }
-
-  // Outer LED housing frame
-  ctx.strokeStyle = borderColor;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(8, 8, W - 16, H - 16);
-
-  // Header strip
-  ctx.fillStyle = topBg;
-  ctx.fillRect(14, 14, W - 28, 60);
-
-  ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 28px monospace';
+  ctx.fillStyle = '#ffcf70';
+  ctx.font = 'bold 68px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(topText, W / 2, 44);
-
-  // Center giant LED chronometer + mirrored light status dots
-  ctx.fillStyle = timerColor;
-  ctx.font = 'bold 116px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(timerText, W / 2, 162);
-
-  // Mirror 5 start-signal LED indicators on left/right flanks during pre-race/launch
-  if (state.phase === 'ready' || state.phase === 'countdown' || state.isGreen) {
-    const drawDot = (cx: number, cy: number, activeColor: string | null) => {
-      ctx.beginPath();
-      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-      ctx.fillStyle = activeColor ?? '#1e293b';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = activeColor ? '#ffffff' : '#334155';
-      ctx.stroke();
-    };
-    for (let i = 0; i < 5; i++) {
-      let col: string | null = null;
-      if (state.phase === 'countdown' && i < state.litRedCount) col = '#ef4444';
-      else if (state.phase === 'racing' && state.isGreen) col = '#22c55e';
-      drawDot(44 + Math.floor(i / 3) * 34, 134 + (i % 3) * 34, col);
-      drawDot(W - 78 + Math.floor(i / 3) * 34, 134 + (i % 3) * 34, col);
-    }
-  }
-
-  // Bottom status / split bar
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-  ctx.fillRect(14, H - 72, W - 28, 58);
-
-  ctx.font = 'bold 26px monospace';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = borderColor;
-  ctx.fillText(bottomLeft, 34, H - 42);
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText(bottomRight, W - 34, H - 42);
-
+  ctx.fillText(formattedTime, W / 2, H / 2 + 2);
   ctx.textBaseline = 'alphabetic';
+
   tex.update(true);
 }
+
+
 
 /**
  * Live Trackside Timing & Sector Scoreboard Texture (Control Tower & Circuit Gantries).
@@ -1875,25 +1758,7 @@ function drawTimingScoreboard(
   tex.update(true);
 }
 
-function createLedScreenTexture(scene: Scene, maxAniso: number): DynamicTexture {
-  const tex = new DynamicTexture('gantryLedTex', { width: 1024, height: 320 }, scene, false);
-  drawStartChronoScreen(tex, {
-    phase: 'ready',
-    litRedCount: 0,
-    isGreen: false,
-    lapTimeMs: 0,
-    totalRaceMs: 0,
-    bestLapMs: null,
-    lap: 1,
-    totalLaps: 3,
-    position: 1,
-    totalRacers: 5,
-    speedKmh: 0,
-    raceFinished: false,
-  });
-  tex.anisotropicFilteringLevel = maxAniso;
-  return tex;
-}
+
 
 function createWaterTexture(scene: Scene, maxAniso: number): DynamicTexture {
   const size = 512;
@@ -2190,7 +2055,7 @@ function createStaticBoxBody(
     new Vector3(width, height, depth),
     scene,
   );
-  shape.material = { restitution: 0.22, friction: 0.14 };
+  shape.material = { restitution: 0.12, friction: 0.04 };
   body.shape = shape;
   return body;
 }
@@ -2216,7 +2081,7 @@ function createStaticCylinderBody(
     radius,
     scene,
   );
-  shape.material = { restitution: 0.25, friction: 0.14 };
+  shape.material = { restitution: 0.12, friction: 0.04 };
   body.shape = shape;
   return body;
 }
@@ -3511,10 +3376,10 @@ export function buildDrivingWorld(
   const startPodMats: PBRMaterial[] = [];
   let startSigRedMat: PBRMaterial | null = null;
   let startSigGreenMat: PBRMaterial | null = null;
-  let startTrussLedMat: PBRMaterial | null = null;
   let startSignalLight: PointLight | null = null;
-  let startLedTex: DynamicTexture | null = null;
   let towerLedTex: DynamicTexture | null = null;
+  let startChronoTex: DynamicTexture | null = null;
+  let lastStartChronoStr = '00:00.00';
   const sectorScoreboards: Array<{ tex: DynamicTexture; title: string; accent: string }> = [];
 
   let lastLightKey = '';
@@ -3572,26 +3437,6 @@ export function buildDrivingWorld(
           m.albedoColor = Color3.FromHexString('#16181f');
           m.emissiveColor = Color3.FromHexString('#090b10');
           m.emissiveIntensity = 0.06;
-        }
-      }
-
-      if (startTrussLedMat) {
-        if (phase === 'countdown') {
-          startTrussLedMat.albedoColor = Color3.FromHexString('#b91c1c');
-          startTrussLedMat.emissiveColor = Color3.FromHexString('#ff1e1e');
-          startTrussLedMat.emissiveIntensity = 1.6 + litRedCount * 0.65;
-        } else if (phase === 'racing' && isGreen) {
-          startTrussLedMat.albedoColor = Color3.FromHexString('#16a34a');
-          startTrussLedMat.emissiveColor = Color3.FromHexString('#14ff66');
-          startTrussLedMat.emissiveIntensity = 4.6;
-        } else if (phase === 'racing') {
-          startTrussLedMat.albedoColor = Color3.FromHexString('#0e7490');
-          startTrussLedMat.emissiveColor = Color3.FromHexString('#22d3ee');
-          startTrussLedMat.emissiveIntensity = 0.9;
-        } else {
-          startTrussLedMat.albedoColor = Color3.FromHexString('#1f2430');
-          startTrussLedMat.emissiveColor = Color3.FromHexString('#3f1d0b');
-          startTrussLedMat.emissiveIntensity = 0.15;
         }
       }
 
@@ -3658,9 +3503,6 @@ export function buildDrivingWorld(
       lastScreenKey = screenKey;
       lastScreenDrawMs = nowMs;
 
-      if (startLedTex) {
-        drawStartChronoScreen(startLedTex, fullState);
-      }
       if (towerLedTex) {
         drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', fullState, '#38bdf8');
       }
@@ -3673,6 +3515,14 @@ export function buildDrivingWorld(
         }
       }
     }
+  };
+
+  const setStartChronoTimeMs = (elapsedMs: number) => {
+    if (!startChronoTex) return;
+    const formatted = formatChronoMs(elapsedMs);
+    if (formatted === lastStartChronoStr) return;
+    lastStartChronoStr = formatted;
+    drawStartChronoPanel(startChronoTex, formatted);
   };
 
   const buildGantry = (
@@ -3712,6 +3562,11 @@ export function buildDrivingWorld(
           root.position.set(0, 0, 0);
           const gantryMeshes: Mesh[] = [];
           for (const m of root.getChildMeshes()) {
+            if (isStartFinish && (m.name.includes('Gantry_LEDs') || m.material?.name?.includes('Gantry_LED'))) {
+              m.isVisible = false;
+              m.setEnabled(false);
+              continue;
+            }
             if (m instanceof Mesh) gantryMeshes.push(m);
             m.receiveShadows = true;
             if (m.material && 'maxSimultaneousLights' in m.material) {
@@ -3736,16 +3591,12 @@ export function buildDrivingWorld(
                   cloned.emissiveColor = Color3.FromHexString('#14532d');
                   cloned.emissiveIntensity = 0.8;
                 }
-              } else if (m.name.includes('Gantry_LEDs') || m.material.name.includes('Gantry_LED')) {
+              } else if (!isStartFinish && (m.name.includes('Gantry_LEDs') || m.material.name.includes('Gantry_LED'))) {
                 const cloned = m.material.clone(`${name}_TrussLedMat`);
                 m.material = cloned;
-                if (isStartFinish) {
-                  startTrussLedMat = cloned;
-                } else {
-                  cloned.albedoColor = Color3.FromHexString(bg);
-                  cloned.emissiveColor = Color3.FromHexString('#38bdf8');
-                  cloned.emissiveIntensity = 0.55;
-                }
+                cloned.albedoColor = Color3.FromHexString(bg);
+                cloned.emissiveColor = Color3.FromHexString('#38bdf8');
+                cloned.emissiveIntensity = 0.55;
               }
             }
           }
@@ -3770,51 +3621,107 @@ export function buildDrivingWorld(
       });
 
     if (isStartFinish) {
-      // Mount active high-resolution LED chronometer & status display on both sides of the Start/Finish portal
-      startLedTex = createLedScreenTexture(scene, maxAniso);
-      const ledMat = new PBRMaterial(`${name}_ledMat`, scene);
-      ledMat.albedoTexture = startLedTex;
-      ledMat.emissiveTexture = startLedTex;
-      ledMat.emissiveColor = new Color3(0.85, 0.85, 0.85);
-      ledMat.roughness = 0.28;
-      ledMat.metallic = 0.05;
+      // Clean lower-center digital chronometer screen (512x128 DynamicTexture, exact 4:1 ratio inside CenterTimer bezel)
+      startChronoTex = new DynamicTexture(
+        `${name}_chronoTex`,
+        { width: 512, height: 128 },
+        scene,
+        false,
+      );
+      startChronoTex.anisotropicFilteringLevel = maxAniso;
+      lastStartChronoStr = '00:00.00';
+      drawStartChronoPanel(startChronoTex, '00:00.00');
 
-      const ledF = MeshBuilder.CreateBox(`${name}_ledF`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
-      ledF.parent = g;
-      ledF.position.set(0, 7.45, 0.58);
-      ledF.material = ledMat;
+      const chronoMat = new PBRMaterial(`${name}_chronoMat`, scene);
+      chronoMat.albedoTexture = startChronoTex;
+      chronoMat.emissiveTexture = startChronoTex;
+      chronoMat.emissiveColor = new Color3(0.9, 0.9, 0.9);
+      chronoMat.roughness = 0.35;
+      chronoMat.metallic = 0.05;
 
-      const ledB = MeshBuilder.CreateBox(`${name}_ledB`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
-      ledB.parent = g;
-      ledB.position.set(0, 7.45, -0.58);
-      ledB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
-      ledB.material = ledMat;
+      const chronoScreenF = MeshBuilder.CreatePlane(
+        `${name}_chronoF`,
+        { width: 4.4, height: 1.1, sideOrientation: Mesh.FRONTSIDE },
+        scene,
+      );
+      chronoScreenF.parent = g;
+      chronoScreenF.position.set(0, 5.82, -0.292);
+      chronoScreenF.material = chronoMat;
 
-      // Mount prominent 5-Pod Motorsport Race Start Light Bridge below the overhead truss facing the grid (-Z)
+      const chronoScreenB = MeshBuilder.CreatePlane(
+        `${name}_chronoB`,
+        { width: 4.4, height: 1.1, sideOrientation: Mesh.FRONTSIDE },
+        scene,
+      );
+      chronoScreenB.parent = g;
+      chronoScreenB.position.set(0, 5.82, 0.292);
+      chronoScreenB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      chronoScreenB.material = chronoMat;
+
+      // Dark matte inserts inside the two flanking smaller lower panels (LeftTimer & RightTimer)
+      const sideFrameMat = new PBRMaterial(`${name}_sideFrameMat`, scene);
+      sideFrameMat.albedoColor = Color3.FromHexString('#181a1f');
+      sideFrameMat.roughness = 0.72;
+      sideFrameMat.metallic = 0.08;
+
+      for (const sideX of [-4.05, 4.05]) {
+        const sideF = MeshBuilder.CreatePlane(
+          `${name}_sideDarkF_${sideX}`,
+          { width: 2.25, height: 1.04, sideOrientation: Mesh.FRONTSIDE },
+          scene,
+        );
+        sideF.parent = g;
+        sideF.position.set(sideX, 5.96, -0.262);
+        sideF.material = sideFrameMat;
+
+        const sideB = MeshBuilder.CreatePlane(
+          `${name}_sideDarkB_${sideX}`,
+          { width: 2.25, height: 1.04, sideOrientation: Mesh.FRONTSIDE },
+          scene,
+        );
+        sideB.parent = g;
+        sideB.position.set(sideX, 5.96, 0.262);
+        sideB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+        sideB.material = sideFrameMat;
+      }
+
+      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below CenterTimer so it never clips the chronometer
       const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
       bridgeHousingMat.albedoColor = Color3.FromHexString('#090d16');
       bridgeHousingMat.roughness = 0.48;
       bridgeHousingMat.metallic = 0.5;
 
+      const lightBarY = 4.42;
       const lightBar = MeshBuilder.CreateBox(
         `${name}_lightBar`,
-        { width: 6.1, height: 1.12, depth: 0.38 },
+        { width: 6.1, height: 0.94, depth: 0.38 },
         scene,
       );
       lightBar.parent = g;
-      lightBar.position.set(0, 5.18, -0.56);
+      lightBar.position.set(0, lightBarY, -0.56);
       lightBar.material = bridgeHousingMat;
+
+      for (const hx of [-1.75, 1.75]) {
+        const hanger = MeshBuilder.CreateBox(
+          `${name}_lightHanger_${hx}`,
+          { width: 0.14, height: 0.28, depth: 0.28 },
+          scene,
+        );
+        hanger.parent = g;
+        hanger.position.set(hx, 4.96, -0.4);
+        hanger.material = bridgeHousingMat;
+      }
 
       const podOffsets = [-2.2, -1.1, 0, 1.1, 2.2];
       for (let idx = 0; idx < podOffsets.length; idx++) {
         const px = podOffsets[idx];
         const visor = MeshBuilder.CreateCylinder(
           `${name}_podVisor_${idx}`,
-          { diameter: 0.82, height: 0.32, tessellation: 16 },
+          { diameter: 0.74, height: 0.32, tessellation: 16 },
           scene,
         );
         visor.parent = g;
-        visor.position.set(px, 5.18, -0.78);
+        visor.position.set(px, lightBarY, -0.78);
         visor.rotation.x = Math.PI * 0.5;
         visor.material = bridgeHousingMat;
 
@@ -3828,17 +3735,17 @@ export function buildDrivingWorld(
 
         const lens = MeshBuilder.CreateCylinder(
           `${name}_podLens_${idx}`,
-          { diameter: 0.68, height: 0.16, tessellation: 18 },
+          { diameter: 0.6, height: 0.16, tessellation: 18 },
           scene,
         );
         lens.parent = g;
-        lens.position.set(px, 5.18, -0.82);
+        lens.position.set(px, lightBarY, -0.82);
         lens.rotation.x = Math.PI * 0.5;
         lens.material = podMat;
       }
 
       if (!isSoftwareGl) {
-        startSignalLight = new PointLight('startSignalLight', new Vector3(0, 5.18, -1.8), scene);
+        startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY, -1.8), scene);
         startSignalLight.parent = g;
         startSignalLight.range = 34;
         startSignalLight.intensity = 0;
@@ -5829,6 +5736,7 @@ export function buildDrivingWorld(
     destructibleWorld,
     startGantryLights: {
       setState: applyStartGantryState,
+      setChronoTimeMs: setStartChronoTimeMs,
     },
   };
 }

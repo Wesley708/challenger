@@ -24,43 +24,37 @@ ksmps = 8
 nchnls = 1
 0dbfs = 1.0
 
-; Biphasic physical combustion pressure pulse (positive blowdown + negative header rarefaction dip)
+; 23.2 ms (1024 samples @ 44100 Hz) synthetic metallic IR for 4-into-1 header + 3" chambered muffler
+giExhaustIR ftgen 1, 0, 1024, -7, 1.0, 12, 0.0, 98, 0.0, 4, -0.62, 10, 0.0, 110, 0.0, 4, 0.48, 10, 0.0, 130, 0.0, 4, -0.36, 10, 0.0, 150, 0.0, 4, 0.26, 10, 0.0, 168, 0.0, 4, -0.18, 10, 0.0, 180, 0.0, 4, 0.11, 10, 0.0, 92, 0.0
+
 opcode HemiBlowdownPulse, a, akkkk
   aphs, kPhaseOff, kRise, kDecay, kRare xin
   ap = aphs - kPhaseOff
   ap = ap - floor(ap)
   aRise = 1.0 - exp(-ap * kRise)
   aBlow = exp(-ap * kDecay)
-  ; Secondary rarefaction wave reflected back from open header collector
   aDip  = 0.38 * exp(-ap * (kDecay * 0.42)) * sin(ap * 6.2831853 * kRare)
   aPulse = aRise * (aBlow - aDip)
   xout aPulse
 endop
 
-instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
+instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop (On-Load / Off-Load with ftconv Convolution)
   iDur      = p3
   iRpm      = p4
-  iLoad     = p5   ; 0.12 (idle/coast) .. 1.0 (WOT)
+  iLoad     = p5   ; on-load vs off-load intensity
   iLopeAmt  = p6   ; cam lope intensity
-  iOverrun  = p7   ; 1.0 for closed-throttle decel burble
+  iOverrun  = p7   ; 1.0 for closed-throttle decel burble / vacuum
 
   kCamHz    = iRpm / 120.0
-  kRpmNorm  = limit((iRpm - 750.0) / 5200.0, 0.0, 1.0)
+  kRpmNorm  = limit((iRpm - 750.0) / 4800.0, 0.0, 1.0)
 
-  ; Master phase-locked 720-degree 4-stroke cycle
   aphs      phasor kCamHz
-
-  ; Periodic cam lope timing sway (locked to kCamHz for seamless looping)
   kLopeSway poscil iLopeAmt * 0.032, kCamHz, -1
 
-  ; Combustion speed & pulse sharpness scales cleanly with RPM & load for smooth harmonic rise
-  kRise     = 42.0 + kRpmNorm * 95.0 + iLoad * 22.0
-  kDecay    = 10.5 + kRpmNorm * 12.0 - iLoad * 1.2
+  kRise     = 42.0 + kRpmNorm * 95.0 + iLoad * 24.0
+  kDecay    = 10.5 + kRpmNorm * 12.0 - iLoad * 1.4
   kRare     = 1.55 + kRpmNorm * 1.15
 
-  ; 1-8-4-3-6-5-7-2 cross-plane V8 firing schedule across 720 degrees:
-  ; Left Bank  (1,3,5,7): 0.000, 0.250, 0.375, 0.750 (180->270 back-to-back bank hit!)
-  ; Right Bank (2,4,6,8): 0.125, 0.500, 0.625, 0.875 (360->450 back-to-back bank hit!)
   aCyl1 HemiBlowdownPulse aphs, 0.000,                   kRise, kDecay,        kRare
   aCyl8 HemiBlowdownPulse aphs, 0.125 + kLopeSway*0.25,  kRise*0.95, kDecay*1.04, kRare*0.97
   aCyl4 HemiBlowdownPulse aphs, 0.250,                   kRise*1.03, kDecay*0.96, kRare*1.03
@@ -70,12 +64,10 @@ instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
   aCyl7 HemiBlowdownPulse aphs, 0.750,                   kRise*1.01, kDecay*0.98, kRare*1.01
   aCyl2 HemiBlowdownPulse aphs, 0.875 - kLopeSway*0.22,  kRise*0.94, kDecay*1.03, kRare*0.96
 
-  ; Stochastic cycle-to-cycle combustion turbulence per cylinder (organic mechanical life)
   kTurb1 = 1.08 + randi:k(0.14 + iLopeAmt*0.12, kCamHz * 3.1, 0.11)
   kTurb3 = 0.88 + randi:k(0.14 + iLopeAmt*0.12, kCamHz * 3.7, 0.23)
   kTurb5 = 1.16 + randi:k(0.16 + iLopeAmt*0.14, kCamHz * 2.9, 0.37)
   kTurb7 = 0.86 + randi:k(0.14 + iLopeAmt*0.12, kCamHz * 4.3, 0.51)
-
   kTurb8 = 0.94 + randi:k(0.14 + iLopeAmt*0.12, kCamHz * 3.3, 0.63)
   kTurb4 = 1.12 + randi:k(0.15 + iLopeAmt*0.13, kCamHz * 3.9, 0.77)
   kTurb6 = 0.89 + randi:k(0.14 + iLopeAmt*0.12, kCamHz * 2.7, 0.89)
@@ -84,7 +76,6 @@ instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
   aBankL = dcblock2(aCyl1*kTurb1 + aCyl4*kTurb3 + aCyl3*kTurb5 + aCyl7*kTurb7)
   aBankR = dcblock2(aCyl8*kTurb8 + aCyl6*kTurb4 + aCyl5*kTurb6 + aCyl2*kTurb2)
 
-  ; Short primary header tube acoustic reflections (~75cm steel primaries, no mid-RPM notch)
   aBufL  delayr 0.015
   aTapL  deltap 0.0023 - kRpmNorm * 0.0005
   aFiltL butterlp aTapL, 1200.0 + kRpmNorm * 1400.0
@@ -95,15 +86,16 @@ instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
   aFiltR butterlp aTapR, 1250.0 + kRpmNorm * 1450.0
          delayw aBankR + aFiltR * 0.28
 
-  ; H-pipe crossover mixes both banks cleanly without comb holes
   aPipeMix = (aBankL + aBankR) * 0.72 + (aFiltL + aFiltR) * 0.28
 
-  ; Warm asymmetric exhaust gas saturation
-  aDrive = aPipeMix * (1.35 + iLoad * 1.15 + kRpmNorm * 0.35)
-  aSat   = tanh(aDrive + 0.14) - tanh(0.14)
+  iSatBias = (iOverrun > 0.5 ? 0.06 : 0.18)
+  aDrive = aPipeMix * (1.38 + iLoad * 1.25 + kRpmNorm * 0.40)
+  aSat   = tanh(aDrive + iSatBias) - tanh(iSatBias)
+  if iOverrun < 0.5 then
+    aSat = aSat + 0.26 * tanh(aPipeMix * (2.6 + iLoad * 1.1))
+  endif
   aSat   = dcblock2(aSat)
 
-  ; Pulsing 4-barrel carbureted air intake & tailpipe rush driven by live cylinder envelope
   aEnv   follow2 abs(aBankL + aBankR), 0.003, 0.024
   aPink1 pinkish 1.0, 0, 20
   aPink2 noise 0.5, 0.0
@@ -111,29 +103,36 @@ instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
   aAirLo  butterbp aAirSrc * (0.16 + aEnv * 2.1), 170.0 + kRpmNorm * 220.0, 160.0
   aAirMid butterbp aAirSrc * (0.12 + aEnv * 2.2), 540.0 + kRpmNorm * 780.0, 480.0
   aAirHi  butterlp butterhp(aAirSrc * (0.06 + aEnv * 1.8), 950.0), 2200.0 + kRpmNorm * 2000.0
-  aAir    = aAirLo * 0.28 + aAirMid * (0.16 + iLoad * 0.28 + kRpmNorm * 0.14) + aAirHi * (0.04 + iLoad * 0.14 + kRpmNorm * 0.20)
+  
+  iAirMix = (iOverrun > 0.5 ? 0.25 : 1.15)
+  aAir    = (aAirLo * 0.28 + aAirMid * (0.16 + iLoad * 0.28 + kRpmNorm * 0.14) + aAirHi * (0.04 + iLoad * 0.14 + kRpmNorm * 0.20)) * iAirMix
 
-  ; Overrun vacuum burble & irregular fuel pops on deceleration
   aBurble = 0
   if iOverrun > 0.5 then
-    aPopTrig dust2 0.90, 16.0
-    aPopTrig = aPopTrig * (0.35 + 0.65 * poscil:a(1.0, kCamHz * 2.0))
-    aPopBody butterbp aPopTrig, 145.0, 95.0
-    aPopSnap butterbp aPopTrig, 740.0, 480.0
-    aBurble  = tanh((aPopBody * 1.6 + aPopSnap * 1.1) * 2.8) * 0.44
+    aPopTrig dust2 1.15, 22.0
+    aPopTrig = aPopTrig * (0.45 + 0.55 * poscil:a(1.0, kCamHz * 2.2))
+    aPopBody butterbp aPopTrig, 135.0, 85.0
+    aPopSnap butterbp aPopTrig, 680.0, 420.0
+    aBurble  = tanh((aPopBody * 1.8 + aPopSnap * 1.3) * 3.2) * 0.58
   endif
 
-  ; Broadband muffler acoustic EQ (smooth progressive roar from deep idle thump to screaming top-end)
   aRawMix  = aSat + aAir + aBurble
+  if iOverrun > 0.5 then
+    aRawMix butterlp aRawMix, 1600.0
+  endif
+
   aClean   butterhp aRawMix, 38.0
-  aWarm    pareq aClean, 85.0 + kRpmNorm * 45.0, 1.95 - kRpmNorm * 0.80, 0.70, 1    ; Deep chest at idle, tighter at peak
+  aWarm    pareq aClean, 85.0 + kRpmNorm * 45.0, 1.95 - kRpmNorm * 0.80, 0.70, 1
   aScoop   pareq aWarm, 290.0 + kRpmNorm * 100.0, 0.80, 0.90, 0
   aGrowl   pareq aScoop, 460.0 + kRpmNorm * 620.0, 1.15 + kRpmNorm * 0.75 + iLoad * 0.25, 0.72, 0
   aTop     butterlp aGrowl, 950.0 + kRpmNorm * 2850.0 + iLoad * 750.0
 
-  ; Subtle underbody & asphalt reflection
-  aRevL, aRevR reverbsc aTop, aTop, 0.16, 1900.0
-  aOut = aTop * 0.92 + aRevL * 0.08
+  aConv ftconv aTop, giExhaustIR, 512
+  aConv = aConv * 0.38
+  aExhaustMix = aTop * 0.70 + aConv * 0.30
+
+  aRevL, aRevR reverbsc aExhaustMix, aExhaustMix, 0.16, 1900.0
+  aOut = aExhaustMix * 0.92 + aRevL * 0.08
   aOut = tanh(aOut * 1.05) * 0.85
 
   out aOut
@@ -156,25 +155,27 @@ ksmps = 16
 nchnls = 1
 0dbfs = 1.0
 
-instr 1 ; Modal Stick-Slip Rubber Tire Screech Loop
-  aPink pinkish 1.0, 0, 20
-  aGrit dust2 0.45, 440.0
-  aExc  butterhp (aPink * 0.65 + aGrit * 0.35), 340.0
+instr 1 ; Pre-Slip Grip-Limit Rubber Tire Chirp Loop (Chaotic FM Pink Noise + Short Granular Envelopes)
+  aPink1 pinkish 1.0, 0, 20
+  aPink2 pinkish 1.0, 0, 21
+  kJit1  jitter 1.0, 32.0, 88.0
+  kJit2  jitter 1.0, 14.0, 42.0
+  kCenter = limit(1050.0 + (kJit1 * 0.65 + kJit2 * 0.35) * 400.0, 650.0, 1450.0)
 
-  kWob1 lfo 22.0, 14.5, 0
-  kWob2 jitter 34.0, 7.5, 25.0
-  kMod  = 1.0 + (kWob1 + kWob2) * 0.0014
+  aFreqFM   = limit(kCenter + aPink1 * 320.0, 650.0, 1450.0)
+  aFM1      poscil 1.0, aFreqFM
+  aBandFM   butterbp aPink2, kCenter, 240.0
+  aRawChirp = aFM1 * 0.42 + aBandFM * 1.15
 
-  aM1 mode aExc, 790.0 * kMod, 26.0
-  aM2 mode aExc, 1150.0 * kMod, 32.0
-  aM3 mode aExc, 1590.0 * kMod, 36.0
-  aM4 mode aExc, 2240.0 * kMod, 28.0
-  aScrub butterbp aExc, 620.0, 360.0
+  aTrig1    dust2 1.0, 58.0
+  aTrig2    dust2 0.85, 112.0
+  aEnv1     follow2 abs(aTrig1), 0.0015, 0.016
+  aEnv2     follow2 abs(aTrig2), 0.0012, 0.011
+  aGrainEnv = limit(0.18 + (aEnv1 * 2.8 + aEnv2 * 2.1), 0.12, 1.0)
 
-  aSqueal = (aM1 * 0.90 + aM2 * 1.35 + aM3 * 1.05 + aM4 * 0.55) + aScrub * 0.28
-  aSqueal = tanh(aSqueal * 1.75) * 0.72
-  aOut    butterhp aSqueal, 290.0
-  out aOut
+  aChirp    = tanh(aRawChirp * aGrainEnv * 1.45) * 0.72
+  aOut      butterlp butterhp(aChirp, 420.0), 3400.0
+  out aOut * 0.85
 endin
 
 instr 2 ; Asphalt Tire Rolling & Chassis Road Hum Loop
@@ -206,6 +207,46 @@ instr 4 ; Off-Road Gravel Crunch & Rumble Curb Chatter Loop
   aGrit  butterbp aPeb2, 2600.0, 1400.0
   aMix   = tanh((aThump * 1.15 + aCrack * 0.75 + aGrit * 0.45) * 1.65)
   out butterhp(aMix, 42.0) * 0.82
+endin
+
+instr 5 ; Intense Rubber-Tearing-Asphalt Tire Skid Loop (8 Stochastic Narrow Bands + Tape Saturation)
+  aPink1 pinkish 1.0, 0, 20
+  aPink2 pinkish 1.0, 0, 23
+  aGrit  dust2 0.48, 520.0
+  aExc   butterhp (aPink1 * 0.55 + aPink2 * 0.25 + aGrit * 0.20), 260.0
+
+  kJ1 jitter 0.055, 9.0, 27.0
+  kJ2 jitter 0.055, 11.0, 31.0
+  kJ3 jitter 0.055, 13.0, 37.0
+  kJ4 jitter 0.055, 15.0, 41.0
+  kJ5 jitter 0.055, 17.0, 43.0
+  kJ6 jitter 0.055, 19.0, 47.0
+  kJ7 jitter 0.055, 21.0, 53.0
+  kJ8 jitter 0.055, 23.0, 59.0
+
+  aB1 butterbp aExc, 420.0  * (1.0 + kJ1), 46.0
+  aB2 butterbp aExc, 585.0  * (1.0 + kJ2), 58.0
+  aB3 butterbp aExc, 770.0  * (1.0 + kJ3), 68.0
+  aB4 butterbp aExc, 990.0  * (1.0 + kJ4), 82.0
+  aB5 butterbp aExc, 1260.0 * (1.0 + kJ5), 96.0
+  aB6 butterbp aExc, 1580.0 * (1.0 + kJ6), 115.0
+  aB7 butterbp aExc, 1960.0 * (1.0 + kJ7), 135.0
+  aB8 butterbp aExc, 2450.0 * (1.0 + kJ8), 165.0
+
+  aBufA delayr 0.008
+  aD1   deltap3 0.0014 + jitter:k(0.0007, 14.0, 39.0)
+  aD2   deltap3 0.0031 + jitter:k(0.0009, 18.0, 46.0)
+        delayw (aB1 * 1.15 + aB2 * 1.25 + aB3 * 1.35 + aB4 * 1.30)
+
+  aBufB delayr 0.008
+  aD3   deltap3 0.0019 + jitter:k(0.0008, 16.0, 42.0)
+  aD4   deltap3 0.0037 + jitter:k(0.0010, 22.0, 54.0)
+        delayw (aB5 * 1.20 + aB6 * 1.05 + aB7 * 0.85 + aB8 * 0.65)
+
+  aTorn = (aD1 * 0.52 + aD2 * 0.48) + (aD3 * 0.50 + aD4 * 0.50) + butterbp(aExc, 650.0, 380.0) * 0.30
+  aTape = tanh(aTorn * 1.48 + 0.04) - tanh(0.04)
+  aOut  butterlp butterhp(aTape, 260.0), 4200.0
+  out aOut * 0.78
 endin
 </CsInstruments>
 <CsScore>
@@ -445,17 +486,26 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(SCRIPTS_CSD_DIR, exist_ok=True)
 
-    # 1. Six Tightly-Spaced 426 Hemi V8 Seamless RPM Loops + Overrun Decel Loop
-    engine_bands = [
-        # (filename, rpm, load, lope, overrun, dur, loop_sec, overlap_cycles)
-        ("v8_idle.wav", 840.0, 0.14, 1.00, 0.0, 3.60, 2.000, 2),   # 7.0 Hz cam
-        ("v8_1380.wav", 1380.0, 0.45, 0.56, 0.0, 3.40, 2.000, 3),  # 11.5 Hz cam
-        ("v8_2040.wav", 2040.0, 0.65, 0.32, 0.0, 3.20, 2.000, 4),  # 17.0 Hz cam
-        ("v8_2880.wav", 2880.0, 0.78, 0.22, 0.0, 3.00, 1.500, 5),  # 24.0 Hz cam
-        ("v8_3960.wav", 3960.0, 0.88, 0.15, 0.0, 3.00, 1.500, 6),  # 33.0 Hz cam
-        ("v8_5400.wav", 5400.0, 0.96, 0.10, 0.0, 3.00, 1.600, 8),  # 45.0 Hz cam
-        ("v8_decel.wav", 3000.0, 0.10, 0.35, 1.0, 3.00, 1.600, 5), # 25.0 Hz cam
+    # 1. Seven Phase-Locked 426 Hemi V8 Dual Stem Pairs (On-Load & Off-Load)
+    rpm_specs = [
+        # (rpm, lope, dur, cam_cycles, overlap_cycles)
+        (840.0,  1.00, 3.60, 14, 2),
+        (1400.0, 0.56, 3.40, 21, 3),
+        (2100.0, 0.32, 3.20, 28, 4),
+        (2900.0, 0.22, 3.30, 58, 5),
+        (3700.0, 0.16, 3.30, 74, 6),
+        (4500.0, 0.12, 3.00, 60, 7),
+        (5400.0, 0.10, 3.00, 72, 8),
     ]
+    engine_bands = []
+    for rpm, lope, dur, cam_cycles, ov_cycles in rpm_specs:
+        cam_hz = rpm / 120.0
+        loop_sec = cam_cycles / cam_hz
+        rpm_int = int(rpm)
+        rpm_norm = (rpm - 840.0) / (5400.0 - 840.0)
+        on_load = 0.42 + 0.54 * rpm_norm
+        engine_bands.append((f"v8_on_{rpm_int}.wav",  rpm, on_load, lope, 0.0, dur, loop_sec, ov_cycles))
+        engine_bands.append((f"v8_off_{rpm_int}.wav", rpm, 0.10,    lope, 1.0, dur, loop_sec, ov_cycles))
 
     for fname, rpm, load, lope, overrun, dur, loop_sec, ov_cycles in engine_bands:
         raw_wav = os.path.join(OUT_DIR, "_raw_" + fname)
@@ -469,9 +519,10 @@ def main():
         make_phase_locked_loop(raw_wav, out_wav, loop_sec, ov_cycles, rpm / 120.0)
         os.remove(raw_wav)
 
-    # 2. Tire Screech + Road Rolling + Cockpit Wind + Off-Road Gravel/Curb Loops
+    # 2. Tire Chirp + Tire Skid + Road Rolling + Cockpit Wind + Off-Road Gravel/Curb Loops
     env_loops = [
-        ("tire_screech.wav", "i 1 0 3.0", 1.80),
+        ("tire_chirp.wav", "i 1 0 3.0", 1.80),
+        ("tire_skid.wav", "i 5 0 3.2", 2.00),
         ("road_roll.wav", "i 2 0 3.2", 2.00),
         ("wind_rush.wav", "i 3 0 3.2", 2.00),
         ("gravel_curb.wav", "i 4 0 3.0", 1.80),

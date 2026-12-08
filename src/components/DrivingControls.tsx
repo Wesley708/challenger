@@ -676,7 +676,7 @@ export function HurstShifterControl({
   onShiftDown,
   compact = false,
 }: HurstShifterProps) {
-  const canUp = gearLabel !== '4';
+  const canUp = gearLabel !== '6';
   const canDown = gearLabel !== 'R';
   const [shiftDirection, setShiftDirection] = useState<'up' | 'down' | null>(null);
 
