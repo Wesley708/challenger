@@ -1,3 +1,5 @@
+import { getAssetUrl } from '../utils/assets';
+
 type AudioAssetKey =
   | 'v8_idle'
   | 'v8_1380'
@@ -27,32 +29,32 @@ type AudioAssetKey =
   | 'turn_blinker';
 
 const AUDIO_ASSET_URLS: Record<AudioAssetKey, string> = {
-  v8_idle: '/audio/v8_idle.wav',
-  v8_1380: '/audio/v8_1380.wav',
-  v8_2040: '/audio/v8_2040.wav',
-  v8_2880: '/audio/v8_2880.wav',
-  v8_3960: '/audio/v8_3960.wav',
-  v8_5400: '/audio/v8_5400.wav',
-  v8_decel: '/audio/v8_decel.wav',
-  tire_screech: '/audio/tire_screech.wav',
-  road_roll: '/audio/road_roll.wav',
-  wind_rush: '/audio/wind_rush.wav',
-  gravel_curb: '/audio/gravel_curb.wav',
-  exhaust_pop1: '/audio/exhaust_pop1.wav',
-  exhaust_pop2: '/audio/exhaust_pop2.wav',
-  exhaust_pop3: '/audio/exhaust_pop3.wav',
-  upshift_bark: '/audio/upshift_bark.wav',
-  engine_start: '/audio/engine_start.wav',
-  gear_shift: '/audio/gear_shift.wav',
-  horn: '/audio/horn.wav',
-  impact_heavy: '/audio/impact_heavy.wav',
-  impact_pole: '/audio/impact_pole.wav',
-  impact_stake: '/audio/impact_stake.wav',
-  countdown_beep: '/audio/countdown_beep.wav',
-  countdown_go: '/audio/countdown_go.wav',
-  lap_chime: '/audio/lap_chime.wav',
-  victory_chime: '/audio/victory_chime.wav',
-  turn_blinker: '/audio/turn_blinker.wav',
+  v8_idle: getAssetUrl('audio/v8_idle.wav'),
+  v8_1380: getAssetUrl('audio/v8_1380.wav'),
+  v8_2040: getAssetUrl('audio/v8_2040.wav'),
+  v8_2880: getAssetUrl('audio/v8_2880.wav'),
+  v8_3960: getAssetUrl('audio/v8_3960.wav'),
+  v8_5400: getAssetUrl('audio/v8_5400.wav'),
+  v8_decel: getAssetUrl('audio/v8_decel.wav'),
+  tire_screech: getAssetUrl('audio/tire_screech.wav'),
+  road_roll: getAssetUrl('audio/road_roll.wav'),
+  wind_rush: getAssetUrl('audio/wind_rush.wav'),
+  gravel_curb: getAssetUrl('audio/gravel_curb.wav'),
+  exhaust_pop1: getAssetUrl('audio/exhaust_pop1.wav'),
+  exhaust_pop2: getAssetUrl('audio/exhaust_pop2.wav'),
+  exhaust_pop3: getAssetUrl('audio/exhaust_pop3.wav'),
+  upshift_bark: getAssetUrl('audio/upshift_bark.wav'),
+  engine_start: getAssetUrl('audio/engine_start.wav'),
+  gear_shift: getAssetUrl('audio/gear_shift.wav'),
+  horn: getAssetUrl('audio/horn.wav'),
+  impact_heavy: getAssetUrl('audio/impact_heavy.wav'),
+  impact_pole: getAssetUrl('audio/impact_pole.wav'),
+  impact_stake: getAssetUrl('audio/impact_stake.wav'),
+  countdown_beep: getAssetUrl('audio/countdown_beep.wav'),
+  countdown_go: getAssetUrl('audio/countdown_go.wav'),
+  lap_chime: getAssetUrl('audio/lap_chime.wav'),
+  victory_chime: getAssetUrl('audio/victory_chime.wav'),
+  turn_blinker: getAssetUrl('audio/turn_blinker.wav'),
 };
 
 const BAND_CENTERS = [840, 1380, 2040, 2880, 3960, 5400] as const;

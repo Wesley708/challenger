@@ -1,3 +1,4 @@
+import { getAssetUrl } from '../utils/assets';
 import {
   AbstractMesh,
   Axis,
@@ -196,7 +197,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     standingsName: 'Você (R/T)',
     swatchHex: '#b91c1c',
     standingsColor: '#ef4444',
-    glbPath: '/models/challenger_rt.glb',
+    glbPath: getAssetUrl('models/challenger_rt.glb'),
     wheelbase: 2.8,
     trackWidth: 1.61,
     frontHalfTrack: 0.965,
@@ -241,7 +242,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     standingsName: 'Você (i30 N)',
     swatchHex: '#6fa4d8',
     standingsColor: '#60a5fa',
-    glbPath: '/models/i30_hothatch.glb',
+    glbPath: getAssetUrl('models/i30_hothatch.glb'),
     wheelbase: 2.65,
     trackWidth: 1.6,
     frontHalfTrack: 0.8,
