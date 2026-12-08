@@ -21,6 +21,7 @@ import {
   Scene,
   ShaderMaterial,
   ShadowGenerator,
+  StandardMaterial,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -333,23 +334,20 @@ export class ChallengerStudioScene {
       hemi.groundColor = Color3.FromHexString('#352538');
       hemi.intensity = 0.9;
 
-      this.keyLight = new DirectionalLight(
-        'sunLight',
-        new Vector3(0.84, -0.19, 0.51).normalize(),
-        this.scene,
-      );
-      this.keyLight.position = new Vector3(-79.8, 18.05, -48.45);
+      const sunDir = new Vector3(-0.65, -0.26, 0.71).normalize();
+      this.keyLight = new DirectionalLight('sunLight', sunDir, this.scene);
+      this.keyLight.position = new Vector3(68.45, 27.38, -74.77);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 2.6;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
       this.keyLight.shadowMinZ = 2;
-      this.keyLight.shadowMaxZ = 210;
-      this.keyLight.orthoLeft = -58;
-      this.keyLight.orthoRight = 58;
-      this.keyLight.orthoTop = 58;
-      this.keyLight.orthoBottom = -58;
+      this.keyLight.shadowMaxZ = 240;
+      this.keyLight.orthoLeft = -68;
+      this.keyLight.orthoRight = 68;
+      this.keyLight.orthoTop = 68;
+      this.keyLight.orthoBottom = -68;
 
       if (!this.isSoftwareGl) {
         this.shadowGenerator = new ShadowGenerator(this.isMobile ? 1024 : 2048, this.keyLight);
@@ -359,7 +357,7 @@ export class ChallengerStudioScene {
           : ShadowGenerator.QUALITY_MEDIUM;
         this.shadowGenerator.bias = 0.0004;
         this.shadowGenerator.normalBias = 0.012;
-        this.shadowGenerator.setDarkness(0.08);
+        this.shadowGenerator.setDarkness(0.06);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
@@ -413,7 +411,7 @@ export class ChallengerStudioScene {
           m.dispose();
           return;
         }
-        if (this.glowLayer && this.shouldGlowMesh(m)) {
+        if (this.glowLayer && this.shouldIncludeInGlowLayer(m)) {
           this.glowLayer.addIncludedOnlyMesh(m);
         }
       });
@@ -441,6 +439,25 @@ export class ChallengerStudioScene {
         });
         this.glowLayer.intensity = 0.45;
         this.glowLayer.setExcludedByDefault(true);
+        this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
+          if (!this.shouldGlowMesh(mesh)) {
+            result.set(0, 0, 0, 1);
+            return;
+          }
+          if (material instanceof PBRMaterial || material instanceof StandardMaterial) {
+            const ec = material.emissiveColor;
+            const intensity = material instanceof PBRMaterial ? (material.emissiveIntensity ?? 1) : 1;
+            if (ec && (ec.r > 0.001 || ec.g > 0.001 || ec.b > 0.001)) {
+              result.set(ec.r * intensity, ec.g * intensity, ec.b * intensity, material.alpha);
+              return;
+            }
+            if (material.emissiveTexture) {
+              result.set(intensity, intensity, intensity, material.alpha);
+              return;
+            }
+          }
+          result.set(0, 0, 0, 1);
+        };
         this.syncGlowLayerMeshes();
       }
 
@@ -794,7 +811,7 @@ export class ChallengerStudioScene {
       const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(0.015, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(pos.x - 79.8, pos.y + 18.05, pos.z - 48.45);
+    this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
 
     this.updateCamera(dt, telemetry);
 
@@ -896,7 +913,7 @@ export class ChallengerStudioScene {
         this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
       }
-      if (this.shouldGlowMesh(mesh)) {
+      if (this.shouldIncludeInGlowLayer(mesh)) {
         this.playerGlowMeshes.push(mesh);
       }
     }
@@ -956,10 +973,47 @@ export class ChallengerStudioScene {
     );
   }
 
+  private shouldIncludeInGlowLayer(mesh: AbstractMesh): mesh is Mesh {
+    if (!(mesh instanceof Mesh)) return false;
+    if (mesh.infiniteDistance) return false;
+    const lower = (mesh.name || '').toLowerCase();
+    if (
+      lower.includes('creaselines') ||
+      lower.includes('outline') ||
+      lower.includes('blobshadow') ||
+      lower.includes('skydome') ||
+      lower.includes('cloud') ||
+      lower.includes('smoke') ||
+      lower.includes('speedline') ||
+      lower.includes('flame') ||
+      lower.includes('skid') ||
+      lower.includes('water')
+    ) {
+      return false;
+    }
+
+    if (this.shouldGlowMesh(mesh)) return true;
+
+    return (
+      lower.startsWith('player_') ||
+      /^npc\d+_/.test(lower) ||
+      lower.includes('terrain') ||
+      lower.includes('roadribbon') ||
+      lower.includes('bridgeslab') ||
+      lower.includes('pitwall') ||
+      lower.includes('jersey') ||
+      lower.includes('guardrail') ||
+      lower.includes('tower') ||
+      lower.includes('grandstand') ||
+      lower.includes('diner') ||
+      lower.includes('lighthouse')
+    );
+  }
+
   private syncGlowLayerMeshes(): void {
     if (!this.glowLayer) return;
     for (const mesh of this.scene.meshes) {
-      if (this.shouldGlowMesh(mesh)) {
+      if (this.shouldIncludeInGlowLayer(mesh)) {
         this.glowLayer.addIncludedOnlyMesh(mesh);
       }
     }

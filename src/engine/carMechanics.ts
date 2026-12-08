@@ -202,7 +202,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     mass: 1650,
     yawInertia: 3800,
     contactShadowSize: [2.78, 5.6],
-    headlightPos: [0.61, 0.51, 2.38],
+    headlightPos: [0.58, 0.54, 2.48],
     taillightZ: -2.65,
     taillightY: 0.58,
     exhaustTips: [
@@ -247,7 +247,7 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     mass: 1420,
     yawInertia: 3100,
     contactShadowSize: [2.48, 4.92],
-    headlightPos: [0.54, 0.62, 2.08],
+    headlightPos: [0.54, 0.62, 2.20],
     taillightZ: -2.3,
     taillightY: 0.72,
     exhaustTips: [
@@ -1758,6 +1758,9 @@ export function extractCarRig(
     if (m.material.emissiveColor.r === 0 && m.material.emissiveColor.g === 0 && m.material.emissiveColor.b === 0) {
       m.material.emissiveColor = Color3.FromHexString(defaultHex);
     }
+    if (meshName === 'HeadlightLamps') {
+      m.material.backFaceCulling = true;
+    }
     return m.material;
   };
 
@@ -1927,6 +1930,10 @@ export class ChallengerMechanicsController {
       this.headlightRightSpot.intensity = isSoftwareGl ? 0 : 38;
       this.headlightRightSpot.range = 36;
       this.headlightRightSpot.setEnabled(!isSoftwareGl);
+
+      const ownCarMeshes = rig.root.getChildMeshes(false);
+      this.headlightLeftSpot.excludedMeshes = ownCarMeshes;
+      this.headlightRightSpot.excludedMeshes = ownCarMeshes;
     }
   }
 

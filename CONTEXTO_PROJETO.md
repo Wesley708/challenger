@@ -149,15 +149,17 @@ Em vez de sintetizadores por osciladores comuns de WebAudio (que soam artificiai
 
 ---
 
-## 7. Inteligência Artificial dos Oponentes (`npcRacers.ts`)
+### 7. Inteligência Artificial dos Oponentes (`npcRacers.ts`)
 
-O grid de largada conta com 4 muscle cars rivais com pinturas e comportamentos distintos:
-- **Vortex #17** (Laranja): Pilotagem agressiva, busca tangências perfeitas, alta velocidade em retas.
-- **Plum Fury #44** (Roxo Plum Crazy): Especialista em freadas tardias (*trail braking*), defende a linha interna.
-- **Venom #08** (Verde Sublime): Consistente, mantém bom ritmo em setores sinuosos.
-- **Cobalt #23** (Azul Metálico): Conservador, evita toques, ideal para disputas no meio do pelotão.
+O grid de largada conta com 4 muscle cars rivais com pinturas e comportamentos distintos baseados em personalidades estilo "Drivatar" e imperfeições humanas:
+- **Vortex #17** (Laranja): Pilotagem agressiva (`aggression: 0.95`, `brakingBias: 1.05`), busca tangências tardias, freia mais tarde e mergulha por dentro.
+- **Plum Fury #44** (Roxo Plum Crazy): Altamente consistente (`consistency: 0.97`, `brakingBias: 0.96`), prioriza velocidade de saída de curva e defesa de linha interna.
+- **Venom #08** (Verde Sublime): Equilibrado e defensivo (`defensiveness: 0.85`), fecha levemente a linha interna quando o jogador está a menos de 14m.
+- **Cobalt #23** (Azul Metálico): Ritmo constante com micro-oscilações de baixa frequência no `laneOffset` e chance sutil de erro de frenagem sob pressão direta.
 
-Cada NPC possui simulação de aceleração, freio, esterço e desvio de tráfego, além de gerar partículas volumétricas de escape e responder ao semáforo de largada do pórtico.
+### Mecanismos de Ritmo e Recuperação:
+- **Pace Scaling Dinâmico**: O ajuste de ritmo (`paceMult`) e `cornerSkill` escala suavemente conforme a diferença de progresso na pista (`progDiff`), atacando mais forte nas curvas quando atrás (`progDiff > 0.02`) e aliviando o ritmo levemente quando o jogador fica para trás (`progDiff < -0.08`).
+- **Recuperação de Travamento (`reverseTimer`)**: Detecção de sentido de bloqueio, esterço corretivo em direção ao centro da pista (`currWp.x, currWp.z`) durante a ré (0.85s) e controle de throttle (0.65 nos primeiros 0.6s) para evitar patinagem e novos impactos.
 
 ---
 
@@ -174,7 +176,7 @@ O simulador adota uma estética estilizada **Low Poly Sunset** inspirada em clá
    - `scene.fogColor = BABYLON.Color3.FromHexString('#e89b6b')`
    - `scene.fogDensity = 0.0014` (densidade suave calibrada para não lavar montanhas ou árvores distantes).
 3. **Iluminação Direcional de Pôr do Sol & Sombras Dinâmicas**:
-   - **DirectionalLight (`sunLight`)**: Cor `#ffaa55`, `intensity = 2.6`, vetor direcional `(-0.65, -0.28, 0.70).normalize()`.
+   - **DirectionalLight (`sunLight`)**: Cor `#ffaa55`, `intensity = 2.6`, vetor direcional `(-0.65, -0.26, 0.71).normalize()`.
    - **Frustum Ortográfico com Tracking em Tempo Real**: `orthoLeft = -35, orthoRight = 35, orthoTop = 35, orthoBottom = -35`, com `autoUpdateExtends = false` e `shadowOrthoScale = 0`. A posição da luz segue o carro do jogador a cada quadro (`keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60)`), garantindo sombras nítidas no asfalto mesmo em alta velocidade.
    - **HemisphereLight (`hemiLight`)**: Difusa `#8c6bb1` (céu arroxeado) e solo `#3a2d45` (sombras arroxeadas quentes), `intensity = 0.95`.
 4. **Céu Gradiente Low Poly (SkyDome Estável)**:
@@ -184,25 +186,19 @@ O simulador adota uma estética estilizada **Low Poly Sunset** inspirada em clá
      - Horizonte (0.50): Dourado quente `#ffbe76`
      - Base abaixo do horizonte (0.58 a 1.0): Névoa dourada `#e89b6b`
    - `fogEnabled = false`, `disableLighting = true`, `disableDepthWrite = true`, `infiniteDistance = true` e **`parent = null`** (requisito do Babylon.js para que `infiniteDistance` acompanhe dinamicamente a matriz da câmera em todo o trajeto de 3.7 km sem distorcer o gradiente).
-5. **Nuvens Low Poly Geométricas**:
-   - 8 nuvens estilizadas posicionadas no céu, construídas com 3 a 4 `CreateIcoSphere` (`subdivisions: 1`, achatadas no eixo Y), `convertToFlatShadedMesh()`, cor pêssego/creme claro (`#ffd6b3`), `emissiveColor = #4a2c38`, `fogEnabled = false`, `infiniteDistance = true` e `parent = null`.
+5. **Nuvens Volumétricas Low Poly Geométricas**:
+   - 6 nuvens volumétricas low poly espalhadas mais alto no céu (cada uma feita com 3 a 4 `CreateIcoSphere` de `subdivisions: 1`, `convertToFlatShadedMesh()`, cor pêssego-claro `#ffd6b3`, `fogEnabled = false`, `infiniteDistance = true` e `parent = null`).
 6. **Fumaça de Escapamento Low Poly**:
    - Pequenas esferas facetadas `CreateIcoSphere` (`subdivisions: 1`, `convertToFlatShadedMesh()`) cor branca/cinza-clara (`#e8eaed`), emitidas simultaneamente pelos dois escapamentos e pelos pneus traseiros em derrapagem. Possuem rotação 3D angular, crescimento rápido e dissipação ágil sem acumular borrões no cenário.
-7. **Sombra de Contato no Chão (Blob Shadow)**:
-   - Plano horizontal `CreateGround` com textura radial suave (`rgba(0, 0, 0, 0.85)` ao centro até `0.0` nas bordas) em `y = 0.02` abaixo do chassi do jogador e de todos os rivais IA, eliminando a sensação de flutuação no asfalto.
+7. **Sombra de Contato no Chão (Blob Shadow & Directional Shadows)**:
+   - Plano horizontal fino (`y = 0.02`) com textura radial preta transparente nas bordas anexado abaixo do chassi do jogador e de todos os rivais, complementado por sombras diagonais projetadas pela luz direcional na pista e muretas.
 8. **Asfalto Limpo Low Poly**:
    - Base fosca cinza-chumbo (`#383a42`, roughness `0.9`, metallic `0.0`) com ranhuras longitudinais de rolamento suaves e faixas laterais/centrais nítidas, substituindo texturas fotográficas granuladas.
-9. **Materiais dos Carros (Flat Shaded & PBR Refinado)**:
-   - `mesh.convertToFlatShadedMesh()` aplicado nas malhas dos veículos para destacar as facetas angulares da lataria.
-   - Pintura da lataria: `roughness = 0.35`, `metallic = 0.2`, `environmentIntensity = 0.4`, `clearCoat.isEnabled = false`.
-   - Vidros da cabine: Cinza-azulado escuro brilhante (`#1a1f29`, `roughness = 0.15`, `metallic = 0.08`, `clearCoat.intensity = 0.45`).
-   - Para-choques, difusores e spoilers: Cinza-escuro fosco (`#22242a`, `roughness = 0.88`, `metallic = 0.0`).
-   - Lanternas traseiras: Vermelho-alaranjado intenso (`#ff2a00`, `emissiveIntensity = 1.8`, `glowLayer.intensity = 0.45`).
-10. **Gramado Lateral, Zebras e Muretas**:
-    - Gramado lateral entre a zebra e a mureta: Verde-oliva vivo (`#5e7337`, `roughness = 0.95`).
-    - Pedras angulares no solo: Pequenas `IcoSphere` facetadas (`subdivisions: 1`, cor `#8c8881`) distribuídas próximas aos tufos de grama.
-    - Zebras da pista: Vermelho vivo (`#d63c2f`) e branco-gelo (`#f0ece6`) com facetas nítidas (`convertToFlatShadedMesh()`).
-    - Muretas Jersey de concreto sob alambrados: Tom bege-claro quente (`#c7beb4`, `roughness = 0.92`), maximizando a reflexão da luz solar rasante.
+9. **Materiais dos Carros (Flat Shaded & PBR Refinado sem Vazamento de Faróis)**:
+   - `mesh.convertToFlatShadedMesh()` aplicado nas malhas dos veículos para destacar as facetas angulares da lataria. Feixes de faróis otimizados sem vazamento através do interior do veículo.
+10. **HUD, Cronômetro do Pórtico e Elementos Removidos**:
+    - Cronômetro do pórtico formatado exatamente como `MM:SS.cc` (`00:00.00`), igual ao da HUD. A barra de nitro foi completamente removida conforme diretriz.
+    - Gramado lateral verde-oliva (`#5e7337`), pedras angulares no solo, zebras nítidas em vermelho (`#d63c2f`) e branco-gelo (`#f0ece6`), e muretas Jersey de concreto bege-claro (`#c7beb4`).
 
 ---
 

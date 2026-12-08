@@ -445,19 +445,19 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
 function criarNuvensLowPoly(scene: Scene): Mesh | null {
   const cloudMat = new StandardMaterial('lowPolyCloudMat', scene);
   cloudMat.diffuseColor = Color3.FromHexString('#ffd6b3');
-  cloudMat.emissiveColor = Color3.FromHexString('#b98670');
+  cloudMat.emissiveColor = Color3.FromHexString('#d6a384');
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
 
   const cloudParts: Mesh[] = [];
-  // 6 volumetric low-poly clouds evenly distributed across the sunset sky
+  // 6 volumetric low-poly clouds evenly spread high across the sunset sky (zero dark underside shadows)
   const cloudConfigs = [
-    { az: 1.08, dist: 315, y: 66, puffs: 4, spread: 28, scale: 1.08 },
-    { az: 1.82, dist: 325, y: 74, puffs: 4, spread: 28, scale: 1.08 },
-    { az: 3.05, dist: 335, y: 62, puffs: 3, spread: 24, scale: 0.98 },
-    { az: 4.02, dist: 328, y: 74, puffs: 4, spread: 30, scale: 1.12 },
-    { az: 5.05, dist: 338, y: 60, puffs: 3, spread: 24, scale: 0.96 },
-    { az: 6.02, dist: 320, y: 70, puffs: 4, spread: 28, scale: 1.06 },
+    { az: 0.72, dist: 285, y: 98, puffs: 4, spread: 27, scale: 1.08 },
+    { az: 1.65, dist: 295, y: 112, puffs: 4, spread: 28, scale: 1.12 },
+    { az: 2.68, dist: 305, y: 96, puffs: 3, spread: 24, scale: 1.02 },
+    { az: 3.74, dist: 292, y: 116, puffs: 4, spread: 29, scale: 1.15 },
+    { az: 4.78, dist: 308, y: 94, puffs: 3, spread: 23, scale: 0.98 },
+    { az: 5.78, dist: 288, y: 108, puffs: 4, spread: 27, scale: 1.08 },
   ];
 
   for (let i = 0; i < cloudConfigs.length; i++) {
@@ -477,7 +477,7 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
         scene,
       );
       ico.convertToFlatShadedMesh();
-      ico.scaling.set(puffRad * 1.18, puffRad * 0.9, puffRad * 1.04);
+      ico.scaling.set(puffRad * 1.18, puffRad * 0.92, puffRad * 1.04);
       const lateral = t * cfg.spread;
       const depthJitter = (p % 2 === 0 ? 1 : -1) * 4.5 * cfg.scale;
       ico.position.set(
@@ -486,7 +486,7 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
         dirZ * (cfg.dist + depthJitter) + tanZ * lateral,
       );
       ico.rotation.y = -cfg.az + p * 0.65;
-      ico.rotation.x = (p % 2 === 0 ? 0.14 : -0.12);
+      ico.rotation.x = p % 2 === 0 ? 0.14 : -0.12;
       cloudParts.push(ico);
     }
   }
@@ -560,20 +560,6 @@ function fbm3(x: number, y: number, z: number, octaves = 4): number {
     amp *= 0.5;
   }
   return sum;
-}
-
-function sampleSunsetCloudDensity(dx: number, dy: number, dz: number): number {
-  if (dy < 0.05 || dy > 0.88) return 0;
-  const invE = 1.0 / (dy + 0.16);
-  const cx = dx * invE * 0.62;
-  const cy = dy * 3.4;
-  const cz = dz * invE * 0.62;
-  const warp = fbm3(cx * 0.55 + 3.1, cy * 0.45, cz * 0.55 - 1.7, 3);
-  const base = fbm3(cx + warp * 1.45, cy + warp * 0.42, cz - warp * 1.35, 4);
-  const detail = hashNoise3(cx * 5.2, cy * 2.8, cz * 5.2);
-  const bandMask = Math.min(1, (dy - 0.05) * 6.5) * Math.max(0, 1 - Math.max(0, dy - 0.24) / 0.60);
-  const raw = base * 0.78 + detail * 0.22 - (0.43 + Math.max(0, dy - 0.20) * 0.22);
-  return Math.max(0, Math.min(1, raw * 3.8 * bandMask));
 }
 
 function registerSunsetSkyShaders() {
@@ -680,39 +666,7 @@ function registerSunsetSkyShaders() {
       float beamMask = pow(sunDot, 5.5) * smoothstep(0.04, 0.28, dy);
       sky += vec3(0.16, 0.21, 0.24) * rays * beamMask * 0.20;
 
-      if (dy >= 0.0) {
-        // High-altitude crisp bright white cirrus wisps
-        if (dy > 0.12 && dy < 0.84) {
-          vec2 cp = (d.xz / (dy + 0.18)) * 2.8 + vec2(uTime * 0.004, -uTime * 0.002);
-          float cWarp = vnoise(cp * 0.9);
-          float cirrus = fbmCloud(vec2(cp.x * 0.72 + cWarp, cp.y * 2.4 - cWarp * 0.65));
-          float cAlpha = smoothstep(0.56, 0.80, cirrus) * 0.36 * smoothstep(0.12, 0.28, dy) * (1.0 - smoothstep(0.55, 0.84, dy));
-          vec3 cirrusCol = mix(vec3(0.88, 0.94, 1.04), vec3(1.20, 1.22, 1.18), pow(sunDot, 1.5));
-          sky = mix(sky, cirrusCol, cAlpha);
-        }
-
-        // Fluffy Stylized Cumulus Clouds with Crisp Bright White Tops & Cool Blue Undersides
-        float dens = sampleCumulus(d, uTime);
-        if (dens > 0.005) {
-          vec3 sampleTowardSun = normalize(d + uSunDir * 0.065);
-          vec3 sampleUp = normalize(d + vec3(0.0, 0.05, 0.0));
-          float sunDens = sampleCumulus(sampleTowardSun, uTime);
-          float upDens = sampleCumulus(sampleUp, uTime);
-          float transmittance = exp(-sunDens * 1.65);
-          float topLight = clamp(0.54 + (dens - sunDens) * 2.1 + (dens - upDens) * 1.1, 0.0, 1.0);
-          float silverLining = pow(sunDot, 5.5) * 0.75 + pow(sunDot, 1.8) * 0.28;
-
-          vec3 shadowBelly = mix(vec3(0.32, 0.52, 0.84), vec3(0.50, 0.66, 0.90), mieBroad);
-          vec3 sunlitWhite = vec3(1.16, 1.21, 1.28);
-          vec3 brightEdge = vec3(1.52, 1.50, 1.42);
-
-          vec3 cloudCol = mix(shadowBelly, sunlitWhite, clamp(transmittance * 0.74 + topLight * 0.48, 0.0, 1.0));
-          cloudCol += brightEdge * silverLining * (0.28 + 0.72 * transmittance);
-
-          float cloudAlpha = clamp(pow(dens, 0.88) * 1.02, 0.0, 0.90);
-          sky = mix(sky, cloudCol, cloudAlpha);
-        }
-      } else {
+      if (dy < 0.0) {
         // Below horizon ground bounce color
         float gMix = clamp(-dy * 4.5, 0.0, 1.0);
         sky = mix(uFogColor, vec3(0.22, 0.34, 0.20), gMix);
@@ -924,18 +878,6 @@ export function createSunsetEnvironmentCube(scene: Scene, isLowRes = false): Raw
           r = 43 + midLift * 145 + horizon * 67;
           g = 29 + midLift * 68 + horizon * 93;
           b = 66 + midLift * 8 + horizon * 44;
-
-          const cDens = sampleSunsetCloudDensity(d.x, elev, d.z);
-          if (cDens > 0.01) {
-            const litEdge = Math.max(0.35, Math.min(1, 0.55 + Math.pow(sunDot, 1.4) * 0.45));
-            const cloudR = 158 + (255 - 158) * litEdge;
-            const cloudG = 112 + (212 - 112) * litEdge;
-            const cloudB = 118 + (165 - 118) * litEdge;
-            const ca = Math.min(0.75, cDens * 0.85);
-            r = r * (1 - ca) + cloudR * ca;
-            g = g * (1 - ca) + cloudG * ca;
-            b = b * (1 - ca) + cloudB * ca;
-          }
 
           const ridge =
             0.055 +
@@ -3404,10 +3346,11 @@ export function buildDrivingWorld(
       return tube;
     };
 
-    buildTube('archL', archPtsL, 0.46, archMat);
-    buildTube('archR', archPtsR, 0.46, archMat);
-    buildTube('deckBarL', deckBarL, 0.28, concreteMat);
-    buildTube('deckBarR', deckBarR, 0.28, concreteMat);
+    const archLMesh = buildTube('archL', archPtsL, 0.46, archMat);
+    const archRMesh = buildTube('archR', archPtsR, 0.46, archMat);
+    const deckBarLMesh = buildTube('deckBarL', deckBarL, 0.28, concreteMat);
+    const deckBarRMesh = buildTube('deckBarR', deckBarR, 0.28, concreteMat);
+    shadowCasters.push(cableBase, strutBase, archLMesh, archRMesh, deckBarLMesh, deckBarRMesh);
   }
 
   // 8. Low-Poly Blender Space-Frame Lattice Start/Finish Gantry & Sector Gantries
@@ -4156,6 +4099,8 @@ export function buildDrivingWorld(
   pitSponsorFascia.parent = pitWall;
   pitSponsorFascia.position.set(0, 0.02, 0);
   pitSponsorFascia.material = pitWallSponsorMat;
+  pitSponsorFascia.receiveShadows = true;
+  shadowCasters.push(pitWall, pitCap, pitSponsorFascia);
 
   // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall
   SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
@@ -4192,11 +4137,13 @@ export function buildDrivingWorld(
     wWall.parent = worldRoot;
     wWall.position.set(-10.8, wy + 0.55, seg.zCenter);
     wWall.material = pitWallSponsorMat;
+    wWall.receiveShadows = true;
 
     const wCap = MeshBuilder.CreateBox(`${seg.name}_cap`, { width: 0.74, height: 0.1, depth: seg.depth }, scene);
     wCap.parent = wWall;
     wCap.position.set(0, 0.6, 0);
     wCap.material = redTrimMat;
+    shadowCasters.push(wWall, wCap);
 
     const fenceModel = seg.name === 'westPitWallSouth' ? 'west_pit_fence_south.glb' : 'west_pit_fence_north.glb';
     SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fenceModel, scene)
@@ -4254,7 +4201,9 @@ export function buildDrivingWorld(
       tireInstances.push({ pos: new Vector3(tx, baseH + layer * 0.35, tz), color: col });
     }
   }
+  tireMesh.receiveShadows = true;
   applyThinInstances(tireMesh, tireInstances);
+  shadowCasters.push(tireMesh);
   addBoxCol('tireRowEast', 10.4, 1.5, 9, 1.1, 4, 58);
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
@@ -5059,6 +5008,7 @@ export function buildDrivingWorld(
   chevPanelRightMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
   chevPanelRightMesh.material = chevRightMat;
   applyThinInstances(chevPanelRightMesh, chevronRightInstances, false, false);
+  shadowCasters.push(chevPostMesh, chevPanelLeftMesh, chevPanelRightMesh);
 
   destructibleWorld.bindChevronMeshes(
     chevPostMesh,

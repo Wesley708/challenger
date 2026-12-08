@@ -1135,7 +1135,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
   rpm,
   gear,
   gearLabel,
-  throttle = 0,
+  throttle: _throttle = 0,
   compact = false,
 }: ArcTachometerHudProps) {
   const uid = useId().replace(/:/g, '');
@@ -1183,11 +1183,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
   const firstNonZeroIdx = roundedSpeed === 0 ? 2 : speedDigits.findIndex((d) => d !== '0');
 
   const gearDisplay = formatGearOrdinal(gear, gearLabel);
-
-  // Nitro / boost reserve bar along base responds smoothly to throttle + engine load
-  const nitroFillPct = Math.round(
-    Math.min(100, Math.max(28, 62 + throttle * 26 + rpmRatio * 12)),
-  );
 
   return (
     <div
@@ -1317,28 +1312,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
               KM/H
             </span>
           </div>
-        </div>
-      </div>
-
-      {/* Thin Horizontal NITRO Bar at Base */}
-      <div className={`mt-1 flex items-center gap-1.5 ${compact ? 'w-[88%]' : 'w-[86%]'}`}>
-        <span
-          className={`${
-            compact ? 'text-[8px]' : 'text-[9px] sm:text-[9.5px]'
-          } font-display font-bold italic tracking-[0.18em] text-cyan-200/95 uppercase leading-none shrink-0`}
-          style={{ textShadow: '0 0 8px rgba(34, 211, 238, 0.7)' }}
-        >
-          NITRO
-        </span>
-        <div
-          className={`relative flex-1 rounded-full bg-white/15 border border-white/30 backdrop-blur-[2px] overflow-hidden ${
-            compact ? 'h-[5px]' : 'h-[6px]'
-          }`}
-        >
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#06b6d4] via-[#67e8f9] to-[#ffffff] shadow-[0_0_10px_rgba(34,211,238,0.9)] transition-[width] duration-100 ease-out"
-            style={{ width: `${nitroFillPct}%` }}
-          />
         </div>
       </div>
     </div>
