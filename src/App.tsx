@@ -394,7 +394,7 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full bg-[#0d0f13] overflow-hidden select-none">
-      {/* Dedicated Babylon.js WebGL Mount Container */}
+      {/* Dedicated Three.js WebGL Mount Container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
       {/* Initial Loading Overlay */}

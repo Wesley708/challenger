@@ -223,8 +223,10 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.65,
     taillightY: 0.58,
     exhaustTips: [
-      [-0.505, 0.285, -2.43],
-      [0.505, 0.285, -2.43],
+      [-0.618, 0.235, -2.51],
+      [-0.502, 0.235, -2.51],
+      [0.502, 0.235, -2.51],
+      [0.618, 0.235, -2.51],
     ],
     rearTireSmokeOffsets: [
       [-0.81, 0.11, -1.42],
@@ -474,9 +476,9 @@ export function upgradeChallengerTaillights(
   ledMat.albedoColor = Color3.FromHexString('#580404');
   ledMat.metallic = 0.05;
   ledMat.roughness = 0.14;
-  ledMat.emissiveColor = Color3.FromHexString('#ff3300');
+  ledMat.emissiveColor = Color3.FromHexString('#ff2a00');
   if (!ledMatOverride) {
-    ledMat.emissiveIntensity = 1.9;
+    ledMat.emissiveIntensity = 1.8;
   }
 
   const ledTubes: Mesh[] = [];
@@ -1134,244 +1136,46 @@ export function upgradeChallengerSpoilerAndStripes(
 }
 
 function buildGroupCreaseLines(
-  groupNode: TransformNode,
-  meshes: Mesh[],
-  scene: Scene,
-  name: string,
-  creaseDotThreshold: number,
-  includeOpenBorders: boolean,
+  _groupNode: TransformNode,
+  _meshes: Mesh[],
+  _scene: Scene,
+  _name: string,
+  _creaseDotThreshold: number,
+  _includeOpenBorders: boolean,
 ): LinesMesh | null {
-  if (meshes.length === 0) return null;
-  groupNode.computeWorldMatrix(true);
-  const invGroup = Matrix.Invert(groupNode.getWorldMatrix());
-
-  interface EdgeRec {
-    ax: number;
-    ay: number;
-    az: number;
-    bx: number;
-    by: number;
-    bz: number;
-    normals: [number, number, number][];
-  }
-
-  const edgeMap = new Map<string, EdgeRec>();
-  const vKey = (x: number, y: number, z: number) =>
-    `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`;
-
-  const tmpVec = new Vector3();
-  const relMat = new Matrix();
-
-  for (const m of meshes) {
-    m.computeWorldMatrix(true);
-    m.getWorldMatrix().multiplyToRef(invGroup, relMat);
-
-    const pos = m.getVerticesData(VertexBuffer.PositionKind);
-    const idx = m.getIndices();
-    if (!pos || !idx || idx.length < 3) continue;
-
-    const vertCount = pos.length / 3;
-    const tPos = new Float32Array(pos.length);
-    const tKeys = new Array<string>(vertCount);
-
-    for (let i = 0; i < vertCount; i++) {
-      tmpVec.set(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
-      Vector3.TransformCoordinatesToRef(tmpVec, relMat, tmpVec);
-      tPos[i * 3] = tmpVec.x;
-      tPos[i * 3 + 1] = tmpVec.y;
-      tPos[i * 3 + 2] = tmpVec.z;
-      tKeys[i] = vKey(tmpVec.x, tmpVec.y, tmpVec.z);
-    }
-
-    for (let t = 0; t < idx.length; t += 3) {
-      const i0 = idx[t];
-      const i1 = idx[t + 1];
-      const i2 = idx[t + 2];
-
-      const ux = tPos[i1 * 3] - tPos[i0 * 3];
-      const uy = tPos[i1 * 3 + 1] - tPos[i0 * 3 + 1];
-      const uz = tPos[i1 * 3 + 2] - tPos[i0 * 3 + 2];
-      const vx = tPos[i2 * 3] - tPos[i0 * 3];
-      const vy = tPos[i2 * 3 + 1] - tPos[i0 * 3 + 1];
-      const vz = tPos[i2 * 3 + 2] - tPos[i0 * 3 + 2];
-      let nx = uy * vz - uz * vy;
-      let ny = uz * vx - ux * vz;
-      let nz = ux * vy - uy * vx;
-      const len = Math.hypot(nx, ny, nz);
-      if (len < 1e-6) continue;
-      nx /= len;
-      ny /= len;
-      nz /= len;
-
-      const pairs: [number, number][] = [
-        [i0, i1],
-        [i1, i2],
-        [i2, i0],
-      ];
-      for (const [ia, ib] of pairs) {
-        const ka = tKeys[ia];
-        const kb = tKeys[ib];
-        if (ka === kb) continue;
-        const eKey = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-        let rec = edgeMap.get(eKey);
-        if (!rec) {
-          rec = {
-            ax: tPos[ia * 3],
-            ay: tPos[ia * 3 + 1],
-            az: tPos[ia * 3 + 2],
-            bx: tPos[ib * 3],
-            by: tPos[ib * 3 + 1],
-            bz: tPos[ib * 3 + 2],
-            normals: [],
-          };
-          edgeMap.set(eKey, rec);
-        }
-        rec.normals.push([nx, ny, nz]);
-      }
-    }
-  }
-
-  const lines: Vector3[][] = [];
-  for (const rec of edgeMap.values()) {
-    const nCount = rec.normals.length;
-    let draw = false;
-    if (nCount === 1) {
-      draw = includeOpenBorders;
-    } else if (nCount >= 2) {
-      let minDot = 1;
-      for (let i = 0; i < nCount; i++) {
-        const [n1x, n1y, n1z] = rec.normals[i];
-        for (let j = i + 1; j < nCount; j++) {
-          const [n2x, n2y, n2z] = rec.normals[j];
-          const d = n1x * n2x + n1y * n2y + n1z * n2z;
-          if (d < minDot) minDot = d;
-        }
-      }
-      draw = minDot < creaseDotThreshold;
-    }
-
-    if (!draw) continue;
-
-    let ox = 0;
-    let oy = 0;
-    let oz = 0;
-    for (const [nx, ny, nz] of rec.normals) {
-      ox += nx;
-      oy += ny;
-      oz += nz;
-    }
-    const oLen = Math.hypot(ox, oy, oz);
-    const push = oLen > 1e-6 ? 0.0018 / oLen : 0;
-    lines.push([
-      new Vector3(rec.ax + ox * push, rec.ay + oy * push, rec.az + oz * push),
-      new Vector3(rec.bx + ox * push, rec.by + oy * push, rec.bz + oz * push),
-    ]);
-  }
-
-  if (lines.length === 0) return null;
-  const lineMesh = MeshBuilder.CreateLineSystem(name, { lines }, scene);
-  lineMesh.color = Color3.FromHexString('#090b10');
-  lineMesh.alpha = 0.62;
-  lineMesh.parent = groupNode;
-  lineMesh.isPickable = false;
-  lineMesh.receiveShadows = false;
-  return lineMesh;
+  // Linhas e fios pretos desativados — sombreamento puramente facetado (flat shading)
+  return null;
 }
 
 export function upgradeChallengerGeometryAndOutlines(
   rootNode: TransformNode,
-  scene: Scene,
-  prefix: string,
+  _scene: Scene,
+  _prefix: string,
 ): LinesMesh[] {
+  // Remove completamente quaisquer linhas de contorno ou fios pretos dos carros
   const allNodes = [rootNode, ...rootNode.getDescendants(false)];
-  const byClean = (target: string) =>
-    allNodes.find((n) => stripPrefix(n.name, prefix) === target);
-
-  // Build crisp low-poly crease & panel outlines per articulated body assembly
-  // (geometry normals, mirrors, and glass clearance are already baked in Blender CLI)
-  const outlines: LinesMesh[] = [];
-
-  const bodyShell = byClean('BodyShell') as TransformNode | undefined;
-  if (bodyShell) {
-    const bodyOutlineParts = new Set([
-      'CarBody_Main',
-      'Roof_And_Pillars',
-      'Widebody_Flares',
-      'FrontBumper_Fascia',
-      'FrontSplitter_Lip',
-      'RearSpoiler_Ducktail',
-      'RearSpoiler_Wing',
-      'RearSpoiler_ThirdBrake',
-      'Roof_SharkFinAntenna',
-      'RearHatch_Wiper',
-      'RearDiffuser_MatteBlack',
-      'RearDiffuser_RedStripe',
-      'TailPanel_MatteBlack',
-      'FrontGrille_Backing',
-      'Trim_GrilleBezel',
-      'Headlight_Bezels',
-      'Rear_LicensePlate',
-      'TaillightReverseStrip',
-      'Exhaust_RearDualTips',
-    ]);
-    const bodyMeshes: Mesh[] = [];
-    for (const child of bodyShell.getDescendants(false)) {
-      if (!(child instanceof Mesh)) continue;
-      const clean = stripPrefix(child.name, prefix).replace(/_primitive\d+$/, '');
-      if (bodyOutlineParts.has(clean)) {
-        bodyMeshes.push(child);
+  for (const node of allNodes) {
+    if (node instanceof AbstractMesh) {
+      if (typeof node.disableEdgesRendering === 'function') {
+        node.disableEdgesRendering();
+      }
+      if (node instanceof Mesh) {
+        try {
+          node.convertToFlatShadedMesh();
+        } catch {
+          // ignora se já for flat-shaded ou sem vértices
+        }
+      }
+      if (node.material && 'wireframe' in node.material) {
+        (node.material as { wireframe: boolean }).wireframe = false;
+      }
+      const lower = (node.name || '').toLowerCase();
+      if (lower.includes('creaselines') || lower.includes('outline')) {
+        node.dispose();
       }
     }
-    const bodyLines = buildGroupCreaseLines(
-      bodyShell,
-      bodyMeshes,
-      scene,
-      `${prefix}CreaseLines_Body`,
-      0.86,
-      true,
-    );
-    if (bodyLines) outlines.push(bodyLines);
   }
-
-  const hoodPivot = byClean('HoodPivot') as TransformNode | undefined;
-  if (hoodPivot) {
-    const hoodMeshes = hoodPivot
-      .getDescendants(false)
-      .filter(
-        (c): c is Mesh =>
-          c instanceof Mesh && stripPrefix(c.name, prefix).replace(/_primitive\d+$/, '') === 'Hood_Panel',
-      );
-    const hoodLines = buildGroupCreaseLines(
-      hoodPivot,
-      hoodMeshes,
-      scene,
-      `${prefix}CreaseLines_Hood`,
-      0.88,
-      true,
-    );
-    if (hoodLines) outlines.push(hoodLines);
-  }
-
-  for (const side of ['FL', 'FR']) {
-    const doorPivot = byClean(`Door_${side}_Pivot`) as TransformNode | undefined;
-    if (!doorPivot) continue;
-    const doorMeshes = doorPivot.getDescendants(false).filter((c): c is Mesh => {
-      if (!(c instanceof Mesh)) return false;
-      const clean = stripPrefix(c.name, prefix).replace(/_primitive\d+$/, '');
-      return clean === `Door_${side}_Panel` || clean === `Door_${side}_Mirror`;
-    });
-    const doorLines = buildGroupCreaseLines(
-      doorPivot,
-      doorMeshes,
-      scene,
-      `${prefix}CreaseLines_Door_${side}`,
-      0.86,
-      true,
-    );
-    if (doorLines) outlines.push(doorLines);
-  }
-
-  return outlines;
+  return [];
 }
 
 export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
@@ -1379,6 +1183,26 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
   const visited = new Set<Material>();
 
   for (const n of allNodes) {
+    if (n instanceof AbstractMesh) {
+      if (typeof n.disableEdgesRendering === 'function') {
+        n.disableEdgesRendering();
+      }
+      if (n instanceof Mesh) {
+        try {
+          n.convertToFlatShadedMesh();
+        } catch {
+          // ignora se já for flat-shaded ou sem vértices
+        }
+      }
+      if (n.material) {
+        if ('wireframe' in n.material) {
+          (n.material as { wireframe: boolean }).wireframe = false;
+        }
+        if ('pointsCloud' in n.material) {
+          (n.material as { pointsCloud: boolean }).pointsCloud = false;
+        }
+      }
+    }
     if (!(n instanceof AbstractMesh) || !n.material) continue;
     const mat = n.material;
     if (!(mat instanceof PBRMaterial) || visited.has(mat)) continue;
@@ -1458,8 +1282,8 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.clearCoat.isTintEnabled = false;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
       mat.albedoColor = Color3.FromHexString('#4a0602');
-      mat.emissiveColor = Color3.FromHexString('#ff3300');
-      mat.emissiveIntensity = 1.9;
+      mat.emissiveColor = Color3.FromHexString('#ff2a00');
+      mat.emissiveIntensity = 1.8;
       mat.metallic = 0.04;
       mat.roughness = 0.22;
     } else if (mat.name.includes('Chrome_Mirror')) {
@@ -1900,7 +1724,7 @@ export function extractCarRig(rootNode: TransformNode, prefix = 'player_'): CarR
     suspRR,
     rearAxle,
     headlightMat: getEmissiveMat('HeadlightLamps', '#fff2d4'),
-    taillightMat: getEmissiveMat('TaillightLamps', '#ff3300'),
+    taillightMat: getEmissiveMat('TaillightLamps', '#ff2a00'),
     markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
     rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
     exteriorPaintMeshes,
@@ -2879,7 +2703,7 @@ export class ChallengerMechanicsController {
     }
 
     if (this.rig.taillightMat) {
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.4 : flags.headlightsOn ? 1.9 : 1.1;
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.25 : flags.headlightsOn ? 1.8 : 1.1;
     }
 
     const tailReflectEnabled = !isSoftwareGl && (flags.headlightsOn || isBraking);

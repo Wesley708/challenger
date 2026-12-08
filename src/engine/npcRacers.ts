@@ -2,6 +2,7 @@ import {
   AbstractMesh,
   AssetContainer,
   Color3,
+  Mesh,
   PBRMaterial,
   PhysicsBody,
   PhysicsMotionType,
@@ -216,8 +217,8 @@ export class NpcRacerManager {
               if (!tl) {
                 tl = m.clone(`${prefix}Taillight`);
                 tl.albedoColor = Color3.FromHexString('#4a0602');
-                tl.emissiveColor = Color3.FromHexString('#ff3300');
-                tl.emissiveIntensity = 1.9;
+                tl.emissiveColor = Color3.FromHexString('#ff2a00');
+                tl.emissiveIntensity = 1.8;
                 customPaintCache.set(m.name, tl);
               }
               node.material = tl;
@@ -235,6 +236,22 @@ export class NpcRacerManager {
         shadowGenerator,
         preserveEmissive: true,
       });
+
+      for (const m of root.getChildMeshes(false)) {
+        if (typeof m.disableEdgesRendering === 'function') {
+          m.disableEdgesRendering();
+        }
+        if (m instanceof Mesh) {
+          try {
+            m.convertToFlatShadedMesh();
+          } catch {
+            // ignore
+          }
+        }
+        if (m.material && 'wireframe' in m.material) {
+          (m.material as { wireframe: boolean }).wireframe = false;
+        }
+      }
 
       const blobShadow = criarSombraContato(scene, 2.3, 4.6);
       blobShadow.parent = root;

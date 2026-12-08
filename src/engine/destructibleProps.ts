@@ -658,6 +658,19 @@ export class DestructibleWorldManager {
         mesh.material = customMat;
       }
     }
+    if (mesh) {
+      if (typeof mesh.disableEdgesRendering === 'function') {
+        mesh.disableEdgesRendering();
+      }
+      try {
+        mesh.convertToFlatShadedMesh();
+      } catch {
+        // ignore
+      }
+      if (mesh.material && 'wireframe' in mesh.material) {
+        (mesh.material as { wireframe: boolean }).wireframe = false;
+      }
+    }
     return mesh;
   }
 

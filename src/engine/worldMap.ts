@@ -85,7 +85,7 @@ export interface WorldBuildResult {
 }
 
 /** Unified Sunset Vector pointing TOWARD the low sun (opposite directional light (-0.65, -0.28, 0.70)) */
-export const SUN_DIR = new Vector3(0.65, 0.26, -0.71).normalize();
+export const SUN_DIR = new Vector3(0.65, 0.28, -0.70).normalize();
 
 export interface LowPolyStyleOptions {
   isCarro?: boolean;
@@ -107,6 +107,7 @@ export function aplicarEstiloLowPoly(
     material?: unknown;
     receiveShadows?: boolean;
     convertToFlatShadedMesh?: () => unknown;
+    disableEdgesRendering?: () => unknown;
   }>,
   {
     isCarro = false,
@@ -119,17 +120,43 @@ export function aplicarEstiloLowPoly(
 ): void {
   const geometriasConvertidas = new Set<string>();
   meshes.forEach((raw) => {
-    if (!(raw instanceof Mesh)) return;
-    const geom = raw.geometry;
-    if (!geom) return;
+    // Garante que nenhum contorno ou linha preta seja renderizado
+    if (typeof (raw as { disableEdgesRendering?: () => void }).disableEdgesRendering === 'function') {
+      (raw as { disableEdgesRendering: () => void }).disableEdgesRendering();
+    }
+    const rawLower = ((raw as { name?: string }).name || '').toLowerCase();
+    if (rawLower.includes('creaselines') || rawLower.includes('outline')) {
+      if (typeof (raw as { dispose?: () => void }).dispose === 'function') {
+        (raw as { dispose: () => void }).dispose();
+      }
+      return;
+    }
+
+    if (!(raw instanceof Mesh)) {
+      if (raw.material && typeof raw.material === 'object') {
+        const anyMat = raw.material as { wireframe?: boolean; pointsCloud?: boolean };
+        if ('wireframe' in anyMat) anyMat.wireframe = false;
+        if ('pointsCloud' in anyMat) anyMat.pointsCloud = false;
+      }
+      return;
+    }
     const mesh = raw;
     const meshLower = (mesh.name || '').toLowerCase();
-    if (meshLower.includes('creaselines')) return;
 
-    // Garante facetas nítidas sem duplicar trabalho em instâncias
-    if (!geometriasConvertidas.has(geom.id)) {
-      mesh.convertToFlatShadedMesh();
-      geometriasConvertidas.add(geom.id);
+    // Força convertToFlatShadedMesh() para que o sombreamento seja puramente facetado pelas faces dos polígonos
+    const geom = mesh.geometry;
+    if (geom) {
+      if (!geometriasConvertidas.has(geom.id) || isCarro) {
+        try {
+          mesh.convertToFlatShadedMesh();
+          if (mesh.geometry) {
+            geometriasConvertidas.add(mesh.geometry.id);
+          }
+        } catch {
+          // caso não possa ser convertida
+        }
+        geometriasConvertidas.add(geom.id);
+      }
     }
 
     if (gerarSombra && shadowGenerator && !meshLower.includes('glass')) {
@@ -139,6 +166,12 @@ export function aplicarEstiloLowPoly(
 
     if (mesh.material) {
       const mat = mesh.material;
+      if ('wireframe' in mat) {
+        (mat as { wireframe: boolean }).wireframe = false;
+      }
+      if ('pointsCloud' in mat) {
+        (mat as { pointsCloud: boolean }).pointsCloud = false;
+      }
       const matName = (mat.name || '').toLowerCase();
       const nome = matName || meshLower;
       const isGlass = nome.includes('glass') || nome.includes('window') || nome.includes('vidro');
@@ -249,22 +282,19 @@ export function aplicarEstiloLowPoly(
         nome.includes('lanterna') ||
         nome.includes('taillight') ||
         (nome.includes('brake') && !nome.includes('caliper') && !nome.includes('rotor'));
-      const isBulbOrLamp =
-        nome.includes('bulb') ||
-        nome.includes('poste') ||
-        nome.includes('emissive') ||
-        nome.includes('bridgeamber') ||
-        meshLower.includes('bulb') ||
-        (nome.includes('lamp') && !nome.includes('head'));
       if (
         !preserveEmissive &&
         !isHeadlight &&
-        (isTaillight || isBulbOrLamp)
+        (isTaillight ||
+          nome.includes('bulb') ||
+          nome.includes('poste') ||
+          nome.includes('emissive') ||
+          (nome.includes('lamp') && !nome.includes('head')))
       ) {
         if (mat instanceof PBRMaterial || mat instanceof StandardMaterial) {
-          mat.emissiveColor = Color3.FromHexString(isTaillight ? '#ff3300' : '#ffaa44');
+          mat.emissiveColor = Color3.FromHexString(isTaillight ? '#ff2a00' : '#ff5500');
           if (mat instanceof PBRMaterial) {
-            mat.emissiveIntensity = isTaillight ? 1.9 : 2.2;
+            mat.emissiveIntensity = isTaillight ? 1.8 : 2.2;
           }
         }
       }
@@ -273,19 +303,18 @@ export function aplicarEstiloLowPoly(
 }
 
 export function criarCeuPorDoSol(scene: Scene): Mesh {
-  const skyTexture = new DynamicTexture('skyGrad', { width: 1, height: 256 }, scene, false, Texture.BILINEAR_SAMPLINGMODE);
+  const skyTexture = new DynamicTexture('skyGrad', { width: 1, height: 256 }, scene, false);
   skyTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
   skyTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
   const ctx = skyTexture.getContext();
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
   // CreateSphere (useOpenGLOrientationForUV = false) mapeia v=0 no topo (+Y), v=0.5 no horizonte e v=1.0 na base (-Y).
   // Com update(false), y=0 da canvas vai direto para o topo (v=0) e y=256 para a base (v=1).
-  grad.addColorStop(0.0, '#2b1d42'); // Zênite (+90°): roxo crepúsculo
-  grad.addColorStop(0.395, '#2b1d42'); // Topo do enquadramento (~+19°): roxo crepúsculo profundo
-  grad.addColorStop(0.432, '#874b68'); // Transição média-alta (~+12°): violeta-magenta quente
-  grad.addColorStop(0.465, '#d96b43'); // Meio do céu (~+6°): coral quente
-  grad.addColorStop(0.50, '#ffbe76'); // Horizonte (0°): âmbar dourado
-  grad.addColorStop(0.56, '#e89b6b'); // Base abaixo do horizonte combinando com a névoa
+  grad.addColorStop(0.0, '#2b1d42'); // Topo: roxo escuro
+  grad.addColorStop(0.38, '#2b1d42'); // Alto (~21° acima do horizonte): roxo escuro visível no enquadramento
+  grad.addColorStop(0.445, '#d96b43'); // Meio (~10° acima do horizonte): coral
+  grad.addColorStop(0.50, '#ffbe76'); // Horizonte (0°): dourado
+  grad.addColorStop(0.58, '#e89b6b'); // Base abaixo do horizonte
   grad.addColorStop(1.0, '#e89b6b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1, 256);
@@ -293,41 +322,31 @@ export function criarCeuPorDoSol(scene: Scene): Mesh {
 
   const skyMat = new StandardMaterial('skyMat', scene);
   skyMat.emissiveTexture = skyTexture;
-  skyMat.diffuseColor = Color3.Black();
-  skyMat.specularColor = Color3.Black();
-  skyMat.ambientColor = Color3.Black();
   skyMat.disableLighting = true;
   skyMat.fogEnabled = false;
   skyMat.backFaceCulling = false;
   skyMat.disableDepthWrite = true;
 
-  const skyDome = MeshBuilder.CreateSphere('skyDome', { diameter: 800, segments: 24 }, scene);
+  const skyDome = MeshBuilder.CreateSphere('skyDome', { diameter: 800, segments: 16 }, scene);
   skyDome.material = skyMat;
   skyDome.parent = null; // CRÍTICO: parent DEVE ser null para que infiniteDistance funcione no Babylon.js!
   skyDome.infiniteDistance = true;
-  skyDome.alwaysSelectAsActiveMesh = true;
   skyDome.applyFog = false;
   skyDome.isPickable = false;
-  skyDome.receiveShadows = false;
   return skyDome;
 }
 
 export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.6): Mesh {
-  const texSize = 128;
-  const tex = new DynamicTexture('blobShadowTex', texSize, scene, false);
+  const tex = new DynamicTexture('blobShadowTex', 64, scene, false);
   const ctx = tex.getContext();
-  const half = texSize * 0.5;
-  ctx.clearRect(0, 0, texSize, texSize);
-  const grad = ctx.createRadialGradient(half, half, 6, half, half, half - 2);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.88)');
-  grad.addColorStop(0.54, 'rgba(0, 0, 0, 0.52)');
-  grad.addColorStop(0.80, 'rgba(0, 0, 0, 0.16)');
+  ctx.clearRect(0, 0, 64, 64);
+  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.85)');
+  grad.addColorStop(0.58, 'rgba(0, 0, 0, 0.48)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, texSize, texSize);
+  ctx.fillRect(0, 0, 64, 64);
   tex.hasAlpha = true;
-  tex.wrapU = DynamicTexture.CLAMP_ADDRESSMODE;
-  tex.wrapV = DynamicTexture.CLAMP_ADDRESSMODE;
   tex.update(false);
 
   const mat = new StandardMaterial('blobShadowMat', scene);
@@ -336,11 +355,10 @@ export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.
   mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
   mat.diffuseColor = Color3.Black();
   mat.emissiveColor = Color3.Black();
-  mat.specularColor = Color3.Black();
   mat.disableLighting = true;
   mat.disableDepthWrite = true;
   mat.backFaceCulling = false;
-  mat.zOffset = -6;
+  mat.zOffset = -4;
 
   const plane = MeshBuilder.CreateGround('blobShadow', { width: largura, height: comprimento }, scene);
   plane.material = mat;
@@ -352,18 +370,17 @@ export function criarSombraContato(scene: Scene, largura = 2.3, comprimento = 4.
 
 function criarNuvensLowPoly(scene: Scene): Mesh | null {
   const cloudMat = new StandardMaterial('lowPolyCloudMat', scene);
-  cloudMat.diffuseColor = Color3.FromHexString('#ffe3c2');
-  cloudMat.emissiveColor = Color3.FromHexString('#5c3747');
+  cloudMat.diffuseColor = Color3.FromHexString('#ffd6b3');
+  cloudMat.emissiveColor = Color3.FromHexString('#4a2c38');
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
 
   const cloudParts: Mesh[] = [];
   const cloudConfigs = [
     { az: 1.72, dist: 315, y: 74, puffs: 4, spread: 34, scale: 1.15 },
-    { az: 1.18, dist: 335, y: 80, puffs: 4, spread: 38, scale: 1.25 },
-    { az: 1.46, dist: 350, y: 50, puffs: 3, spread: 24, scale: 0.80 },
-    { az: 2.15, dist: 325, y: 66, puffs: 4, spread: 32, scale: 1.08 },
-    { az: 2.75, dist: 330, y: 58, puffs: 3, spread: 26, scale: 0.92 },
+    { az: 1.18, dist: 335, y: 82, puffs: 4, spread: 38, scale: 1.25 },
+    { az: 1.46, dist: 350, y: 52, puffs: 3, spread: 24, scale: 0.78 },
+    { az: 2.38, dist: 325, y: 68, puffs: 3, spread: 30, scale: 1.05 },
     { az: 3.35, dist: 330, y: 76, puffs: 4, spread: 36, scale: 1.18 },
     { az: 4.25, dist: 320, y: 64, puffs: 3, spread: 28, scale: 1.0 },
     { az: 5.15, dist: 340, y: 80, puffs: 4, spread: 34, scale: 1.12 },
@@ -408,6 +425,8 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
   if (mergedClouds) {
     mergedClouds.name = 'lowPolySunsetClouds';
     mergedClouds.convertToFlatShadedMesh();
+    mergedClouds.disableEdgesRendering();
+    cloudMat.wireframe = false;
     mergedClouds.material = cloudMat;
     mergedClouds.parent = null; // CRÍTICO: parent DEVE ser null para infiniteDistance funcionar!
     mergedClouds.infiniteDistance = true;
@@ -1273,58 +1292,38 @@ function createLowPolyAsphaltTexture(
   const albedo = new DynamicTexture('asphaltTex', { width: size, height: size }, scene, true);
   const ctx = albedo.getContext() as unknown as CanvasRenderingContext2D;
 
-  // Base fosca cinza-chumbo (#383a42)
+  // Base fosca cinza-chumbo escuro (#383a42)
   ctx.fillStyle = '#383a42';
   ctx.fillRect(0, 0, size, size);
 
-  // Faixas longitudinais sutis de desgaste de borracha ao longo das duas faixas de rodagem
+  // Faixas longitudinais sutis de desgaste de pneu ao longo das duas pistas
   for (const laneU of [0.21, 0.34, 0.66, 0.79]) {
     const cx = laneU * size;
-    const halfW = size * 0.052;
+    const halfW = size * 0.048;
     const gTrack = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
-    gTrack.addColorStop(0, 'rgba(34, 36, 44, 0.0)');
-    gTrack.addColorStop(0.5, 'rgba(34, 36, 44, 0.44)');
-    gTrack.addColorStop(1, 'rgba(34, 36, 44, 0.0)');
+    gTrack.addColorStop(0, 'rgba(38, 40, 48, 0.0)');
+    gTrack.addColorStop(0.5, 'rgba(38, 40, 48, 0.42)');
+    gTrack.addColorStop(1, 'rgba(38, 40, 48, 0.0)');
     ctx.fillStyle = gTrack;
     ctx.fillRect(cx - halfW, 0, halfW * 2, size);
   }
 
-  // Marcas longitudinais sutis de movimento e atrito no sentido da pista (sem emenda vertical)
-  const streakCount = lowRes ? 44 : 76;
-  for (let i = 0; i < streakCount; i++) {
-    const u = 0.07 + (((i * 0.61803398875) % 1) * 0.86);
-    const sx = u * size;
-    const sw = Math.max(1.2, (size / 1024) * (1.6 + (i % 4) * 0.9));
-    const sy = ((i * 197) % size);
-    const sh = size * (0.14 + (i % 5) * 0.055);
-    const isLight = i % 3 === 0;
-    const alpha = isLight ? 0.10 + (i % 3) * 0.03 : 0.18 + (i % 4) * 0.04;
-    ctx.fillStyle = isLight
-      ? `rgba(74, 78, 90, ${alpha.toFixed(2)})`
-      : `rgba(34, 36, 44, ${alpha.toFixed(2)})`;
-
-    ctx.fillRect(sx, sy, sw, Math.min(sh, size - sy));
-    if (sy + sh > size) {
-      ctx.fillRect(sx, 0, sw, sy + sh - size);
-    }
-  }
-
   // Faixas brancas laterais contínuas bem nítidas
   const edgeOffset = Math.round(size * 0.022);
-  const edgeThick = Math.max(5, Math.round(size * 0.016));
-  ctx.fillStyle = '#f5f7fa';
+  const edgeThick = Math.max(5, Math.round(size * 0.015));
+  ctx.fillStyle = '#f2f4f8';
   ctx.fillRect(edgeOffset, 0, edgeThick, size);
   ctx.fillRect(size - edgeOffset - edgeThick, 0, edgeThick, size);
 
   // Faixa central branca tracejada bem nítida
-  const dashW = Math.max(4, Math.round(size * 0.015));
+  const dashW = Math.max(4, Math.round(size * 0.014));
   const dashH = Math.round(size * 0.25);
   ctx.fillRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.08), dashW, dashH);
   ctx.fillRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.58), dashW, dashH);
 
   albedo.wrapU = Texture.CLAMP_ADDRESSMODE;
   albedo.wrapV = Texture.WRAP_ADDRESSMODE;
-  albedo.anisotropicFilteringLevel = Math.max(4, maxAniso);
+  albedo.anisotropicFilteringLevel = maxAniso;
   albedo.update(true);
 
   return albedo;
@@ -1338,21 +1337,21 @@ function createSkidMarkTexture(scene: Scene, maxAniso: number): DynamicTexture {
   const ctx = tex.getContext();
   ctx.clearRect(0, 0, 256, 256);
 
-  for (const cx of [52, 204]) {
-    const g = ctx.createLinearGradient(cx - 30, 0, cx + 30, 0);
-    g.addColorStop(0, 'rgba(16, 18, 24, 0)');
-    g.addColorStop(0.22, 'rgba(18, 20, 26, 0.68)');
-    g.addColorStop(0.5, 'rgba(12, 14, 20, 0.90)');
-    g.addColorStop(0.78, 'rgba(18, 20, 26, 0.68)');
-    g.addColorStop(1, 'rgba(16, 18, 24, 0)');
+  for (const cx of [54, 202]) {
+    const g = ctx.createLinearGradient(cx - 34, 0, cx + 34, 0);
+    g.addColorStop(0, 'rgba(20, 22, 28, 0)');
+    g.addColorStop(0.26, 'rgba(22, 24, 30, 0.58)');
+    g.addColorStop(0.5, 'rgba(18, 20, 26, 0.78)');
+    g.addColorStop(0.74, 'rgba(22, 24, 30, 0.58)');
+    g.addColorStop(1, 'rgba(20, 22, 28, 0)');
     ctx.fillStyle = g;
-    ctx.fillRect(cx - 30, 0, 60, 256);
+    ctx.fillRect(cx - 34, 0, 68, 256);
   }
 
   tex.hasAlpha = true;
   tex.wrapU = Texture.CLAMP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.anisotropicFilteringLevel = Math.max(4, maxAniso);
+  tex.anisotropicFilteringLevel = maxAniso;
   tex.update(true);
   return tex;
 }
@@ -2066,7 +2065,6 @@ function loadThinInstancedGlb(
   fileName: string,
   selectTransforms: (
     meshName: string,
-    mesh?: Mesh,
   ) => Array<{ pos: Vector3; yaw?: number; scale?: Vector3; color?: [number, number, number] }> | null,
   options?: {
     receiveShadows?: boolean;
@@ -2086,7 +2084,7 @@ function loadThinInstancedGlb(
       const activeMeshes: Mesh[] = [];
       for (const m of result.meshes) {
         if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
-        const transforms = selectTransforms(m.name, m);
+        const transforms = selectTransforms(m.name);
         if (!transforms) continue;
         m.computeWorldMatrix(true);
         m.bakeTransformIntoVertices(m.computeWorldMatrix(true));
@@ -2418,8 +2416,7 @@ export function buildDrivingWorld(
     return Math.sqrt(minSq);
   };
 
-  const mountainSlopeInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
-  const mountainSnowInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  const mountainInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
   const mountainCount = 98;
   for (let i = 0; i < mountainCount; i++) {
@@ -2430,18 +2427,18 @@ export function buildDrivingWorld(
 
     const wScale =
       tier === 0
-        ? 1.04 + (i % 4) * 0.10
+        ? 1.06 + (i % 4) * 0.10
         : tier === 1
-          ? 1.30 + (i % 4) * 0.12
-          : 1.62 + (i % 3) * 0.18;
+          ? 1.32 + (i % 4) * 0.12
+          : 1.65 + (i % 3) * 0.18;
     const hScale =
       tier === 0
-        ? 0.56 + ((i * 7) % 5) * 0.055
+        ? 0.56 + ((i * 7) % 5) * 0.05
         : tier === 1
-          ? 0.84 + ((i * 7) % 5) * 0.065
-          : 1.12 + ((i * 5) % 4) * 0.08;
-    let radX = (tier === 0 ? 745 : tier === 1 ? 920 : 1160) + (i % 3) * 28;
-    let radZ = (tier === 0 ? 765 : tier === 1 ? 940 : 1185) + (i % 3) * 28;
+          ? 0.72 + ((i * 7) % 5) * 0.06
+          : 0.90 + ((i * 5) % 4) * 0.07;
+    let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
+    let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
     let mx = 165 + Math.cos(ang) * radX;
     let mz = 45 + Math.sin(ang) * radZ;
 
@@ -2456,83 +2453,54 @@ export function buildDrivingWorld(
     }
 
     const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
-    // Camadas de profundidade com encostas marrom-arroxeadas (#7a635c) progressivamente mais frias/distantes
-    const slopeColor: [number, number, number] =
-      tier === 0
-        ? [1.04 + sunFacing * 0.06, 0.98 + sunFacing * 0.05, 0.95]
+    const color: [number, number, number] =
+      tier === 2
+        ? [0.96 + sunFacing * 0.08, 0.78 + sunFacing * 0.08, 0.70]
         : tier === 1
-          ? [0.92 + sunFacing * 0.05, 0.84 + sunFacing * 0.04, 0.88]
-          : [0.83 + sunFacing * 0.05, 0.75 + sunFacing * 0.04, 0.84];
-    // Neve branca (#f5efe6) bem marcada no topo das montanhas mais altas (camadas 1 e 2 + picos maiores)
-    const snowColor: [number, number, number] =
-      tier === 0
-        ? [0.54, 0.44, 0.43]
-        : tier === 1
-          ? [1.02, 1.01, 1.0]
-          : [1.04, 1.03, 1.02];
+          ? [0.98 + sunFacing * 0.08, 0.84 + sunFacing * 0.08, 0.76]
+          : [1.02 + sunFacing * 0.08, 0.90 + sunFacing * 0.06, 0.82];
 
-    const pos = new Vector3(mx, -4, mz);
-    const yaw = ang + Math.PI * 0.5 + ((i % 5) - 2) * 0.12;
-    const scale = new Vector3(wScale, hScale, wScale * 0.94);
-
-    mountainSlopeInstances.push({ pos, yaw, scale, color: slopeColor });
-    mountainSnowInstances.push({ pos, yaw, scale, color: snowColor });
+    mountainInstances.push({
+      pos: new Vector3(mx, -4, mz),
+      yaw: ang + Math.PI * 0.5 + ((i % 5) - 2) * 0.12,
+      scale: new Vector3(wScale, hScale, wScale * 0.94),
+      color,
+    });
   }
-  loadThinInstancedGlb(
-    scene,
-    worldRoot,
-    'mountain_range.glb',
-    (meshName, mesh) => {
-      const matName = (mesh?.material?.name || meshName).toLowerCase();
-      return matName.includes('snow') || meshName.endsWith('primitive5')
-        ? mountainSnowInstances
-        : mountainSlopeInstances;
-    },
-    {
-      receiveShadows: false,
-      castShadows: false,
-      disableFog: true,
-      alwaysActive: true,
-      transformMesh: (m) => {
-        const pos = m.getVerticesData(VertexBuffer.PositionKind);
-        if (!pos) return;
-        // Mantém picos piramidais marcantes e bem delineados no horizonte
-        for (let vi = 1; vi < pos.length; vi += 3) {
-          const y = pos[vi];
-          if (y > 30) {
-            pos[vi] = 30 + 96 * Math.tanh((y - 30) / 108);
+  loadThinInstancedGlb(scene, worldRoot, 'mountain_range.glb', () => mountainInstances, {
+    receiveShadows: false,
+    castShadows: false,
+    disableFog: true,
+    alwaysActive: true,
+    transformMesh: (m) => {
+      const pos = m.getVerticesData(VertexBuffer.PositionKind);
+      const idx = m.getIndices();
+      if (!pos) return;
+      const oldNorm = m.getVerticesData(VertexBuffer.NormalKind);
+      // Soften and round tall needle spikes into broad, natural mountain crests
+      for (let vi = 1; vi < pos.length; vi += 3) {
+        const y = pos[vi];
+        if (y > 20) {
+          pos[vi] = 20 + 52 * Math.tanh((y - 20) / 62);
+        }
+      }
+      m.setVerticesData(VertexBuffer.PositionKind, pos);
+      if (idx && idx.length > 0) {
+        const norms = new Float32Array(pos.length);
+        VertexData.ComputeNormals(pos, idx, norms, { useRightHandedSystem: true });
+        if (oldNorm && oldNorm.length === norms.length) {
+          let dotSum = 0;
+          for (let ni = 0; ni < norms.length; ni += 3) {
+            dotSum += norms[ni] * oldNorm[ni] + norms[ni + 1] * oldNorm[ni + 1] + norms[ni + 2] * oldNorm[ni + 2];
+          }
+          if (dotSum < 0) {
+            for (let ni = 0; ni < norms.length; ni++) norms[ni] = -norms[ni];
           }
         }
-        m.setVerticesData(VertexBuffer.PositionKind, pos);
-        m.convertToFlatShadedMesh();
-
-        if (m.material instanceof PBRMaterial) {
-          const matName = (m.material.name || '').toLowerCase();
-          if (matName.includes('snow')) {
-            m.material.albedoColor = Color3.FromHexString('#f5efe6');
-            m.material.roughness = 0.78;
-          } else if (matName.includes('slatedark')) {
-            m.material.albedoColor = Color3.FromHexString('#594647');
-            m.material.roughness = 0.90;
-          } else if (matName.includes('slate')) {
-            m.material.albedoColor = Color3.FromHexString('#846c64');
-            m.material.roughness = 0.89;
-          } else if (matName.includes('ochremid')) {
-            m.material.albedoColor = Color3.FromHexString('#6f5853');
-            m.material.roughness = 0.90;
-          } else if (matName.includes('sage')) {
-            m.material.albedoColor = Color3.FromHexString('#6b5e54');
-            m.material.roughness = 0.90;
-          } else {
-            m.material.albedoColor = Color3.FromHexString('#7a635c');
-            m.material.roughness = 0.91;
-          }
-          m.material.metallic = 0.0;
-          m.material.environmentIntensity = 0.4;
-        }
-      },
+        m.setVerticesData(VertexBuffer.NormalKind, norms);
+      }
     },
-  );
+  });
 
   // 2c. Layered Airy Sky-Blue Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
@@ -2618,10 +2586,12 @@ export function buildDrivingWorld(
   wVd.indices = wIdx;
   wVd.applyToMesh(waterMesh, false);
   waterMesh.convertToFlatShadedMesh();
+  waterMesh.disableEdgesRendering();
 
   waterMesh.parent = worldRoot;
   waterMesh.position.set(520, WATER_LEVEL, -140);
   const waterMat = new PBRMaterial('waterMat', scene);
+  waterMat.wireframe = false;
   waterMat.albedoTexture = waterTex;
   waterMat.bumpTexture = waterBumpTex;
   waterMat.bumpTexture.level = 0.72;
@@ -2821,14 +2791,16 @@ export function buildDrivingWorld(
   roadVd.uvs = roadUvs;
   roadVd.indices = roadIndices;
   roadVd.applyToMesh(roadMesh, false);
+  roadMesh.disableEdgesRendering();
 
   const roadMat = new PBRMaterial('roadMat', scene);
+  roadMat.wireframe = false;
   roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
   roadMat.albedoColor = Color3.White();
-  roadMat.roughness = 0.88;
+  roadMat.roughness = 0.9;
   roadMat.metallic = 0.0;
   roadMat.environmentIntensity = 0.4;
-  roadMat.specularIntensity = 0.14;
+  roadMat.specularIntensity = 0.16;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
   roadMat.maxSimultaneousLights = 4;
@@ -2931,42 +2903,40 @@ export function buildDrivingWorld(
     const wpAhead = Math.round(((i + 7) / segments) * (TRACK_WAYPOINTS.length - 1)) % TRACK_WAYPOINTS.length;
     const curvAhead = TRACK_WAYPOINTS[wpAhead].curvature;
 
-    const peak = Math.max(curv, curvAhead * 0.94);
-    if (peak > 0.0014) {
-      const norm = Math.min(1, (peak - 0.0014) / 0.0038);
+    const peak = Math.max(curv, curvAhead * 0.92);
+    if (peak > 0.0017) {
+      const norm = Math.min(1, (peak - 0.0017) / 0.0042);
       cornerIntensities[i] = norm;
       const turnDir = Math.abs(crossLocal) > Math.abs(crossAhead) ? crossLocal : crossAhead;
-      // Contorna a tangente da curva: entra aberto, tangencia o apex interno e abre na saída
-      const apexBias = curv - curvAhead * 0.72;
-      const tangentSwing = apexBias >= 0 ? 1.0 : -0.45;
-      cornerOffsets[i] = Math.sign(turnDir) * (2.2 + norm * 2.55) * tangentSwing;
+      // Shift racing skid line toward the inside apex/braking entry
+      cornerOffsets[i] = Math.sign(turnDir) * (1.8 + norm * 2.1);
     }
   }
 
-  // Smooth corner intensities over +/- 4 steps for continuous racing tangent flow
+  // Smooth corner intensities over +/- 3 steps for soft entry/exit fade
   const smoothedIntensity = new Float32Array(segments);
   const smoothedOffset = new Float32Array(segments);
   for (let i = 0; i < segments; i++) {
     let sum = 0;
     let offSum = 0;
-    for (let k = -4; k <= 4; k++) {
+    for (let k = -3; k <= 3; k++) {
       const idx = (i + k + segments) % segments;
       sum += cornerIntensities[idx];
       offSum += cornerOffsets[idx];
     }
-    smoothedIntensity[i] = sum / 9;
-    smoothedOffset[i] = Math.max(-4.8, Math.min(4.8, offSum / 9));
+    smoothedIntensity[i] = sum / 7;
+    smoothedOffset[i] = offSum / 7;
   }
 
-  // Cornering & braking zone dual-tire marks hugging the curve tangent
+  // Cornering & braking zone dual-tire marks
   emitSkidStrip((idx) => {
     const intensity = smoothedIntensity[idx];
     return {
-      active: intensity > 0.06,
+      active: intensity > 0.08,
       latOffset: smoothedOffset[idx],
-      alpha: Math.min(0.46, intensity * 0.52),
+      alpha: Math.min(0.32, intensity * 0.36),
     };
-  }, 2.05);
+  }, 2.1);
 
   // Starting Grid launch burnout & long straightaway rubber racing streaks
   for (const gridLat of [0, -3.1, 3.1, -1.65, 1.85]) {
@@ -3184,8 +3154,10 @@ export function buildDrivingWorld(
     vd.indices = bucket.indices;
     vd.applyToMesh(mesh, false);
     mesh.convertToFlatShadedMesh();
+    mesh.disableEdgesRendering();
 
     const mat = new PBRMaterial(`${name}Mat`, scene);
+    mat.wireframe = false;
     mat.albedoColor = Color3.FromHexString(hex);
     mat.roughness = 0.65;
     mat.metallic = 0.0;
@@ -3210,9 +3182,12 @@ export function buildDrivingWorld(
   gravelVd.uvs = gravelUvs;
   gravelVd.indices = gravelIndices;
   gravelVd.applyToMesh(gravelMesh, false);
+  gravelMesh.convertToFlatShadedMesh();
+  gravelMesh.disableEdgesRendering();
 
   // Gramado lateral limpo em estilo low poly entre a zebra e a mureta (#5e7337, roughness = 0.95)
   const gravelMat = new PBRMaterial('gravelMat', scene);
+  gravelMat.wireframe = false;
   gravelMat.albedoColor = Color3.FromHexString('#5e7337');
   gravelMat.roughness = 0.95;
   gravelMat.metallic = 0.0;
@@ -3262,8 +3237,8 @@ export function buildDrivingWorld(
 
   const bridgeAmberMat = new PBRMaterial('bridgeAmberMat', scene);
   bridgeAmberMat.albedoColor = Color3.FromHexString('#ffd79a');
-  bridgeAmberMat.emissiveColor = Color3.FromHexString('#ffaa44');
-  bridgeAmberMat.emissiveIntensity = 2.2;
+  bridgeAmberMat.emissiveColor = Color3.FromHexString('#ff5500');
+  bridgeAmberMat.emissiveIntensity = 2.5;
   bridgeAmberMat.roughness = 0.25;
   bridgeAmberMat.metallic = 0.1;
 
@@ -4338,44 +4313,23 @@ export function buildDrivingWorld(
 
   SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'street_light.glb', scene)
     .then((result) => {
-      const polePrimitives: Mesh[] = [];
+      let poleMesh: Mesh | null = null;
       let bulbMesh: Mesh | null = null;
       for (const m of result.meshes) {
-        if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
-        if (m.name.includes('Pole')) {
-          m.computeWorldMatrix(true);
-          m.bakeTransformIntoVertices(m.computeWorldMatrix(true));
-          m.convertToFlatShadedMesh();
-          if (m.material instanceof PBRMaterial) {
-            m.material.roughness = 0.88;
-            m.material.metallic = 0.0;
-            m.material.environmentIntensity = 0.4;
-            m.material.clearCoat.isEnabled = false;
-            m.material.maxSimultaneousLights = 4;
-          }
-          polePrimitives.push(m);
-        } else if (m.name.includes('Bulb')) {
-          bulbMesh = m;
-        }
+        if (m.name.includes('Pole')) poleMesh = m as Mesh;
+        if (m.name.includes('Bulb')) bulbMesh = m as Mesh;
       }
-
-      let poleMesh: Mesh | null = null;
-      if (polePrimitives.length === 1) {
-        poleMesh = polePrimitives[0];
-      } else if (polePrimitives.length > 1) {
-        poleMesh = Mesh.MergeMeshes(polePrimitives, true, true, undefined, false, true);
-        if (poleMesh) {
-          poleMesh.name = 'StreetLight_Pole_Merged';
-          poleMesh.convertToFlatShadedMesh();
-        }
-      }
-
       if (poleMesh) {
+        poleMesh.computeWorldMatrix(true);
+        poleMesh.bakeTransformIntoVertices(poleMesh.computeWorldMatrix(true));
         poleMesh.parent = worldRoot;
         poleMesh.position.set(0, 0, 0);
         poleMesh.rotationQuaternion = null;
         poleMesh.rotation.set(0, 0, 0);
         poleMesh.scaling.set(1, 1, 1);
+        if (poleMesh.material && 'maxSimultaneousLights' in poleMesh.material) {
+          (poleMesh.material as any).maxSimultaneousLights = 4;
+        }
       }
       if (bulbMesh) {
         bulbMesh.computeWorldMatrix(true);
@@ -4396,10 +4350,10 @@ export function buildDrivingWorld(
       });
       if (poleMesh) {
         destructibleWorld.registerLampTemplates(poleMesh, bulbMesh, lampInstances.length);
-        applyThinInstances(poleMesh, lampInstances, true, false);
+        applyThinInstances(poleMesh, lampInstances, false, false);
       }
       if (bulbMesh) {
-        applyThinInstances(bulbMesh, lampInstances, true, false);
+        applyThinInstances(bulbMesh, lampInstances, false, false);
       }
       destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
     })
@@ -4438,21 +4392,6 @@ export function buildDrivingWorld(
     shadowGenerator,
     castShadows: true,
     receiveShadows: true,
-    transformMesh: (m) => {
-      m.convertToFlatShadedMesh();
-      if (m.material instanceof PBRMaterial) {
-        const matName = (m.material.name || '').toLowerCase();
-        if (matName.includes('crest')) {
-          m.material.albedoColor = Color3.FromHexString('#f5efe6');
-        } else if (matName.includes('slate')) {
-          m.material.albedoColor = Color3.FromHexString('#6c5651');
-        } else {
-          m.material.albedoColor = Color3.FromHexString('#7a635c');
-        }
-        m.material.roughness = 0.90;
-        m.material.metallic = 0.0;
-      }
-    },
   });
 
   const outcropInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
@@ -5725,10 +5664,12 @@ export function buildDrivingWorld(
     scene,
   );
   pebbleMesh.convertToFlatShadedMesh();
+  pebbleMesh.disableEdgesRendering();
   pebbleMesh.parent = worldRoot;
   pebbleMesh.receiveShadows = true;
 
   const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
+  pebbleMat.wireframe = false;
   pebbleMat.albedoColor = Color3.FromHexString('#8c8881');
   pebbleMat.roughness = 0.92;
   pebbleMat.metallic = 0.0;
