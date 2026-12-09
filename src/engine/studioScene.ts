@@ -56,7 +56,12 @@ import {
   groundHeightAt,
   terrainBedHeightAt,
 } from './mapLayout';
-import { NpcRacerManager } from './npcRacers';
+import {
+  DEFAULT_NPC_TUNING,
+  normalizeNpcTuning,
+  NpcRacerManager,
+  type NpcTuningConfig,
+} from './npcRacers';
 import { CollisionSparksSystem } from './collisionSparks';
 import { type AudioListenerState, V8SoundEngine } from './soundEngine';
 import { SkidMarkSystem, type SkidVehicleSource } from './skidMarks';
@@ -170,6 +175,7 @@ export class ChallengerStudioScene {
     driveMode: 'normal',
   };
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
+  private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
   private lastThrottleTapMs = 0;
@@ -552,6 +558,7 @@ export class ChallengerStudioScene {
         container,
         this.shadowGenerator,
         this.isSoftwareGl,
+        this.npcTuning,
       );
       this.syncGlowLayerMeshes();
 
@@ -1074,12 +1081,12 @@ export class ChallengerStudioScene {
     ) {
       return;
     }
-    if (e.code === 'KeyE') return;
+    if (e.code === 'KeyE' || e.code === 'KeyQ') return;
     if (!e.repeat) {
       if (this.flags.transmissionMode === 'manual') {
         if (e.code === 'KeyF') {
           this.shiftUp();
-        } else if (e.code === 'KeyQ') {
+        } else if (e.code === 'KeyZ') {
           this.shiftDown();
         }
       }
@@ -1414,6 +1421,25 @@ export class ChallengerStudioScene {
 
   public getHandlingTuning(): CarHandlingTuning {
     return { ...this.handlingTuning };
+  }
+
+  public setNpcTuning(next: Partial<NpcTuningConfig>) {
+    this.npcTuning = normalizeNpcTuning({
+      ...this.npcTuning,
+      ...next,
+      perNpc: next.perNpc
+        ? { ...this.npcTuning.perNpc, ...next.perNpc }
+        : this.npcTuning.perNpc,
+    });
+    this.npcManager?.setNpcTuning(this.npcTuning);
+  }
+
+  public getNpcTuning(): NpcTuningConfig {
+    return normalizeNpcTuning(this.npcTuning);
+  }
+
+  public respawnNpcs() {
+    this.npcManager?.respawnNpcs();
   }
 
   public shiftUp() {

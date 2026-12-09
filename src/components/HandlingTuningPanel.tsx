@@ -1,11 +1,12 @@
-import React from 'react';
-import { Gauge, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Copy, Gauge, Check, RotateCcw, SlidersHorizontal, Sparkles, X, Move } from 'lucide-react';
 import {
   type CarHandlingTuning,
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
   type TransmissionMode,
 } from '../engine/carMechanics';
+import { OFFICIAL_HANDLING_PRESETS, OfficialHandlingPreset } from '../engine/handlingPresets';
 
 interface SliderDef {
   key: keyof CarHandlingTuning;
@@ -244,40 +245,133 @@ export function HandlingTuningPanel({
   onChangeTransmissionMode,
   onClose,
 }: HandlingTuningPanelProps) {
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('stock_rt');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Position and resizing state
+  const [pos, setPos] = useState({ x: window.innerWidth - 370, y: 70 });
+  const [size, setSize] = useState({ w: 345, h: 560 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
+  const resizeStartRef = useRef({ x: 0, y: 0, w: 345, h: 560 });
+
   const isModified = (Object.keys(DEFAULT_HANDLING_TUNING) as Array<keyof CarHandlingTuning>).some(
     (k) => Math.abs(tuning[k] - DEFAULT_HANDLING_TUNING[k]) > 0.001,
   );
 
+  const handleSelectPreset = (preset: OfficialHandlingPreset) => {
+    setSelectedPresetId(preset.id);
+    onChangeTuning(preset.tuning);
+  };
+
+  const handleCopyCodeSnippet = () => {
+    const formattedCode = `  {
+    id: 'custom_mode_${Date.now()}',
+    name: 'Meu Modo Personalizado',
+    description: 'Modo customizado criado pelo jogador.',
+    tuning: ${JSON.stringify(tuning, null, 4)},
+  },`;
+    void navigator.clipboard.writeText(formattedCode);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
+  };
+
+  const handlePointerDownDrag = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button') || target.closest('input')) return;
+    setIsDragging(true);
+    dragStartRef.current = { x: e.clientX, y: e.clientY, posX: pos.x, posY: pos.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMoveDrag = (e: React.PointerEvent) => {
+    if (!isDragging) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setPos({
+      x: Math.max(10, Math.min(window.innerWidth - 120, dragStartRef.current.posX + dx)),
+      y: Math.max(10, Math.min(window.innerHeight - 120, dragStartRef.current.posY + dy)),
+    });
+  };
+
+  const handlePointerUpDrag = (e: React.PointerEvent) => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handlePointerDownResize = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    setIsResizing(true);
+    resizeStartRef.current = { x: e.clientX, y: e.clientY, w: size.w, h: size.h };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMoveResize = (e: React.PointerEvent) => {
+    if (!isResizing) return;
+    const dx = e.clientX - resizeStartRef.current.x;
+    const dy = e.clientY - resizeStartRef.current.y;
+    setSize({
+      w: Math.max(280, Math.min(window.innerWidth - 40, resizeStartRef.current.w + dx)),
+      h: Math.max(300, Math.min(window.innerHeight - 80, resizeStartRef.current.h + dy)),
+    });
+  };
+
+  const handlePointerUpResize = (e: React.PointerEvent) => {
+    if (!isResizing) return;
+    setIsResizing(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   return (
     <aside
       aria-label="Configurações de dirigibilidade"
-      className="fixed right-3 top-14 sm:right-5 sm:top-16 z-30 w-[min(88vw,310px)] max-h-[min(68vh,470px)] flex flex-col rounded-xl border border-white/20 bg-[#0b0f17]/88 backdrop-blur-xl shadow-[0_18px_48px_rgba(0,0,0,0.72)] text-white overflow-hidden"
+      className="fixed z-30 flex flex-col rounded-2xl border border-white/35 bg-[#121622]/75 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.65)] text-white overflow-hidden select-none"
+      style={{
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        width: `${size.w}px`,
+        height: `${size.h}px`,
+      }}
     >
-      <header className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-white/12 bg-white/[0.04]">
+      <header
+        onPointerDown={handlePointerDownDrag}
+        onPointerMove={handlePointerMoveDrag}
+        onPointerUp={handlePointerUpDrag}
+        className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/20 bg-white/[0.08] cursor-grab active:cursor-grabbing"
+      >
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-cyan-500/20 border border-cyan-300/40 flex items-center justify-center text-cyan-300 shrink-0">
-            <SlidersHorizontal className="w-3.5 h-3.5" />
+          <div className="w-7 h-7 rounded-xl bg-white/15 border border-white/30 flex items-center justify-center text-white shrink-0 shadow-[0_0_12px_rgba(255,255,255,0.25)]">
+            <SlidersHorizontal className="w-3.5 h-3.5 text-white" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white leading-tight truncate">
-              Dirigibilidade
-            </h2>
-            <p className="text-[10px] text-zinc-400 leading-tight">
-              Ajuste ao vivo · Atalho <span className="font-mono font-semibold text-cyan-300">E</span>
+            <div className="flex items-center gap-1.5">
+              <h2 className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white leading-tight truncate">
+                Dirigibilidade & Modos
+              </h2>
+              <Move className="w-3 h-3 text-white/60" />
+            </div>
+            <p className="text-[10px] text-white/70 leading-tight font-mono">
+              10 Modos Oficiais · Arraste para mover
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onResetTuning}
             disabled={!isModified}
             title="Restaurar todos os valores padrão"
-            className={`h-7 px-2 rounded-lg border text-[10.5px] font-semibold tracking-wide flex items-center gap-1 transition-colors whitespace-nowrap ${
+            className={`h-7 px-2.5 rounded-xl border text-[10.5px] font-semibold tracking-wide flex items-center gap-1 transition-colors whitespace-nowrap ${
               isModified
-                ? 'border-amber-300/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 cursor-pointer'
-                : 'border-white/10 bg-white/5 text-zinc-500 cursor-not-allowed'
+                ? 'border-amber-300/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]'
+                : 'border-white/10 bg-white/5 text-white/40 cursor-not-allowed'
             }`}
           >
             <RotateCcw className="w-3 h-3" />
@@ -289,21 +383,65 @@ export function HandlingTuningPanel({
             onClick={onClose}
             aria-label="Fechar dirigibilidade"
             title="Fechar (E)"
-            className="w-7 h-7 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 flex items-center justify-center text-zinc-200 transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-xl border border-white/30 bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer shadow-[0_0_10px_rgba(255,255,255,0.2)]"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5 custom-scrollbar">
         <section className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[10px] font-display font-bold uppercase tracking-widest text-cyan-300/90">
-            <Gauge className="w-3 h-3" />
-            <span>Modo e Câmbio</span>
+          <div className="flex items-center justify-between text-[10px] font-display font-bold uppercase tracking-widest text-white/90">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3 h-3 text-amber-300" />
+              <span>10 Modos de Direção Oficiais</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyCodeSnippet}
+              title="Copiar configuração atual em formato de código para enviar ao desenvolvedor"
+              className="flex items-center gap-1 text-[9.5px] text-white bg-white/15 border border-white/30 px-2 py-0.5 rounded-lg hover:bg-white/25 transition-colors cursor-pointer shadow-[0_0_10px_rgba(255,255,255,0.2)]"
+            >
+              {copiedCode ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+              <span>{copiedCode ? 'Copiado p/ Enviar!' : 'Mandar p/ IA'}</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
+          <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1 bg-black/35 p-1.5 rounded-xl border border-white/15 shadow-inner">
+            {OFFICIAL_HANDLING_PRESETS.map((preset) => {
+              const active = selectedPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleSelectPreset(preset)}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-white/25 border-white text-white shadow-[0_0_15px_rgba(255,255,255,0.35)]'
+                      : 'bg-white/[0.04] border-white/10 text-white/75 hover:bg-white/[0.1] hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display text-[11px] font-bold tracking-wide uppercase text-white">
+                      {preset.name}
+                    </span>
+                    {active && <span className="text-[9px] font-mono text-white bg-white/25 px-1.5 py-0.5 rounded border border-white/50">ATIVO</span>}
+                  </div>
+                  <p className="text-[10px] text-white/60 leading-snug line-clamp-1">{preset.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="space-y-1.5 pt-1 border-t border-white/15">
+          <div className="flex items-center gap-1.5 text-[10px] font-display font-bold uppercase tracking-widest text-white/90">
+            <Gauge className="w-3 h-3" />
+            <span>Modo Base e Câmbio</span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 bg-black/35 p-1 rounded-xl border border-white/15">
             {(['normal', 'sport', 'drift'] as const).map((mode) => {
               const active = driveMode === mode;
               const label = mode === 'normal' ? 'Normal' : mode === 'sport' ? 'Sport' : 'Drift';
@@ -312,14 +450,10 @@ export function HandlingTuningPanel({
                   key={mode}
                   type="button"
                   onClick={() => onChangeDriveMode(mode)}
-                  className={`h-7 rounded-md font-display text-[11px] font-bold tracking-wider uppercase transition-all cursor-pointer ${
+                  className={`h-7 rounded-lg font-display text-[11px] font-bold tracking-wider uppercase transition-all cursor-pointer ${
                     active
-                      ? mode === 'drift'
-                        ? 'bg-amber-500/30 border border-amber-300/70 text-amber-100 shadow-[0_0_10px_rgba(245,158,11,0.3)]'
-                        : mode === 'sport'
-                          ? 'bg-red-500/30 border border-red-300/70 text-red-100 shadow-[0_0_10px_rgba(239,68,68,0.3)]'
-                          : 'bg-cyan-500/30 border border-cyan-300/70 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.3)]'
-                      : 'border border-transparent text-zinc-400 hover:text-white hover:bg-white/5'
+                      ? 'bg-white/30 border border-white text-white shadow-[0_0_12px_rgba(255,255,255,0.35)]'
+                      : 'border border-transparent text-white/60 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   {label}
@@ -328,19 +462,19 @@ export function HandlingTuningPanel({
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-1 bg-black/40 p-1 rounded-lg border border-white/10">
+          <div className="grid grid-cols-2 gap-1 bg-black/35 p-1 rounded-xl border border-white/15">
             {(['auto', 'manual'] as const).map((tx) => {
               const active = transmissionMode === tx;
-              const label = tx === 'auto' ? 'Câmbio Automático' : 'Manual (Q / F)';
+              const label = tx === 'auto' ? 'Câmbio Automático' : 'Manual (Z / F)';
               return (
                 <button
                   key={tx}
                   type="button"
                   onClick={() => onChangeTransmissionMode(tx)}
-                  className={`h-7 px-1.5 rounded-md text-[10.5px] font-semibold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
+                  className={`h-7 px-1.5 rounded-lg text-[10.5px] font-semibold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-white/20 border border-white/45 text-white'
-                      : 'border border-transparent text-zinc-400 hover:text-white hover:bg-white/5'
+                      ? 'bg-white/35 border border-white text-white'
+                      : 'border border-transparent text-white/60 hover:text-white hover:bg-white/10'
                   }`}
                 >
                   {label}
@@ -351,8 +485,8 @@ export function HandlingTuningPanel({
         </section>
 
         {HANDLING_SECTIONS.map((section) => (
-          <section key={section.id} className="space-y-2 pt-2 border-t border-white/10">
-            <h3 className="font-display text-[10.5px] font-bold uppercase tracking-widest text-cyan-300/90">
+          <section key={section.id} className="space-y-2 pt-2 border-t border-white/15">
+            <h3 className="font-display text-[10.5px] font-bold uppercase tracking-widest text-white/90">
               {section.title}
             </h3>
 
@@ -366,12 +500,12 @@ export function HandlingTuningPanel({
                 return (
                   <div
                     key={item.key}
-                    className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 space-y-1"
+                    className="rounded-xl border border-white/15 bg-black/30 px-3 py-2 space-y-1.5 shadow-sm"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label
                         htmlFor={`tune-${item.key}`}
-                        className="text-[11px] font-semibold text-zinc-100 leading-tight"
+                        className="text-[11px] font-semibold text-white leading-tight"
                       >
                         {item.label}
                       </label>
@@ -381,14 +515,14 @@ export function HandlingTuningPanel({
                             type="button"
                             onClick={() => onChangeTuning({ [item.key]: defaultVal })}
                             title="Voltar este item ao padrão"
-                            className="text-[9.5px] text-amber-300/90 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+                            className="text-[9.5px] text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
                           >
                             padrão
                           </button>
                         )}
                         <span
                           className={`font-display text-[11px] font-bold tabular-nums whitespace-nowrap ${
-                            changed ? 'text-cyan-300' : 'text-zinc-200'
+                            changed ? 'text-amber-300' : 'text-white'
                           }`}
                         >
                           {displayVal}
@@ -421,16 +555,27 @@ export function HandlingTuningPanel({
                           e.preventDefault();
                         }
                       }}
-                      className="w-full h-1.5 rounded-lg appearance-none bg-white/15 accent-cyan-400 cursor-pointer"
+                      className="w-full h-1.5 rounded-lg appearance-none bg-white/20 accent-white cursor-pointer border border-white/30"
                     />
 
-                    <p className="text-[10px] text-zinc-400 leading-snug">{item.hint}</p>
+                    <p className="text-[10px] text-white/60 leading-snug">{item.hint}</p>
                   </div>
                 );
               })}
             </div>
           </section>
         ))}
+      </div>
+
+      {/* Resize Handle */}
+      <div
+        onPointerDown={handlePointerDownResize}
+        onPointerMove={handlePointerMoveResize}
+        onPointerUp={handlePointerUpResize}
+        className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-end justify-end p-1 text-white/60 hover:text-white"
+        title="Arraste para redimensionar"
+      >
+        <div className="w-2 h-2 border-r-2 border-b-2 border-white/80" />
       </div>
     </aside>
   );

@@ -7,6 +7,7 @@ import {
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Users,
   Video,
   Volume1,
   Volume2,
@@ -22,6 +23,7 @@ import {
   RaceStartBanner,
 } from './components/DrivingControls';
 import { HandlingTuningPanel } from './components/HandlingTuningPanel';
+import { NpcTuningPanel } from './components/NpcTuningPanel';
 import {
   CAR_SPECS,
   type CarControlFlags,
@@ -32,9 +34,15 @@ import {
   normalizeHandlingTuning,
   type TransmissionMode,
 } from './engine/carMechanics';
+import {
+  DEFAULT_NPC_TUNING,
+  normalizeNpcTuning,
+  type NpcTuningConfig,
+} from './engine/npcRacers';
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 
 const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v1';
+const NPC_STORAGE_KEY = 'challenger_npc_tuning_v1';
 const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
@@ -137,6 +145,7 @@ export default function App() {
     driveMode: 'normal',
   });
   const [tuningOpen, setTuningOpen] = useState(false);
+  const [npcOpen, setNpcOpen] = useState(false);
   const [handlingTuning, setHandlingTuning] = useState<CarHandlingTuning>(() => {
     try {
       const saved =
@@ -152,6 +161,22 @@ export default function App() {
     return { ...DEFAULT_HANDLING_TUNING };
   });
   const initialTuningRef = useRef(handlingTuning);
+
+  const [npcTuning, setNpcTuning] = useState<NpcTuningConfig>(() => {
+    try {
+      const saved =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(NPC_STORAGE_KEY)
+          : null;
+      if (saved) {
+        return normalizeNpcTuning(JSON.parse(saved) as Partial<NpcTuningConfig>);
+      }
+    } catch {
+      // Ignore storage or parse errors
+    }
+    return normalizeNpcTuning(DEFAULT_NPC_TUNING);
+  });
+  const initialNpcTuningRef = useRef(npcTuning);
 
   const updateFlags = useCallback((patch: Partial<CarControlFlags>) => {
     setFlags((prev) => {
@@ -185,8 +210,44 @@ export default function App() {
     }
   }, []);
 
+  const updateNpcTuning = useCallback((patch: Partial<NpcTuningConfig>) => {
+    setNpcTuning((prev) => {
+      const next = normalizeNpcTuning({
+        ...prev,
+        ...patch,
+        perNpc: patch.perNpc ? { ...prev.perNpc, ...patch.perNpc } : prev.perNpc,
+      });
+      sceneRef.current?.setNpcTuning(next);
+      try {
+        window.localStorage.setItem(NPC_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const resetNpcTuning = useCallback(() => {
+    const next = normalizeNpcTuning(DEFAULT_NPC_TUNING);
+    setNpcTuning(next);
+    sceneRef.current?.setNpcTuning(next);
+    try {
+      window.localStorage.removeItem(NPC_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const handleRespawnNpcs = useCallback(() => {
+    sceneRef.current?.respawnNpcs();
+  }, []);
+
   const handleToggleTuning = useCallback(() => {
     setTuningOpen((prev) => !prev);
+  }, []);
+
+  const handleToggleNpc = useCallback(() => {
+    setNpcOpen((prev) => !prev);
   }, []);
 
   const handleHorn = useCallback(() => {
@@ -368,6 +429,7 @@ export default function App() {
     });
 
     studio.setHandlingTuning(initialTuningRef.current);
+    studio.setNpcTuning(initialNpcTuningRef.current);
     studio.setAudioVolume(initialVolumeRef.current);
     if (initialVolumeRef.current === 0) {
       studio.toggleAudio(false);
@@ -458,9 +520,13 @@ export default function App() {
       if (e.code === 'KeyE' && loaded) {
         e.preventDefault();
         setTuningOpen((prev) => !prev);
+      } else if (e.code === 'KeyQ' && loaded) {
+        e.preventDefault();
+        setNpcOpen((prev) => !prev);
       } else if (e.code === 'Escape' && loaded) {
-        if (tuningOpen && !paused) {
+        if ((tuningOpen || npcOpen) && !paused) {
           setTuningOpen(false);
+          setNpcOpen(false);
         } else {
           handleTogglePause();
         }
@@ -487,6 +553,7 @@ export default function App() {
     handleStartRace,
     handleTogglePause,
     loaded,
+    npcOpen,
     paused,
     telemetry.racePhase,
     tuningOpen,
@@ -555,6 +622,26 @@ export default function App() {
           }`}
         >
           <div className={`flex items-center ${compactHud ? 'gap-2.5' : 'gap-3'}`}>
+            <button
+              type="button"
+              onClick={handleToggleNpc}
+              aria-label="Configurar NPCs"
+              aria-expanded={npcOpen}
+              title="NPCs & Rivais (Q)"
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+                npcOpen
+                  ? 'border-white bg-white/35 shadow-[0_0_18px_rgba(255,255,255,0.55),inset_0_1px_1px_rgba(255,255,255,0.65)]'
+                  : 'border-white/50 bg-white/15 hover:bg-white/25 shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+              }`}
+            >
+              <Users
+                className={compactHud ? 'w-4 h-4' : 'w-5 h-5'}
+                strokeWidth={2.2}
+              />
+            </button>
+
             <button
               type="button"
               onClick={handleToggleTuning}
@@ -734,7 +821,7 @@ export default function App() {
       )}
 
       {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
-      {loaded && !paused && !tuningOpen && (
+      {loaded && !paused && !tuningOpen && !npcOpen && (
         <div
           className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
             compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
@@ -788,6 +875,18 @@ export default function App() {
             updateFlags({ transmissionMode })
           }
           onClose={() => setTuningOpen(false)}
+        />
+      )}
+
+      {/* NPC Tuning Panel (Toggled via Q or Top-Right Button) */}
+      {loaded && !paused && npcOpen && (
+        <NpcTuningPanel
+          tuning={npcTuning}
+          initialOffsetLeft={tuningOpen}
+          onChangeTuning={updateNpcTuning}
+          onResetTuning={resetNpcTuning}
+          onRespawnNpcs={handleRespawnNpcs}
+          onClose={() => setNpcOpen(false)}
         />
       )}
 

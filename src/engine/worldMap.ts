@@ -408,10 +408,10 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
 
     // 1. Soft under-chassis radial footprint envelope (transparent at outer perimeter)
     const outerGrad = ctx.createRadialGradient(half, half, 14, half, half, half);
-    outerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
-    outerGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.84)');
-    outerGrad.addColorStop(0.70, 'rgba(0, 0, 0, 0.48)');
-    outerGrad.addColorStop(0.88, 'rgba(0, 0, 0, 0.14)');
+    outerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
+    outerGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.94)');
+    outerGrad.addColorStop(0.70, 'rgba(0, 0, 0, 0.58)');
+    outerGrad.addColorStop(0.88, 'rgba(0, 0, 0, 0.22)');
     outerGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = outerGrad;
     ctx.fillRect(0, 0, size, size);
@@ -421,9 +421,9 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     ctx.translate(half, half);
     ctx.scale(0.76, 0.92);
     const coreGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, half * 0.84);
-    coreGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.96)');
-    coreGrad.addColorStop(0.56, 'rgba(0, 0, 0, 0.82)');
-    coreGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.28)');
+    coreGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
+    coreGrad.addColorStop(0.56, 'rgba(0, 0, 0, 0.92)');
+    coreGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.38)');
     coreGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
     ctx.fillStyle = coreGrad;
     ctx.fillRect(-half, -half, size, size);
@@ -437,8 +437,8 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     ];
     for (const [wx, wy] of wheelCoords) {
       const wGrad = ctx.createRadialGradient(wx, wy, 3, wx, wy, 42);
-      wGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.94)');
-      wGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.48)');
+      wGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
+      wGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.58)');
       wGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
       ctx.fillStyle = wGrad;
       ctx.fillRect(wx - 42, wy - 42, 84, 84);
@@ -1334,8 +1334,8 @@ function createLowPolyAsphaltTexture(
   const albedo = new DynamicTexture('asphaltTex', { width: size, height: size }, scene, true);
   const ctx = albedo.getContext() as unknown as CanvasRenderingContext2D;
 
-  // Base fosca cinza-asfalto equilibrada (#4a4e59) para destacar luz dourada e sombras diagonais na pista
-  ctx.fillStyle = '#4a4e59';
+  // Base fosca cinza-asfalto 10% mais clara (#545965) para o asfalto ficar 10% mais claro
+  ctx.fillStyle = '#545965';
   ctx.fillRect(0, 0, size, size);
 
   // Faixas longitudinais sutis de desgaste de pneu ao longo das duas pistas
@@ -1343,9 +1343,9 @@ function createLowPolyAsphaltTexture(
     const cx = laneU * size;
     const halfW = size * 0.048;
     const gTrack = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
-    gTrack.addColorStop(0, 'rgba(46, 50, 60, 0.0)');
-    gTrack.addColorStop(0.5, 'rgba(46, 50, 60, 0.42)');
-    gTrack.addColorStop(1, 'rgba(46, 50, 60, 0.0)');
+    gTrack.addColorStop(0, 'rgba(56, 60, 70, 0.0)');
+    gTrack.addColorStop(0.5, 'rgba(56, 60, 70, 0.42)');
+    gTrack.addColorStop(1, 'rgba(56, 60, 70, 0.0)');
     ctx.fillStyle = gTrack;
     ctx.fillRect(cx - halfW, 0, halfW * 2, size);
   }
