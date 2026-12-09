@@ -113,7 +113,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
     key: 'driftTendencyScale',
     label: 'Tendência a Derrapar',
     hint: 'Soltura da traseira em aceleração e trocas de direção.',
-    min: 0.3,
+    min: 0.2,
     max: 1.8,
     step: 0.05,
     format: pct,

@@ -81,12 +81,12 @@ const NPC_SPECS: NpcSpec[] = [
     startX: -3.0,
     startZ: 14.5,
     baseTopSpeedMs: 75.8,
-    cornerSkill: 1.09,
+    cornerSkill: 1.18,
     preferredLane: 2.1, // +right = -X side (matches startX -3.0, zero crossing!)
     aggression: 0.96,
-    brakingBias: 1.04,
-    defensiveness: 0.55,
-    consistency: 0.94,
+    brakingBias: 1.12,
+    defensiveness: 0.90,
+    consistency: 0.98,
   },
   {
     id: 2,
@@ -95,12 +95,12 @@ const NPC_SPECS: NpcSpec[] = [
     startX: 3.0,
     startZ: 9.5,
     baseTopSpeedMs: 75.2,
-    cornerSkill: 1.08,
+    cornerSkill: 1.16,
     preferredLane: -2.1, // -right = +X side (matches startX +3.0, zero crossing!)
     aggression: 0.84,
-    brakingBias: 1.00,
-    defensiveness: 0.62,
-    consistency: 0.96,
+    brakingBias: 1.09,
+    defensiveness: 0.96,
+    consistency: 0.99,
   },
   {
     id: 3,
@@ -109,12 +109,12 @@ const NPC_SPECS: NpcSpec[] = [
     startX: -3.0,
     startZ: -6.5,
     baseTopSpeedMs: 74.5,
-    cornerSkill: 1.06,
+    cornerSkill: 1.14,
     preferredLane: 1.9, // +right = -X side (matches startX -3.0, zero crossing!)
     aggression: 0.80,
-    brakingBias: 1.02,
-    defensiveness: 0.45,
-    consistency: 0.94,
+    brakingBias: 1.07,
+    defensiveness: 0.88,
+    consistency: 0.98,
   },
   {
     id: 4,
@@ -123,12 +123,12 @@ const NPC_SPECS: NpcSpec[] = [
     startX: 3.0,
     startZ: -11.5,
     baseTopSpeedMs: 73.8,
-    cornerSkill: 1.04,
+    cornerSkill: 1.12,
     preferredLane: -1.9, // -right = +X side (matches startX +3.0, zero crossing!)
     aggression: 0.70,
-    brakingBias: 0.99,
-    defensiveness: 0.35,
-    consistency: 0.93,
+    brakingBias: 1.05,
+    defensiveness: 0.85,
+    consistency: 0.98,
   },
 ];
 
@@ -218,17 +218,17 @@ export const DEFAULT_NPC_TUNING: NpcTuningConfig = {
   slipstreamBoostScale: 1.0,
   cornerSkillScale: 1.0,
   lateralGripScale: 1.0,
-  driftTendencyScale: 1.0,
+  driftTendencyScale: 0.25,
   brakeForceScale: 1.0,
-  brakeMarginScale: 1.0,
+  brakeMarginScale: 0.76,
   steerResponseScale: 1.0,
-  racingLineAdherence: 1.0,
-  tractionControlAssist: 1.0,
+  racingLineAdherence: 1.25,
+  tractionControlAssist: 1.35,
   aggressionScale: 1.0,
   defensivenessScale: 1.0,
   overtakeGapMinScale: 1.0,
   avoidanceStrength: 1.0,
-  errorRateScale: 1.0,
+  errorRateScale: 0.12,
   stuckRecoverySpeed: 1.0,
   perNpc: DEFAULT_PER_NPC,
 };
@@ -331,7 +331,7 @@ export function normalizeNpcTuning(raw?: Partial<NpcTuningConfig> | null): NpcTu
     driftTendencyScale: clampNpcNum(
       src.driftTendencyScale,
       DEFAULT_NPC_TUNING.driftTendencyScale,
-      0.3,
+      0.2,
       1.8,
     ),
     brakeForceScale: clampNpcNum(
@@ -402,9 +402,9 @@ export function normalizeNpcTuning(raw?: Partial<NpcTuningConfig> | null): NpcTu
 const NPC_VEHICLE_SPEC: VehicleSpec = {
   ...CAR_SPECS.challenger,
   gearMaxSpeeds: CAR_SPECS.challenger.gearMaxSpeeds.map((v) => Number((v * 1.12).toFixed(2))),
-  gearTorque: CAR_SPECS.challenger.gearTorque.map((v) => Number((v * 1.18).toFixed(2))),
-  peakLatAccel: { normal: 22.0, sport: 24.5, drift: 20.8 },
-  steerRespBoost: 1.08,
+  gearTorque: CAR_SPECS.challenger.gearTorque.map((v) => Number((v * 1.24).toFixed(2))),
+  peakLatAccel: { normal: 22.0, sport: 26.2, drift: 20.8 },
+  steerRespBoost: 1.18,
 };
 
 const DEG2RAD = Math.PI / 180;
@@ -709,7 +709,7 @@ export class NpcRacerManager {
       topSpeedScale: clamp(this.tuning.topSpeedScale * indTop, 0.7, 1.4),
       engineTorqueScale: clamp(this.tuning.accelerationScale * indAccel, 0.6, 1.6),
       lateralGripScale: clamp(this.tuning.lateralGripScale * indCorner, 0.55, 1.5),
-      driftSlideScale: clamp(this.tuning.driftTendencyScale, 0.4, 1.7),
+      driftSlideScale: clamp(this.tuning.driftTendencyScale, 0.2, 1.7),
       maxDriftAngleScale: clamp(0.95 + (this.tuning.driftTendencyScale - 1) * 0.5, 0.6, 1.8),
       stabilityControl: clamp(this.tuning.tractionControlAssist, 0.0, 1.5),
       brakeForceScale: clamp(this.tuning.brakeForceScale, 0.6, 1.6),
@@ -1689,7 +1689,18 @@ export class NpcRacerManager {
             revBlip: false,
           };
         } else {
-          let goalV = Math.max(12.0, Math.min(effectiveTopSpeed, minEntrySpeed));
+          const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.005 : ctrl.nitro > 0.16;
+          const straightStableAlignment =
+            Math.abs(steerInput) < 0.15 &&
+            nearStrength < 0.30 &&
+            ctrl.speed > 6.0 &&
+            minEntrySpeed > ctrl.speed + 4.0 &&
+            this.tuning.throttleLimit >= 0.85 &&
+            !(nearestBlockingDist < 11.0 && ctrl.speed > blockingSpeed + 0.5);
+          const wantsNitro = hasNitroCharge && straightStableAlignment;
+          const nitroTopHeadroom = wantsNitro || ctrl.nitroActive ? 1.10 : 1.0;
+
+          let goalV = Math.max(12.0, Math.min(effectiveTopSpeed * nitroTopHeadroom, minEntrySpeed));
           if (!isLaunchPhase && nearestBlockingDist < 16.0 && ctrl.speed > blockingSpeed + 0.3) {
             const gapRatio = clamp((nearestBlockingDist - 6.8) / 9.2, 0, 1);
             const trafficCap = Math.max(12.0, blockingSpeed * (0.78 + 0.22 * gapRatio));
@@ -1737,6 +1748,7 @@ export class NpcRacerManager {
           }
 
           throttle = Math.min(throttle, this.tuning.throttleLimit);
+          const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
 
           npcInput = {
             throttle,
@@ -1744,6 +1756,7 @@ export class NpcRacerManager {
             steerInput,
             handbrake: false,
             revBlip: false,
+            nitro: nitroActiveCmd,
             slipstreamDraft: hasSlipstream ? clamp(this.tuning.slipstreamBoostScale, 0, 2) : 0,
           };
         }

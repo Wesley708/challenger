@@ -42,7 +42,7 @@ import {
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 
 const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v1';
-const NPC_STORAGE_KEY = 'challenger_npc_tuning_v1';
+const NPC_STORAGE_KEY = 'challenger_npc_tuning_v2';
 const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
