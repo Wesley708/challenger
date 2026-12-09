@@ -1,15 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Maximize, Minimize, Pause, Play, RotateCcw, Video, Volume2, VolumeX } from 'lucide-react';
+import {
+  Activity,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Video,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import {
   ArcTachometerHud,
   ArrowSteeringControl,
+  HurstShifterControl,
   MiniMapRadar,
   PedalsControl,
   RaceHudStrip,
   RaceStartBanner,
 } from './components/DrivingControls';
-import { CAR_SPECS, type CarControlFlags, type CarTelemetry } from './engine/carMechanics';
+import { HandlingTuningPanel } from './components/HandlingTuningPanel';
+import {
+  CAR_SPECS,
+  type CarControlFlags,
+  type CarHandlingTuning,
+  type CarTelemetry,
+  DEFAULT_HANDLING_TUNING,
+  type DriveMode,
+  normalizeHandlingTuning,
+  type TransmissionMode,
+} from './engine/carMechanics';
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
+
+const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v1';
+const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
 
@@ -59,7 +85,33 @@ export default function App() {
 
   const [telemetry, setTelemetry] = useState<CarTelemetry>(INITIAL_TELEMETRY);
   const [, setCameraPreset] = useState<CameraPreset>('chase');
-  const [audioOn, setAudioOn] = useState(true);
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const raw =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(AUDIO_VOLUME_STORAGE_KEY)
+          : null;
+      if (raw !== null) {
+        const parsed = Number.parseInt(raw, 10);
+        if (Number.isFinite(parsed)) {
+          return Math.max(0, Math.min(100, parsed));
+        }
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 100;
+  });
+  const [audioOn, setAudioOn] = useState<boolean>(() => volume > 0);
+  const [volumeHudVisible, setVolumeHudVisible] = useState(false);
+  const muteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const initialVolumeRef = useRef(volume);
+  const lastNonZeroVolumeRef = useRef(volume > 0 ? volume : 100);
+  const volumeRef = useRef(volume);
+  const audioOnRef = useRef(audioOn);
+  const volumeHudTimerRef = useRef<number | null>(null);
+  volumeRef.current = volume;
+  audioOnRef.current = audioOn;
   const [paused, setPaused] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFps, setShowFps] = useState(() => {
@@ -84,6 +136,22 @@ export default function App() {
     transmissionMode: 'auto',
     driveMode: 'normal',
   });
+  const [tuningOpen, setTuningOpen] = useState(false);
+  const [handlingTuning, setHandlingTuning] = useState<CarHandlingTuning>(() => {
+    try {
+      const saved =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(HANDLING_STORAGE_KEY)
+          : null;
+      if (saved) {
+        return normalizeHandlingTuning(JSON.parse(saved) as Partial<CarHandlingTuning>);
+      }
+    } catch {
+      // Ignore storage or parse errors
+    }
+    return { ...DEFAULT_HANDLING_TUNING };
+  });
+  const initialTuningRef = useRef(handlingTuning);
 
   const updateFlags = useCallback((patch: Partial<CarControlFlags>) => {
     setFlags((prev) => {
@@ -91,6 +159,34 @@ export default function App() {
       sceneRef.current?.setFlags(next);
       return next;
     });
+  }, []);
+
+  const updateHandlingTuning = useCallback((patch: Partial<CarHandlingTuning>) => {
+    setHandlingTuning((prev) => {
+      const next = normalizeHandlingTuning({ ...prev, ...patch });
+      sceneRef.current?.setHandlingTuning(next);
+      try {
+        window.localStorage.setItem(HANDLING_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const resetHandlingTuning = useCallback(() => {
+    const next = { ...DEFAULT_HANDLING_TUNING };
+    setHandlingTuning(next);
+    sceneRef.current?.setHandlingTuning(next);
+    try {
+      window.localStorage.removeItem(HANDLING_STORAGE_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const handleToggleTuning = useCallback(() => {
+    setTuningOpen((prev) => !prev);
   }, []);
 
   const handleHorn = useCallback(() => {
@@ -106,12 +202,64 @@ export default function App() {
     });
   }, []);
 
-  const handleToggleAudio = useCallback(() => {
-    setAudioOn((prev) => {
-      const next = !prev;
-      return sceneRef.current?.toggleAudio(next) ?? next;
-    });
+  const triggerVolumeHud = useCallback(() => {
+    setVolumeHudVisible(true);
+    if (volumeHudTimerRef.current !== null) {
+      window.clearTimeout(volumeHudTimerRef.current);
+    }
+    volumeHudTimerRef.current = window.setTimeout(() => {
+      setVolumeHudVisible(false);
+      volumeHudTimerRef.current = null;
+    }, 1400);
   }, []);
+
+  const applyVolume = useCallback(
+    (nextPct: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextPct)));
+      setVolume(clamped);
+      if (clamped > 0) {
+        lastNonZeroVolumeRef.current = clamped;
+      }
+      try {
+        window.localStorage.setItem(AUDIO_VOLUME_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage restrictions
+      }
+      sceneRef.current?.setAudioVolume(clamped);
+      if (clamped === 0) {
+        setAudioOn(false);
+        sceneRef.current?.toggleAudio(false);
+      } else {
+        const started = sceneRef.current?.toggleAudio(true) ?? true;
+        setAudioOn(started);
+      }
+      triggerVolumeHud();
+    },
+    [triggerVolumeHud],
+  );
+
+  const handleToggleAudio = useCallback(() => {
+    const currentlyActive = audioOnRef.current && volumeRef.current > 0;
+    if (currentlyActive) {
+      if (volumeRef.current > 0) {
+        lastNonZeroVolumeRef.current = volumeRef.current;
+      }
+      setAudioOn(false);
+      sceneRef.current?.toggleAudio(false);
+    } else {
+      const restored = volumeRef.current > 0 ? volumeRef.current : lastNonZeroVolumeRef.current || 100;
+      setVolume(restored);
+      try {
+        window.localStorage.setItem(AUDIO_VOLUME_STORAGE_KEY, String(restored));
+      } catch {
+        // Ignore storage restrictions
+      }
+      sceneRef.current?.setAudioVolume(restored);
+      const started = sceneRef.current?.toggleAudio(true) ?? true;
+      setAudioOn(started);
+    }
+    triggerVolumeHud();
+  }, [triggerVolumeHud]);
 
   const handleToggleFullscreen = useCallback(async () => {
     try {
@@ -219,13 +367,39 @@ export default function App() {
       onContextLost: (lost) => setContextLost(lost),
     });
 
+    studio.setHandlingTuning(initialTuningRef.current);
+    studio.setAudioVolume(initialVolumeRef.current);
+    if (initialVolumeRef.current === 0) {
+      studio.toggleAudio(false);
+    }
     sceneRef.current = studio;
 
     return () => {
+      if (volumeHudTimerRef.current !== null) {
+        window.clearTimeout(volumeHudTimerRef.current);
+      }
       studio.dispose();
       sceneRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const btn = muteBtnRef.current;
+    if (!btn) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.deltaY === 0) return;
+      const step = e.deltaY < 0 ? 5 : -5;
+      const effectiveCurrent = audioOnRef.current ? volumeRef.current : 0;
+      applyVolume(effectiveCurrent + step);
+    };
+    btn.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      btn.removeEventListener('wheel', onWheel);
+    };
+  }, [loaded, applyVolume]);
 
   useEffect(() => {
     const onResize = () => {
@@ -276,9 +450,20 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code === 'Escape' && loaded) {
-        handleTogglePause();
+      const isTextInput =
+        (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
+        e.target instanceof HTMLTextAreaElement;
+      if (isTextInput) return;
+
+      if (e.code === 'KeyE' && loaded) {
+        e.preventDefault();
+        setTuningOpen((prev) => !prev);
+      } else if (e.code === 'Escape' && loaded) {
+        if (tuningOpen && !paused) {
+          setTuningOpen(false);
+        } else {
+          handleTogglePause();
+        }
       } else if (e.code === 'Enter' && loaded && !paused && telemetry.racePhase === 'ready') {
         handleStartRace();
       } else if (e.code === 'KeyC') {
@@ -304,6 +489,7 @@ export default function App() {
     loaded,
     paused,
     telemetry.racePhase,
+    tuningOpen,
     updateFlags,
   ]);
 
@@ -371,6 +557,26 @@ export default function App() {
           <div className={`flex items-center ${compactHud ? 'gap-2.5' : 'gap-3'}`}>
             <button
               type="button"
+              onClick={handleToggleTuning}
+              aria-label="Configurar dirigibilidade"
+              aria-expanded={tuningOpen}
+              title="Dirigibilidade (E)"
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+                tuningOpen
+                  ? 'border-cyan-300 bg-cyan-400/30 shadow-[0_0_18px_rgba(34,211,238,0.55),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                  : 'border-white/50 bg-white/15 hover:bg-white/25 shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+              }`}
+            >
+              <SlidersHorizontal
+                className={compactHud ? 'w-4 h-4' : 'w-5 h-5'}
+                strokeWidth={2.2}
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={cycleCamera}
               aria-label="Alternar câmera"
               title="Câmera (C)"
@@ -384,21 +590,44 @@ export default function App() {
               />
             </button>
 
-            <button
-              type="button"
-              onClick={handleToggleAudio}
-              aria-label={audioOn ? 'Desativar som' : 'Ativar som'}
-              title={audioOn ? 'Som ativado' : 'Som desativado'}
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
-            >
-              {audioOn ? (
-                <Volume2 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-              ) : (
-                <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+            <div className="relative">
+              <button
+                ref={muteBtnRef}
+                type="button"
+                onClick={handleToggleAudio}
+                aria-label={audioOn && volume > 0 ? `Silenciar som (volume ${volume}%)` : 'Ativar som'}
+                title={
+                  audioOn && volume > 0
+                    ? `Som: ${volume}% (Scroll para ajustar 0–100)`
+                    : 'Som desativado (Scroll para aumentar 0–100)'
+                }
+                className={`${
+                  compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+                } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+              >
+                {!audioOn || volume === 0 ? (
+                  <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+                ) : volume < 50 ? (
+                  <Volume1 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+                ) : (
+                  <Volume2 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+                )}
+              </button>
+
+              {volumeHudVisible && (
+                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 w-16 rounded-lg border border-white/25 bg-[#0b0f17]/88 backdrop-blur-md px-2 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex flex-col items-center gap-1">
+                  <span className="font-display text-[11px] font-bold tabular-nums text-white leading-none whitespace-nowrap">
+                    {audioOn ? volume : 0}%
+                  </span>
+                  <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-cyan-400 transition-[width] duration-75"
+                      style={{ width: `${audioOn ? volume : 0}%` }}
+                    />
+                  </div>
+                </div>
               )}
-            </button>
+            </div>
 
             <button
               type="button"
@@ -505,7 +734,7 @@ export default function App() {
       )}
 
       {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
-      {loaded && !paused && (
+      {loaded && !paused && !tuningOpen && (
         <div
           className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
             compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
@@ -521,7 +750,15 @@ export default function App() {
             nitroActive={telemetry.nitroActive}
             compact={compactHud}
           />
-          <div className="pointer-events-auto">
+          <div className="pointer-events-auto flex items-end gap-2.5">
+            {flags.transmissionMode === 'manual' && (
+              <HurstShifterControl
+                gearLabel={telemetry.gearLabel}
+                onShiftUp={() => sceneRef.current?.shiftUp()}
+                onShiftDown={() => sceneRef.current?.shiftDown()}
+                compact={compactHud}
+              />
+            )}
             <PedalsControl
               throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
               brakeActive={telemetry.brake > 0.05 ? 1 : 0}
@@ -536,6 +773,22 @@ export default function App() {
             />
           </div>
         </div>
+      )}
+
+      {/* Handling / Driving Tuning Panel (Toggled via E or Top-Right Button) */}
+      {loaded && !paused && tuningOpen && (
+        <HandlingTuningPanel
+          tuning={handlingTuning}
+          driveMode={flags.driveMode}
+          transmissionMode={flags.transmissionMode}
+          onChangeTuning={updateHandlingTuning}
+          onResetTuning={resetHandlingTuning}
+          onChangeDriveMode={(driveMode: DriveMode) => updateFlags({ driveMode })}
+          onChangeTransmissionMode={(transmissionMode: TransmissionMode) =>
+            updateFlags({ transmissionMode })
+          }
+          onClose={() => setTuningOpen(false)}
+        />
       )}
 
       {/* Minimalist Glassmorphism Pause Modal (only visible when paused) */}

@@ -152,6 +152,8 @@ export class V8SoundEngine {
   private perspectiveLowpass: BiquadFilterNode | null = null;
   private masterGain: GainNode | null = null;
   private masterCompressor: DynamicsCompressorNode | null = null;
+  private userVolumeGain: GainNode | null = null;
+  private userVolume = 1.0;
   private ambienceBus: GainNode | null = null;
   private ambienceDry: GainNode | null = null;
   private ambienceConvolver: ConvolverNode | null = null;
@@ -534,7 +536,11 @@ export class V8SoundEngine {
     masterCompressor.ratio.value = 4;
     masterCompressor.attack.value = 0.004;
     masterCompressor.release.value = 0.14;
-    masterCompressor.connect(ctx.destination);
+
+    const userVolumeGain = ctx.createGain();
+    userVolumeGain.gain.value = this.userVolume;
+    masterCompressor.connect(userVolumeGain);
+    userVolumeGain.connect(ctx.destination);
 
     // Ambient mix ConvolverNode (open-track / grandstand IR at 12% wet)
     const ambienceBus = ctx.createGain();
@@ -941,6 +947,7 @@ export class V8SoundEngine {
     this.perspectiveLowpass = perspectiveLowpass;
     this.masterGain = master;
     this.masterCompressor = masterCompressor;
+    this.userVolumeGain = userVolumeGain;
     this.ambienceBus = ambienceBus;
     this.ambienceDry = ambienceDry;
     this.ambienceConvolver = ambienceConvolver;
@@ -1051,6 +1058,7 @@ export class V8SoundEngine {
     this.perspectiveLowpass = null;
     this.masterGain = null;
     this.masterCompressor = null;
+    this.userVolumeGain = null;
     this.ambienceBus = null;
     this.ambienceDry = null;
     this.ambienceConvolver = null;
@@ -1081,10 +1089,13 @@ export class V8SoundEngine {
       src.buffer = buf;
       src.playbackRate.setValueAtTime(playbackRate, startAt);
 
+      const effectiveVolume = this.masterCompressor
+        ? volume
+        : volume * (this.enabled ? this.userVolume : 0);
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(volume, startAt);
+      gain.gain.setValueAtTime(effectiveVolume, startAt);
       if (maxDurSec && maxDurSec > 0.06) {
-        gain.gain.setValueAtTime(volume, startAt + maxDurSec - 0.045);
+        gain.gain.setValueAtTime(Math.max(0.001, effectiveVolume), startAt + maxDurSec - 0.045);
         gain.gain.exponentialRampToValueAtTime(0.001, startAt + maxDurSec);
       }
 
@@ -1120,6 +1131,18 @@ export class V8SoundEngine {
       this.spawnLoopGraph();
     }
     return true;
+  }
+
+  public setVolume(percent: number) {
+    const clampedPct = Math.max(0, Math.min(100, Math.round(percent)));
+    this.userVolume = clampedPct / 100;
+    if (this.userVolumeGain && this.ctx) {
+      this.userVolumeGain.gain.setTargetAtTime(this.userVolume, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getVolume(): number {
+    return Math.round(this.userVolume * 100);
   }
 
   public stop() {

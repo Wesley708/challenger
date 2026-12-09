@@ -706,7 +706,7 @@ export function HurstShifterControl({
         onClick={handleUp}
         disabled={!canUp}
         aria-label="Subir Marcha (+)"
-        title="Subir marcha (E)"
+        title="Subir marcha (F)"
         className={`${
           compact ? 'w-10 h-7 rounded-lg' : 'w-12 h-9 rounded-xl'
         } border flex items-center justify-center transition-all cursor-pointer ${
@@ -2237,7 +2237,11 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
         : 'LARGADA! VAI!';
 
   const bannerRibbon = (
-    <div className="relative flex flex-col items-center w-[min(92vw,540px)]">
+    <div
+      className={`relative flex flex-col items-center ${
+        compact ? 'w-[min(74vw,380px)]' : 'w-[min(92vw,540px)]'
+      }`}
+    >
       {/* Top Luminous Golden Hairline */}
       <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
 
@@ -2295,7 +2299,7 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
 
   return (
     <div
-      className={`fixed left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 z-20 select-none transition-all duration-500 ease-out ${
+      className={`fixed left-1/2 top-[15%] -translate-x-1/2 -translate-y-1/2 z-20 select-none transition-all duration-500 ease-out ${
         fadingOut ? 'opacity-0 scale-105' : 'opacity-100 scale-100'
       } ${racePhase === 'ready' ? 'pointer-events-auto' : 'pointer-events-none'}`}
     >

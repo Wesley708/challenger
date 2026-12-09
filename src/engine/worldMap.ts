@@ -207,10 +207,11 @@ export function aplicarEstiloLowPoly(
             nome.includes('lataria') ||
             nome.includes('accent');
           const isStripe = nome.includes('racingstripe') || nome.includes('stripe');
-          const isRubberOrInterior =
+          const isTire =
             nome.includes('tire') ||
             nome.includes('rubber') ||
-            nome.includes('pneu') ||
+            nome.includes('pneu');
+          const isRubberOrInterior =
             nome.includes('vinyl') ||
             nome.includes('interior');
           const isLamp =
@@ -236,38 +237,62 @@ export function aplicarEstiloLowPoly(
             nome.includes('plate_');
 
           if (isGlass) {
-            mat.albedoColor = Color3.FromHexString('#1a1f29');
-            mat.roughness = 0.15;
-            mat.metallic = 0.08;
-            mat.environmentIntensity = 0.65;
+            mat.albedoColor = Color3.FromHexString('#121822');
+            mat.roughness = 0.08;
+            mat.metallic = 0.06;
+            mat.alpha = 0.38;
+            mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+            mat.backFaceCulling = true;
+            mat.needDepthPrePass = false;
+            mat.environmentIntensity = 0.85;
+            mat.directIntensity = 1.2;
+            mat.specularIntensity = 1.25;
             mat.clearCoat.isEnabled = true;
-            mat.clearCoat.intensity = 0.45;
-            mat.clearCoat.roughness = 0.08;
+            mat.clearCoat.intensity = 0.65;
+            mat.clearCoat.roughness = 0.06;
           } else if (isBumperOrDiffuser) {
-            mat.albedoColor = Color3.FromHexString('#22242a');
-            mat.roughness = 0.88;
+            mat.albedoColor = new Color3(0.036, 0.039, 0.046);
+            mat.roughness = 0.78;
             mat.metallic = 0.0;
-            mat.environmentIntensity = 0.35;
+            mat.environmentIntensity = 0.28;
+            mat.specularIntensity = 0.28;
+            mat.directIntensity = 0.95;
             mat.clearCoat.isEnabled = false;
           } else if (isPaint) {
-            mat.roughness = 0.35;
+            mat.roughness = 0.266;
             mat.metallic = 0.2;
-            mat.environmentIntensity = 0.4;
+            mat.environmentIntensity = 0.504;
+            mat.directIntensity = 1.26;
+            mat.specularIntensity = 1.26;
             mat.clearCoat.isEnabled = false;
           } else if (isStripe) {
-            mat.roughness = 0.55;
+            mat.albedoColor = new Color3(0.036, 0.039, 0.046);
+            mat.roughness = 0.76;
             mat.metallic = 0.0;
-            mat.environmentIntensity = 0.36;
+            mat.environmentIntensity = 0.28;
+            mat.specularIntensity = 0.28;
+            mat.directIntensity = 0.95;
+            mat.clearCoat.isEnabled = false;
+          } else if (isTire) {
+            mat.albedoColor = new Color3(0.036, 0.039, 0.046);
+            mat.roughness = 0.84;
+            mat.metallic = 0.0;
+            mat.environmentIntensity = 0.24;
+            mat.specularIntensity = 0.24;
+            mat.directIntensity = 0.95;
             mat.clearCoat.isEnabled = false;
           } else if (isRubberOrInterior) {
             mat.roughness = 0.85;
             mat.metallic = 0.0;
-            mat.environmentIntensity = 0.3;
+            mat.environmentIntensity = 0.378;
+            mat.directIntensity = 1.26;
             mat.clearCoat.isEnabled = false;
           } else if (!isLamp && !isMetalHardware) {
-            mat.roughness = 0.35;
+            mat.roughness = 0.266;
             mat.metallic = 0.2;
-            mat.environmentIntensity = 0.4; // Evita reflexos lavados do ambiente padrão
+            mat.environmentIntensity = 0.504;
+            mat.directIntensity = 1.26;
+            mat.specularIntensity = 1.26;
             mat.clearCoat.isEnabled = false;
           }
         } else if (!isGlass) {
@@ -2361,11 +2386,11 @@ export function buildDrivingWorld(
           ? 1.32 + (i % 4) * 0.12
           : 1.65 + (i % 3) * 0.18;
     const hScale =
-      tier === 0
+      (tier === 0
         ? 0.56 + ((i * 7) % 5) * 0.05
         : tier === 1
           ? 0.72 + ((i * 7) % 5) * 0.06
-          : 0.90 + ((i * 5) % 4) * 0.07;
+          : 0.90 + ((i * 5) % 4) * 0.07) * 1.3;
     let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
     let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
     let mx = 165 + Math.cos(ang) * radX;
@@ -2406,11 +2431,16 @@ export function buildDrivingWorld(
       const idx = m.getIndices();
       if (!pos) return;
       const oldNorm = m.getVerticesData(VertexBuffer.NormalKind);
-      // Soften and round tall needle spikes into broad, natural mountain crests
       for (let vi = 1; vi < pos.length; vi += 3) {
         const y = pos[vi];
         if (y > 20) {
-          pos[vi] = 20 + 52 * Math.tanh((y - 20) / 62);
+          const baseHeight = 20;
+          const peakHeight = 20 + (52 * 1.3);
+          const span = peakHeight - baseHeight;
+          const currentY = baseHeight + (52 * 1.3) * Math.tanh((y - 20) / (62 / 1.3));
+          const rawNorm = Math.min(1, Math.max(0, (currentY - baseHeight) / span));
+          const sharpNorm = Math.pow(rawNorm, 1.3);
+          pos[vi] = baseHeight + sharpNorm * span;
         }
       }
       m.setVerticesData(VertexBuffer.PositionKind, pos);

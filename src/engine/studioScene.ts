@@ -32,12 +32,15 @@ import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
 import {
   CAR_SPECS,
   CarControlFlags,
+  type CarHandlingTuning,
   CarInputState,
   type CarModelId,
   CarTelemetry,
   ChallengerMechanicsController,
+  DEFAULT_HANDLING_TUNING,
   extractCarRig,
   isCarShadowCasterMesh,
+  normalizeHandlingTuning,
   pruneUnseenInternalCarParts,
   type RacePhase,
   type RaceStandingEntry,
@@ -154,6 +157,7 @@ export class ChallengerStudioScene {
   private prevPlayerZ = 0;
   private soundEngine = new V8SoundEngine();
   private audioDesired = true;
+  private audioVolume = 100;
   private starterPlayedOnce = false;
 
   private cameraPreset: CameraPreset = 'chase';
@@ -165,6 +169,7 @@ export class ChallengerStudioScene {
     transmissionMode: 'auto',
     driveMode: 'normal',
   };
+  private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
   private lastThrottleTapMs = 0;
@@ -295,7 +300,7 @@ export class ChallengerStudioScene {
       this.scene,
       this.isMobile || this.isSoftwareGl,
     );
-    this.scene.environmentIntensity = 0.4;
+    this.scene.environmentIntensity = 0.342;
 
     // --- TONE MAPPING E PÓS-PROCESSAMENTO NATIVO ---
     this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
@@ -372,14 +377,14 @@ export class ChallengerStudioScene {
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
       hemi.diffuse = Color3.FromHexString('#8c6bb1');
       hemi.groundColor = Color3.FromHexString('#352538');
-      hemi.intensity = 0.9;
+      hemi.intensity = 0.7695;
 
       const sunDir = new Vector3(-0.65, -0.26, 0.71).normalize();
       this.keyLight = new DirectionalLight('sunLight', sunDir, this.scene);
       this.keyLight.position = new Vector3(68.45, 27.38, -74.77);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
-      this.keyLight.intensity = 2.6;
+      this.keyLight.intensity = 3.146;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
       this.keyLight.shadowMinZ = 8;
@@ -564,7 +569,9 @@ export class ChallengerStudioScene {
         this.updateGantryChronoOnRender();
       });
 
-      this.toggleAudio(true);
+      if (this.audioDesired) {
+        this.toggleAudio(true);
+      }
       this.callbacks.onLoaded();
       this.startLoop();
     } catch (err) {
@@ -730,7 +737,8 @@ export class ChallengerStudioScene {
       playerSlipRatio > 0.25 ? clamp((playerSlipRatio - 0.25) / 0.65, 0.15, 1) : 0;
 
     const maxSpeedMs =
-      this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
+      (this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5) *
+      this.handlingTuning.topSpeedScale;
 
     const camPos = this.camera.position;
     const camTarget = this.camera.target;
@@ -1060,10 +1068,16 @@ export class ChallengerStudioScene {
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (
+      (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
+      e.target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
+    if (e.code === 'KeyE') return;
     if (!e.repeat) {
       if (this.flags.transmissionMode === 'manual') {
-        if (e.code === 'KeyE') {
+        if (e.code === 'KeyF') {
           this.shiftUp();
         } else if (e.code === 'KeyQ') {
           this.shiftDown();
@@ -1112,6 +1126,7 @@ export class ChallengerStudioScene {
       (playerEntries.rootNodes[0] as TransformNode) ?? new TransformNode(`${prefix}root`, this.scene);
     const rig = extractCarRig(playerRoot, prefix);
     const ctrl = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
+    ctrl.setHandlingTuning(this.handlingTuning);
     this.controller = ctrl;
     this.selectedCarId = carId;
 
@@ -1219,6 +1234,7 @@ export class ChallengerStudioScene {
       lower.includes('outline') ||
       lower.includes('blobshadow') ||
       lower.includes('headlightbeam') ||
+      lower.includes('glass') ||
       lower.includes('skydome') ||
       lower.includes('cloud') ||
       lower.includes('smoke') ||
@@ -1391,6 +1407,15 @@ export class ChallengerStudioScene {
     this.flags = { ...this.flags, ...next };
   }
 
+  public setHandlingTuning(next: Partial<CarHandlingTuning>) {
+    this.handlingTuning = normalizeHandlingTuning({ ...this.handlingTuning, ...next });
+    this.controller?.setHandlingTuning(this.handlingTuning);
+  }
+
+  public getHandlingTuning(): CarHandlingTuning {
+    return { ...this.handlingTuning };
+  }
+
   public shiftUp() {
     this.controller?.shiftUp();
     this.soundEngine.playGearClick();
@@ -1423,9 +1448,20 @@ export class ChallengerStudioScene {
     return Math.round(this.engine.getFps());
   }
 
+  public setAudioVolume(percent: number) {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    this.audioVolume = clamped;
+    this.soundEngine.setVolume(clamped);
+  }
+
+  public getAudioVolume(): number {
+    return this.audioVolume;
+  }
+
   public toggleAudio(enable: boolean): boolean {
     this.audioDesired = enable;
     if (enable) {
+      this.soundEngine.setVolume(this.audioVolume);
       return this.soundEngine.start();
     }
     this.starterPlayedOnce = false;
