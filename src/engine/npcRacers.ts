@@ -2,12 +2,15 @@ import {
   AbstractMesh,
   AssetContainer,
   Color3,
+  DynamicTexture,
   Mesh,
   PBRMaterial,
   Quaternion,
   Scene,
   ShadowGenerator,
+  Texture,
   TransformNode,
+  VertexData,
 } from '@babylonjs/core';
 import {
   CAR_SPECS,
@@ -31,6 +34,8 @@ import {
   findNearestWaypointIdx,
   FINISH_T,
   getCircuitLength,
+  getCurvePointAt,
+  getCurveTangentAt,
   getTrackProgressFromXZ,
   isBridgeCorridor,
   TRACK_WAYPOINTS,
@@ -58,6 +63,27 @@ export interface NpcAudioSource {
   throttle: number;
 }
 
+export interface RacingNode {
+  index: number;
+  s: number;
+  ds: number;
+  x: number;
+  z: number;
+  centerX: number;
+  centerZ: number;
+  tanX: number;
+  tanZ: number;
+  rightX: number;
+  rightZ: number;
+  laneOffset: number;
+  maxSafeLane: number;
+  onBridge: boolean;
+  curvature: number;
+  signedCurvature: number;
+  maxCornerSpeed: number;
+  targetSpeed: number;
+}
+
 interface NpcSpec {
   id: number;
   name: string;
@@ -67,10 +93,10 @@ interface NpcSpec {
   baseTopSpeedMs: number;
   cornerSkill: number;
   preferredLane: number;
-  aggression: number; // 0.6 .. 1.0
-  brakingBias: number; // 0.94 .. 1.06 (>1 freia mais tarde e mergulha por dentro; <1 prioriza saída)
-  defensiveness: number; // 0.3 .. 0.9
-  consistency: number; // 0.88 .. 0.98
+  aggression: number;
+  brakingBias: number;
+  defensiveness: number;
+  consistency: number;
 }
 
 const NPC_SPECS: NpcSpec[] = [
@@ -82,7 +108,7 @@ const NPC_SPECS: NpcSpec[] = [
     startZ: 14.5,
     baseTopSpeedMs: 75.8,
     cornerSkill: 1.18,
-    preferredLane: 2.1, // +right = -X side (matches startX -3.0, zero crossing!)
+    preferredLane: 2.1,
     aggression: 0.96,
     brakingBias: 1.12,
     defensiveness: 0.90,
@@ -96,7 +122,7 @@ const NPC_SPECS: NpcSpec[] = [
     startZ: 9.5,
     baseTopSpeedMs: 75.2,
     cornerSkill: 1.16,
-    preferredLane: -2.1, // -right = +X side (matches startX +3.0, zero crossing!)
+    preferredLane: -2.1,
     aggression: 0.84,
     brakingBias: 1.09,
     defensiveness: 0.96,
@@ -110,7 +136,7 @@ const NPC_SPECS: NpcSpec[] = [
     startZ: -6.5,
     baseTopSpeedMs: 74.5,
     cornerSkill: 1.14,
-    preferredLane: 1.9, // +right = -X side (matches startX -3.0, zero crossing!)
+    preferredLane: 1.9,
     aggression: 0.80,
     brakingBias: 1.07,
     defensiveness: 0.88,
@@ -124,7 +150,7 @@ const NPC_SPECS: NpcSpec[] = [
     startZ: -11.5,
     baseTopSpeedMs: 73.8,
     cornerSkill: 1.12,
-    preferredLane: -1.9, // -right = +X side (matches startX +3.0, zero crossing!)
+    preferredLane: -1.9,
     aggression: 0.70,
     brakingBias: 1.05,
     defensiveness: 0.85,
@@ -226,7 +252,7 @@ export const DEFAULT_NPC_TUNING: NpcTuningConfig = {
   tractionControlAssist: 1.35,
   aggressionScale: 1.0,
   defensivenessScale: 1.0,
-  overtakeGapMinScale: 1.0,
+  overtakeGapMinScale: 0.68,
   avoidanceStrength: 1.0,
   errorRateScale: 0.12,
   stuckRecoverySpeed: 1.0,
@@ -407,6 +433,9 @@ const NPC_VEHICLE_SPEC: VehicleSpec = {
   steerRespBoost: 1.18,
 };
 
+const RACING_NODE_COUNT = 1200;
+const LAND_SAFE_HALF_WIDTH = 5.4;
+const BRIDGE_SAFE_HALF_WIDTH = 4.2;
 const DEG2RAD = Math.PI / 180;
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -424,92 +453,80 @@ function wrapAngle(rad: number): number {
   return a;
 }
 
-interface NpcCarInstance {
-  spec: NpcSpec;
-  controller: ChallengerMechanicsController;
-  paintMat: PBRMaterial | null;
-  blobShadow: Mesh;
-  shadowCasters: AbstractMesh[];
-  inShadowRange: boolean;
-  runtimeEnabled: boolean;
-  prevX: number;
-  prevZ: number;
-  trackIdx: number;
-  laneOffset: number;
-  smoothLane: number;
-  apexBias: number;
-  avoidOffset: number;
-  avoidLockTimer: number;
-  lockedPassLane: number | null;
-  defendLockTimer: number;
-  defendBlend: number;
-  defendTargetLane: number;
-  brakeErrorCooldown: number;
-  brakeErrorTimer: number;
-  brakeErrorSeverity: number;
-  brakeErrorExitDir: number;
-  wideExitOffset: number;
-  slipstreamTimer: number;
-  completedLaps: number;
-  lapProgress: number;
-  prevLapProgress: number;
-  checkpointMask: number;
-  lastInput: CarInputState;
-  lastRpm: number;
-  lastGear: number;
-  prevThrottle: number;
-  backfireCooldown: number;
-  heatBurst: number;
-  stuckTimer: number;
-  reverseTimer: number;
-  postReverseTimer: number;
+function evalNpcAccelAtSpeed(speedMs: number, torqueScale = 1.0): number {
+  const gears = NPC_VEHICLE_SPEC.gearMaxSpeeds;
+  const torques = NPC_VEHICLE_SPEC.gearTorque;
+  const v = Math.max(0, speedMs);
+  let gIdx = gears.length - 1;
+  for (let i = 0; i < gears.length; i++) {
+    if (v <= gears[i] * 1.02) {
+      gIdx = i;
+      break;
+    }
+  }
+  const maxG = gears[gIdx] * 1.05;
+  const ratio = clamp(v / Math.max(1, maxG), 0, 1);
+  const rpmRatio = clamp(0.15 + 0.85 * ratio, 0.15, 1.0);
+  let curve = 1.0;
+  if (rpmRatio < 0.55) {
+    curve = 0.74 + 0.38 * Math.sin(((rpmRatio - 0.15) / 0.4) * Math.PI * 0.5);
+  } else if (rpmRatio <= 0.82) {
+    const mid = 1.0 - Math.abs((rpmRatio - 0.685) / 0.135);
+    curve = 1.1 + 0.04 * Math.max(0, mid);
+  } else {
+    const t = (rpmRatio - 0.82) / 0.18;
+    curve = 1.1 - 0.18 * t * t;
+  }
+  const aeroFade = ratio > 0.94 ? clamp((1.0 - ratio) / 0.06, 0.15, 1.0) : 1.0;
+  return Math.max(1.2, torques[gIdx] * 1.15 * torqueScale * curve * aeroFade);
 }
 
-interface RacingLineTable {
-  lanes: Float64Array;
-  curvs: Float64Array;
-  signedCurvs: Float64Array;
-}
+let cachedRacingNodes: RacingNode[] | null = null;
 
-let cachedRacingLine: RacingLineTable | null = null;
+/**
+ * Solves a closed-loop minimum-curvature racing line across the entire circuit
+ * within safe asphalt limits (±5.4m land / ±4.2m bridge), then computes
+ * a 2-pass physical speed profile (corner grip + backward brake + forward accel).
+ */
+export function buildGlobalRacingLine(): RacingNode[] {
+  if (cachedRacingNodes) return cachedRacingNodes;
 
-function getOptimalRacingLine(totalLen: number): RacingLineTable {
-  if (cachedRacingLine) return cachedRacingLine;
+  const N = RACING_NODE_COUNT;
+  const cx = new Float64Array(N);
+  const cz = new Float64Array(N);
+  const ctx = new Float64Array(N);
+  const ctz = new Float64Array(N);
+  const crx = new Float64Array(N);
+  const crz = new Float64Array(N);
+  const maxLane = new Float64Array(N);
+  const onBridgeArr = new Uint8Array(N);
+  const lanes = new Float64Array(N);
 
-  const n = TRACK_WAYPOINTS.length;
-  const segLen = totalLen / n;
-  const wx = new Float64Array(n);
-  const wz = new Float64Array(n);
-  const rx = new Float64Array(n);
-  const rz = new Float64Array(n);
-  const lanes = new Float64Array(n);
-  const maxLane = new Float64Array(n);
-  const signedCurvs = new Float64Array(n);
-
-  for (let i = 0; i < n; i++) {
-    const w = TRACK_WAYPOINTS[i];
-    wx[i] = w.x;
-    wz[i] = w.z;
-    rx[i] = w.rightX;
-    rz[i] = w.rightZ;
-    maxLane[i] = isBridgeCorridor(w.x, w.z) ? 4.6 : 5.5;
-
-    const p4 = TRACK_WAYPOINTS[(i - 4 + n) % n];
-    const n4 = TRACK_WAYPOINTS[(i + 4) % n];
-    signedCurvs[i] =
-      ((n4.tanX - p4.tanX) * w.rightX + (n4.tanZ - p4.tanZ) * w.rightZ) / (8 * segLen);
+  for (let i = 0; i < N; i++) {
+    const t = i / N;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const bridge = isBridgeCorridor(p.x, p.z);
+    cx[i] = p.x;
+    cz[i] = p.z;
+    ctx[i] = tan.x;
+    ctz[i] = tan.z;
+    crx[i] = -tan.z;
+    crz[i] = tan.x;
+    onBridgeArr[i] = bridge ? 1 : 0;
+    maxLane[i] = bridge ? BRIDGE_SAFE_HALF_WIDTH : LAND_SAFE_HALF_WIDTH;
   }
 
-  // Solve smooth multi-scale Outside-Inside-Outside racing line with zero checkerboard ripple
-  const curvAt = (idx: number, step: number): number => {
-    const im = (idx - step + n) % n;
-    const ip = (idx + step) % n;
-    const xm = wx[im] + rx[im] * lanes[im];
-    const zm = wz[im] + rz[im] * lanes[im];
-    const xi = wx[idx] + rx[idx] * lanes[idx];
-    const zi = wz[idx] + rz[idx] * lanes[idx];
-    const xp = wx[ip] + rx[ip] * lanes[ip];
-    const zp = wz[ip] + rz[ip] * lanes[ip];
+  // Signed curvature at chord span `span` nodes (~3.1m * span per half-chord)
+  const signedCurvAt = (idx: number, span: number): number => {
+    const im = (idx - span + N) % N;
+    const ip = (idx + span) % N;
+    const xm = cx[im] + crx[im] * lanes[im];
+    const zm = cz[im] + crz[im] * lanes[im];
+    const xi = cx[idx] + crx[idx] * lanes[idx];
+    const zi = cz[idx] + crz[idx] * lanes[idx];
+    const xp = cx[ip] + crx[ip] * lanes[ip];
+    const zp = cz[ip] + crz[ip] * lanes[ip];
     const d1x = xi - xm;
     const d1z = zi - zm;
     const d2x = xp - xi;
@@ -520,104 +537,391 @@ function getOptimalRacingLine(totalLen: number): RacingLineTable {
     return theta / ((l1 + l2) * 0.5);
   };
 
+  // Multi-scale minimum-curvature + smoothness objective with zero high-frequency ripple
   const evalLocalCost = (i: number, testLane: number): number => {
     lanes[i] = testLane;
-    const im2 = (i - 2 + n) % n;
-    const ip2 = (i + 2) % n;
-    const im5 = (i - 5 + n) % n;
-    const ip5 = (i + 5) % n;
+    const im4 = (i - 4 + N) % N;
+    const ip4 = (i + 4) % N;
+    const im10 = (i - 10 + N) % N;
+    const ip10 = (i + 10) % N;
 
-    const k2m = curvAt(im2, 2);
-    const k2i = curvAt(i, 2);
-    const k2p = curvAt(ip2, 2);
-    const k5m = curvAt(im5, 5);
-    const k5i = curvAt(i, 5);
-    const k5p = curvAt(ip5, 5);
+    const k4m = signedCurvAt(im4, 4);
+    const k4i = signedCurvAt(i, 4);
+    const k4p = signedCurvAt(ip4, 4);
+    const k10m = signedCurvAt(im10, 10);
+    const k10i = signedCurvAt(i, 10);
+    const k10p = signedCurvAt(ip10, 10);
 
     const curvCost =
-      (k2m * k2m + k2i * k2i + k2p * k2p) * 4.5e4 +
-      (k5m * k5m + k5i * k5i + k5p * k5p) * 8.5e4;
+      (k4m * k4m + k4i * k4i + k4p * k4p) * 3.8e4 +
+      (k10m * k10m + k10i * k10i + k10p * k10p) * 9.5e4;
 
-    const im1 = (i - 1 + n) % n;
-    const ip1 = (i + 1) % n;
+    const im1 = (i - 1 + N) % N;
+    const ip1 = (i + 1) % N;
+    const im2 = (i - 2 + N) % N;
+    const ip2 = (i + 2) % N;
     const d2m = lanes[im2] - 2 * lanes[im1] + testLane;
     const d2i = lanes[im1] - 2 * testLane + lanes[ip1];
     const d2p = testLane - 2 * lanes[ip1] + lanes[ip2];
-    const smoothCost = (d2m * d2m + d2i * d2i + d2p * d2p) * 22.0;
+    const smoothCost = (d2m * d2m + d2i * d2i + d2p * d2p) * 36.0;
 
-    return curvCost + smoothCost + testLane * testLane * 0.0014;
+    // Tiny centering bias on dead-straight sections so cars don't hug an edge unnecessarily
+    return curvCost + smoothCost + testLane * testLane * 0.0012;
   };
 
-  for (let iter = 0; iter < 300; iter++) {
-    for (let i = 0; i < n; i++) {
+  for (let iter = 0; iter < 220; iter++) {
+    for (let i = 0; i < N; i++) {
       const l0 = lanes[i];
-      const eps = 0.045;
-      const cP = evalLocalCost(i, l0 + eps);
-      const cM = evalLocalCost(i, l0 - eps);
-      const g = (cP - cM) / (2 * eps);
-      lanes[i] = clamp(l0 - g * 0.015, -maxLane[i], maxLane[i]);
+      const eps = 0.04;
+      const cPlus = evalLocalCost(i, l0 + eps);
+      const cMinus = evalLocalCost(i, l0 - eps);
+      const grad = (cPlus - cMinus) / (2 * eps);
+      lanes[i] = clamp(l0 - grad * 0.014, -maxLane[i], maxLane[i]);
     }
   }
 
-  const smoothBuf = new Float64Array(n);
-  for (let pass = 0; pass < 6; pass++) {
-    for (let i = 0; i < n; i++) {
-      smoothBuf[i] = clamp(
-        0.25 * lanes[(i - 1 + n) % n] + 0.5 * lanes[i] + 0.25 * lanes[(i + 1) % n],
+  // Gentle 4-pass Gaussian polish preserving safe asphalt limits
+  const laneBuf = new Float64Array(N);
+  for (let pass = 0; pass < 4; pass++) {
+    for (let i = 0; i < N; i++) {
+      laneBuf[i] = clamp(
+        0.25 * lanes[(i - 1 + N) % N] + 0.5 * lanes[i] + 0.25 * lanes[(i + 1) % N],
         -maxLane[i],
         maxLane[i],
       );
     }
-    lanes.set(smoothBuf);
+    lanes.set(laneBuf);
   }
 
-  const px = new Float64Array(n);
-  const pz = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    px[i] = wx[i] + rx[i] * lanes[i];
-    pz[i] = wz[i] + rz[i] * lanes[i];
+  // World positions along the exact solved racing line
+  const px = new Float64Array(N);
+  const pz = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    px[i] = cx[i] + crx[i] * lanes[i];
+    pz[i] = cz[i] + crz[i] * lanes[i];
   }
 
-  const curvs = new Float64Array(n);
-  const spanCurvArr = (ax: Float64Array, az: Float64Array, idx: number, step: number): number => {
-    const i0 = (idx - step + n) % n;
-    const i2 = (idx + step) % n;
-    const v1x = ax[idx] - ax[i0];
-    const v1z = az[idx] - az[i0];
-    const v2x = ax[i2] - ax[idx];
-    const v2z = az[i2] - az[idx];
+  // Arc-length distances, tangents, normals & multi-span curvature directly from (px, pz)
+  const dsArr = new Float64Array(N);
+  const sArr = new Float64Array(N);
+  const tanXArr = new Float64Array(N);
+  const tanZArr = new Float64Array(N);
+  const rightXArr = new Float64Array(N);
+  const rightZArr = new Float64Array(N);
+  const signedCurvArr = new Float64Array(N);
+  const absCurvArr = new Float64Array(N);
+
+  let sAccum = 0;
+  for (let i = 0; i < N; i++) {
+    sArr[i] = sAccum;
+    const next = (i + 1) % N;
+    const ds = Math.max(0.1, Math.hypot(px[next] - px[i], pz[next] - pz[i]));
+    dsArr[i] = ds;
+    sAccum += ds;
+
+    const prev2 = (i - 2 + N) % N;
+    const next2 = (i + 2) % N;
+    const tx = px[next2] - px[prev2];
+    const tz = pz[next2] - pz[prev2];
+    const tLen = Math.hypot(tx, tz) || 1;
+    const txN = tx / tLen;
+    const tzN = tz / tLen;
+    tanXArr[i] = txN;
+    tanZArr[i] = tzN;
+    rightXArr[i] = -tzN;
+    rightZArr[i] = txN;
+  }
+
+  const measureSignedCurv = (idx: number, span: number): number => {
+    const im = (idx - span + N) % N;
+    const ip = (idx + span) % N;
+    const v1x = px[idx] - px[im];
+    const v1z = pz[idx] - pz[im];
+    const v2x = px[ip] - px[idx];
+    const v2z = pz[ip] - pz[idx];
     const l1 = Math.hypot(v1x, v1z) + 1e-6;
     const l2 = Math.hypot(v2x, v2z) + 1e-6;
-    const dot = clamp((v1x * v2x + v1z * v2z) / (l1 * l2), -1, 1);
-    return Math.acos(dot) / ((l1 + l2) * 0.5);
+    const theta = Math.atan2(v1x * v2z - v1z * v2x, v1x * v2x + v1z * v2z);
+    return theta / ((l1 + l2) * 0.5);
   };
 
-  for (let i = 0; i < n; i++) {
-    curvs[i] = Math.max(
-      spanCurvArr(px, pz, i, 5),
-      spanCurvArr(px, pz, i, 3) * 0.96,
-      spanCurvArr(px, pz, i, 2) * 0.86,
-      spanCurvArr(wx, wz, i, 2) * 0.62,
-    );
+  for (let i = 0; i < N; i++) {
+    const k4 = measureSignedCurv(i, 4);
+    const k8 = measureSignedCurv(i, 8);
+    const kMaxSigned = Math.abs(k8) >= Math.abs(k4) ? k8 : k4;
+    signedCurvArr[i] = kMaxSigned;
+    absCurvArr[i] = Math.max(Math.abs(k4), Math.abs(k8), Math.abs(signedCurvAt(i, 6)) * 0.94);
   }
 
-  // Smooth braking curvature profile so NPCs never twitch on single-waypoint bumps
+  // Smooth curvature profile lightly to prevent single-sample braking chatter
+  const curvBuf = new Float64Array(N);
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < n; i++) {
-      smoothBuf[i] = 0.2 * curvs[(i - 1 + n) % n] + 0.6 * curvs[i] + 0.2 * curvs[(i + 1) % n];
+    for (let i = 0; i < N; i++) {
+      curvBuf[i] =
+        0.2 * absCurvArr[(i - 1 + N) % N] + 0.6 * absCurvArr[i] + 0.2 * absCurvArr[(i + 1) % N];
     }
-    curvs.set(smoothBuf);
+    absCurvArr.set(curvBuf);
   }
 
-  cachedRacingLine = { lanes, curvs, signedCurvs };
-  return cachedRacingLine;
+  const nodes: RacingNode[] = new Array(N);
+  for (let i = 0; i < N; i++) {
+    nodes[i] = {
+      index: i,
+      s: sArr[i],
+      ds: dsArr[i],
+      x: px[i],
+      z: pz[i],
+      centerX: cx[i],
+      centerZ: cz[i],
+      tanX: tanXArr[i],
+      tanZ: tanZArr[i],
+      rightX: rightXArr[i],
+      rightZ: rightZArr[i],
+      laneOffset: lanes[i],
+      maxSafeLane: maxLane[i],
+      onBridge: onBridgeArr[i] === 1,
+      curvature: absCurvArr[i],
+      signedCurvature: signedCurvArr[i],
+      maxCornerSpeed: 0,
+      targetSpeed: 0,
+    };
+  }
+
+  solveTwoPassSpeedProfile(nodes);
+  cachedRacingNodes = nodes;
+  return nodes;
 }
 
-interface ObstacleSample {
+/**
+ * 2-Pass Physical Speed Profile Solver (Corner Grip Cap -> Backward Braking Pass -> Forward Accel Pass)
+ * Computes exact targetSpeed (m/s) along every meter of the closed racing line.
+ */
+export function solveTwoPassSpeedProfile(
+  nodes: RacingNode[],
+  options?: {
+    topSpeedMs?: number;
+    maxLatAccelMs2?: number;
+    brakeDecelMs2?: number;
+    torqueScale?: number;
+  },
+): void {
+  const N = nodes.length;
+  if (N === 0) return;
+
+  const topSpeed = options?.topSpeedMs ?? NPC_VEHICLE_SPEC.gearMaxSpeeds[5] * 1.05;
+  const baseLatAccel = options?.maxLatAccelMs2 ?? NPC_VEHICLE_SPEC.peakLatAccel.sport * 0.80;
+  const baseBrakeDecel = options?.brakeDecelMs2 ?? 12.6;
+  const torqueScale = options?.torqueScale ?? 1.0;
+
+  const speeds = new Float64Array(N);
+
+  // Pass 0: Pure lateral cornering speed envelope v <= sqrt(a_lat / kappa)
+  for (let i = 0; i < N; i++) {
+    const node = nodes[i];
+    const latCap = node.onBridge ? baseLatAccel * 0.94 : baseLatAccel;
+    const k = Math.max(1e-6, node.curvature);
+    const vCorner = Math.min(topSpeed, Math.sqrt(latCap / k));
+    node.maxCornerSpeed = vCorner;
+    speeds[i] = vCorner;
+  }
+
+  // Pass 1: Backward Braking Pass (2 full closed loops for seamless wrap-around at s=0)
+  for (let lap = 0; lap < 2; lap++) {
+    for (let i = N - 1; i >= 0; i--) {
+      const next = (i + 1) % N;
+      const node = nodes[i];
+      const vNext = speeds[next];
+      const latCap = node.onBridge ? baseLatAccel * 0.94 : baseLatAccel;
+      const brakeCap = node.onBridge ? baseBrakeDecel * 0.91 : baseBrakeDecel;
+      const latUse = Math.min(0.88, (vNext * vNext * node.curvature) / latCap);
+      const availBrake = brakeCap * Math.sqrt(Math.max(0.20, 1.0 - latUse * latUse));
+      const vBrake = Math.sqrt(vNext * vNext + 2.0 * availBrake * node.ds);
+      if (vBrake < speeds[i]) {
+        speeds[i] = vBrake;
+      }
+    }
+  }
+
+  // Pass 2: Forward Acceleration Pass (2 full closed loops using realistic V8 gear torque curve)
+  for (let lap = 0; lap < 2; lap++) {
+    for (let i = 0; i < N; i++) {
+      const next = (i + 1) % N;
+      const node = nodes[i];
+      const vCurr = speeds[i];
+      const latCap = node.onBridge ? baseLatAccel * 0.94 : baseLatAccel;
+      const latUse = Math.min(0.90, (vCurr * vCurr * node.curvature) / latCap);
+      const engineAccel = evalNpcAccelAtSpeed(vCurr, torqueScale);
+      const availAccel = engineAccel * Math.sqrt(Math.max(0.22, 1.0 - latUse * latUse));
+      const vAccel = Math.sqrt(vCurr * vCurr + 2.0 * availAccel * node.ds);
+      if (vAccel < speeds[next]) {
+        speeds[next] = vAccel;
+      }
+    }
+  }
+
+  for (let i = 0; i < N; i++) {
+    nodes[i].targetSpeed = clamp(speeds[i], 8.0, topSpeed);
+  }
+}
+
+export function findNearestRacingNodeIdx(
+  nodes: RacingNode[],
+  x: number,
+  z: number,
+  hintIdx?: number,
+): number {
+  const n = nodes.length;
+  if (n === 0) return 0;
+  if (hintIdx !== undefined) {
+    let bestIdx = hintIdx % n;
+    let bestSq = Infinity;
+    for (let off = -36; off <= 64; off++) {
+      const idx = (hintIdx + off + n) % n;
+      const node = nodes[idx];
+      const dx = x - node.x;
+      const dz = z - node.z;
+      const sq = dx * dx + dz * dz;
+      if (sq < bestSq) {
+        bestSq = sq;
+        bestIdx = idx;
+      }
+    }
+    if (bestSq < 900) return bestIdx;
+  }
+
+  let bestIdx = 0;
+  let bestSq = Infinity;
+  for (let i = 0; i < n; i++) {
+    const node = nodes[i];
+    const dx = x - node.x;
+    const dz = z - node.z;
+    const sq = dx * dx + dz * dz;
+    if (sq < bestSq) {
+      bestSq = sq;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+interface RacingLineSample {
+  s: number;
+  x: number;
+  z: number;
+  tanX: number;
+  tanZ: number;
+  rightX: number;
+  rightZ: number;
+  laneOffset: number;
+  maxSafeLane: number;
+  curvature: number;
+  signedCurvature: number;
+  targetSpeed: number;
+}
+
+function createRacingSampleBuf(): RacingLineSample {
+  return {
+    s: 0,
+    x: 0,
+    z: 0,
+    tanX: 0,
+    tanZ: 1,
+    rightX: -1,
+    rightZ: 0,
+    laneOffset: 0,
+    maxSafeLane: LAND_SAFE_HALF_WIDTH,
+    curvature: 0,
+    signedCurvature: 0,
+    targetSpeed: 30,
+  };
+}
+
+function sampleRacingLineAtS(
+  nodes: RacingNode[],
+  totalLen: number,
+  targetS: number,
+  out: RacingLineSample,
+): void {
+  const n = nodes.length;
+  if (n === 0) return;
+  const s = ((targetS % totalLen) + totalLen) % totalLen;
+
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (nodes[mid].s <= s) lo = mid;
+    else hi = mid - 1;
+  }
+
+  const a = nodes[lo];
+  const b = nodes[(lo + 1) % n];
+  const frac = clamp((s - a.s) / Math.max(0.05, a.ds), 0, 1);
+
+  const txRaw = a.tanX + (b.tanX - a.tanX) * frac;
+  const tzRaw = a.tanZ + (b.tanZ - a.tanZ) * frac;
+  const tLen = Math.hypot(txRaw, tzRaw) || 1;
+  const tanX = txRaw / tLen;
+  const tanZ = tzRaw / tLen;
+
+  out.s = s;
+  out.x = a.x + (b.x - a.x) * frac;
+  out.z = a.z + (b.z - a.z) * frac;
+  out.tanX = tanX;
+  out.tanZ = tanZ;
+  out.rightX = -tanZ;
+  out.rightZ = tanX;
+  out.laneOffset = a.laneOffset + (b.laneOffset - a.laneOffset) * frac;
+  out.maxSafeLane = a.maxSafeLane + (b.maxSafeLane - a.maxSafeLane) * frac;
+  out.curvature = a.curvature + (b.curvature - a.curvature) * frac;
+  out.signedCurvature = a.signedCurvature + (b.signedCurvature - a.signedCurvature) * frac;
+  out.targetSpeed = a.targetSpeed + (b.targetSpeed - a.targetSpeed) * frac;
+}
+
+interface NearbyCarSample {
   ahead: number;
-  latDiff: number;
-  oLat: number;
+  relLat: number;
+  obsOffsetFromLine: number;
   speed: number;
+  isPlayer: boolean;
+}
+
+type NpcDriveState = 'GRID_HOLD' | 'LAUNCH' | 'RACING' | 'OVERTAKE' | 'RECOVERY';
+
+interface NpcCarInstance {
+  spec: NpcSpec;
+  controller: ChallengerMechanicsController;
+  paintMat: PBRMaterial | null;
+  blobShadow: Mesh;
+  shadowCasters: AbstractMesh[];
+  inShadowRange: boolean;
+  runtimeEnabled: boolean;
+  driveState: NpcDriveState;
+  prevX: number;
+  prevZ: number;
+  trackIdx: number;
+  nodeIdx: number;
+  tacticalLaneOffset: number;
+  passOffset: number | null;
+  passLockTimer: number;
+  defendOffset: number;
+  defendLockTimer: number;
+  slipstreamTimer: number;
+  inPlayerSlipstreamTimer: number;
+  stuckTimer: number;
+  recoveryTimer: number;
+  postRecoveryTimer: number;
+  nemesisBoost: number;
+  completedLaps: number;
+  lapProgress: number;
+  prevLapProgress: number;
+  checkpointMask: number;
+  lastInput: CarInputState;
+  lastRpm: number;
+  lastGear: number;
+  prevThrottle: number;
+  backfireCooldown: number;
+  heatBurst: number;
 }
 
 export class NpcRacerManager {
@@ -628,20 +932,14 @@ export class NpcRacerManager {
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
   private audioSourcesBuf: NpcAudioSource[] = [];
   private sparkEventsBuf: CollisionSparkEvent[] = [];
-  private obstaclesBuf: ObstacleSample[] = Array.from({ length: 6 }, () => ({
+  private nearbyCarsBuf: NearbyCarSample[] = Array.from({ length: 6 }, () => ({
     ahead: 0,
-    latDiff: 0,
-    oLat: 0,
+    relLat: 0,
+    obsOffsetFromLine: 0,
     speed: 0,
+    isPlayer: false,
   }));
-  private readonly totalLen = getCircuitLength();
-  private readonly signedCurvatures: Float64Array;
-  private readonly racingLanes: Float64Array;
-  private readonly racingCurvs: Float64Array;
   private readonly isSoftwareGl: boolean;
-  private raceElapsed = 0;
-  private playerWpHint = 0;
-  private playerTotalProgress = 0;
   private tuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private npcFlags: CarControlFlags = {
     doorsOpen: false,
@@ -650,13 +948,20 @@ export class NpcRacerManager {
     transmissionMode: 'auto',
     driveMode: 'sport',
   };
-  private npcSlipstreamFlags: CarControlFlags = {
-    doorsOpen: false,
-    headlightsOn: true,
-    hazardsOn: false,
-    transmissionMode: 'auto',
-    driveMode: 'sport',
-  };
+
+  private readonly racingNodes: RacingNode[];
+  private readonly totalLineLen: number;
+  private raceElapsed = 0;
+  private playerWpHint = 0;
+  private playerTotalProgress = 0;
+  private currSampleBuf: RacingLineSample = createRacingSampleBuf();
+  private aimSampleBuf: RacingLineSample = createRacingSampleBuf();
+  private brakeSampleBuf: RacingLineSample = createRacingSampleBuf();
+  private ahead15SampleBuf: RacingLineSample = createRacingSampleBuf();
+  private ahead38SampleBuf: RacingLineSample = createRacingSampleBuf();
+  private racingLineMesh: Mesh | null = null;
+  private racingLineMat: PBRMaterial | null = null;
+  private racingLineTex: DynamicTexture | null = null;
 
   constructor(
     scene: Scene,
@@ -669,12 +974,149 @@ export class NpcRacerManager {
     if (initialTuning) {
       this.tuning = normalizeNpcTuning(initialTuning);
     }
-    const lineTable = getOptimalRacingLine(this.totalLen);
-    this.racingLanes = lineTable.lanes;
-    this.racingCurvs = lineTable.curvs;
-    this.signedCurvatures = lineTable.signedCurvs;
+    this.racingNodes = buildGlobalRacingLine();
+    const lastNode = this.racingNodes[this.racingNodes.length - 1];
+    this.totalLineLen = lastNode ? lastNode.s + lastNode.ds : getCircuitLength();
+    this.createRacingLineMesh(scene);
     this.spawnNpcs(scene, container, shadowGenerator);
     this.applyTuningSideEffects();
+  }
+
+  public getRacingNodes(): readonly RacingNode[] {
+    return this.racingNodes;
+  }
+
+  private createRacingLineMesh(scene: Scene) {
+    const nodes = this.racingNodes;
+    const N = nodes.length;
+    if (N === 0) return;
+
+    const ribbonHalfW = 0.28;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+
+    const avgStep = getCircuitLength() / N;
+    const brakeLookNodes = Math.max(8, Math.round(52 / avgStep));
+
+    for (let i = 0; i <= N; i++) {
+      const node = nodes[i % N];
+      const lx = node.x - node.rightX * ribbonHalfW;
+      const lz = node.z - node.rightZ * ribbonHalfW;
+      const rx = node.x + node.rightX * ribbonHalfW;
+      const rz = node.z + node.rightZ * ribbonHalfW;
+      const ly = driveSurfaceHeightAt(lx, lz).y + 0.012;
+      const ry = driveSurfaceHeightAt(rx, rz).y + 0.012;
+
+      positions.push(lx, ly, lz, rx, ry, rz);
+      const vCoord = (i === N ? getCircuitLength() : node.s) * 0.24;
+      uvs.push(0, vCoord, 1, vCoord);
+
+      // Color gradient directly driven by the 2-pass physical speed planner:
+      // cyan/emerald on full-throttle straights -> amber on trail/lift -> crimson in braking zones
+      const vNext = nodes[(node.index + 1) % N].targetSpeed;
+      const instantDecel = (node.targetSpeed * node.targetSpeed - vNext * vNext) / (2 * Math.max(0.2, node.ds));
+      let peakDropRatio = clamp(instantDecel / 10.5, 0, 1);
+      for (let k = 1; k <= brakeLookNodes; k++) {
+        const aheadNode = nodes[(node.index + k) % N];
+        const drop = (node.targetSpeed - aheadNode.targetSpeed) / Math.max(12, node.targetSpeed);
+        const w = 1.0 - (k / brakeLookNodes) * 0.55;
+        const score = clamp(drop * 2.1 * w, 0, 1);
+        if (score > peakDropRatio) peakDropRatio = score;
+      }
+
+      const heat = clamp(peakDropRatio, 0, 1);
+      let cr: number;
+      let cg: number;
+      let cb: number;
+      let ca: number;
+      if (heat < 0.45) {
+        const u = heat / 0.45;
+        cr = 0.08 + (0.96 - 0.08) * u;
+        cg = 0.90 + (0.76 - 0.90) * u;
+        cb = 0.72 + (0.14 - 0.72) * u;
+        ca = 0.68 + 0.12 * u;
+      } else {
+        const u = (heat - 0.45) / 0.55;
+        cr = 0.96 + (0.98 - 0.96) * u;
+        cg = 0.76 + (0.18 - 0.76) * u;
+        cb = 0.14 + (0.14 - 0.14) * u;
+        ca = 0.80 + 0.10 * u;
+      }
+      colors.push(cr, cg, cb, ca, cr, cg, cb, ca);
+
+      if (i < N) {
+        const b = i * 2;
+        indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+    }
+
+    const lineMesh = new Mesh('npcOptimalRacingLine', scene);
+    const normals: number[] = [];
+    VertexData.ComputeNormals(positions, indices, normals, { useRightHandedSystem: false });
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.uvs = uvs;
+    vd.colors = colors;
+    vd.indices = indices;
+    vd.applyToMesh(lineMesh, false);
+    lineMesh.hasVertexAlpha = true;
+    lineMesh.receiveShadows = true;
+    lineMesh.isPickable = false;
+    lineMesh.disableEdgesRendering();
+
+    const tex = new DynamicTexture('npcRacingLineTex', { width: 64, height: 64 }, scene, true);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 64, 64);
+
+    const grad = ctx.createLinearGradient(0, 0, 64, 0);
+    grad.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+    grad.addColorStop(0.16, 'rgba(255,255,255,0.78)');
+    grad.addColorStop(0.42, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.50, 'rgba(255,255,255,1.0)');
+    grad.addColorStop(0.58, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.84, 'rgba(255,255,255,0.78)');
+    grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.moveTo(14, 48);
+    ctx.lineTo(32, 16);
+    ctx.lineTo(50, 48);
+    ctx.lineTo(42, 48);
+    ctx.lineTo(32, 29);
+    ctx.lineTo(22, 48);
+    ctx.closePath();
+    ctx.fill();
+
+    tex.update();
+    tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.hasAlpha = true;
+
+    const mat = new PBRMaterial('npcRacingLineMat', scene);
+    mat.albedoTexture = tex;
+    mat.albedoColor = Color3.White();
+    mat.emissiveColor = Color3.Black();
+    mat.roughness = 0.85;
+    mat.metallic = 0.0;
+    mat.directIntensity = 1.4;
+    mat.environmentIntensity = 0.6;
+    mat.specularIntensity = 0.12;
+    mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    mat.disableDepthWrite = true;
+    mat.backFaceCulling = false;
+    mat.zOffset = -4;
+    mat.maxSimultaneousLights = 4;
+
+    lineMesh.material = mat;
+    this.racingLineMesh = lineMesh;
+    this.racingLineMat = mat;
+    this.racingLineTex = tex;
   }
 
   public setNpcTuning(next: Partial<NpcTuningConfig>) {
@@ -699,20 +1141,23 @@ export class NpcRacerManager {
     return profile ? profile.enabled : true;
   }
 
-  private buildControllerHandlingTuning(npc: NpcCarInstance): CarHandlingTuning {
+  private buildControllerHandlingTuning(npc: NpcCarInstance, nemesisCatchup = 0): CarHandlingTuning {
     const profile = this.tuning.perNpc[npc.spec.id];
     const indTop = profile?.topSpeedScale ?? 1.0;
     const indAccel = profile?.accelerationScale ?? 1.0;
     const indCorner = profile?.cornerSkillScale ?? 1.0;
     return normalizeHandlingTuning({
       ...DEFAULT_HANDLING_TUNING,
-      topSpeedScale: clamp(this.tuning.topSpeedScale * indTop, 0.7, 1.4),
-      engineTorqueScale: clamp(this.tuning.accelerationScale * indAccel, 0.6, 1.6),
-      lateralGripScale: clamp(this.tuning.lateralGripScale * indCorner, 0.55, 1.5),
+      topSpeedScale: clamp(this.tuning.topSpeedScale * indTop * (1.0 + nemesisCatchup * 0.05), 0.7, 1.4),
+      engineTorqueScale: clamp(this.tuning.accelerationScale * indAccel * (1.0 + nemesisCatchup * 0.20), 0.6, 1.6),
+      lateralGripScale: clamp(this.tuning.lateralGripScale * indCorner * (1.0 + nemesisCatchup * 0.16), 0.55, 1.5),
       driftSlideScale: clamp(this.tuning.driftTendencyScale, 0.2, 1.7),
       maxDriftAngleScale: clamp(0.95 + (this.tuning.driftTendencyScale - 1) * 0.5, 0.6, 1.8),
       stabilityControl: clamp(this.tuning.tractionControlAssist, 0.0, 1.5),
+      launchWheelspinScale: clamp((1.0 - Math.min(1.0, this.tuning.tractionControlAssist)) * 0.55, 0.0, 0.85),
       brakeForceScale: clamp(this.tuning.brakeForceScale, 0.6, 1.6),
+      trailBrakeTurnIn: 1.38,
+      weightTransferScale: 1.18,
       steerSpeedScale: clamp(this.tuning.steerResponseScale, 0.5, 1.8),
       highSpeedSteerAuthority: clamp(0.95 + (this.tuning.steerResponseScale - 1) * 0.3, 0.4, 1.5),
       counterSteerAssist: clamp(0.85 + this.tuning.tractionControlAssist * 0.25, 0.0, 1.5),
@@ -720,29 +1165,29 @@ export class NpcRacerManager {
   }
 
   private resetSingleNpcInstance(npc: NpcCarInstance) {
-    const profile = this.tuning.perNpc[npc.spec.id];
-    const startLane = profile ? profile.preferredLane : npc.spec.preferredLane;
     npc.controller.resetPosition(npc.spec.startX, npc.spec.startZ);
+    npc.driveState = 'GRID_HOLD';
     npc.prevX = npc.spec.startX;
     npc.prevZ = npc.spec.startZ;
-    npc.laneOffset = startLane;
-    npc.smoothLane = startLane;
-    npc.apexBias = 0;
-    npc.avoidOffset = 0;
-    npc.avoidLockTimer = 0;
-    npc.lockedPassLane = null;
-    npc.defendLockTimer = 0;
-    npc.defendBlend = 0;
-    npc.defendTargetLane = 0;
-    npc.brakeErrorCooldown = 0;
-    npc.brakeErrorTimer = 0;
-    npc.brakeErrorSeverity = 0;
-    npc.brakeErrorExitDir = 0;
-    npc.wideExitOffset = 0;
-    npc.slipstreamTimer = 0;
     npc.completedLaps = 0;
     const startInfo = this.getProgressFromXZ(npc.spec.startX, npc.spec.startZ);
     npc.trackIdx = startInfo.wpIdx;
+    npc.nodeIdx = findNearestRacingNodeIdx(this.racingNodes, npc.spec.startX, npc.spec.startZ);
+    sampleRacingLineAtS(this.racingNodes, this.totalLineLen, this.racingNodes[npc.nodeIdx]?.s ?? 0, this.currSampleBuf);
+    const startLineOffset = this.currSampleBuf.laneOffset;
+    const profile = this.tuning.perNpc[npc.spec.id];
+    const startPrefLane = profile?.preferredLane ?? npc.spec.preferredLane;
+    npc.tacticalLaneOffset = clamp(startPrefLane - startLineOffset, -4.2, 4.2);
+    npc.passOffset = null;
+    npc.passLockTimer = 0;
+    npc.defendOffset = 0;
+    npc.defendLockTimer = 0;
+    npc.slipstreamTimer = 0;
+    npc.inPlayerSlipstreamTimer = 0;
+    npc.stuckTimer = 0;
+    npc.recoveryTimer = 0;
+    npc.postRecoveryTimer = 0;
+    npc.nemesisBoost = 0;
     npc.lapProgress = startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress;
     npc.prevLapProgress = npc.lapProgress;
     npc.checkpointMask = 0;
@@ -758,9 +1203,7 @@ export class NpcRacerManager {
     npc.prevThrottle = 0;
     npc.backfireCooldown = 0;
     npc.heatBurst = 0;
-    npc.stuckTimer = 0;
-    npc.reverseTimer = 0;
-    npc.postReverseTimer = 0;
+    npc.controller.setHandlingTuning(this.buildControllerHandlingTuning(npc, 0));
     npc.controller.postPhysicsSync(1 / 60, npc.lastInput, this.npcFlags, this.isSoftwareGl);
   }
 
@@ -781,9 +1224,6 @@ export class NpcRacerManager {
       transmissionMode: 'auto',
       driveMode: this.tuning.driveMode,
     };
-    this.npcSlipstreamFlags = {
-      ...this.npcFlags,
-    };
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
@@ -791,10 +1231,8 @@ export class NpcRacerManager {
       if (profile && npc.paintMat) {
         npc.paintMat.albedoColor = Color3.FromHexString(profile.cssHex);
       }
-      if (profile) {
-        npc.laneOffset = profile.preferredLane;
-      }
-      npc.controller.setHandlingTuning(this.buildControllerHandlingTuning(npc));
+      npc.nemesisBoost = 0;
+      npc.controller.setHandlingTuning(this.buildControllerHandlingTuning(npc, 0));
 
       const active = this.isNpcActive(i, npc);
       if (active !== npc.runtimeEnabled) {
@@ -839,7 +1277,6 @@ export class NpcRacerManager {
       const root = (inst.rootNodes[0] as TransformNode) ?? new TransformNode(`${prefix}root`, scene);
       root.rotationQuaternion = Quaternion.Identity();
 
-      // Clone paint & lamp materials per NPC so paint color and independent brake lights never bleed across cars
       const customMatCache = new Map<string, PBRMaterial>();
       for (const node of [root, ...root.getDescendants(false)]) {
         if (!(node instanceof AbstractMesh)) continue;
@@ -957,6 +1394,8 @@ export class NpcRacerManager {
       }
 
       const startInfo = this.getProgressFromXZ(spec.startX, spec.startZ);
+      const startNodeIdx = findNearestRacingNodeIdx(this.racingNodes, spec.startX, spec.startZ);
+      const startLineOffset = this.racingNodes[startNodeIdx]?.laneOffset ?? 0;
       const paintMat = customMatCache.get('CarPaint_Crimson') ?? null;
       this.npcs.push({
         spec,
@@ -966,24 +1405,22 @@ export class NpcRacerManager {
         shadowCasters: npcShadowCasters,
         inShadowRange,
         runtimeEnabled: true,
+        driveState: 'GRID_HOLD',
         prevX: spec.startX,
         prevZ: spec.startZ,
         trackIdx: startInfo.wpIdx,
-        laneOffset: spec.preferredLane,
-        smoothLane: spec.preferredLane,
-        apexBias: 0,
-        avoidOffset: 0,
-        avoidLockTimer: 0,
-        lockedPassLane: null,
+        nodeIdx: startNodeIdx,
+        tacticalLaneOffset: clamp(spec.preferredLane - startLineOffset, -4.2, 4.2),
+        passOffset: null,
+        passLockTimer: 0,
+        defendOffset: 0,
         defendLockTimer: 0,
-        defendBlend: 0,
-        defendTargetLane: 0,
-        brakeErrorCooldown: 0,
-        brakeErrorTimer: 0,
-        brakeErrorSeverity: 0,
-        brakeErrorExitDir: 0,
-        wideExitOffset: 0,
         slipstreamTimer: 0,
+        inPlayerSlipstreamTimer: 0,
+        stuckTimer: 0,
+        recoveryTimer: 0,
+        postRecoveryTimer: 0,
+        nemesisBoost: 0,
         completedLaps: 0,
         lapProgress: startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress,
         prevLapProgress: startInfo.progress,
@@ -994,9 +1431,6 @@ export class NpcRacerManager {
         prevThrottle: 0,
         backfireCooldown: 0,
         heatBurst: 0,
-        stuckTimer: 0,
-        reverseTimer: 0,
-        postReverseTimer: 0,
       });
     }
   }
@@ -1051,9 +1485,8 @@ export class NpcRacerManager {
     playerTotalProgress?: number,
   ) {
     const safeDt = Math.min(dt, 0.05);
-    const n = TRACK_WAYPOINTS.length;
-    const segLen = this.totalLen / n;
     const effectiveRaceStarted = raceStarted || this.tuning.ignoreCountdown;
+    const isLaunchInstant = effectiveRaceStarted && this.raceElapsed === 0;
 
     if (effectiveRaceStarted) {
       this.raceElapsed += safeDt;
@@ -1067,137 +1500,263 @@ export class NpcRacerManager {
       }
     }
 
-    const isLaunchPhase = effectiveRaceStarted && this.raceElapsed < 2.2;
+    const isLaunchPhase = effectiveRaceStarted && this.raceElapsed < 2.4;
+    const isDriftMode = this.tuning.driveMode === 'drift';
+    const isSportMode = this.tuning.driveMode === 'sport';
+    const nodes = this.racingNodes;
+    const nodeCount = nodes.length;
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       if (!npc.runtimeEnabled) continue;
-
-      const profile = this.tuning.perNpc[npc.spec.id];
       const ctrl = npc.controller;
+      const profile = this.tuning.perNpc[npc.spec.id];
       npc.prevX = ctrl.pos.x;
       npc.prevZ = ctrl.pos.z;
 
+      if (!effectiveRaceStarted || nodeCount === 0) {
+        npc.driveState = 'GRID_HOLD';
+        npc.stuckTimer = 0;
+        npc.recoveryTimer = 0;
+        npc.postRecoveryTimer = 0;
+        const holdInput: CarInputState = {
+          throttle: 0,
+          brake: 0,
+          steerInput: 0,
+          handbrake: true,
+          revBlip: false,
+        };
+        npc.lastInput = holdInput;
+        ctrl.prePhysicsStep(safeDt, holdInput, this.npcFlags);
+        continue;
+      }
+
+      if (isLaunchInstant) {
+        npc.lastInput.brake = 0;
+        npc.lastInput.handbrake = false;
+        npc.lastInput.throttle = 1.0;
+      }
+
+      // Modo Nemesis & Pro Pace: zero slowdown ahead (slowdownWhenAhead=0.0) + calibrated catchup grip/torque
       const npcTotalProg = npc.completedLaps + npc.lapProgress;
       const progDiff = this.playerTotalProgress - npcTotalProg;
+      const nemesisActive =
+        this.raceElapsed > 2.2 && progDiff > 0.008 && this.tuning.rubberBandStrength > 0.01;
+      const effectiveRubberBand = nemesisActive
+        ? Math.max(this.tuning.rubberBandStrength, 1.35)
+        : this.tuning.rubberBandStrength;
       const rawCatchup =
-        this.raceElapsed > 3.0 && progDiff > 0.02
-          ? clamp((progDiff - 0.02) / 0.10, 0, 1)
+        this.raceElapsed > 2.2 && progDiff > 0.008
+          ? clamp(0.25 + ((progDiff - 0.008) / 0.045) * 0.75, 0.25, 1.0)
           : 0;
-      const catchupNorm = rawCatchup * this.tuning.rubberBandStrength;
+      const catchupNorm = clamp(rawCatchup * effectiveRubberBand, 0, 1.5);
+      if (Math.abs(catchupNorm - npc.nemesisBoost) > 0.02) {
+        npc.nemesisBoost = catchupNorm;
+        ctrl.setHandlingTuning(this.buildControllerHandlingTuning(npc, catchupNorm));
+      }
       const aheadSlowNorm =
         this.raceElapsed > 3.0 && progDiff < -0.025 && this.tuning.slowdownWhenAhead > 0
           ? clamp((-progDiff - 0.025) / 0.10, 0, 1) * this.tuning.slowdownWhenAhead
           : 0;
 
-      const baseCornerSkill =
-        (profile?.cornerSkill ?? npc.spec.cornerSkill) *
-        this.tuning.cornerSkillScale *
-        (profile?.cornerSkillScale ?? 1.0);
-      const dynamicCornerSkill = clamp(
-        baseCornerSkill * (1.0 + catchupNorm * 0.06 - aheadSlowNorm * 0.10),
-        0.55,
-        1.55,
-      );
-      const comfortBrakePaceMult = clamp(
-        (1.0 + catchupNorm * 0.07 - aheadSlowNorm * 0.12) * this.tuning.brakeForceScale,
-        0.55,
-        1.7,
-      );
+      // 1. Project car continuously onto the global RacingNode[] curve
+      npc.nodeIdx = findNearestRacingNodeIdx(nodes, ctrl.pos.x, ctrl.pos.z, npc.nodeIdx);
+      const nearestNode = nodes[npc.nodeIdx];
+      const alongNode =
+        (ctrl.pos.x - nearestNode.x) * nearestNode.tanX +
+        (ctrl.pos.z - nearestNode.z) * nearestNode.tanZ;
+      const currS =
+        (((nearestNode.s + alongNode) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS, this.currSampleBuf);
+      const curr = this.currSampleBuf;
 
-      npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
-      const currWp = TRACK_WAYPOINTS[npc.trackIdx];
-      const currLat = (ctrl.pos.x - currWp.x) * currWp.rightX + (ctrl.pos.z - currWp.z) * currWp.rightZ;
+      // Signed cross-track error relative to the drawn line & road centerline
+      const cteLine = (ctrl.pos.x - curr.x) * curr.rightX + (ctrl.pos.z - curr.z) * curr.rightZ;
+      const roadLat = curr.laneOffset + cteLine;
       const onBridge = isBridgeCorridor(ctrl.pos.x, ctrl.pos.z);
-      const safeAsphaltLimit = onBridge ? 4.8 : 5.7;
-      const passSafeLimit = onBridge ? 4.2 : 5.1;
 
-      // Failsafe ONLY if an NPC physically tunnels outside the actual 3D perimeter walls (13.75m land / 8.25m bridge)
+      // Rare physics-tunneling failsafe: only if clipped beyond the 3D outer perimeter barriers
       const inPitZone = Math.abs(ctrl.pos.x) < 35 && ctrl.pos.z > -62 && ctrl.pos.z < 68;
       const maxBarrierLat = inPitZone ? 38.0 : onBridge ? 11.0 : 16.8;
-      if (Math.abs(currLat) > maxBarrierLat) {
-        const safeLat = inPitZone ? 31.0 : safeAsphaltLimit;
-        const clampedLat = clamp(currLat, -safeLat, safeLat);
-        const wpYaw = Math.atan2(currWp.tanX, currWp.tanZ);
-        const yDiff = wrapAngle(wpYaw - ctrl.yaw);
-        ctrl.syncExternalPose(
-          currWp.x + currWp.rightX * clampedLat,
-          currWp.z + currWp.rightZ * clampedLat,
-          ctrl.yaw + yDiff * 0.65,
-          0.82,
-        );
+      if (Math.abs(roadLat) > maxBarrierLat) {
+        const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+        const yDiff = wrapAngle(lineYaw - ctrl.yaw);
+        ctrl.syncExternalPose(curr.x, curr.z, ctrl.yaw + yDiff * 0.75, 0.80);
       }
 
+      // Measure upcoming curvature & signed turn direction over ~38m along the racing line
+      let peakUpcomingCurv = curr.curvature;
+      let peakUpcomingSignedCurv = curr.signedCurvature;
+      let scanDist = 0;
+      for (let step = 1; step < 32 && scanDist < 38.0; step++) {
+        const nAhead = nodes[(npc.nodeIdx + step) % nodeCount];
+        scanDist += nAhead.ds;
+        if (nAhead.curvature > peakUpcomingCurv) {
+          peakUpcomingCurv = nAhead.curvature;
+        }
+        if (Math.abs(nAhead.signedCurvature) > Math.abs(peakUpcomingSignedCurv)) {
+          peakUpcomingSignedCurv = nAhead.signedCurvature;
+        }
+      }
+      const cornerTightness = clamp((peakUpcomingCurv - 0.0020) / 0.0085, 0, 1);
+
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 14.0, this.ahead15SampleBuf);
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 38.0, this.ahead38SampleBuf);
+
+      // 2. Stuck & Incident Detection -> Explicit RECOVERY State
       const absSpeed = Math.abs(ctrl.speed);
+      const stuckTriggerSec = 1.2 / clamp(this.tuning.stuckRecoverySpeed, 0.3, 2.2);
+      const isOffAsphaltStalled =
+        Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
+      if (
+        !isLaunchPhase &&
+        this.raceElapsed > 3.0 &&
+        npc.recoveryTimer <= 0 &&
+        npc.postRecoveryTimer <= 0 &&
+        (absSpeed < 2.2 || isOffAsphaltStalled)
+      ) {
+        npc.stuckTimer += safeDt * (isOffAsphaltStalled ? 1.5 : 1.0);
+        if (npc.stuckTimer >= stuckTriggerSec) {
+          const fwdX = Math.sin(ctrl.yaw);
+          const fwdZ = Math.cos(ctrl.yaw);
+          const carRightX = -fwdZ;
+          const carRightZ = fwdX;
+          let blockedAhead = false;
+          let blockedBehind = false;
 
-      // Smooth lookahead corner strength from pre-smoothed signed curvature
-      const nearEndStep = Math.max(2, Math.round(28 / segLen));
-      let nearPeakSc = 0;
-      for (let k = 0; k <= nearEndStep; k++) {
-        const sc = this.signedCurvatures[(npc.trackIdx + k) % n];
-        if (Math.abs(sc) > Math.abs(nearPeakSc)) nearPeakSc = sc;
+          const checkBlock = (ox: number, oz: number) => {
+            const dx = ox - ctrl.pos.x;
+            const dz = oz - ctrl.pos.z;
+            const carAhead = dx * fwdX + dz * fwdZ;
+            const carLat = dx * carRightX + dz * carRightZ;
+            if (Math.abs(carLat) < 2.6) {
+              if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
+              if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
+            }
+          };
+          checkBlock(playerPos.x, playerPos.z);
+          for (let j = 0; j < this.npcs.length; j++) {
+            if (i !== j && this.npcs[j].runtimeEnabled) {
+              checkBlock(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z);
+            }
+          }
+
+          if (Math.abs(roadLat) > 6.4) {
+            const fwdRightProj = (fwdX * curr.rightX + fwdZ * curr.rightZ) * 3.5;
+            const fwdLat = roadLat + fwdRightProj;
+            const revLat = roadLat - fwdRightProj;
+            if (Math.abs(fwdLat) > Math.abs(roadLat) + 0.25) blockedAhead = true;
+            if (Math.abs(revLat) > Math.abs(roadLat) + 0.25) blockedBehind = true;
+          }
+
+          npc.stuckTimer = 0;
+          npc.passOffset = null;
+          npc.passLockTimer = 0;
+          npc.defendOffset = 0;
+          npc.defendLockTimer = 0;
+          if (blockedBehind && !blockedAhead) {
+            npc.postRecoveryTimer = 0.75;
+          } else {
+            npc.recoveryTimer = 0.85;
+          }
+        }
+      } else {
+        npc.stuckTimer = Math.max(0, npc.stuckTimer - safeDt * 2.0);
       }
 
-      const farStartStep = Math.max(nearEndStep - 1, Math.round(26 / segLen));
-      const farEndStep = Math.max(farStartStep + 1, Math.round(72 / segLen));
-      let farPeakSc = 0;
-      for (let k = farStartStep; k <= farEndStep; k++) {
-        const sc = this.signedCurvatures[(npc.trackIdx + k) % n];
-        if (Math.abs(sc) > Math.abs(farPeakSc)) farPeakSc = sc;
+      if (npc.recoveryTimer > 0) {
+        npc.driveState = 'RECOVERY';
+        npc.recoveryTimer = Math.max(0, npc.recoveryTimer - safeDt);
+        if (npc.recoveryTimer === 0) {
+          npc.postRecoveryTimer = 0.75;
+        }
+        const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+        const offSide = Math.abs(cteLine) > 0.6 ? Math.sign(cteLine) : 0;
+        const targetReverseYaw = lineYaw - offSide * 0.45;
+        const revErr = wrapAngle(targetReverseYaw - ctrl.yaw);
+        const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
+        const revInput: CarInputState = {
+          throttle: 0,
+          brake: 0.9,
+          steerInput: reverseSteer,
+          handbrake: false,
+          revBlip: false,
+        };
+        npc.lastInput = revInput;
+        ctrl.prePhysicsStep(safeDt, revInput, this.npcFlags);
+        continue;
       }
 
-      const exitStartStep = Math.max(1, Math.round(4 / segLen));
-      const exitEndStep = Math.max(exitStartStep + 1, Math.round(28 / segLen));
-      let exitPeakSc = 0;
-      for (let k = exitStartStep; k <= exitEndStep; k++) {
-        const sc = this.signedCurvatures[(npc.trackIdx - k + n) % n];
-        if (Math.abs(sc) > Math.abs(exitPeakSc)) exitPeakSc = sc;
+      if (npc.postRecoveryTimer > 0) {
+        npc.driveState = 'RECOVERY';
+        npc.postRecoveryTimer = Math.max(0, npc.postRecoveryTimer - safeDt);
+        sampleRacingLineAtS(nodes, this.totalLineLen, currS + 8.5, this.aimSampleBuf);
+        const rejoinYaw = Math.atan2(
+          this.aimSampleBuf.x - ctrl.pos.x,
+          this.aimSampleBuf.z - ctrl.pos.z,
+        );
+        const yawErr = wrapAngle(rejoinYaw - ctrl.yaw);
+        const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
+        const rejoinInput: CarInputState = {
+          throttle: 0.68,
+          brake: 0,
+          steerInput: rejoinSteer,
+          handbrake: false,
+          revBlip: false,
+        };
+        npc.lastInput = rejoinInput;
+        ctrl.prePhysicsStep(safeDt, rejoinInput, this.npcFlags);
+        continue;
       }
 
-      const nearStrength = clamp((Math.abs(nearPeakSc) - 0.0022) / 0.0085, 0, 1);
-      const farStrength = clamp((Math.abs(farPeakSc) - 0.0024) / 0.0090, 0, 1);
-      const exitStrength = clamp((Math.abs(exitPeakSc) - 0.0028) / 0.0090, 0, 1);
+      // 3. Tactical Multi-Car Racecraft Layer (smooth laneOffset returning to 0.0m when clear)
+      npc.passLockTimer = Math.max(0, npc.passLockTimer - safeDt);
+      npc.defendLockTimer = Math.max(0, npc.defendLockTimer - safeDt);
 
-      const cornerTightness = Math.max(nearStrength, farStrength * 0.65);
-      const baseLookMeters = isLaunchPhase
-        ? 12.0
-        : clamp(8.5 + absSpeed * (0.34 - cornerTightness * 0.14), 8.5, 25.0 - cornerTightness * 10.5);
-      const lookMeters = Math.abs(currLat) > 6.1 ? clamp(baseLookMeters * 0.85, 8.0, 20.0) : baseLookMeters;
-
-      // Sample nearby traffic, direct trailing pressure & slipstream alignment in track coordinates
-      let obsCount = 0;
+      let nearbyCount = 0;
       let inSlipstreamNow = false;
-      let playerAhead = 999;
-      let playerLatDiff = 0;
-      let underDirectPressure = false;
-      const sampleObstacleCar = (ox: number, oz: number, oSpeed: number, isPlayerCar = false) => {
+      let inPlayerSlipstreamNow = false;
+      let playerSample: NearbyCarSample | null = null;
+      let hasSideOverlap = false;
+
+      const collectCar = (ox: number, oz: number, oSpeed: number, isPlayerCar: boolean) => {
         const dx = ox - ctrl.pos.x;
         const dz = oz - ctrl.pos.z;
-        const ahead = dx * currWp.tanX + dz * currWp.tanZ;
-        const latDiff = dx * currWp.rightX + dz * currWp.rightZ;
-        if (isPlayerCar) {
-          playerAhead = ahead;
-          playerLatDiff = latDiff;
-        }
-        if (ahead >= -4.5 && ahead <= 36.0) {
-          const slot = this.obstaclesBuf[obsCount++];
+        const ahead = dx * curr.tanX + dz * curr.tanZ;
+        const relLat = dx * curr.rightX + dz * curr.rightZ;
+        const obsOffsetFromLine = (ox - curr.x) * curr.rightX + (oz - curr.z) * curr.rightZ;
+
+        if (ahead >= -26.0 && ahead <= 34.0 && nearbyCount < this.nearbyCarsBuf.length) {
+          const slot = this.nearbyCarsBuf[nearbyCount++];
           slot.ahead = ahead;
-          slot.latDiff = latDiff;
-          slot.oLat = currLat + latDiff;
+          slot.relLat = relLat;
+          slot.obsOffsetFromLine = obsOffsetFromLine;
           slot.speed = oSpeed;
+          slot.isPlayer = isPlayerCar;
+          if (isPlayerCar) {
+            playerSample = slot;
+          }
         }
-        if (ahead >= -14.0 && ahead <= 3.5 && Math.abs(latDiff) < 4.5 && oSpeed > 12.0) {
-          underDirectPressure = true;
+
+        if (ahead >= -3.8 && ahead <= 4.0 && Math.abs(relLat) < 2.45) {
+          hasSideOverlap = true;
         }
-        if (!isLaunchPhase && ahead >= 3.5 && ahead <= 28.0 && Math.abs(latDiff) < 1.85 && ctrl.speed > 18.0) {
+
+        if (!isLaunchPhase && ahead >= 3.5 && ahead <= 30.0 && Math.abs(relLat) < 2.25 && ctrl.speed > 15.0) {
           inSlipstreamNow = true;
+          if (isPlayerCar) inPlayerSlipstreamNow = true;
         }
       };
 
-      sampleObstacleCar(playerPos.x, playerPos.z, playerPos.speed, true);
+      collectCar(playerPos.x, playerPos.z, playerPos.speed, true);
       for (let j = 0; j < this.npcs.length; j++) {
         if (i !== j && this.npcs[j].runtimeEnabled) {
-          sampleObstacleCar(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z, this.npcs[j].controller.speed);
+          collectCar(
+            this.npcs[j].controller.pos.x,
+            this.npcs[j].controller.pos.z,
+            this.npcs[j].controller.speed,
+            false,
+          );
         }
       }
 
@@ -1206,565 +1765,394 @@ export class NpcRacerManager {
       } else {
         npc.slipstreamTimer = Math.max(0, npc.slipstreamTimer - safeDt);
       }
+      if (inPlayerSlipstreamNow && this.tuning.slipstreamBoostScale > 0.01) {
+        npc.inPlayerSlipstreamTimer = 0.55;
+      } else {
+        npc.inPlayerSlipstreamTimer = Math.max(0, npc.inPlayerSlipstreamTimer - safeDt);
+      }
       const hasSlipstream = npc.slipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
-      const totalTopScale = this.tuning.topSpeedScale * (profile?.topSpeedScale ?? 1.0);
-      const slipstreamMult = hasSlipstream ? 1.0 + 0.06 * this.tuning.slipstreamBoostScale : 1.0;
-      const aheadTopPenalty = 1.0 - aheadSlowNorm * 0.20;
-      const catchupTopBonus = 1.0 + catchupNorm * 0.07;
-      const maxCarTop =
-        ctrl.spec.gearMaxSpeeds[ctrl.spec.gearMaxSpeeds.length - 1] * 1.05 * totalTopScale;
-      const rawTargetTop =
-        (profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs) *
-        totalTopScale *
-        slipstreamMult *
-        aheadTopPenalty *
-        catchupTopBonus;
-      const effectiveTopSpeed = clamp(
-        rawTargetTop,
-        28,
-        Math.max(30, maxCarTop * slipstreamMult * catchupTopBonus),
-      );
+      const hasPlayerSlipstream = npc.inPlayerSlipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
+      const effectiveSlipstreamScale = hasPlayerSlipstream
+        ? Math.max(this.tuning.slipstreamBoostScale, 1.45)
+        : this.tuning.slipstreamBoostScale;
 
-      npc.defendLockTimer = Math.max(0, npc.defendLockTimer - safeDt);
-      npc.brakeErrorCooldown = Math.max(0, npc.brakeErrorCooldown - safeDt);
-      npc.brakeErrorTimer = Math.max(0, npc.brakeErrorTimer - safeDt);
-
-      // Sample optimal racing-line curvature up to ~225m ahead within physical tire & braking envelope
-      let minEntrySpeed = effectiveTopSpeed;
-      const alongSeg = (ctrl.pos.x - currWp.x) * currWp.tanX + (ctrl.pos.z - currWp.z) * currWp.tanZ;
-      const maxCheckSteps = Math.round(225 / segLen);
-      const npcBrakingBias = profile?.brakingBias ?? npc.spec.brakingBias;
-      const npcConsistency = profile?.consistency ?? npc.spec.consistency;
-      const maxLatGrip =
-        ctrl.spec.peakLatAccel.sport *
-        this.tuning.lateralGripScale *
-        clamp(0.76 + (dynamicCornerSkill - 1.0) * 0.22, 0.55, 1.15);
-      const baseComfortBrake = clamp(12.2 + (dynamicCornerSkill - 1.0) * 2.5, 9.5, 16.5);
-      const comfortBrake = clamp(
-        baseComfortBrake * (1 + (npcBrakingBias - 1) * 0.22) * comfortBrakePaceMult,
-        8.0,
-        20.0,
-      );
-      const brakeDistMargin = (3.2 / npcBrakingBias) * this.tuning.brakeMarginScale;
-      for (let k = -1; k <= maxCheckSteps; k++) {
-        const idx = (npc.trackIdx + k + n) % n;
-        const effCurv = this.racingCurvs[idx];
-        if (effCurv > 0.0020) {
-          const radius = 1 / effCurv;
-          const apexV = Math.sqrt(maxLatGrip * radius);
-          const distAhead = Math.max(0, Math.max(0, k * segLen - alongSeg - segLen) - brakeDistMargin);
-          const entryV = Math.sqrt(apexV * apexV + 2 * comfortBrake * distAhead);
-          if (entryV < minEntrySpeed) minEntrySpeed = entryV;
-        }
-      }
-
-      // Occasional mild wide exit controlled by errorRateScale + individual consistency
-      if (
-        !isLaunchPhase &&
-        !onBridge &&
-        this.tuning.errorRateScale > 0.01 &&
-        npc.brakeErrorCooldown <= 0 &&
-        nearStrength > 0.35 &&
-        minEntrySpeed < ctrl.speed - 1.5 &&
-        ctrl.speed > 26.0
-      ) {
-        npc.brakeErrorCooldown = 9.0 / Math.max(0.5, this.tuning.errorRateScale);
-        const baseChance = (1.0 - npcConsistency) * (underDirectPressure ? 2.4 : 1.5);
-        const wideChance = clamp(baseChance * this.tuning.errorRateScale, 0.0, 0.65);
-        if (Math.random() < wideChance) {
-          npc.brakeErrorTimer = 0.85;
-          npc.brakeErrorSeverity = 0.45 + Math.random() * 0.35;
-          const cornerSign = Math.sign(Math.abs(nearPeakSc) > 0.0018 ? nearPeakSc : farPeakSc);
-          npc.brakeErrorExitDir = cornerSign !== 0 ? -cornerSign : 0;
-        }
-      }
-      if (npc.brakeErrorTimer > 0) {
-        minEntrySpeed = Math.min(effectiveTopSpeed, minEntrySpeed + 0.85 * npc.brakeErrorSeverity);
-      }
-
-      // Commit cleanly to the precomputed optimal Outside-Inside-Outside racing line (zero zig-zag)
-      const exactIdx = (((npc.trackIdx + alongSeg / segLen + lookMeters / segLen) % n) + n) % n;
-      const wpI0 = Math.floor(exactIdx) % n;
-      const wpI1 = (wpI0 + 1) % n;
-      const wpFrac = exactIdx - Math.floor(exactIdx);
-      const wp0 = TRACK_WAYPOINTS[wpI0];
-      const wp1 = TRACK_WAYPOINTS[wpI1];
-
-      const rawRacingLane =
-        this.racingLanes[wpI0] + (this.racingLanes[wpI1] - this.racingLanes[wpI0]) * wpFrac;
-      const lookSignedCurv =
-        this.signedCurvatures[wpI0] +
-        (this.signedCurvatures[wpI1] - this.signedCurvatures[wpI0]) * wpFrac;
-
-      const diveInsideScale = 1.0 + clamp((npcBrakingBias - 1.0) * 0.55, -0.05, 0.08);
-      const modulatedRacingLane = clamp(rawRacingLane * diveInsideScale, -safeAsphaltLimit, safeAsphaltLimit);
-
-      const lineStrength = Math.max(nearStrength, farStrength, exitStrength);
-      const launchLaneWeight = clamp(1.0 - (this.raceElapsed - 1.2) / 2.6, 0, 1);
-      const preferredLane = profile?.preferredLane ?? npc.spec.preferredLane;
-      const straightLane = clamp(preferredLane * (0.08 + 0.92 * launchLaneWeight), -safeAsphaltLimit, safeAsphaltLimit);
-      const rawLineBlend = clamp(
-        Math.max(
-          1.0 - launchLaneWeight,
-          lineStrength * 1.15,
-          Math.abs(rawRacingLane) / 2.4,
-          Math.abs(lookSignedCurv) / 0.0028,
-        ),
-        0,
-        1,
-      );
-      const racingLineBlend = clamp(rawLineBlend * this.tuning.racingLineAdherence, 0, 1);
-      const naturalLineLane = clamp(
-        straightLane * (1 - racingLineBlend) + modulatedRacingLane * racingLineBlend,
-        -safeAsphaltLimit,
-        safeAsphaltLimit,
-      );
-
-      // Gentle defensive inside positioning before corners (no sudden lateral chops)
-      const effDefensiveness = clamp(
-        (profile?.defensiveness ?? npc.spec.defensiveness) * this.tuning.defensivenessScale,
-        0,
-        1.4,
-      );
-      const cornerApproachSc = Math.abs(nearPeakSc) > 0.0018 ? nearPeakSc : farPeakSc;
-      const isApproachingBrakeZone =
-        Math.abs(cornerApproachSc) > 0.0024 || minEntrySpeed < effectiveTopSpeed - 4.5;
-      const playerSideOverlap = playerAhead > -4.2 && Math.abs(playerLatDiff) < 2.8;
-      const playerClosingFast = playerPos.speed > ctrl.speed + 6.0 && playerAhead > -6.0;
-      if (
-        !isLaunchPhase &&
-        effDefensiveness >= 0.45 &&
-        playerAhead <= -4.5 &&
-        playerAhead >= -15.0 &&
-        Math.abs(playerLatDiff) < 4.5 &&
-        isApproachingBrakeZone &&
-        !playerSideOverlap &&
-        !playerClosingFast &&
-        npc.defendLockTimer <= 0
-      ) {
-        const insideDir = Math.sign(cornerApproachSc);
-        if (insideDir !== 0) {
-          npc.defendTargetLane = clamp(
-            insideDir * (2.0 + effDefensiveness * 1.6),
-            -Math.min(4.6, safeAsphaltLimit),
-            Math.min(4.6, safeAsphaltLimit),
-          );
-          npc.defendLockTimer = 2.6;
-        }
-      }
-      npc.defendBlend = damp(
-        npc.defendBlend,
-        npc.defendLockTimer > 0 && effDefensiveness > 0.05 ? 1 : 0,
-        2.0,
-        safeDt,
-      );
-      const targetWideExit =
-        npc.brakeErrorTimer > 0 && npc.brakeErrorExitDir !== 0 && (exitStrength > 0.08 || nearStrength > 0.30)
-          ? npc.brakeErrorExitDir * 1.55 * npc.brakeErrorSeverity
-          : 0;
-      npc.wideExitOffset = damp(npc.wideExitOffset, targetWideExit, 3.6, safeDt);
-
-      const baseLineLane = clamp(
-        naturalLineLane +
-          (npc.defendTargetLane - naturalLineLane) * npc.defendBlend * clamp(0.35 * this.tuning.defensivenessScale, 0, 0.7) +
-          npc.wideExitOffset,
-        -safeAsphaltLimit - (npc.brakeErrorTimer > 0 ? 1.8 : 0),
-        safeAsphaltLimit + (npc.brakeErrorTimer > 0 ? 1.8 : 0),
-      );
-
-      // Clean, decisive overtaking and hysteresis-free side clearance (zero zig-zag)
-      npc.avoidLockTimer = Math.max(0, npc.avoidLockTimer - safeDt);
-      if (npc.avoidLockTimer <= 0) {
-        npc.lockedPassLane = null;
-      }
-      let targetLaneCmd = baseLineLane;
-      let nearestBlockingDist = 999;
-      let blockingSpeed = effectiveTopSpeed;
-
+      const minOffsetFromLine = -curr.maxSafeLane - curr.laneOffset;
+      const maxOffsetFromLine = curr.maxSafeLane - curr.laneOffset;
       const effAggression = clamp(
         (profile?.aggression ?? npc.spec.aggression) * this.tuning.aggressionScale,
         0.05,
         1.6,
       );
+      const effDefensiveness = clamp(
+        (profile?.defensiveness ?? npc.spec.defensiveness) * this.tuning.defensivenessScale,
+        0.0,
+        1.5,
+      );
+      const passClearance = clamp(2.15 + 0.35 * this.tuning.overtakeGapMinScale, 2.25, 2.95);
+      const passLookDist = 16.0 + clamp(effAggression, 0.3, 1.3) * 6.5;
 
-      if (!isLaunchPhase && (this.tuning.avoidanceStrength > 0.02 || effAggression > 0.15)) {
-        let sideClearanceWeight = 0;
-        let sideClearanceTarget = baseLineLane;
-        let blockerIdx = -1;
-        let closestBlockerAhead = 999;
-        const inHeavyCorner =
-          Math.abs(nearPeakSc) > 0.0052 ||
-          Math.abs(farPeakSc) > 0.0058 ||
-          minEntrySpeed < ctrl.speed - 4.5;
-
-        const clearanceRadius = 2.6 * clamp(this.tuning.overtakeGapMinScale, 0.6, 1.5);
-        for (let k = 0; k < obsCount; k++) {
-          const obs = this.obstaclesBuf[k];
-          const absLat = Math.abs(obs.latDiff);
-
-          if (this.tuning.avoidanceStrength > 0.02 && obs.ahead >= -3.8 && obs.ahead <= 4.4 && absLat < clearanceRadius) {
-            const weight = clamp(((clearanceRadius - absLat) / 1.1) * this.tuning.avoidanceStrength, 0, 1);
-            if (weight > sideClearanceWeight) {
-              sideClearanceWeight = weight;
-              const pushSign = obs.latDiff >= 0 ? -1 : 1;
-              sideClearanceTarget = clamp(obs.oLat + pushSign * (2.55 * clamp(this.tuning.overtakeGapMinScale, 0.7, 1.4)), -passSafeLimit, passSafeLimit);
-            }
-          }
-
-          const blkCheckDist = (inHeavyCorner || absLat < 1.9 ? 14.0 : 10.5) * clamp(this.tuning.avoidanceStrength, 0.35, 1.4);
-          if (obs.ahead > 2.2 && obs.ahead <= blkCheckDist && absLat < 2.15 && obs.ahead < nearestBlockingDist) {
-            nearestBlockingDist = obs.ahead;
-            blockingSpeed = obs.speed;
-          }
-
-          const passTriggerDist = 26.0 * clamp(effAggression, 0.5, 1.4);
-          if (
-            obs.ahead > 3.8 &&
-            obs.ahead <= passTriggerDist &&
-            (absLat < 2.15 || Math.abs(obs.oLat - baseLineLane) < 1.9) &&
-            (ctrl.speed >= obs.speed - 0.5 * effAggression || obs.ahead < 14.0)
-          ) {
-            if (obs.ahead < closestBlockerAhead) {
-              closestBlockerAhead = obs.ahead;
-              blockerIdx = k;
-            }
-          }
+      const isCorridorFree = (candOffset: number, minAhead: number, maxAhead: number, ignoreIdx = -1): boolean => {
+        if (candOffset < minOffsetFromLine || candOffset > maxOffsetFromLine) return false;
+        for (let k = 0; k < nearbyCount; k++) {
+          if (k === ignoreIdx) continue;
+          const other = this.nearbyCarsBuf[k];
+          if (other.ahead < minAhead || other.ahead > maxAhead) continue;
+          if (Math.abs(other.obsOffsetFromLine - candOffset) < 2.15) return false;
         }
+        return true;
+      };
 
-        if (npc.lockedPassLane !== null && ((blockerIdx < 0 && sideClearanceWeight < 0.1) || Math.abs(nearPeakSc) > 0.0062)) {
-          npc.avoidLockTimer = Math.min(npc.avoidLockTimer, 0.18);
-        }
-
-        if (blockerIdx >= 0 && effAggression > 0.12) {
-          const lead = this.obstaclesBuf[blockerIdx];
-          let leftWall = -passSafeLimit - 0.8;
-          let rightWall = passSafeLimit + 0.8;
-          for (let m = 0; m < obsCount; m++) {
-            if (m === blockerIdx) continue;
-            const other = this.obstaclesBuf[m];
-            if (other.ahead < -3.0 || other.ahead > 28.0) continue;
-            if (other.oLat < lead.oLat - 0.35) {
-              leftWall = Math.max(leftWall, other.oLat + 1.15);
-            } else if (other.oLat > lead.oLat + 0.35) {
-              rightWall = Math.min(rightWall, other.oLat - 1.15);
-            }
-          }
-
-          const baseCorridor = effAggression >= 1.1 ? 2.15 : effAggression >= 0.85 ? 2.55 : 2.85;
-          const minCorridor = baseCorridor * this.tuning.overtakeGapMinScale;
-          const spaceLeft = Math.max(0, lead.oLat - 1.20 - leftWall);
-          const spaceRight = Math.max(0, rightWall - (lead.oLat + 1.20));
-          const allowCornerPass = effAggression > 1.25 || !inHeavyCorner;
-          const canPassLeft = spaceLeft >= minCorridor && allowCornerPass;
-          const canPassRight = spaceRight >= minCorridor && allowCornerPass;
-
-          if ((canPassLeft || canPassRight) && npc.avoidLockTimer <= 0) {
-            const passMargin = 2.65 * clamp(this.tuning.overtakeGapMinScale, 0.75, 1.35);
-            const leftLaneCand = clamp(
-              Math.min(lead.oLat - passMargin, (leftWall + lead.oLat - 1.20) * 0.5),
-              -passSafeLimit,
-              passSafeLimit,
-            );
-            const rightLaneCand = clamp(
-              Math.max(lead.oLat + passMargin, (rightWall + lead.oLat + 1.20) * 0.5),
-              -passSafeLimit,
-              passSafeLimit,
-            );
-            let passDir = 1;
-            if (canPassLeft && !canPassRight) {
-              passDir = -1;
-            } else if (canPassRight && !canPassLeft) {
-              passDir = 1;
-            } else if (Math.abs(nearPeakSc) > 0.0022 || Math.abs(farPeakSc) > 0.0024) {
-              const insideDir = Math.sign(Math.abs(nearPeakSc) > 0.0022 ? nearPeakSc : farPeakSc);
-              passDir = insideDir !== 0 ? insideDir : lead.latDiff >= 0 ? -1 : 1;
-            } else {
-              passDir = Math.abs(leftLaneCand - currLat) <= Math.abs(rightLaneCand - currLat) ? -1 : 1;
-            }
-
-            const rawPassLane = passDir < 0 ? leftLaneCand : rightLaneCand;
-            npc.lockedPassLane = clamp(
-              clamp(rawPassLane, baseLineLane - 3.8, baseLineLane + 3.8),
-              -passSafeLimit,
-              passSafeLimit,
-            );
-            npc.avoidLockTimer = 1.85 / clamp(effAggression, 0.65, 1.35);
-          } else if (!canPassLeft && !canPassRight && lead.ahead < nearestBlockingDist) {
-            nearestBlockingDist = lead.ahead;
-            blockingSpeed = lead.speed;
-          }
-        }
-
-        if (npc.lockedPassLane !== null && npc.avoidLockTimer > 0) {
-          targetLaneCmd = clamp(npc.lockedPassLane, -passSafeLimit, passSafeLimit);
-        }
-
-        if (sideClearanceWeight > 0.05) {
-          targetLaneCmd = clamp(
-            targetLaneCmd + (sideClearanceTarget - targetLaneCmd) * sideClearanceWeight,
-            -passSafeLimit,
-            passSafeLimit,
-          );
-          if (Math.abs(currLat) > passSafeLimit - 0.7) {
-            nearestBlockingDist = Math.min(nearestBlockingDist, 6.8);
-            blockingSpeed = Math.min(blockingSpeed, ctrl.speed * 0.92);
+      const activeLineBias = npc.passOffset ?? 0;
+      let blockerIdx = -1;
+      let closestBlockerAhead = 999;
+      for (let k = 0; k < nearbyCount; k++) {
+        const obs = this.nearbyCarsBuf[k];
+        if (
+          obs.ahead > 2.2 &&
+          obs.ahead <= passLookDist &&
+          Math.abs(obs.obsOffsetFromLine - activeLineBias) < 1.95 &&
+          (ctrl.speed >= obs.speed + 0.6 || (hasSlipstream && ctrl.speed >= obs.speed - 0.5))
+        ) {
+          if (obs.ahead < closestBlockerAhead) {
+            closestBlockerAhead = obs.ahead;
+            blockerIdx = k;
           }
         }
       }
 
-      npc.avoidOffset = damp(npc.avoidOffset, targetLaneCmd - baseLineLane, 2.4 * clamp(this.tuning.avoidanceStrength, 0.5, 1.5), safeDt);
+      if (npc.passLockTimer <= 0 && blockerIdx < 0 && !hasSideOverlap) {
+        npc.passOffset = null;
+      }
 
-      // Continuous target lane with asymptotic center-pull recovery (zero cross-track overshoot)
-      const rawDesiredLane = isLaunchPhase
-        ? preferredLane
-        : npc.postReverseTimer > 0
-          ? 0
-          : baseLineLane + npc.avoidOffset;
-      const edgeThreshold = onBridge ? 4.8 : 5.75;
-      const excessLat = Math.max(0, Math.abs(currLat) - edgeThreshold);
-      const centerPullWeight = clamp(excessLat / 1.15, 0, 0.90);
-      const targetLane = clamp(
-        rawDesiredLane * (1 - centerPullWeight),
-        -safeAsphaltLimit,
-        safeAsphaltLimit,
+      if (!isLaunchPhase && blockerIdx >= 0 && effAggression > 0.15 && npc.passLockTimer <= 0 && !hasSideOverlap) {
+        const blocker = this.nearbyCarsBuf[blockerIdx];
+        const leftCand = blocker.obsOffsetFromLine - passClearance;
+        const rightCand = blocker.obsOffsetFromLine + passClearance;
+        const leftOk = isCorridorFree(leftCand, -3.5, 20.0, blockerIdx);
+        const rightOk = isCorridorFree(rightCand, -3.5, 20.0, blockerIdx);
+
+        if (leftOk || rightOk) {
+          let chosenCand: number;
+          if (leftOk && !rightOk) {
+            chosenCand = leftCand;
+          } else if (rightOk && !leftOk) {
+            chosenCand = rightCand;
+          } else {
+            const insideSign = Math.sign(peakUpcomingSignedCurv);
+            if (peakUpcomingCurv > 0.0022 && insideSign !== 0) {
+              chosenCand = insideSign < 0 ? leftCand : rightCand;
+            } else {
+              chosenCand = Math.abs(leftCand) <= Math.abs(rightCand) ? leftCand : rightCand;
+            }
+          }
+          npc.passOffset = clamp(chosenCand, minOffsetFromLine, maxOffsetFromLine);
+          npc.passLockTimer = 1.35;
+        }
+      }
+
+      let isInsideDive = false;
+      const approachingBrakingZone =
+        this.ahead38SampleBuf.targetSpeed < ctrl.speed - 3.0 && peakUpcomingCurv > 0.0022;
+      const pCar = playerSample as NearbyCarSample | null;
+      if (
+        !isLaunchPhase &&
+        approachingBrakingZone &&
+        pCar !== null &&
+        pCar.ahead >= 0.5 &&
+        pCar.ahead <= 16.0 &&
+        (ctrl.speed >= pCar.speed - 2.0 || hasPlayerSlipstream) &&
+        effAggression >= 0.65
+      ) {
+        const insideSign = Math.sign(peakUpcomingSignedCurv);
+        if (insideSign !== 0) {
+          const diveCand = pCar.obsOffsetFromLine + insideSign * passClearance;
+          const playerIdx = this.nearbyCarsBuf.indexOf(pCar);
+          if (
+            Math.abs(diveCand - pCar.obsOffsetFromLine) >= 2.2 &&
+            isCorridorFree(diveCand, -3.2, 18.0, playerIdx)
+          ) {
+            if (npc.passOffset === null || Math.sign(npc.passOffset) === insideSign) {
+              npc.passOffset = clamp(diveCand, minOffsetFromLine, maxOffsetFromLine);
+              npc.passLockTimer = Math.max(npc.passLockTimer, 1.25);
+              isInsideDive = true;
+            }
+          }
+        }
+      }
+
+      const onStraightBeforeBraking =
+        peakUpcomingCurv < 0.0028 &&
+        this.ahead38SampleBuf.targetSpeed >= ctrl.speed - 1.5 &&
+        npc.lastInput.brake <= 0.05;
+      if (!onStraightBeforeBraking || npc.passOffset !== null) {
+        npc.defendOffset = 0;
+        npc.defendLockTimer = 0;
+      } else if (
+        !isLaunchPhase &&
+        pCar !== null &&
+        pCar.ahead <= -3.8 &&
+        pCar.ahead >= -22.0 &&
+        pCar.speed > ctrl.speed + 0.6 &&
+        !hasSideOverlap &&
+        effDefensiveness >= 0.45 &&
+        npc.defendLockTimer <= 0
+      ) {
+        const nextInsideSign = Math.sign(this.ahead38SampleBuf.signedCurvature);
+        const defendGain = clamp(effDefensiveness, 0.5, 1.15);
+        const defendRaw =
+          nextInsideSign !== 0
+            ? nextInsideSign * 1.45 * defendGain
+            : clamp(pCar.obsOffsetFromLine, -1.35, 1.35);
+        npc.defendOffset = clamp(defendRaw, Math.max(minOffsetFromLine, -2.2), Math.min(maxOffsetFromLine, 2.2));
+        npc.defendLockTimer = 1.5;
+      } else if (npc.defendLockTimer <= 0) {
+        npc.defendOffset = 0;
+      }
+
+      // Explicit Drive State assignment
+      npc.driveState = isLaunchPhase
+        ? 'LAUNCH'
+        : npc.passOffset !== null
+          ? 'OVERTAKE'
+          : 'RACING';
+
+      // Blend tactical lateral offset (returns smoothly to 0.0m = drawn racing line when clear)
+      const launchMergeWeight = isLaunchPhase ? clamp(1.0 - (this.raceElapsed - 0.5) / 1.5, 0, 1) : 0;
+      const preferredLane = profile?.preferredLane ?? npc.spec.preferredLane;
+      const launchBias = clamp(
+        (preferredLane - curr.laneOffset) * launchMergeWeight,
+        minOffsetFromLine,
+        maxOffsetFromLine,
       );
-      npc.smoothLane = damp(npc.smoothLane, targetLane, isLaunchPhase ? 7.0 : 8.5, safeDt);
-      const desiredLane = npc.smoothLane;
+      const tacticalTarget = isLaunchPhase
+        ? launchBias
+        : npc.passOffset !== null
+          ? clamp(npc.passOffset, minOffsetFromLine, maxOffsetFromLine)
+          : clamp(npc.defendOffset, minOffsetFromLine, maxOffsetFromLine);
 
-      const aimCenterX = wp0.x + (wp1.x - wp0.x) * wpFrac;
-      const aimCenterZ = wp0.z + (wp1.z - wp0.z) * wpFrac;
-      const rawAimRx = wp0.rightX + (wp1.rightX - wp0.rightX) * wpFrac;
-      const rawAimRz = wp0.rightZ + (wp1.rightZ - wp0.rightZ) * wpFrac;
-      const aimRLen = Math.hypot(rawAimRx, rawAimRz) || 1;
-      const aimX = aimCenterX + (rawAimRx / aimRLen) * desiredLane;
-      const aimZ = aimCenterZ + (rawAimRz / aimRLen) * desiredLane;
+      const dampRate = isLaunchPhase ? 9.0 : tacticalTarget === 0 ? 5.8 : 7.2;
+      npc.tacticalLaneOffset = clamp(
+        damp(npc.tacticalLaneOffset, tacticalTarget, dampRate, safeDt),
+        minOffsetFromLine,
+        maxOffsetFromLine,
+      );
+      const desiredLatOffset = npc.tacticalLaneOffset;
+      const effCte = cteLine - desiredLatOffset;
+
+      // 4. Lateral Steering: Dynamic-Lookahead Pure Pursuit + Smooth Cross-Track Correction
+      const rawLook = isLaunchPhase
+        ? 9.5
+        : clamp(5.4 + absSpeed * (0.15 - cornerTightness * 0.055), 5.2, 12.8 - cornerTightness * 4.5);
+      const lookAheadDist = Math.abs(effCte) > 1.2 ? clamp(rawLook * 0.82, 5.0, 9.5) : rawLook;
+
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + lookAheadDist, this.aimSampleBuf);
+      const aim = this.aimSampleBuf;
+      const aimMinOff = -aim.maxSafeLane - aim.laneOffset;
+      const aimMaxOff = aim.maxSafeLane - aim.laneOffset;
+      const aimLatOffset = clamp(desiredLatOffset, aimMinOff, aimMaxOff);
+      const aimX = aim.x + aim.rightX * aimLatOffset;
+      const aimZ = aim.z + aim.rightZ * aimLatOffset;
+
+      const cmdVel = ctrl.getCommandedVelocity();
+      const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
+      const travelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : ctrl.yaw;
+      const absSlipRad = Math.abs(ctrl.slipAngleRad);
+      const slipBlend = clamp((absSlipRad - 0.03) / 0.14, 0, 0.72);
+      const blendYaw = ctrl.yaw + wrapAngle(travelYaw - ctrl.yaw) * slipBlend;
 
       const dxAim = aimX - ctrl.pos.x;
       const dzAim = aimZ - ctrl.pos.z;
-      const lookDist = Math.max(6.5, Math.hypot(dxAim, dzAim));
-      const desiredYaw = Math.atan2(dxAim, dzAim);
+      const lookDist = Math.max(4.8, Math.hypot(dxAim, dzAim));
+      const alpha = wrapAngle(Math.atan2(dxAim, dzAim) - blendYaw);
+      const ppSteerRad = Math.atan((2 * ctrl.spec.wheelbase * Math.sin(alpha)) / lookDist);
 
-      // Smooth continuous heading + curvature-faithful Pure Pursuit with off-track inward recovery
-      const cmdVel = ctrl.getCommandedVelocity();
-      const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
-      const actualTravelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : ctrl.yaw;
-      const absSlipRad = Math.abs(ctrl.slipAngleRad);
-      const slipBlend = clamp((absSlipRad - 0.04) / 0.16, 0, 0.15);
-      const travelBlendYaw = ctrl.yaw + wrapAngle(actualTravelYaw - ctrl.yaw) * slipBlend;
-      const alpha = wrapAngle(desiredYaw - travelBlendYaw);
-      const latRecoveryStart = onBridge ? 4.8 : 5.75;
-      const latCorrection =
-        Math.abs(currLat) > latRecoveryStart
-          ? clamp((currLat - desiredLane) * 0.055, -0.20, 0.20)
-          : 0;
-      const yawRateDamping =
-        nearStrength < 0.12 && farStrength < 0.12
-          ? -ctrl.yawRate * 0.03 * clamp(absSpeed / 35.0, 0, 1)
-          : 0;
+      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+      const headingErr = wrapAngle(lineYaw - blendYaw);
+      const cteGain = Math.abs(effCte) > 1.2 ? 3.2 : 2.4;
+      const cteSteerRad = clamp(
+        Math.atan2(cteGain * effCte, Math.max(7.5, absSpeed)) + headingErr * 0.16,
+        -0.34,
+        0.34,
+      );
 
-      let purePursuitSteerRad =
-        Math.atan((2 * ctrl.spec.wheelbase * Math.sin(alpha)) / lookDist) + latCorrection + yawRateDamping;
-      if (absSpeed > 12.0 && (absSlipRad < 0.06 || Math.sign(purePursuitSteerRad) === Math.sign(ctrl.slipAngleRad))) {
-        const gripRatio = 1.38 - clamp((absSlipRad - 0.08) / 0.12, 0, 1) * 0.36;
-        const maxKinSteerRad = Math.atan(
-          (gripRatio * ctrl.spec.peakLatAccel.sport * ctrl.spec.wheelbase) / (absSpeed * absSpeed),
-        );
-        if (Math.abs(purePursuitSteerRad) > maxKinSteerRad) {
-          purePursuitSteerRad = Math.sign(purePursuitSteerRad) * maxKinSteerRad;
-        }
-      }
-      const oversteerCounter =
-        absSlipRad > 0.24 && Math.sign(ctrl.slipAngleRad) !== Math.sign(alpha)
-          ? -Math.sign(ctrl.slipAngleRad) * (absSlipRad - 0.24) * 0.28
+      const slipDampRad =
+        absSlipRad > 0.06
+          ? -Math.sign(ctrl.slipAngleRad) * clamp((absSlipRad - 0.06) * 0.65, 0, 0.30)
           : 0;
-      const desiredSteerRad = purePursuitSteerRad + oversteerCounter;
+      const desiredSteerRad = ppSteerRad + cteSteerRad + slipDampRad;
 
-      const maxSteerRad = ctrl.spec.maxSteerDeg * DEG2RAD;
-      const baseSteerSpeedFactor = 0.60 + 0.40 * Math.exp(-absSpeed / 35.5);
+      const maxSteerRad = (isDriftMode ? 55.4 : ctrl.spec.maxSteerDeg) * DEG2RAD;
+      const rawBaseSteerFactor =
+        (isDriftMode ? 0.80 : isSportMode ? 0.60 : 0.55) +
+        (isDriftMode ? 0.20 : isSportMode ? 0.40 : 0.45) *
+          Math.exp(-absSpeed / (isDriftMode ? 40.0 : isSportMode ? 35.5 : 32.0));
+      const highSpeedAuthority = clamp(0.95 + (this.tuning.steerResponseScale - 1) * 0.3, 0.4, 1.5);
+      const baseSteerFactor = clamp(1.0 - (1.0 - rawBaseSteerFactor) / highSpeedAuthority, 0.22, 1.0);
       const brakeT = clamp((npc.lastInput.brake - 0.08) / 0.57, 0, 1);
       const brakeTurnAuthority =
         npc.lastInput.brake > 0.08 && ctrl.speed > 2.0
-          ? 0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))
+          ? (0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))) * 1.15
           : 0;
-      const steerSpeedFactor = Math.max(baseSteerSpeedFactor, brakeTurnAuthority);
+      const steerSpeedFactor = Math.max(baseSteerFactor, brakeTurnAuthority);
       const shapedTarget = clamp(desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor), -1, 1);
-      const absShaped = Math.abs(shapedTarget);
-      const invQuadMag = (Math.sqrt(0.38 * 0.38 + 4 * 0.62 * absShaped) - 0.38) / (2 * 0.62);
+      const invQuadMag =
+        (Math.sqrt(0.38 * 0.38 + 4 * 0.62 * Math.abs(shapedTarget)) - 0.38) / (2 * 0.62);
       const targetSteerInput = Math.sign(shapedTarget) * clamp(invQuadMag, 0, 1);
-      const steerInput = damp(
-        npc.lastInput.steerInput,
-        targetSteerInput,
-        (absSlipRad > 0.12 || nearStrength > 0.25 ? 14.5 : 10.5) * this.tuning.steerResponseScale,
-        safeDt,
+      const steerInput = isLaunchInstant
+        ? targetSteerInput
+        : damp(
+            npc.lastInput.steerInput,
+            targetSteerInput,
+            (isLaunchPhase ? 24.0 : 15.5) * this.tuning.steerResponseScale,
+            safeDt,
+          );
+
+      // 5. Longitudinal Speed Control (Personalities + Pro/Nemesis Pace + Launch Control + Nitro)
+      const baseBrakingBias = profile?.brakingBias ?? npc.spec.brakingBias;
+      const npcBrakingBias = isInsideDive
+        ? Math.max(baseBrakingBias, 1.14)
+        : baseBrakingBias;
+      const reactionLead = clamp(
+        ((1.6 + absSpeed * 0.05) / clamp(npcBrakingBias, 0.9, 1.18)) *
+          clamp(this.tuning.brakeMarginScale, 0.5, 1.5),
+        0.9,
+        6.5,
+      );
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + reactionLead, this.brakeSampleBuf);
+
+      const slipstreamMult = hasSlipstream ? 1.0 + 0.06 * effectiveSlipstreamScale : 1.0;
+      const nemesisTopScale = 1.0 + catchupNorm * 0.05 - aheadSlowNorm * 0.14;
+      const effectiveTopSpeed = clamp(
+        (profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs) *
+          this.tuning.topSpeedScale *
+          (profile?.topSpeedScale ?? 1.0) *
+          slipstreamMult *
+          nemesisTopScale,
+        28,
+        114,
       );
 
-      let npcInput: CarInputState;
-      if (!effectiveRaceStarted) {
-        npc.stuckTimer = 0;
-        npc.reverseTimer = 0;
-        npc.postReverseTimer = 0;
-        npcInput = {
-          throttle: 0,
-          brake: 0,
-          steerInput: 0,
-          handbrake: true,
-          revBlip: false,
-        };
-      } else {
-        const stuckTriggerSec = 1.2 / clamp(this.tuning.stuckRecoverySpeed, 0.3, 2.2);
-        if (this.raceElapsed > 3.0 && absSpeed < 2.2 && npc.reverseTimer <= 0) {
-          npc.stuckTimer += safeDt;
-          if (npc.stuckTimer > stuckTriggerSec) {
-            const fwdX = Math.sin(ctrl.yaw);
-            const fwdZ = Math.cos(ctrl.yaw);
-            const carRightX = fwdZ;
-            const carRightZ = -fwdX;
-            let blockedAhead = false;
-            let blockedBehind = false;
+      const npcCornerSkill = profile?.cornerSkill ?? npc.spec.cornerSkill;
+      const skillPace = 1.0 + (npcCornerSkill - 1.12) * 0.35;
+      const nemesisCornerMult = Math.sqrt(clamp(1.0 + catchupNorm * 0.12 - aheadSlowNorm * 0.10, 0.75, 1.25));
+      const cornerGripScale = clamp(
+        Math.sqrt(
+          this.tuning.lateralGripScale *
+            this.tuning.cornerSkillScale *
+            (profile?.cornerSkillScale ?? 1.0),
+        ) *
+          skillPace *
+          nemesisCornerMult,
+        0.72,
+        1.08,
+      );
+      const plannedSpeed =
+        Math.min(curr.targetSpeed, this.brakeSampleBuf.targetSpeed) * cornerGripScale;
 
-            const checkCarBlockage = (ox: number, oz: number) => {
-              const dx = ox - ctrl.pos.x;
-              const dz = oz - ctrl.pos.z;
-              const carAhead = dx * fwdX + dz * fwdZ;
-              const carLat = dx * carRightX + dz * carRightZ;
-              if (Math.abs(carLat) < 2.6) {
-                if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
-                if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
-              }
-            };
-            checkCarBlockage(playerPos.x, playerPos.z);
-            for (let j = 0; j < this.npcs.length; j++) {
-              if (i !== j && this.npcs[j].runtimeEnabled) {
-                checkCarBlockage(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z);
-              }
-            }
-
-            if (Math.abs(currLat) > 6.6) {
-              const frontLat =
-                (ctrl.pos.x + fwdX * 3.5 - currWp.x) * currWp.rightX +
-                (ctrl.pos.z + fwdZ * 3.5 - currWp.z) * currWp.rightZ;
-              const rearLat =
-                (ctrl.pos.x - fwdX * 3.5 - currWp.x) * currWp.rightX +
-                (ctrl.pos.z - fwdZ * 3.5 - currWp.z) * currWp.rightZ;
-              if (Math.abs(frontLat) > Math.abs(currLat) + 0.25) blockedAhead = true;
-              if (Math.abs(rearLat) > Math.abs(currLat) + 0.25) blockedBehind = true;
-            }
-
-            npc.stuckTimer = 0;
-            if (blockedBehind && !blockedAhead) {
-              npc.postReverseTimer = 0.6;
-            } else {
-              npc.reverseTimer = 0.85;
-            }
-          }
-        } else {
-          npc.stuckTimer = Math.max(0, npc.stuckTimer - safeDt * 2.0);
-        }
-
-        if (npc.reverseTimer > 0) {
-          npc.reverseTimer = Math.max(0, npc.reverseTimer - safeDt);
-          if (npc.reverseTimer === 0) {
-            npc.postReverseTimer = 0.6;
-          }
-          const wpYaw = Math.atan2(currWp.tanX, currWp.tanZ);
-          const wallSide = Math.abs(currLat) > 0.8 ? Math.sign(currLat) : 0;
-          const targetReverseYaw = wpYaw - wallSide * 0.42;
-          const revYawErr = wrapAngle(targetReverseYaw - ctrl.yaw);
-          const reverseSteer =
-            Math.abs(revYawErr) > 0.04 ? clamp(-revYawErr * 2.6, -1, 1) : 0;
-          npcInput = {
-            throttle: 0,
-            brake: 0.9,
-            steerInput: reverseSteer,
-            handbrake: false,
-            revBlip: false,
-          };
-        } else if (npc.postReverseTimer > 0) {
-          npc.postReverseTimer = Math.max(0, npc.postReverseTimer - safeDt);
-          npcInput = {
-            throttle: 0.65,
-            brake: 0,
-            steerInput,
-            handbrake: false,
-            revBlip: false,
-          };
-        } else {
-          const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.005 : ctrl.nitro > 0.16;
-          const straightStableAlignment =
-            Math.abs(steerInput) < 0.15 &&
-            nearStrength < 0.30 &&
-            ctrl.speed > 6.0 &&
-            minEntrySpeed > ctrl.speed + 4.0 &&
-            this.tuning.throttleLimit >= 0.85 &&
-            !(nearestBlockingDist < 11.0 && ctrl.speed > blockingSpeed + 0.5);
-          const wantsNitro = hasNitroCharge && straightStableAlignment;
-          const nitroTopHeadroom = wantsNitro || ctrl.nitroActive ? 1.10 : 1.0;
-
-          let goalV = Math.max(12.0, Math.min(effectiveTopSpeed * nitroTopHeadroom, minEntrySpeed));
-          if (!isLaunchPhase && nearestBlockingDist < 16.0 && ctrl.speed > blockingSpeed + 0.3) {
-            const gapRatio = clamp((nearestBlockingDist - 6.8) / 9.2, 0, 1);
-            const trafficCap = Math.max(12.0, blockingSpeed * (0.78 + 0.22 * gapRatio));
-            goalV = Math.min(goalV, trafficCap);
-          }
-          // Trim speed gently only if drifting beyond the +/-6.2m racing asphalt edge
-          if (nearStrength > 0.25 && Math.sign(currLat) === -Math.sign(nearPeakSc) && Math.abs(currLat) > 6.1) {
-            goalV *= clamp(1.0 - (Math.abs(currLat) - 6.1) * 0.08, 0.84, 1.0);
-          }
-          if (Math.abs(currLat) > 6.6) {
-            goalV *= clamp(1.0 - (Math.abs(currLat) - 6.6) * 0.14, 0.65, 0.96);
-          }
-
-          const speedDiff = goalV - ctrl.speed;
-          let throttle = 0;
-          let brake = 0;
-          const exitThrottleBoost =
-            npcBrakingBias < 1.0 && exitStrength > 0.15 && nearStrength < 0.45
-              ? (1.0 - npcBrakingBias) * 1.5
-              : 0;
-          const slipBoost = hasSlipstream && speedDiff > 0.2 ? 0.15 * this.tuning.slipstreamBoostScale : 0;
-          if (speedDiff >= (hasSlipstream ? 0.25 : 0.30)) {
-            throttle = 1.0;
-          } else if (speedDiff >= -0.15) {
-            const t = (speedDiff + 0.15) / 0.45;
-            throttle = clamp(0.76 + slipBoost + exitThrottleBoost + t * 0.24, 0.76, 1.0);
-          } else if (speedDiff >= -0.55) {
-            const t = (speedDiff + 0.55) / 0.40;
-            throttle = clamp(t * 0.35, 0, 0.35);
-          } else {
-            const rawBrake = clamp((-speedDiff - 0.40) / 2.2, 0.12, 1.0);
-            brake = damp(npc.lastInput.brake, rawBrake, 14.0, safeDt);
-          }
-
-          // Smooth exit traction control scaled by tractionControlAssist
-          if (this.tuning.tractionControlAssist > 0.05 && absSlipRad > 0.115 && throttle > 0.35) {
-            const slipExcess = clamp((absSlipRad - 0.115) / 0.12, 0, 1);
-            const exitCapBonus = (npcConsistency - 0.88) * 0.45;
-            const rawMaxAllowed = clamp(0.86 + exitCapBonus - slipExcess * 0.26, 0.62, 0.92);
-            const tcsStrength = clamp(this.tuning.tractionControlAssist, 0, 1.5);
-            const maxAllowedThrottle = clamp(1.0 - (1.0 - rawMaxAllowed) * tcsStrength, 0.5, 1.0);
-            throttle = Math.min(throttle, maxAllowedThrottle);
-          } else if (this.tuning.tractionControlAssist > 0.2 && absSpeed < 22.0 && Math.abs(steerInput) > 0.32 && absSlipRad > 0.068 && throttle > 0.84) {
-            throttle = 0.84;
-          }
-
-          throttle = Math.min(throttle, this.tuning.throttleLimit);
-          const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
-
-          npcInput = {
-            throttle,
-            brake,
-            steerInput,
-            handbrake: false,
-            revBlip: false,
-            nitro: nitroActiveCmd,
-            slipstreamDraft: hasSlipstream ? clamp(this.tuning.slipstreamBoostScale, 0, 2) : 0,
-          };
+      let nearestTrafficAhead = 999;
+      let blockingCarSpeed = effectiveTopSpeed;
+      for (let k = 0; k < nearbyCount; k++) {
+        const obs = this.nearbyCarsBuf[k];
+        if (
+          obs.ahead > 2.0 &&
+          obs.ahead < 13.5 &&
+          Math.abs(obs.obsOffsetFromLine - desiredLatOffset) < 1.95 &&
+          obs.ahead < nearestTrafficAhead
+        ) {
+          nearestTrafficAhead = obs.ahead;
+          blockingCarSpeed = obs.speed;
         }
       }
 
-      const activeFlags = hasSlipstream ? this.npcSlipstreamFlags : this.npcFlags;
+      const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.005 : ctrl.nitro > 0.16;
+      const straightAligned =
+        !isLaunchPhase &&
+        Math.abs(steerInput) < 0.15 &&
+        peakUpcomingCurv < 0.0025 &&
+        this.ahead38SampleBuf.targetSpeed > ctrl.speed + 4.0 &&
+        ctrl.speed > 6.0 &&
+        this.tuning.throttleLimit >= 0.85 &&
+        !(nearestTrafficAhead < 10.5 && ctrl.speed > blockingCarSpeed + 0.5);
+      const wantsNitro = hasNitroCharge && straightAligned;
+      const nitroHeadroom = wantsNitro || ctrl.nitroActive ? 1.10 : 1.0;
+
+      let goalSpeed = clamp(
+        Math.min(
+          effectiveTopSpeed * nitroHeadroom,
+          plannedSpeed * (wantsNitro || ctrl.nitroActive ? 1.06 : 1.0) * (hasSlipstream ? 1.04 : 1.0),
+        ),
+        10.0,
+        effectiveTopSpeed * nitroHeadroom,
+      );
+      if (!isLaunchPhase && nearestTrafficAhead < 13.5 && ctrl.speed > blockingCarSpeed + 0.3) {
+        const gapRatio = clamp((nearestTrafficAhead - 5.2) / 8.3, 0, 1);
+        const trafficCap = Math.max(10.0, blockingCarSpeed * (0.80 + 0.20 * gapRatio));
+        goalSpeed = Math.min(goalSpeed, trafficCap);
+      }
+      if (!isLaunchPhase && Math.abs(effCte) > 1.8 && cornerTightness > 0.25) {
+        goalSpeed *= clamp(1.0 - (Math.abs(effCte) - 1.8) * 0.06, 0.80, 1.0);
+      }
+      const roadEdgeCap = onBridge ? 4.35 : 5.55;
+      if (!isLaunchPhase && Math.abs(roadLat) > roadEdgeCap) {
+        goalSpeed *= clamp(1.0 - (Math.abs(roadLat) - roadEdgeCap) * 0.10, 0.72, 0.96);
+      }
+
+      const isApproachingApex =
+        !isLaunchPhase &&
+        this.ahead15SampleBuf.curvature > curr.curvature * 1.03 &&
+        this.ahead15SampleBuf.curvature > 0.0022 &&
+        Math.abs(steerInput) > 0.08;
+      const isPastApex =
+        !isLaunchPhase &&
+        curr.curvature > 0.0018 &&
+        this.ahead15SampleBuf.curvature < curr.curvature * 0.92 &&
+        Math.abs(steerInput) > 0.06 &&
+        nearestTrafficAhead > 9.0;
+
+      let throttle = 0;
+      let brake = 0;
+
+      if (isLaunchPhase) {
+        const spinExcess = Math.max(ctrl.wheelspinSlip, Math.max(0, ctrl.slipRatio - 0.10));
+        const spinTrim =
+          spinExcess > 0.012 ? clamp((spinExcess - 0.012) * 4.2, 0, 0.25) : 0;
+        throttle = clamp(1.0 - spinTrim, 0.75, 1.0);
+        brake = 0;
+      } else if (isPastApex && ctrl.speed <= goalSpeed + 1.4) {
+        throttle = 1.0;
+        brake = 0;
+      } else {
+        const speedErr = goalSpeed - ctrl.speed;
+        if (speedErr >= 0.35) {
+          throttle = 1.0;
+          brake = 0;
+        } else if (speedErr >= -0.35) {
+          throttle = clamp(0.60 + (speedErr + 0.35) * 0.57, 0.22, 1.0);
+          brake = 0;
+        } else {
+          let rawBrake = clamp((-speedErr - 0.35) / 2.8, 0.10, 1.0);
+          if (isApproachingApex && speedErr > -2.0 && absSlipRad < 0.10) {
+            rawBrake = Math.min(rawBrake, clamp(0.45 * (1.0 - Math.abs(steerInput) * 0.32), 0.12, 0.44));
+          }
+          brake = damp(npc.lastInput.brake, rawBrake, 14.0, safeDt);
+          throttle = 0;
+        }
+      }
+
+      throttle = Math.min(throttle, this.tuning.throttleLimit);
+      const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
+
+      const npcInput: CarInputState = {
+        throttle,
+        brake,
+        steerInput,
+        handbrake: false,
+        revBlip: false,
+        nitro: nitroActiveCmd,
+        slipstreamDraft: hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0,
+      };
       npc.lastInput = npcInput;
-      ctrl.prePhysicsStep(safeDt, npcInput, activeFlags);
+      ctrl.prePhysicsStep(safeDt, npcInput, this.npcFlags);
     }
   }
 
@@ -1776,8 +2164,7 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       if (!npc.runtimeEnabled) continue;
       const ctrl = npc.controller;
-      const activeFlags = npc.slipstreamTimer > 0 ? this.npcSlipstreamFlags : this.npcFlags;
-      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, activeFlags, this.isSoftwareGl);
+      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, this.npcFlags, this.isSoftwareGl);
       npc.lastRpm = telemetry.rpm;
       npc.backfireCooldown = Math.max(0, npc.backfireCooldown - safeDt);
       const npcShiftPop =
@@ -1801,6 +2188,7 @@ export class NpcRacerManager {
       npc.blobShadow.position.y = Math.max(-0.08, groundDeltaY + 0.02);
 
       npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);
+      npc.nodeIdx = findNearestRacingNodeIdx(this.racingNodes, ctrl.pos.x, ctrl.pos.z, npc.nodeIdx);
       const rawU = (npc.trackIdx / n - FINISH_T + 1) % 1;
       if (npc.prevLapProgress > 0.9 && rawU < 0.15 && npc.checkpointMask === 0b111) {
         npc.completedLaps += 1;
@@ -2065,6 +2453,12 @@ export class NpcRacerManager {
   }
 
   public dispose() {
+    this.racingLineMesh?.dispose();
+    this.racingLineMesh = null;
+    this.racingLineMat?.dispose();
+    this.racingLineMat = null;
+    this.racingLineTex?.dispose();
+    this.racingLineTex = null;
     for (const npc of this.npcs) {
       npc.blobShadow.dispose();
       npc.controller.dispose();

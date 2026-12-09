@@ -2672,7 +2672,7 @@ export class ChallengerMechanicsController {
       this.gear !== -1 &&
       !(isManual && this.gear === 0) &&
       this.speed >= -0.25;
-    const draftFactor = clamp(input.slipstreamDraft ?? 0, 0, 1);
+    const draftFactor = clamp(input.slipstreamDraft ?? 0, 0, 1.65);
     if (wantsNitro) {
       this.nitroActive = true;
       this.nitro = Math.max(0, this.nitro - 0.23 * safeDt);
