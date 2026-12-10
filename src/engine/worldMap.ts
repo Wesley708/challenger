@@ -84,6 +84,7 @@ export interface WorldBuildResult {
   colliderCount: number;
   destructibleWorld: DestructibleWorldManager;
   startGantryLights: StartGantryLightsController;
+  updateProximityCulling: (playerX: number, playerZ: number) => void;
 }
 
 /** Unified Sunset Vector pointing TOWARD the low sun (opposite directional light (-0.65, -0.26, 0.71)) */
@@ -328,35 +329,11 @@ export function aplicarEstiloLowPoly(
             mat.emissiveIntensity = isTaillight ? 1.8 : 2.2;
           }
         }
-      } else if (
-        !isCarro &&
-        !preserveEmissive &&
-        mat instanceof PBRMaterial &&
-        !mat.isFrozen &&
-        !mat.emissiveTexture &&
-        (!mat.emissiveColor ||
-          (mat.emissiveColor.r <= 0.01 && mat.emissiveColor.g <= 0.01 && mat.emissiveColor.b <= 0.01)) &&
-        !nome.includes('amber') &&
-        !nome.includes('beacon') &&
-        !nome.includes('sig') &&
-        !nome.includes('led') &&
-        !nome.includes('pod') &&
-        !nome.includes('sign') &&
-        !nome.includes('delin') &&
-        !nome.includes('bulb') &&
-        !nome.includes('lamp') &&
-        !nome.includes('poste') &&
-        !nome.includes('emissive')
-      ) {
-        mat.freeze();
       }
     }
 
-    mesh.cullingStrategy = AbstractMesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY;
     if (!isCarro && !mesh.infiniteDistance) {
       mesh.isPickable = false;
-      mesh.computeWorldMatrix(true);
-      mesh.freezeWorldMatrix();
     }
   });
 }
@@ -476,7 +453,7 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
   cloudMat.emissiveColor = Color3.FromHexString('#6b4735');
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
-  cloudMat.maxSimultaneousLights = 4;
+  cloudMat.maxSimultaneousLights = 2;
 
   const cloudParts: Mesh[] = [];
   // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
@@ -793,7 +770,7 @@ function registerValleyHazeShaders() {
     float fbmHaze(vec2 p) {
       float s = 0.0;
       float a = 0.5;
-      for (int i = 0; i < 4; i++) {
+      for (int i = 0; i < 2; i++) {
         s += a * hNoise(p);
         p = p * 2.05 + vec2(3.1, 1.7);
         a *= 0.5;
@@ -1678,21 +1655,21 @@ function formatChronoMs(ms: number): string {
 
 function drawStartChronoPanel(tex: DynamicTexture, formattedTime = '00:00.00'): void {
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-  const W = 1024;
-  const H = 320;
+  const W = 512;
+  const H = 160;
 
   ctx.fillStyle = '#070b14';
   ctx.fillRect(0, 0, W, H);
 
   ctx.strokeStyle = 'rgba(255, 207, 112, 0.38)';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(14, 14, W - 28, H - 28);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(7, 7, W - 14, H - 14);
 
   ctx.fillStyle = '#ffcf70';
-  ctx.font = 'bold 166px monospace';
+  ctx.font = 'bold 83px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(formattedTime, W / 2, H / 2 + 8);
+  ctx.fillText(formattedTime, W / 2, H / 2 + 4);
   ctx.textBaseline = 'alphabetic';
 
   tex.update(true);
@@ -1997,7 +1974,7 @@ function composeThinBuffer(
 function applyThinInstances(
   mesh: Mesh,
   transforms: Array<{ pos: Vector3; yaw?: number; scale?: Vector3; color?: [number, number, number] }>,
-  alwaysActive = false,
+  alwaysActive = true,
   staticBuffer = true,
 ) {
   if (transforms.length === 0) {
@@ -2009,7 +1986,7 @@ function applyThinInstances(
   if (colors) {
     mesh.thinInstanceSetBuffer('color', colors, 4, staticBuffer);
   }
-  mesh.thinInstanceRefreshBoundingInfo(false);
+  mesh.thinInstanceRefreshBoundingInfo(true);
   mesh.alwaysSelectAsActiveMesh = alwaysActive;
 }
 
@@ -2032,10 +2009,13 @@ function loadThinInstancedGlb(
 ) {
   const receiveShadows = options?.receiveShadows ?? true;
   const castShadows = options?.castShadows ?? true;
-  const alwaysActive = options?.alwaysActive ?? false;
+  const alwaysActive = options?.alwaysActive ?? true;
   SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fileName, scene)
     .then((result) => {
-      const activeMeshes: Mesh[] = [];
+      const templatePairs: Array<{
+        mesh: Mesh;
+        transforms: Array<{ pos: Vector3; yaw?: number; scale?: Vector3; color?: [number, number, number] }>;
+      }> = [];
       for (const m of result.meshes) {
         if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
         const transforms = selectTransforms(m.name);
@@ -2050,14 +2030,12 @@ function loadThinInstancedGlb(
         m.rotationQuaternion = null;
         m.rotation.set(0, 0, 0);
         m.scaling.set(1, 1, 1);
-        if (m.material && 'maxSimultaneousLights' in m.material) {
-          (m.material as { maxSimultaneousLights: number }).maxSimultaneousLights = 4;
-        }
-        activeMeshes.push(m);
-        applyThinInstances(m, transforms, alwaysActive);
+        m.isPickable = false;
+        templatePairs.push({ mesh: m, transforms });
       }
-      if (activeMeshes.length > 0) {
-        aplicarEstiloLowPoly(activeMeshes, {
+      if (templatePairs.length > 0) {
+        const templateMeshes = templatePairs.map((p) => p.mesh);
+        aplicarEstiloLowPoly(templateMeshes, {
           isCarro: false,
           gerarSombra: castShadows,
           receberSombra: receiveShadows,
@@ -2065,6 +2043,9 @@ function loadThinInstancedGlb(
           preserveEmissive: options?.preserveEmissive ?? false,
           disableFog: options?.disableFog ?? false,
         });
+        for (const pair of templatePairs) {
+          applyThinInstances(pair.mesh, pair.transforms, alwaysActive);
+        }
       }
     })
     .catch((err) => {
@@ -2345,15 +2326,21 @@ export function buildDrivingWorld(
   terrainMat.albedoTexture = createTerrainTexture(scene, maxAniso);
   terrainMat.bumpTexture = createTerrainBumpTexture(scene, maxAniso);
   if (terrainMat.bumpTexture) terrainMat.bumpTexture.level = 1.05;
-  terrainMat.detailMap.texture = createMicroDetailTexture(scene, maxAniso, 'terrainDetailTex', 210, 210, 'earth');
+  terrainMat.detailMap.texture = createMicroDetailTexture(
+    scene,
+    maxAniso,
+    'terrainDetailTex',
+    165,
+    165,
+    'earth',
+  );
   terrainMat.detailMap.isEnabled = true;
-  terrainMat.detailMap.diffuseBlendLevel = 0.28;
-  terrainMat.detailMap.bumpLevel = 0.56;
-  terrainMat.detailMap.roughnessBlendLevel = 0.22;
+  terrainMat.detailMap.diffuseBlendLevel = 0.25;
+  terrainMat.detailMap.bumpLevel = 0.65;
+  terrainMat.detailMap.roughnessBlendLevel = 0.2;
   terrainMat.roughness = 0.88;
   terrainMat.metallic = 0.0;
   terrainMat.environmentIntensity = 0.4;
-  terrainMat.maxSimultaneousLights = 4;
   terrainMesh.material = terrainMat;
   terrainMesh.receiveShadows = true;
 
@@ -2425,7 +2412,6 @@ export function buildDrivingWorld(
     receiveShadows: false,
     castShadows: false,
     disableFog: true,
-    alwaysActive: true,
     transformMesh: (m) => {
       const pos = m.getVerticesData(VertexBuffer.PositionKind);
       const idx = m.getIndices();
@@ -2463,9 +2449,8 @@ export function buildDrivingWorld(
 
   // 2c. Layered Airy Sky-Blue Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 668, height: 92, y: 18, alpha: 0.14, warmBias: 0.06, phase: 0.3 },
-    { name: 'valleyHazeMid', radius: 838, height: 112, y: 24, alpha: 0.19, warmBias: 0.10, phase: 1.9 },
-    { name: 'valleyHazeFar', radius: 1048, height: 136, y: 30, alpha: 0.24, warmBias: 0.14, phase: 3.7 },
+    { name: 'valleyHazeNear', radius: 700, height: 102, y: 20, alpha: 0.17, warmBias: 0.08, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1030, height: 136, y: 29, alpha: 0.25, warmBias: 0.14, phase: 2.8 },
   ];
   const hazeMats: ShaderMaterial[] = [];
   for (const spec of hazeLayerSpecs) {
@@ -2483,7 +2468,7 @@ export function buildDrivingWorld(
         height: spec.height,
         tessellation: isMobile ? 48 : 72,
         cap: Mesh.NO_CAP,
-        sideOrientation: Mesh.DOUBLESIDE,
+        sideOrientation: Mesh.BACKSIDE,
       },
       scene,
     );
@@ -2939,7 +2924,6 @@ export function buildDrivingWorld(
     skidMat.disableDepthWrite = true;
     skidMat.backFaceCulling = false;
     skidMat.zOffset = -3;
-    skidMat.maxSimultaneousLights = 4;
     skidMesh.material = skidMat;
     skidMesh.receiveShadows = true;
     skidMesh.isPickable = false;
@@ -3122,7 +3106,6 @@ export function buildDrivingWorld(
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.4;
     mat.backFaceCulling = false;
-    mat.maxSimultaneousLights = 4;
     mesh.material = mat;
     mesh.receiveShadows = true;
   };
@@ -3426,14 +3409,36 @@ export function buildDrivingWorld(
   let towerLedTex: DynamicTexture | null = null;
   let startChronoTex: DynamicTexture | null = null;
   let lastStartChronoStr = '00:00.00';
-  const sectorScoreboards: Array<{ tex: DynamicTexture; title: string; accent: string }> = [];
+  interface ScoreboardTracker {
+    tex: DynamicTexture;
+    title: string;
+    accent: string;
+    x: number;
+    z: number;
+    lastDrawMs: number;
+    lastPhase: GantryStartPhase | '';
+    lastLitRed: number;
+    lastGreen: boolean;
+    lastLap: number;
+    lastPos: number;
+    lastFinished: boolean;
+  }
+  const sectorScoreboards: Array<ScoreboardTracker> = [];
 
-  let lastLightKey = '';
-  let lastScreenKey = '';
+  let lastLightPhase: GantryStartPhase | '' = '';
+  let lastLightLitRed = -1;
+  let lastLightIsGreen = false;
+  let lastScreenPhase: GantryStartPhase | '' = '';
+  let lastScreenLitRed = -1;
+  let lastScreenIsGreen = false;
+  let lastScreenLap = -1;
+  let lastScreenPos = -1;
+  let lastScreenFinished = false;
+  let lastScreenChronoBucket = -1;
   let lastScreenDrawMs = 0;
-  let lastSectorDrawMs = 0;
-  let lastSectorMetaKey = '';
-  let lastTelemetry: Partial<GantryTelemetryState> | undefined;
+  let trackedPlayerX = 0;
+  let trackedPlayerZ = 0;
+  let pitLightsEnabled = true;
 
   const defaultGantryTelemetry: GantryTelemetryState = {
     phase: 'ready',
@@ -3449,6 +3454,7 @@ export function buildDrivingWorld(
     speedKmh: 0,
     raceFinished: false,
   };
+  const gantryStateBuf: GantryTelemetryState = { ...defaultGantryTelemetry };
 
   const applyStartGantryState = (
     phase: GantryStartPhase,
@@ -3456,14 +3462,13 @@ export function buildDrivingWorld(
     isGreen: boolean,
     telemetry?: Partial<GantryTelemetryState>,
   ) => {
-    if (telemetry) {
-      lastTelemetry = telemetry;
-    }
-    const lightKey = `${phase}|${litRedCount}|${isGreen ? 1 : 0}`;
-    const lightChanged = lightKey !== lastLightKey;
+    const lightChanged =
+      phase !== lastLightPhase || litRedCount !== lastLightLitRed || isGreen !== lastLightIsGreen;
 
     if (lightChanged) {
-      lastLightKey = lightKey;
+      lastLightPhase = phase;
+      lastLightLitRed = litRedCount;
+      lastLightIsGreen = isGreen;
 
       for (let idx = 0; idx < startPodMats.length; idx++) {
         const m = startPodMats[idx];
@@ -3510,12 +3515,14 @@ export function buildDrivingWorld(
       }
 
       if (startSignalLight && !isSoftwareGl) {
-        if (phase === 'countdown') {
+        const nearStart =
+          Math.abs(trackedPlayerX) < 90 && Math.abs(trackedPlayerZ - 24) < 110;
+        if (phase === 'countdown' && nearStart) {
           startSignalLight.setEnabled(true);
           startSignalLight.diffuse = Color3.FromHexString('#ff2a2a');
           startSignalLight.specular = Color3.FromHexString('#ff3b3b');
           startSignalLight.intensity = 10 + litRedCount * 7.5;
-        } else if (phase === 'racing' && isGreen) {
+        } else if (phase === 'racing' && isGreen && nearStart) {
           startSignalLight.setEnabled(true);
           startSignalLight.diffuse = Color3.FromHexString('#22ff66');
           startSignalLight.specular = Color3.FromHexString('#4ade80');
@@ -3526,39 +3533,73 @@ export function buildDrivingWorld(
       }
     }
 
-    const fullState: GantryTelemetryState = {
-      ...defaultGantryTelemetry,
-      ...telemetry,
-      phase,
-      litRedCount,
-      isGreen,
-    };
+    gantryStateBuf.phase = phase;
+    gantryStateBuf.litRedCount = litRedCount;
+    gantryStateBuf.isGreen = isGreen;
+    gantryStateBuf.lapTimeMs = telemetry?.lapTimeMs ?? defaultGantryTelemetry.lapTimeMs;
+    gantryStateBuf.totalRaceMs = telemetry?.totalRaceMs ?? defaultGantryTelemetry.totalRaceMs;
+    gantryStateBuf.bestLapMs = telemetry?.bestLapMs !== undefined ? telemetry.bestLapMs : defaultGantryTelemetry.bestLapMs;
+    gantryStateBuf.lap = telemetry?.lap ?? defaultGantryTelemetry.lap;
+    gantryStateBuf.totalLaps = telemetry?.totalLaps ?? defaultGantryTelemetry.totalLaps;
+    gantryStateBuf.position = telemetry?.position ?? defaultGantryTelemetry.position;
+    gantryStateBuf.totalRacers = telemetry?.totalRacers ?? defaultGantryTelemetry.totalRacers;
+    gantryStateBuf.speedKmh = telemetry?.speedKmh ?? defaultGantryTelemetry.speedKmh;
+    gantryStateBuf.raceFinished = telemetry?.raceFinished ?? defaultGantryTelemetry.raceFinished;
 
-    const chronoBucket =
-      phase === 'racing'
-        ? Math.floor(fullState.lapTimeMs / 100)
-        : 0;
-    const metaKey = `${lightKey}|${fullState.lap}|${fullState.position}|${fullState.raceFinished ? 1 : 0}`;
-    const screenKey = `${metaKey}|${chronoBucket}`;
+    const chronoBucket = phase === 'racing' ? Math.floor(gantryStateBuf.lapTimeMs / 100) : 0;
+    const screenMetaChanged =
+      phase !== lastScreenPhase ||
+      litRedCount !== lastScreenLitRed ||
+      isGreen !== lastScreenIsGreen ||
+      gantryStateBuf.lap !== lastScreenLap ||
+      gantryStateBuf.position !== lastScreenPos ||
+      gantryStateBuf.raceFinished !== lastScreenFinished;
+    const screenChanged = screenMetaChanged || chronoBucket !== lastScreenChronoBucket;
+
+    if (!screenChanged && !lightChanged) return;
     const nowMs = performance.now();
 
-    if (
-      screenKey !== lastScreenKey &&
-      (lightChanged || fullState.raceFinished || nowMs - lastScreenDrawMs >= 100)
-    ) {
-      lastScreenKey = screenKey;
-      lastScreenDrawMs = nowMs;
-
-      if (towerLedTex) {
-        drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', fullState, '#38bdf8');
+    if (towerLedTex && screenChanged) {
+      const tdX = trackedPlayerX - 15.5;
+      const tdZ = trackedPlayerZ + 4;
+      const nearTower = tdX * tdX + tdZ * tdZ < 175 * 175;
+      const towerInterval = nearTower ? 100 : 750;
+      if (lightChanged || gantryStateBuf.raceFinished || nowMs - lastScreenDrawMs >= towerInterval) {
+        lastScreenPhase = phase;
+        lastScreenLitRed = litRedCount;
+        lastScreenIsGreen = isGreen;
+        lastScreenLap = gantryStateBuf.lap;
+        lastScreenPos = gantryStateBuf.position;
+        lastScreenFinished = gantryStateBuf.raceFinished;
+        lastScreenChronoBucket = chronoBucket;
+        lastScreenDrawMs = nowMs;
+        drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', gantryStateBuf, '#38bdf8');
       }
-      if (metaKey !== lastSectorMetaKey || nowMs - lastSectorDrawMs >= 250) {
-        lastSectorMetaKey = metaKey;
-        lastSectorDrawMs = nowMs;
-        for (let i = 0; i < sectorScoreboards.length; i++) {
-          const sb = sectorScoreboards[i];
-          drawTimingScoreboard(sb.tex, sb.title, fullState, sb.accent);
-        }
+    }
+
+    for (let i = 0; i < sectorScoreboards.length; i++) {
+      const sb = sectorScoreboards[i];
+      const sbMetaChanged =
+        phase !== sb.lastPhase ||
+        litRedCount !== sb.lastLitRed ||
+        isGreen !== sb.lastGreen ||
+        gantryStateBuf.lap !== sb.lastLap ||
+        gantryStateBuf.position !== sb.lastPos ||
+        gantryStateBuf.raceFinished !== sb.lastFinished;
+      if (!lightChanged && !gantryStateBuf.raceFinished && !sbMetaChanged) continue;
+      const sdx = trackedPlayerX - sb.x;
+      const sdz = trackedPlayerZ - sb.z;
+      const nearSector = sdx * sdx + sdz * sdz < 175 * 175;
+      const sectorInterval = nearSector ? 160 : 900;
+      if (lightChanged || gantryStateBuf.raceFinished || nowMs - sb.lastDrawMs >= sectorInterval) {
+        sb.lastPhase = phase;
+        sb.lastLitRed = litRedCount;
+        sb.lastGreen = isGreen;
+        sb.lastLap = gantryStateBuf.lap;
+        sb.lastPos = gantryStateBuf.position;
+        sb.lastFinished = gantryStateBuf.raceFinished;
+        sb.lastDrawMs = nowMs;
+        drawTimingScoreboard(sb.tex, sb.title, gantryStateBuf, sb.accent);
       }
     }
   };
@@ -3698,11 +3739,12 @@ export function buildDrivingWorld(
             preserveEmissive: true,
           });
           if (isStartFinish) {
-            const prevKey = lastLightKey;
-            lastLightKey = '';
-            lastScreenKey = '';
-            const [p, cnt, gr] = (prevKey || 'ready|0|0').split('|');
-            applyStartGantryState(p as GantryStartPhase, Number(cnt), gr === '1', lastTelemetry);
+            const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
+            const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
+            const prevGreen = lastLightIsGreen;
+            lastLightPhase = '';
+            lastScreenPhase = '';
+            applyStartGantryState(prevPhase, prevLit, prevGreen, gantryStateBuf);
           }
         }
       })
@@ -3737,7 +3779,7 @@ export function buildDrivingWorld(
       // Single centered digital chronometer panel (MM:SS.cc) replacing the 3 split displays (00 0:00 00)
       startChronoTex = new DynamicTexture(
         `${name}_chronoTex`,
-        { width: 1024, height: 320 },
+        { width: 512, height: 160 },
         scene,
         false,
       );
@@ -3846,7 +3888,20 @@ export function buildDrivingWorld(
       sectorTex.anisotropicFilteringLevel = maxAniso;
       const accent = bg === '#14532d' ? '#4ade80' : bg === '#7c2d12' ? '#fb923c' : '#38bdf8';
       drawTimingScoreboard(sectorTex, title, defaultGantryTelemetry, accent);
-      sectorScoreboards.push({ tex: sectorTex, title, accent });
+      sectorScoreboards.push({
+        tex: sectorTex,
+        title,
+        accent,
+        x,
+        z,
+        lastDrawMs: 0,
+        lastPhase: '',
+        lastLitRed: -1,
+        lastGreen: false,
+        lastLap: -1,
+        lastPos: -1,
+        lastFinished: false,
+      });
 
       const signMat = new PBRMaterial(`${name}_signMat`, scene);
       signMat.albedoTexture = sectorTex;
@@ -4019,7 +4074,7 @@ export function buildDrivingWorld(
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
           shadowGenerator,
         });
@@ -4195,7 +4250,7 @@ export function buildDrivingWorld(
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
           shadowGenerator,
         });
@@ -4242,7 +4297,7 @@ export function buildDrivingWorld(
           }
           aplicarEstiloLowPoly(result.meshes, {
             isCarro: false,
-            gerarSombra: true,
+            gerarSombra: false,
             receberSombra: true,
             shadowGenerator,
           });
@@ -4317,7 +4372,8 @@ export function buildDrivingWorld(
       console.error('Failed to load pit_garage.glb from Blender:', err);
     });
 
-  // Interior LED workshop lighting (contained inside bays so sunset lighting dominates track)
+  // Interior LED workshop lighting (contained inside bays & distance-culled when far from Pit Straight)
+  const pitLights: PointLight[] = [];
   const bayOffsetsZ = [-12.75, -4.25, 4.25, 12.75];
   for (const [idx, bz] of bayOffsetsZ.entries()) {
     const worldZ = 4.0 + bz;
@@ -4326,6 +4382,7 @@ export function buildDrivingWorld(
     intLight.specular = Color3.FromHexString('#ffe0b5');
     intLight.intensity = isMobile ? 16 : 22;
     intLight.range = 14;
+    pitLights.push(intLight);
   }
 
   // Havok physics colliders aligned with the pit garage building structure
@@ -4401,9 +4458,6 @@ export function buildDrivingWorld(
         poleMesh.rotationQuaternion = null;
         poleMesh.rotation.set(0, 0, 0);
         poleMesh.scaling.set(1, 1, 1);
-        if (poleMesh.material && 'maxSimultaneousLights' in poleMesh.material) {
-          (poleMesh.material as any).maxSimultaneousLights = 4;
-        }
       }
       if (bulbMesh) {
         bulbMesh.computeWorldMatrix(true);
@@ -4493,7 +4547,7 @@ export function buildDrivingWorld(
   }
   loadThinInstancedGlb(scene, worldRoot, 'rock_cluster.glb', () => outcropInstances, {
     shadowGenerator,
-    castShadows: true,
+    castShadows: false,
     receiveShadows: true,
   });
 
@@ -4589,7 +4643,11 @@ export function buildDrivingWorld(
       if (name.includes('Canopy')) return pineCanopyInst;
       return null;
     },
-    { shadowGenerator, castShadows: true, receiveShadows: true },
+    {
+      shadowGenerator,
+      castShadows: true,
+      receiveShadows: true,
+    },
   );
   loadThinInstancedGlb(
     scene,
@@ -4600,7 +4658,11 @@ export function buildDrivingWorld(
       if (name.includes('Canopy')) return leafyCanopyInst;
       return null;
     },
-    { shadowGenerator, castShadows: true, receiveShadows: true },
+    {
+      shadowGenerator,
+      castShadows: true,
+      receiveShadows: true,
+    },
   );
 
   // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds
@@ -4682,10 +4744,12 @@ export function buildDrivingWorld(
     });
     addCylCol(`palmCol_${pAttempt}`, px, py + 3, pz, 0.34 * psc, 6);
   }
-  applyThinInstances(palmTrunkMesh, palmTrunkInst);
-  applyThinInstances(palmCrownMesh, palmCrownInst);
+  palmTrunkMesh.parent = worldRoot;
   palmTrunkMesh.receiveShadows = true;
+  applyThinInstances(palmTrunkMesh, palmTrunkInst, true);
+  palmCrownMesh.parent = worldRoot;
   palmCrownMesh.receiveShadows = true;
+  applyThinInstances(palmCrownMesh, palmCrownInst, true);
   shadowCasters.push(palmTrunkMesh, palmCrownMesh);
 
   // 13. Full-Circuit Formula 1 Perimeter Containment Barriers, Catch-Fencing & Corner Chevrons
@@ -4902,45 +4966,34 @@ export function buildDrivingWorld(
         if (m.name.includes('Body')) bodyMesh = m as Mesh;
         if (m.name.includes('Sponsor')) sponsorMesh = m as Mesh;
       }
-      const barrierMeshes: Mesh[] = [];
-      if (bodyMesh) {
-        bodyMesh.computeWorldMatrix(true);
-        bodyMesh.bakeTransformIntoVertices(bodyMesh.computeWorldMatrix(true));
-        bodyMesh.parent = null;
-        bodyMesh.position.set(0, 0, 0);
-        bodyMesh.rotationQuaternion = null;
-        bodyMesh.rotation.set(0, 0, 0);
-        bodyMesh.scaling.set(1, 1, 1);
-        if (bodyMesh.material && 'maxSimultaneousLights' in bodyMesh.material) {
-          (bodyMesh.material as any).maxSimultaneousLights = 4;
-        }
-        barrierMeshes.push(bodyMesh);
-        applyThinInstances(bodyMesh, guardrailInstances, true);
+      const templates: Mesh[] = [];
+      for (const tm of [bodyMesh, sponsorMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
       }
-      if (sponsorMesh) {
-        sponsorMesh.computeWorldMatrix(true);
-        sponsorMesh.bakeTransformIntoVertices(sponsorMesh.computeWorldMatrix(true));
-        sponsorMesh.parent = null;
-        sponsorMesh.position.set(0, 0, 0);
-        sponsorMesh.rotationQuaternion = null;
-        sponsorMesh.rotation.set(0, 0, 0);
-        sponsorMesh.scaling.set(1, 1, 1);
-        if (sponsorMesh.material && 'maxSimultaneousLights' in sponsorMesh.material) {
-          (sponsorMesh.material as any).maxSimultaneousLights = 4;
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: true,
+          receberSombra: true,
+          shadowGenerator,
+        });
+        if (bodyMesh && bodyMesh.material instanceof PBRMaterial) {
+          bodyMesh.material.albedoColor = Color3.FromHexString('#c7beb4');
+          bodyMesh.material.roughness = 0.92;
+          bodyMesh.material.metallic = 0.0;
         }
-        barrierMeshes.push(sponsorMesh);
-        applyThinInstances(sponsorMesh, guardrailInstances, true);
-      }
-      aplicarEstiloLowPoly(barrierMeshes, {
-        isCarro: false,
-        gerarSombra: true,
-        receberSombra: true,
-        shadowGenerator,
-      });
-      if (bodyMesh && bodyMesh.material instanceof PBRMaterial) {
-        bodyMesh.material.albedoColor = Color3.FromHexString('#c7beb4');
-        bodyMesh.material.roughness = 0.92;
-        bodyMesh.material.metallic = 0.0;
+        for (const tm of templates) {
+          applyThinInstances(tm, guardrailInstances, true);
+        }
       }
     })
     .catch((err) => {
@@ -4956,41 +5009,30 @@ export function buildDrivingWorld(
         if (m.name.includes('Beam')) beamMesh = m as Mesh;
         if (m.name.includes('Posts')) postsMesh = m as Mesh;
       }
-      const railMeshes: Mesh[] = [];
-      if (beamMesh) {
-        beamMesh.computeWorldMatrix(true);
-        beamMesh.bakeTransformIntoVertices(beamMesh.computeWorldMatrix(true));
-        beamMesh.parent = null;
-        beamMesh.position.set(0, 0, 0);
-        beamMesh.rotationQuaternion = null;
-        beamMesh.rotation.set(0, 0, 0);
-        beamMesh.scaling.set(1, 1, 1);
-        if (beamMesh.material && 'maxSimultaneousLights' in beamMesh.material) {
-          (beamMesh.material as any).maxSimultaneousLights = 4;
-        }
-        railMeshes.push(beamMesh);
-        applyThinInstances(beamMesh, wBeamInstances, true);
+      const templates: Mesh[] = [];
+      for (const tm of [beamMesh, postsMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
       }
-      if (postsMesh) {
-        postsMesh.computeWorldMatrix(true);
-        postsMesh.bakeTransformIntoVertices(postsMesh.computeWorldMatrix(true));
-        postsMesh.parent = null;
-        postsMesh.position.set(0, 0, 0);
-        postsMesh.rotationQuaternion = null;
-        postsMesh.rotation.set(0, 0, 0);
-        postsMesh.scaling.set(1, 1, 1);
-        if (postsMesh.material && 'maxSimultaneousLights' in postsMesh.material) {
-          (postsMesh.material as any).maxSimultaneousLights = 4;
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: true,
+          receberSombra: true,
+          shadowGenerator,
+        });
+        for (const tm of templates) {
+          applyThinInstances(tm, wBeamInstances, true);
         }
-        railMeshes.push(postsMesh);
-        applyThinInstances(postsMesh, wBeamInstances, true);
       }
-      aplicarEstiloLowPoly(railMeshes, {
-        isCarro: false,
-        gerarSombra: true,
-        receberSombra: true,
-        shadowGenerator,
-      });
     })
     .catch((err) => {
       console.error('Failed to load guardrail_segment.glb from Blender:', err);
@@ -5005,41 +5047,30 @@ export function buildDrivingWorld(
         if (m.name.includes('Frame')) frameMesh = m as Mesh;
         if (m.name.includes('Lattice') || m.name.includes('Screen')) latticeMesh = m as Mesh;
       }
-      const fenceMeshes: Mesh[] = [];
-      if (frameMesh) {
-        frameMesh.computeWorldMatrix(true);
-        frameMesh.bakeTransformIntoVertices(frameMesh.computeWorldMatrix(true));
-        frameMesh.parent = null;
-        frameMesh.position.set(0, 0, 0);
-        frameMesh.rotationQuaternion = null;
-        frameMesh.rotation.set(0, 0, 0);
-        frameMesh.scaling.set(1, 1, 1);
-        if (frameMesh.material && 'maxSimultaneousLights' in frameMesh.material) {
-          (frameMesh.material as any).maxSimultaneousLights = 4;
-        }
-        fenceMeshes.push(frameMesh);
-        applyThinInstances(frameMesh, catchFenceInstances, true);
+      const templates: Mesh[] = [];
+      for (const tm of [frameMesh, latticeMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
       }
-      if (latticeMesh) {
-        latticeMesh.computeWorldMatrix(true);
-        latticeMesh.bakeTransformIntoVertices(latticeMesh.computeWorldMatrix(true));
-        latticeMesh.parent = null;
-        latticeMesh.position.set(0, 0, 0);
-        latticeMesh.rotationQuaternion = null;
-        latticeMesh.rotation.set(0, 0, 0);
-        latticeMesh.scaling.set(1, 1, 1);
-        if (latticeMesh.material && 'maxSimultaneousLights' in latticeMesh.material) {
-          (latticeMesh.material as any).maxSimultaneousLights = 4;
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        for (const tm of templates) {
+          applyThinInstances(tm, catchFenceInstances, true);
         }
-        fenceMeshes.push(latticeMesh);
-        applyThinInstances(latticeMesh, catchFenceInstances, true);
       }
-      aplicarEstiloLowPoly(fenceMeshes, {
-        isCarro: false,
-        gerarSombra: true,
-        receberSombra: true,
-        shadowGenerator,
-      });
     })
     .catch((err) => {
       console.error('Failed to load catch_fence_segment.glb from Blender:', err);
@@ -5202,8 +5233,8 @@ export function buildDrivingWorld(
       color: col,
     });
   }
-  applyThinInstances(flagPoleMesh, flagInst, false, false);
-  applyThinInstances(flagBannerMesh, flagInst, false, false);
+  applyThinInstances(flagPoleMesh, flagInst, true, false);
+  applyThinInstances(flagBannerMesh, flagInst, true, false);
   destructibleWorld.bindFlagMeshes(flagPoleMesh, flagBannerMesh, aluminumMat);
 
   const bolMesh = MeshBuilder.CreateCylinder(
@@ -5247,8 +5278,8 @@ export function buildDrivingWorld(
       instanceIndex: bolIdx,
     });
   }
-  applyThinInstances(bolMesh, bolInst, false, false);
-  applyThinInstances(bolCapMesh, bolInst, false, false);
+  applyThinInstances(bolMesh, bolInst, true, false);
+  applyThinInstances(bolCapMesh, bolInst, true, false);
   destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
 
   // 15. Streamlined 1970 Art-Deco "HEMI 426 DINER" & Vintage Gas Pumps (-22, z=-78)
@@ -5577,7 +5608,7 @@ export function buildDrivingWorld(
   }
   loadThinInstancedGlb(scene, worldRoot, 'rock_boulder.glb', () => boulderInst, {
     shadowGenerator,
-    castShadows: true,
+    castShadows: false,
     receiveShadows: true,
   });
 
@@ -5789,7 +5820,7 @@ export function buildDrivingWorld(
       });
     }
   }
-  applyThinInstances(pebbleMesh, pebbleInst);
+  applyThinInstances(pebbleMesh, pebbleInst, true);
 
   // 19. Roadside Delineators (Flexible white highway guide posts with amber reflectors)
   const delinPostMesh = MeshBuilder.CreateCylinder(
@@ -5842,9 +5873,27 @@ export function buildDrivingWorld(
       instanceIndex: delinIdx,
     });
   }
-  applyThinInstances(delinPostMesh, delinInstances, false, false);
-  applyThinInstances(delinRefMesh, delinInstances, false, false);
+  applyThinInstances(delinPostMesh, delinInstances, true, false);
+  applyThinInstances(delinRefMesh, delinInstances, true, false);
   destructibleWorld.bindDelineatorMeshes(delinPostMesh, delinRefMesh, delinMat, delinRefMat);
+
+  const updateProximityCulling = (playerX: number, playerZ: number) => {
+    trackedPlayerX = playerX;
+    trackedPlayerZ = playerZ;
+    const nearPit = Math.abs(playerX - 20) < 75 && Math.abs(playerZ - 4) < 85;
+    if (nearPit !== pitLightsEnabled) {
+      pitLightsEnabled = nearPit;
+      for (let i = 0; i < pitLights.length; i++) {
+        pitLights[i].setEnabled(nearPit);
+      }
+    }
+    if (startSignalLight && startSignalLight.isEnabled()) {
+      const nearStart = Math.abs(playerX) < 90 && Math.abs(playerZ - 24) < 110;
+      if (!nearStart) {
+        startSignalLight.setEnabled(false);
+      }
+    }
+  };
 
   return {
     waterTex,
@@ -5858,5 +5907,6 @@ export function buildDrivingWorld(
       setState: applyStartGantryState,
       setChronoTimeMs: setStartChronoTimeMs,
     },
+    updateProximityCulling,
   };
 }

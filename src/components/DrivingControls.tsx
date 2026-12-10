@@ -314,10 +314,10 @@ export const ArrowSteeringControl = React.memo(function ArrowSteeringControl({
     >
       {/* Frosted Glassmorphism Chamfered Hexagonal Fill */}
       <div
-        className={`absolute inset-0 backdrop-blur-md transition-colors duration-75 [clip-path:polygon(14%_0%,86%_0%,100%_24%,100%_76%,86%_100%,14%_100%,0%_76%,0%_24%)] ${
+        className={`absolute inset-0 transition-colors duration-75 [clip-path:polygon(14%_0%,86%_0%,100%_24%,100%_76%,86%_100%,14%_100%,0%_76%,0%_24%)] ${
           active
-            ? 'bg-white/32 shadow-[0_0_20px_rgba(103,232,249,0.45)]'
-            : 'bg-white/14 group-hover:bg-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
+            ? 'bg-cyan-400/32 shadow-[0_0_20px_rgba(103,232,249,0.45)]'
+            : 'bg-[#0f172a]/52 group-hover:bg-[#1e293b]/68 shadow-[0_8px_24px_rgba(0,0,0,0.34)]'
         }`}
       />
       {/* Thin Luminous Chamfered Border */}
@@ -325,7 +325,7 @@ export const ArrowSteeringControl = React.memo(function ArrowSteeringControl({
         viewBox="0 0 100 76"
         preserveAspectRatio="none"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible drop-shadow-[0_0_6px_rgba(255,255,255,0.38)]"
+        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
       >
         <polygon
           points="14,1.2 86,1.2 98.8,18.2 98.8,57.8 86,74.8 14,74.8 1.2,57.8 1.2,18.2"
@@ -339,14 +339,14 @@ export const ArrowSteeringControl = React.memo(function ArrowSteeringControl({
         <ChevronLeft
           className={`relative z-10 ${
             compact ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9'
-          } text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]`}
+          } text-white`}
           strokeWidth={2.4}
         />
       ) : (
         <ChevronRight
           className={`relative z-10 ${
             compact ? 'w-7 h-7' : 'w-8 h-8 sm:w-9 sm:h-9'
-          } text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]`}
+          } text-white`}
           strokeWidth={2.4}
         />
       )}
@@ -418,7 +418,7 @@ export function SliderSteeringControl({
         aria-valuemax={29}
         aria-valuenow={steerDeg}
         title="Deslize para esterçar (ou use A / D)"
-        className={`relative bg-[#141720]/90 backdrop-blur-sm border border-white/15 shadow-[0_12px_26px_rgba(0,0,0,0.7)] flex items-center justify-between cursor-ew-resize ${
+        className={`relative bg-[#141720]/92 border border-white/15 shadow-[0_12px_26px_rgba(0,0,0,0.7)] flex items-center justify-between cursor-ew-resize ${
           compact ? 'w-[180px] h-14 rounded-2xl px-3' : 'w-[202px] sm:w-[246px] h-[68px] rounded-2xl px-4'
         }`}
       >
@@ -622,7 +622,7 @@ export function GyroSteeringControl({
         </button>
       ) : (
         <div
-          className={`relative bg-[#141720]/90 backdrop-blur-sm border border-white/15 shadow-[0_12px_26px_rgba(0,0,0,0.7)] flex flex-col justify-center ${
+          className={`relative bg-[#141720]/92 border border-white/15 shadow-[0_12px_26px_rgba(0,0,0,0.7)] flex flex-col justify-center ${
             compact ? 'w-[192px] h-14 rounded-2xl px-3' : 'w-[216px] sm:w-[246px] h-[68px] rounded-2xl px-4'
           }`}
         >
@@ -696,7 +696,7 @@ export function HurstShifterControl({
 
   return (
     <div
-      className={`select-none touch-none flex flex-col items-center bg-[#10131a]/90 backdrop-blur-sm border border-white/15 shadow-[0_14px_30px_rgba(0,0,0,0.8)] ${
+      className={`select-none touch-none flex flex-col items-center bg-[#10131a]/92 border border-white/15 shadow-[0_14px_30px_rgba(0,0,0,0.8)] ${
         compact ? 'rounded-xl p-1.5' : 'rounded-2xl p-2'
       }`}
     >
@@ -954,16 +954,16 @@ export const PedalsControl = React.memo(function PedalsControl({
               }}
               aria-label="Ativar Nitro Boost"
               title="Nitro Boost (Shift ou N)"
-              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border transition-all duration-75 cursor-pointer ${
                 compact
                   ? 'w-[50px] h-[48px] gap-0.5 px-1'
                   : 'w-[58px] h-[58px] sm:w-[64px] sm:h-[66px] gap-1 px-1.5'
               } ${
                 isNitroBoost
-                  ? 'scale-95 bg-cyan-400/35 border-cyan-200 text-white shadow-[0_0_22px_rgba(34,211,238,0.75),inset_0_1px_1px_rgba(255,255,255,0.65)]'
+                  ? 'scale-95 bg-cyan-400/40 border-cyan-200 text-white shadow-[0_0_22px_rgba(34,211,238,0.75),inset_0_1px_1px_rgba(255,255,255,0.65)]'
                   : hasNitro
-                    ? 'bg-cyan-500/18 border-cyan-300/60 text-cyan-50 hover:bg-cyan-400/26 shadow-[0_6px_20px_rgba(0,0,0,0.34),0_0_12px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)]'
-                    : 'bg-white/10 border-white/25 text-white/45 shadow-[0_6px_16px_rgba(0,0,0,0.28)]'
+                    ? 'bg-[#0b2538]/68 border-cyan-300/60 text-cyan-50 hover:bg-[#0e344d]/78 shadow-[0_6px_20px_rgba(0,0,0,0.34),0_0_12px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                    : 'bg-[#0f172a]/45 border-white/25 text-white/45 shadow-[0_6px_16px_rgba(0,0,0,0.28)]'
               }`}
             >
               <svg
@@ -1017,12 +1017,12 @@ export const PedalsControl = React.memo(function PedalsControl({
               }}
               aria-label="Freio de Mão Drift"
               title="Freio de Mão Drift (Espaço)"
-              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border transition-all duration-75 cursor-pointer ${
                 compact ? 'w-[50px] h-[58px] gap-1 px-1' : 'w-[58px] h-[68px] sm:w-[64px] sm:h-[74px] gap-1 px-1.5'
               } ${
                 isDrifting
-                  ? 'scale-95 bg-amber-400/28 border-amber-200/90 text-white shadow-[0_0_18px_rgba(251,191,36,0.48),inset_0_1px_1px_rgba(255,255,255,0.55)]'
-                  : 'bg-white/14 border-white/50 text-white hover:bg-white/22 shadow-[0_6px_20px_rgba(0,0,0,0.32),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                  ? 'scale-95 bg-amber-400/32 border-amber-200/90 text-white shadow-[0_0_18px_rgba(251,191,36,0.48),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                  : 'bg-[#0f172a]/55 border-white/45 text-white hover:bg-[#1e293b]/70 shadow-[0_6px_20px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
               }`}
             >
               {/* Minimalist Drift Tire Skid Icon */}
@@ -1074,12 +1074,12 @@ export const PedalsControl = React.memo(function PedalsControl({
         aria-label="Pedal do Freio"
         title="Freio (S ou ↓)"
         {...bindHold(setHoldingBrake, onBrakeChange, cancelDoubleTapNitro)}
-        className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer ${
+        className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer ${
           compact ? 'w-[58px] h-[78px] p-2' : 'w-[68px] h-[90px] sm:w-[76px] sm:h-[100px] p-2.5'
         } ${
           isBraking
-            ? 'translate-y-1 scale-[0.95] bg-red-500/28 border-red-200/90 shadow-[0_0_20px_rgba(248,113,113,0.48),inset_0_1px_1px_rgba(255,255,255,0.5)]'
-            : 'bg-white/14 border-white/50 hover:bg-white/20 shadow-[0_8px_22px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+            ? 'translate-y-1 scale-[0.95] bg-red-500/32 border-red-200/90 shadow-[0_0_20px_rgba(248,113,113,0.48),inset_0_1px_1px_rgba(255,255,255,0.5)]'
+            : 'bg-[#0f172a]/55 border-white/45 hover:bg-[#1e293b]/70 shadow-[0_8px_22px_rgba(0,0,0,0.36),inset_0_1px_1px_rgba(255,255,255,0.42)]'
         }`}
       >
         {/* Translucent Horizontal Pedal Grip Bars */}
@@ -1123,12 +1123,12 @@ export const PedalsControl = React.memo(function PedalsControl({
           },
           cancelDoubleTapNitro,
         )}
-        className={`relative flex flex-col items-center justify-between rounded-2xl border backdrop-blur-md transition-all duration-75 cursor-pointer overflow-hidden ${
+        className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer overflow-hidden ${
           compact ? 'w-[56px] h-[112px] p-2' : 'w-[66px] h-[134px] sm:w-[74px] sm:h-[148px] p-2.5'
         } ${
           isGassing
-            ? 'translate-y-1.5 scale-[0.95] bg-cyan-300/25 border-cyan-200/95 shadow-[0_0_22px_rgba(103,232,249,0.5),inset_0_1px_1px_rgba(255,255,255,0.6)]'
-            : 'bg-[linear-gradient(180deg,rgba(255,255,255,0.22)_0%,rgba(226,232,240,0.12)_55%,rgba(255,255,255,0.18)_100%)] border-white/55 hover:bg-white/22 shadow-[0_10px_26px_rgba(0,0,0,0.36),inset_0_1px_2px_rgba(255,255,255,0.55)]'
+            ? 'translate-y-1.5 scale-[0.95] bg-cyan-300/30 border-cyan-200/95 shadow-[0_0_22px_rgba(103,232,249,0.5),inset_0_1px_1px_rgba(255,255,255,0.6)]'
+            : 'bg-[linear-gradient(180deg,rgba(30,41,59,0.62)_0%,rgba(15,23,42,0.52)_55%,rgba(30,41,59,0.58)_100%)] border-white/50 hover:bg-[#1e293b]/72 shadow-[0_10px_26px_rgba(0,0,0,0.38),inset_0_1px_2px_rgba(255,255,255,0.5)]'
         }`}
       >
         {/* Brushed Metallic Diagonal Sheen */}
@@ -1312,7 +1312,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
       className={`pointer-events-none select-none flex flex-col items-center ${
         compact ? 'w-[180px]' : 'w-[228px] sm:w-[242px]'
       }`}
-      style={{ filter: 'drop-shadow(0 3px 12px rgba(0, 0, 0, 0.88))' }}
     >
       {/* Curved Segmented-LED Arc + Centered Gear & Digital Speed */}
       <div className="relative w-full">
@@ -1323,13 +1322,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
               <stop offset="68%" stopColor="rgba(6, 11, 20, 0.16)" />
               <stop offset="100%" stopColor="rgba(6, 11, 20, 0)" />
             </radialGradient>
-            <filter id={`ledGlow_${uid}`} x="-25%" y="-25%" width="150%" height="150%">
-              <feGaussianBlur stdDeviation="2.6" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
           </defs>
 
           {/* Subtle translucent backdrop mist for legibility over bright sky/asphalt */}
@@ -1351,22 +1343,21 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
             strokeLinecap="round"
           />
 
-          {/* Unlit LED Segment Wells */}
-          {segments.map((seg) => (
-            <path key={`bg-${seg.index}`} d={seg.path} fill={seg.unlitColor} />
-          ))}
-
-          {/* Active Lit LED Segments with Crisp Bloom */}
-          <g filter={`url(#ledGlow_${uid})`}>
-            {segments.slice(0, litCount).map((seg) => (
+          {/* Fixed 26 LED Segment Wedges (avoids per-frame DOM add/remove & SVG Gaussian filter overhead) */}
+          {segments.map((seg) => {
+            const isLit = seg.index < litCount;
+            return (
               <path
-                key={`lit-${seg.index}`}
+                key={seg.index}
                 d={seg.path}
-                fill={seg.litColor}
-                opacity={seg.index === litCount - 1 ? 1 : 0.95}
+                fill={isLit ? seg.litColor : seg.unlitColor}
+                fillOpacity={isLit ? (seg.index === litCount - 1 ? 1 : 0.94) : 1}
+                stroke={isLit ? seg.litColor : 'none'}
+                strokeWidth={isLit ? 0.9 : 0}
+                strokeOpacity={isLit ? 0.36 : 0}
               />
-            ))}
-          </g>
+            );
+          })}
         </svg>
 
         {/* Centered Gear Indicator + Large Italic Speedometer inside the Arc */}
@@ -1487,7 +1478,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
           NITRO
         </span>
         <div
-          className={`relative flex-1 overflow-hidden rounded-full border backdrop-blur-sm transition-all ${
+          className={`relative flex-1 overflow-hidden rounded-full border transition-all ${
             compact ? 'h-2' : 'h-2.5'
           } ${
             nitroActive
@@ -1633,7 +1624,7 @@ export function CarInstrumentCluster({
     <div className="pointer-events-none select-none relative flex items-end justify-center">
       {/* PRIMARY NFSU2 TACHOMETER + DIGITAL SPEEDO + CURVED BOOST ARC */}
       <div
-        className={`relative z-10 rounded-full shrink-0 drop-shadow-[0_14px_28px_rgba(0,0,0,0.88)] ${
+        className={`relative z-10 rounded-full shrink-0 shadow-[0_12px_26px_rgba(0,0,0,0.82)] ${
           compact ? 'w-[114px] h-[114px]' : 'w-[148px] h-[148px] lg:w-[164px] lg:h-[164px]'
         }`}
       >
@@ -1909,7 +1900,7 @@ export function CarInstrumentCluster({
 
       {/* COMPANION NFSU2 ANALOG SPEEDOMETER DIAL (Nested Beside Main Tachometer on Wide & Desktop) */}
       <div
-        className={`relative z-0 rounded-full shrink-0 drop-shadow-[0_12px_24px_rgba(0,0,0,0.85)] ${
+        className={`relative z-0 rounded-full shrink-0 shadow-[0_10px_22px_rgba(0,0,0,0.8)] ${
           compact
             ? 'hidden min-[680px]:block -ml-5 w-[86px] h-[86px]'
             : '-ml-6 w-[112px] h-[112px] lg:w-[124px] lg:h-[124px]'
@@ -2062,7 +2053,6 @@ export const MiniMapRadar = React.memo(function MiniMapRadar({
       className={`pointer-events-none select-none ${
         compact ? 'w-[100px] h-[116px]' : 'w-[122px] h-[142px] sm:w-[138px] sm:h-[160px]'
       }`}
-      style={{ filter: 'drop-shadow(0 3px 10px rgba(0, 0, 0, 0.72))' }}
     >
       <svg viewBox={mapData.viewBox} className="w-full h-full overflow-visible">
         {/* Outer Glowing Semi-Transparent White Vector Circuit Outline */}
@@ -2163,10 +2153,7 @@ export const RaceHudStrip = React.memo(function RaceHudStrip({
   return (
     <div className="pointer-events-none select-none flex flex-col items-start">
       {/* Position Block: 3RD + POSIÇÃO /5 */}
-      <div
-        className="flex items-end gap-1.5"
-        style={{ filter: 'drop-shadow(0 2px 10px rgba(0, 0, 0, 0.88))' }}
-      >
+      <div className="flex items-end gap-1.5 [text-shadow:0_2px_8px_rgba(0,0,0,0.9)]">
         <div className="flex items-start font-display font-bold italic leading-none tracking-tight text-white">
           <span className={compact ? 'text-[34px]' : 'text-[42px] sm:text-[48px]'}>
             {position}
@@ -2199,10 +2186,7 @@ export const RaceHudStrip = React.memo(function RaceHudStrip({
       </div>
 
       {/* Lap & Real-Time Neon-White/Cyan Elapsed Time */}
-      <div
-        className="mt-0.5 flex items-baseline gap-2.5 sm:gap-3"
-        style={{ filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.9))' }}
-      >
+      <div className="mt-0.5 flex items-baseline gap-2.5 sm:gap-3 [text-shadow:0_2px_8px_rgba(0,0,0,0.9)]">
         <div className="flex items-baseline gap-1 font-display italic">
           <span
             className={`${
@@ -2278,7 +2262,7 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
 
       {/* Translucent Golden Glow Ribbon (No Dark Opaque Box) */}
       <div
-        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.18)_16%,rgba(245,158,11,0.34)_50%,rgba(217,119,6,0.18)_84%,transparent_100%)] backdrop-blur-[2px] ${
+        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.22)_16%,rgba(245,158,11,0.40)_50%,rgba(217,119,6,0.22)_84%,transparent_100%)] ${
           compact ? 'py-2 px-6' : 'py-2.5 sm:py-3 px-8'
         }`}
       >

@@ -31,6 +31,8 @@ import type { ExhaustVehicleSource } from './exhaustSmoke';
 import type { SkidVehicleSource } from './skidMarks';
 import {
   driveSurfaceHeightAt,
+  driveSurfaceHeightAtToRef,
+  type DriveSurfaceSample,
   findNearestWaypointIdx,
   FINISH_T,
   getCircuitLength,
@@ -41,6 +43,8 @@ import {
   TRACK_WAYPOINTS,
 } from './mapLayout';
 import { aplicarEstiloLowPoly, criarSombraContato } from './worldMap';
+
+const _npcGroundSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 
 export interface NpcTelemetryDot {
   id: number;
@@ -106,7 +110,7 @@ const NPC_SPECS: NpcSpec[] = [
     cssHex: '#f97316',
     startX: -3.0,
     startZ: 14.5,
-    baseTopSpeedMs: 73.3,
+    baseTopSpeedMs: 67.4,
     cornerSkill: 1.135,
     preferredLane: 2.1,
     aggression: 0.96,
@@ -120,7 +124,7 @@ const NPC_SPECS: NpcSpec[] = [
     cssHex: '#a855f7',
     startX: 3.0,
     startZ: 9.5,
-    baseTopSpeedMs: 72.3,
+    baseTopSpeedMs: 66.5,
     cornerSkill: 1.115,
     preferredLane: -2.1,
     aggression: 0.84,
@@ -134,7 +138,7 @@ const NPC_SPECS: NpcSpec[] = [
     cssHex: '#84cc16',
     startX: -3.0,
     startZ: -6.5,
-    baseTopSpeedMs: 71.3,
+    baseTopSpeedMs: 65.6,
     cornerSkill: 1.095,
     preferredLane: 1.9,
     aggression: 0.80,
@@ -148,7 +152,7 @@ const NPC_SPECS: NpcSpec[] = [
     cssHex: '#3b82f6',
     startX: 3.0,
     startZ: -11.5,
-    baseTopSpeedMs: 70.2,
+    baseTopSpeedMs: 64.6,
     cornerSkill: 1.075,
     preferredLane: -1.9,
     aggression: 0.70,
@@ -427,8 +431,8 @@ export function normalizeNpcTuning(raw?: Partial<NpcTuningConfig> | null): NpcTu
 
 const NPC_VEHICLE_SPEC: VehicleSpec = {
   ...CAR_SPECS.challenger,
-  gearMaxSpeeds: [17.6, 28, 38.5, 49.5, 60, 70.4],
-  gearTorque: [24.2, 20.6, 17.0, 14.1, 11.8, 10.0],
+  gearMaxSpeeds: [16.19, 25.76, 35.42, 45.54, 55.20, 64.77],
+  gearTorque: [22.26, 18.95, 15.64, 12.97, 10.86, 9.20],
   peakLatAccel: { normal: 62, sport: 78, drift: 52 },
   steerRespBoost: 1.25,
 };
@@ -1213,6 +1217,12 @@ export class NpcRacerManager {
     const isDrift = this.tuning.driveMode === 'drift';
     return normalizeHandlingTuning({
       ...DEFAULT_HANDLING_TUNING,
+      steerAngleScale: 1.0,
+      steerLinearity: 0.38,
+      handbrakePowerScale: 1.0,
+      offRoadGripScale: 1.0,
+      nitroPowerScale: 1.0,
+      suspensionStiffnessScale: 1.0,
       topSpeedScale: clamp(this.tuning.topSpeedScale * indTop * (1.0 + nemesisCatchup * 0.05), 0.7, 1.4),
       engineTorqueScale: clamp(this.tuning.accelerationScale * indAccel * (1.0 + nemesisCatchup * 0.20), 0.6, 1.6),
       lateralGripScale: clamp(this.tuning.lateralGripScale * indCorner * (1.0 + nemesisCatchup * 0.16), 0.55, 1.5),
@@ -1441,8 +1451,10 @@ export class NpcRacerManager {
         steerInput: 0,
         handbrake: true,
         revBlip: false,
+        nitro: false,
+        slipstreamDraft: 0,
       };
-      controller.postPhysicsSync(1 / 60, idleInput, this.npcFlags, this.isSoftwareGl);
+      controller.postPhysicsSync(1 / 60, idleInput, this.npcFlags, this.isSoftwareGl, true);
 
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
@@ -1584,15 +1596,14 @@ export class NpcRacerManager {
         npc.stuckTimer = 0;
         npc.recoveryTimer = 0;
         npc.postRecoveryTimer = 0;
-        const holdInput: CarInputState = {
-          throttle: 0,
-          brake: 0,
-          steerInput: 0,
-          handbrake: true,
-          revBlip: false,
-        };
-        npc.lastInput = holdInput;
-        ctrl.prePhysicsStep(safeDt, holdInput, this.npcFlags);
+        npc.lastInput.throttle = 0;
+        npc.lastInput.brake = 0;
+        npc.lastInput.steerInput = 0;
+        npc.lastInput.handbrake = true;
+        npc.lastInput.revBlip = false;
+        npc.lastInput.nitro = false;
+        npc.lastInput.slipstreamDraft = 0;
+        ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
         continue;
       }
 
@@ -1739,15 +1750,14 @@ export class NpcRacerManager {
         const targetReverseYaw = lineYaw - offSide * 0.45;
         const revErr = wrapAngle(targetReverseYaw - ctrl.yaw);
         const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
-        const revInput: CarInputState = {
-          throttle: 0,
-          brake: 0.9,
-          steerInput: reverseSteer,
-          handbrake: false,
-          revBlip: false,
-        };
-        npc.lastInput = revInput;
-        ctrl.prePhysicsStep(safeDt, revInput, this.npcFlags);
+        npc.lastInput.throttle = 0;
+        npc.lastInput.brake = 0.9;
+        npc.lastInput.steerInput = reverseSteer;
+        npc.lastInput.handbrake = false;
+        npc.lastInput.revBlip = false;
+        npc.lastInput.nitro = false;
+        npc.lastInput.slipstreamDraft = 0;
+        ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
         continue;
       }
 
@@ -1761,15 +1771,14 @@ export class NpcRacerManager {
         );
         const yawErr = wrapAngle(rejoinYaw - ctrl.yaw);
         const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
-        const rejoinInput: CarInputState = {
-          throttle: 0.68,
-          brake: 0,
-          steerInput: rejoinSteer,
-          handbrake: false,
-          revBlip: false,
-        };
-        npc.lastInput = rejoinInput;
-        ctrl.prePhysicsStep(safeDt, rejoinInput, this.npcFlags);
+        npc.lastInput.throttle = 0.68;
+        npc.lastInput.brake = 0;
+        npc.lastInput.steerInput = rejoinSteer;
+        npc.lastInput.handbrake = false;
+        npc.lastInput.revBlip = false;
+        npc.lastInput.nitro = false;
+        npc.lastInput.slipstreamDraft = 0;
+        ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
         continue;
       }
 
@@ -2106,9 +2115,10 @@ export class NpcRacerManager {
             (profile?.cornerSkillScale ?? 1.0),
         ) *
           skillPace *
-          nemesisCornerMult,
-        0.72,
-        1.08,
+          nemesisCornerMult *
+          0.92,
+        0.66,
+        0.995,
       );
 
       const brLead = clamp(
@@ -2211,17 +2221,14 @@ export class NpcRacerManager {
       throttle = Math.min(throttle, this.tuning.throttleLimit);
       const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
 
-      const npcInput: CarInputState = {
-        throttle,
-        brake,
-        steerInput,
-        handbrake: false,
-        revBlip: false,
-        nitro: nitroActiveCmd,
-        slipstreamDraft: hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0,
-      };
-      npc.lastInput = npcInput;
-      ctrl.prePhysicsStep(safeDt, npcInput, this.npcFlags);
+      npc.lastInput.throttle = throttle;
+      npc.lastInput.brake = brake;
+      npc.lastInput.steerInput = steerInput;
+      npc.lastInput.handbrake = false;
+      npc.lastInput.revBlip = false;
+      npc.lastInput.nitro = nitroActiveCmd;
+      npc.lastInput.slipstreamDraft = hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0;
+      ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
     }
   }
 
@@ -2233,7 +2240,7 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       if (!npc.runtimeEnabled) continue;
       const ctrl = npc.controller;
-      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, this.npcFlags, this.isSoftwareGl);
+      const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, this.npcFlags, this.isSoftwareGl, true);
       npc.lastRpm = telemetry.rpm;
       npc.backfireCooldown = Math.max(0, npc.backfireCooldown - safeDt);
       const npcShiftPop =
@@ -2253,7 +2260,8 @@ export class NpcRacerManager {
       npc.prevThrottle = npc.lastInput.throttle;
       npc.lastGear = telemetry.gear;
 
-      const groundDeltaY = driveSurfaceHeightAt(ctrl.pos.x, ctrl.pos.z).y - ctrl.rig.root.position.y;
+      const groundDeltaY =
+        driveSurfaceHeightAtToRef(ctrl.pos.x, ctrl.pos.z, _npcGroundSample).y - ctrl.rig.root.position.y;
       npc.blobShadow.position.y = Math.max(-0.08, groundDeltaY + 0.02);
 
       npc.trackIdx = findNearestWaypointIdx(ctrl.pos.x, ctrl.pos.z, npc.trackIdx);

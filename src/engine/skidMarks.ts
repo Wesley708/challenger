@@ -11,7 +11,7 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
-import { driveSurfaceHeightAt } from './mapLayout';
+import { driveSurfaceHeightAtToRef, type DriveSurfaceSample } from './mapLayout';
 
 export interface SkidVehicleSource {
   id: string;
@@ -59,6 +59,7 @@ const _scaleVec = new Vector3();
 const _rotMat = new Matrix();
 const _rotQuat = new Quaternion();
 const _mat4 = new Matrix();
+const _skidSurfSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -156,7 +157,7 @@ export class SkidMarkSystem {
 
   private matrices: Float32Array;
   private params: Float32Array;
-  private tireCursors = new Map<string, TireTrackCursor>();
+  private tireCursors = new Map<string, TireTrackCursor[]>();
 
   constructor(scene: Scene, isMobile: boolean, isSoftwareGl: boolean) {
     this.maxSkids = isMobile || isSoftwareGl ? MAX_SKIDS_MOBILE : MAX_SKIDS_DESKTOP;
@@ -226,9 +227,11 @@ export class SkidMarkSystem {
       const dxCam = rootPos.x - camPos.x;
       const dzCam = rootPos.z - camPos.z;
       if (!src.isPlayer && dxCam * dxCam + dzCam * dzCam > 155 * 155) {
-        for (let t = 0; t < src.rearTireOffsets.length; t++) {
-          const cur = this.tireCursors.get(`${src.id}_${t}`);
-          if (cur) cur.hasPrev = false;
+        const cursors = this.tireCursors.get(src.id);
+        if (cursors) {
+          for (let t = 0; t < cursors.length; t++) {
+            cursors[t].hasPrev = false;
+          }
         }
         continue;
       }
@@ -239,9 +242,11 @@ export class SkidMarkSystem {
         (src.brake > 0.75 && absSpeed > 11.0) || (src.handbrake && absSpeed > 3.2);
 
       if (!isSlipping && !isHardBraking) {
-        for (let t = 0; t < src.rearTireOffsets.length; t++) {
-          const cur = this.tireCursors.get(`${src.id}_${t}`);
-          if (cur) cur.hasPrev = false;
+        const cursors = this.tireCursors.get(src.id);
+        if (cursors) {
+          for (let t = 0; t < cursors.length; t++) {
+            cursors[t].hasPrev = false;
+          }
         }
         continue;
       }
@@ -256,21 +261,27 @@ export class SkidMarkSystem {
       src.root.computeWorldMatrix(true);
       const rootMat = src.root.getWorldMatrix();
 
+      let vehicleCursors = this.tireCursors.get(src.id);
+      if (!vehicleCursors || vehicleCursors.length < src.rearTireOffsets.length) {
+        vehicleCursors = src.rearTireOffsets.map(() => ({
+          hasPrev: false,
+          prevX: 0,
+          prevY: 0,
+          prevZ: 0,
+        }));
+        this.tireCursors.set(src.id, vehicleCursors);
+      }
+
       for (let t = 0; t < src.rearTireOffsets.length; t++) {
         const tp = src.rearTireOffsets[t];
-        const key = `${src.id}_${t}`;
-        let cursor = this.tireCursors.get(key);
-        if (!cursor) {
-          cursor = { hasPrev: false, prevX: 0, prevY: 0, prevZ: 0 };
-          this.tireCursors.set(key, cursor);
-        }
+        const cursor = vehicleCursors[t];
 
         _localTire.set(tp[0], 0.0, tp[2]);
         Vector3.TransformCoordinatesToRef(_localTire, rootMat, _worldTire);
 
         const currX = _worldTire.x;
         const currZ = _worldTire.z;
-        const currY = driveSurfaceHeightAt(currX, currZ).y + SKID_SURFACE_Y_OFFSET;
+        const currY = driveSurfaceHeightAtToRef(currX, currZ, _skidSurfSample).y + SKID_SURFACE_Y_OFFSET;
 
         if (!cursor.hasPrev) {
           cursor.hasPrev = true;
@@ -299,7 +310,7 @@ export class SkidMarkSystem {
         const invDist = 1.0 / segDist;
         const midX = (cursor.prevX + currX) * 0.5;
         const midZ = (cursor.prevZ + currZ) * 0.5;
-        const midGroundY = driveSurfaceHeightAt(midX, midZ).y + SKID_SURFACE_Y_OFFSET;
+        const midGroundY = driveSurfaceHeightAtToRef(midX, midZ, _skidSurfSample).y + SKID_SURFACE_Y_OFFSET;
         const midY = Math.max(midGroundY, (cursor.prevY + currY) * 0.5);
 
         const seg = this.allocSegment();

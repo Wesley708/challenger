@@ -192,7 +192,7 @@ export const OFFICIAL_HANDLING_PRESETS: readonly OfficialHandlingPreset[] = [
   },
   {
     id: 'cruiser_smooth',
-    name: 'Cruiser Smooth (Passeio)',
+    name: 'Cruiser Smooth (Padrão)',
     description: 'Direção dócil, extremamente estável, ideal para relaxar e curtir o visual.',
     tuning: {
       steerAngleScale: 0.85,

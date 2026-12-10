@@ -239,10 +239,58 @@ export function getTrackProgressFromXZ(x: number, z: number, hintIdx?: number): 
   return { progress, wpIdx };
 }
 
-export function distToRoadXZ(x: number, z: number): number {
-  let minSq = Infinity;
+const ROAD_GRID_CELL = 16;
+const ROAD_GRID_INV = 1 / ROAD_GRID_CELL;
+const ROAD_GRID_RADIUS_SQ = 30 * 30; // cell half-diag (~11.31m) + 18.69m road/offroad coverage
+const ROAD_GRID_FALLBACK_DIST = 22.0;
+const ROAD_WAYPOINT_GRID = new Map<number, number[]>();
+
+function roadGridKey(gx: number, gz: number): number {
+  return ((gx + 2048) << 12) | ((gz + 2048) & 0xfff);
+}
+
+(() => {
+  const minGx = Math.floor((MAP_BOUNDS.minX - 64) * ROAD_GRID_INV);
+  const maxGx = Math.floor((MAP_BOUNDS.maxX + 64) * ROAD_GRID_INV);
+  const minGz = Math.floor((MAP_BOUNDS.minZ - 64) * ROAD_GRID_INV);
+  const maxGz = Math.floor((MAP_BOUNDS.maxZ + 64) * ROAD_GRID_INV);
+
   for (let i = 0; i < TRACK_WAYPOINTS.length; i += 2) {
     const wp = TRACK_WAYPOINTS[i];
+    const cMinGx = Math.max(minGx, Math.floor((wp.x - 30) * ROAD_GRID_INV));
+    const cMaxGx = Math.min(maxGx, Math.floor((wp.x + 30) * ROAD_GRID_INV));
+    const cMinGz = Math.max(minGz, Math.floor((wp.z - 30) * ROAD_GRID_INV));
+    const cMaxGz = Math.min(maxGz, Math.floor((wp.z + 30) * ROAD_GRID_INV));
+    for (let gx = cMinGx; gx <= cMaxGx; gx++) {
+      const cx = (gx + 0.5) * ROAD_GRID_CELL;
+      for (let gz = cMinGz; gz <= cMaxGz; gz++) {
+        const cz = (gz + 0.5) * ROAD_GRID_CELL;
+        const dx = wp.x - cx;
+        const dz = wp.z - cz;
+        if (dx * dx + dz * dz <= ROAD_GRID_RADIUS_SQ) {
+          const key = roadGridKey(gx, gz);
+          let list = ROAD_WAYPOINT_GRID.get(key);
+          if (!list) {
+            list = [];
+            ROAD_WAYPOINT_GRID.set(key, list);
+          }
+          list.push(i);
+        }
+      }
+    }
+  }
+})();
+
+export function distToRoadXZ(x: number, z: number): number {
+  const gx = Math.floor(x * ROAD_GRID_INV);
+  const gz = Math.floor(z * ROAD_GRID_INV);
+  const list = ROAD_WAYPOINT_GRID.get(roadGridKey(gx, gz));
+  if (!list) {
+    return ROAD_GRID_FALLBACK_DIST;
+  }
+  let minSq = Infinity;
+  for (let k = 0; k < list.length; k++) {
+    const wp = TRACK_WAYPOINTS[list[k]];
     const dx = x - wp.x;
     const dz = z - wp.z;
     const sq = dx * dx + dz * dz;
@@ -614,7 +662,11 @@ export interface DriveSurfaceSample {
   curbFactor: number;
 }
 
-export function driveSurfaceHeightAt(x: number, z: number): DriveSurfaceSample {
+export function driveSurfaceHeightAtToRef(
+  x: number,
+  z: number,
+  out: DriveSurfaceSample,
+): DriveSurfaceSample {
   const baseH = groundHeightAt(x, z);
   const roadDist = distToRoadXZ(x, z);
 
@@ -636,10 +688,17 @@ export function driveSurfaceHeightAt(x: number, z: number): DriveSurfaceSample {
   const curbY = sampleCurbSurfaceAt(x, z);
   if (curbY !== null && curbY > baseSurfaceY - 0.005) {
     const lift = Math.max(0, curbY - (baseH + 0.036));
-    const curbFactor = Math.min(1, lift / 0.055);
-    return { y: Math.max(baseSurfaceY, curbY), curbFactor };
+    out.y = Math.max(baseSurfaceY, curbY);
+    out.curbFactor = Math.min(1, lift / 0.055);
+    return out;
   }
 
-  return { y: baseSurfaceY, curbFactor: 0 };
+  out.y = baseSurfaceY;
+  out.curbFactor = 0;
+  return out;
+}
+
+export function driveSurfaceHeightAt(x: number, z: number): DriveSurfaceSample {
+  return driveSurfaceHeightAtToRef(x, z, { y: 0, curbFactor: 0 });
 }
 

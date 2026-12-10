@@ -10,7 +10,7 @@ import {
   ShaderMaterial,
   Vector3,
 } from '@babylonjs/core';
-import { driveSurfaceHeightAt } from './mapLayout';
+import { driveSurfaceHeightAtToRef, type DriveSurfaceSample } from './mapLayout';
 
 export interface CollisionSparkEvent {
   active: boolean;
@@ -50,6 +50,7 @@ const _rotMat = new Matrix();
 const _rotQuat = new Quaternion();
 const _scaleVec = new Vector3();
 const _mat4 = new Matrix();
+const _sparkSurfSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 
 function registerCollisionSparkShaders() {
   if (Effect.ShadersStore['collisionSparkVertexShader']) return;
@@ -261,7 +262,7 @@ export class CollisionSparksSystem {
       s.pos.z += s.vel.z * dt;
 
       // Ground bounce so bright orange sparks skitter across the asphalt
-      const groundY = driveSurfaceHeightAt(s.pos.x, s.pos.z).y + 0.025;
+      const groundY = driveSurfaceHeightAtToRef(s.pos.x, s.pos.z, _sparkSurfSample).y + 0.025;
       if (s.pos.y <= groundY && s.vel.y < 0) {
         s.pos.y = groundY;
         s.vel.y = -s.vel.y * (0.35 + Math.random() * 0.20);

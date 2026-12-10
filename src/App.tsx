@@ -48,8 +48,8 @@ import {
 } from './engine/npcRacers';
 import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 
-const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v1';
-const NPC_STORAGE_KEY = 'challenger_npc_tuning_v6';
+const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v2';
+const NPC_STORAGE_KEY = 'challenger_npc_tuning_v7';
 const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
 const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
@@ -729,10 +729,10 @@ export default function App() {
               title="NPCs & Rivais (Q)"
               className={`${
                 compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+              } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
                 npcOpen
                   ? 'border-white bg-white/35 shadow-[0_0_18px_rgba(255,255,255,0.55),inset_0_1px_1px_rgba(255,255,255,0.65)]'
-                  : 'border-white/50 bg-white/15 hover:bg-white/25 shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                  : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
               }`}
             >
               <Users
@@ -749,10 +749,10 @@ export default function App() {
               title="Dirigibilidade (E)"
               className={`${
                 compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border backdrop-blur-md flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+              } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
                 tuningOpen
-                  ? 'border-cyan-300 bg-cyan-400/30 shadow-[0_0_18px_rgba(34,211,238,0.55),inset_0_1px_1px_rgba(255,255,255,0.55)]'
-                  : 'border-white/50 bg-white/15 hover:bg-white/25 shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                  ? 'border-cyan-300 bg-cyan-400/35 shadow-[0_0_18px_rgba(34,211,238,0.55),inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                  : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
               }`}
             >
               <SlidersHorizontal
@@ -768,7 +768,7 @@ export default function App() {
               title="Câmera (C)"
               className={`${
                 compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
             >
               <Video
                 className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
@@ -789,7 +789,7 @@ export default function App() {
                 }
                 className={`${
                   compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-                } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+                } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
               >
                 {!audioOn || volume === 0 ? (
                   <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
@@ -801,7 +801,7 @@ export default function App() {
               </button>
 
               {volumeHudVisible && (
-                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 w-16 rounded-lg border border-white/25 bg-[#0b0f17]/88 backdrop-blur-md px-2 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex flex-col items-center gap-1">
+                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 w-16 rounded-lg border border-white/25 bg-[#0b0f17]/92 px-2 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex flex-col items-center gap-1">
                   <span className="font-display text-[11px] font-bold tabular-nums text-white leading-none whitespace-nowrap">
                     {audioOn ? volume : 0}%
                   </span>
@@ -822,7 +822,7 @@ export default function App() {
               title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
               className={`${
                 compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
             >
               {isFullscreen ? (
                 <Minimize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
@@ -838,7 +838,7 @@ export default function App() {
               title={paused ? 'Retomar (Esc)' : 'Pausar (Esc)'}
               className={`${
                 compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/50 bg-white/15 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.28),inset_0_1px_1px_rgba(255,255,255,0.45)] flex items-center justify-center text-white hover:bg-white/25 active:scale-95 transition-all cursor-pointer`}
+              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
             >
               {paused ? (
                 <Play
@@ -855,10 +855,7 @@ export default function App() {
           </div>
 
           {showFps && (
-            <div
-              className="pointer-events-none select-none flex items-baseline gap-1 font-display italic pr-0.5"
-              style={{ filter: 'drop-shadow(0 2px 8px rgba(0, 0, 0, 0.9))' }}
-            >
+            <div className="pointer-events-none select-none flex items-baseline gap-1 font-display italic pr-0.5">
               <span
                 className={`${
                   compactHud ? 'text-[14px]' : 'text-[16px] sm:text-[18px]'

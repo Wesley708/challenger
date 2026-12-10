@@ -3,6 +3,8 @@ import {
   AbstractMesh,
   AssetContainer,
   Color3,
+  DynamicTexture,
+  Engine,
   Geometry,
   LinesMesh,
   Material,
@@ -15,7 +17,7 @@ import {
   PhysicsShapeBox,
   Quaternion,
   Scene,
-  SpotLight,
+  StandardMaterial,
   TransformNode,
   Vector3,
   VertexBuffer,
@@ -24,6 +26,8 @@ import {
 import {
   distToRoadXZ,
   driveSurfaceHeightAt,
+  driveSurfaceHeightAtToRef,
+  type DriveSurfaceSample,
   findNearestWaypointIdx,
   groundHeightAt,
   MAP_BOUNDS,
@@ -96,25 +100,25 @@ export interface CarHandlingTuning {
 }
 
 export const DEFAULT_HANDLING_TUNING: CarHandlingTuning = {
-  steerAngleScale: 1.0,
-  steerSpeedScale: 1.0,
-  highSpeedSteerAuthority: 1.0,
-  steerLinearity: 0.38,
-  counterSteerAssist: 1.0,
-  lateralGripScale: 1.0,
-  driftSlideScale: 1.0,
-  maxDriftAngleScale: 1.0,
-  stabilityControl: 1.0,
-  handbrakePowerScale: 1.0,
-  offRoadGripScale: 1.0,
-  engineTorqueScale: 1.0,
-  topSpeedScale: 1.0,
-  launchWheelspinScale: 1.0,
+  steerAngleScale: 0.85,
+  steerSpeedScale: 0.7,
+  highSpeedSteerAuthority: 0.85,
+  steerLinearity: 0.25,
+  counterSteerAssist: 1.5,
+  lateralGripScale: 1.2,
+  driftSlideScale: 0.6,
+  maxDriftAngleScale: 0.8,
+  stabilityControl: 1.5,
+  handbrakePowerScale: 0.8,
+  offRoadGripScale: 1.1,
+  engineTorqueScale: 0.9,
+  topSpeedScale: 0.95,
+  launchWheelspinScale: 0.1,
   brakeForceScale: 1.0,
-  trailBrakeTurnIn: 1.0,
-  nitroPowerScale: 1.0,
-  suspensionStiffnessScale: 1.0,
-  weightTransferScale: 1.0,
+  trailBrakeTurnIn: 0.4,
+  nitroPowerScale: 0.9,
+  suspensionStiffnessScale: 0.75,
+  weightTransferScale: 0.7,
 };
 
 function clampTuningVal(val: unknown, fallback: number, min: number, max: number): number {
@@ -354,6 +358,13 @@ const RAD2DEG = 180 / Math.PI;
 
 const _tmpVel = new Vector3();
 const _tmpFwd = new Vector3();
+const _tmpLinVel = new Vector3();
+const _tmpAngVel = new Vector3();
+const _tmpSurfSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
+const _sFL: DriveSurfaceSample = { y: 0, curbFactor: 0 };
+const _sFR: DriveSurfaceSample = { y: 0, curbFactor: 0 };
+const _sRL: DriveSurfaceSample = { y: 0, curbFactor: 0 };
+const _sRR: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 const TAILLIGHT_NORMAL_EMISSIVE = Color3.FromHexString('#cc2900');
 const TAILLIGHT_BRAKE_EMISSIVE = Color3.FromHexString('#ff0d00');
 
@@ -373,10 +384,33 @@ function wrapAngle(rad: number): number {
 }
 
 export function extractYawFromQuat(q: Quaternion): number {
-  Vector3.Forward(true).rotateByQuaternionToRef(q, _tmpFwd);
-  // Note: Vector3.Forward(true) in right-handed is (0, 0, -1), so rotate (0,0,1) instead!
   _tmpFwd.set(0, 0, 1).rotateByQuaternionToRef(q, _tmpFwd);
   return Math.atan2(_tmpFwd.x, _tmpFwd.z);
+}
+
+export function freezeCarStaticMaterials(root: Node): void {
+  for (const m of root.getChildMeshes(false)) {
+    const mat = m.material;
+    if (!(mat instanceof PBRMaterial) || mat.isFrozen) continue;
+    const lower = (mat.name || '').toLowerCase();
+    const meshLower = (m.name || '').toLowerCase();
+    if (
+      lower.includes('headlight') ||
+      lower.includes('taillight') ||
+      lower.includes('marker') ||
+      lower.includes('lamp') ||
+      lower.includes('brake') ||
+      lower.includes('signal') ||
+      lower.includes('reverse') ||
+      meshLower.includes('headlight') ||
+      meshLower.includes('taillight') ||
+      meshLower.includes('marker')
+    ) {
+      continue;
+    }
+    if (mat.emissiveTexture) continue;
+    mat.freeze();
+  }
 }
 
 function stripPrefix(name: string, prefix: string): string {
@@ -1958,6 +1992,8 @@ export function extractCarRig(
     }
     if (meshName === 'HeadlightLamps') {
       m.material.backFaceCulling = true;
+      m.material.albedoColor = Color3.FromHexString('#fff6e5');
+      m.material.emissiveColor = Color3.FromHexString('#ffefd1');
     }
     return m.material;
   };
@@ -2019,6 +2055,71 @@ export function extractCarRig(
   };
 }
 
+const headlightBeamMatCache = new WeakMap<Scene, StandardMaterial>();
+
+function getHeadlightBeamMaterial(scene: Scene): StandardMaterial {
+  let mat = headlightBeamMatCache.get(scene);
+  if (mat) return mat;
+
+  const size = 256;
+  const tex = new DynamicTexture('headlightBeamTex', size, scene, true);
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, size, size);
+
+  // Twin feathered forward headlight beams (y=256 is near front bumper, y=0 is +11m ahead)
+  for (const cx of [74, 182]) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx - 18, 250);
+    ctx.lineTo(cx + 18, 250);
+    ctx.lineTo(cx + 68, 8);
+    ctx.lineTo(cx - 68, 8);
+    ctx.closePath();
+    ctx.clip();
+
+    const grad = ctx.createRadialGradient(cx, 242, 4, cx, 185, 215);
+    grad.addColorStop(0.0, 'rgba(255, 244, 216, 0.96)');
+    grad.addColorStop(0.24, 'rgba(255, 238, 198, 0.68)');
+    grad.addColorStop(0.62, 'rgba(255, 232, 184, 0.24)');
+    grad.addColorStop(1.0, 'rgba(255, 228, 176, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    ctx.restore();
+  }
+
+  // Smooth vertical + edge feathering so beam never starts with a sharp cutoff
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  const vMask = ctx.createLinearGradient(0, 256, 0, 0);
+  vMask.addColorStop(0.0, 'rgba(0,0,0,0)');
+  vMask.addColorStop(0.08, 'rgba(0,0,0,1)');
+  vMask.addColorStop(0.75, 'rgba(0,0,0,0.45)');
+  vMask.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = vMask;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
+
+  tex.hasAlpha = true;
+  tex.update(true);
+
+  mat = new StandardMaterial('headlightBeamMat', scene);
+  mat.diffuseTexture = tex;
+  mat.emissiveTexture = tex;
+  mat.useAlphaFromDiffuseTexture = true;
+  mat.diffuseColor = Color3.Black();
+  mat.emissiveColor = Color3.FromHexString('#ffefc8');
+  mat.specularColor = Color3.Black();
+  mat.disableLighting = true;
+  mat.alpha = 0.22;
+  mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+  mat.alphaMode = Engine.ALPHA_ADD;
+  mat.disableDepthWrite = true;
+  mat.backFaceCulling = false;
+  mat.zOffset = -4;
+  headlightBeamMatCache.set(scene, mat);
+  return mat;
+}
+
 export class ChallengerMechanicsController {
   public readonly spec: VehicleSpec;
   public rig: CarRig;
@@ -2069,8 +2170,7 @@ export class ChallengerMechanicsController {
   private elapsed = 0;
   private suspOffsets: [number, number, number, number] = [0, 0, 0, 0];
 
-  private headlightLeftSpot: SpotLight | null = null;
-  private headlightRightSpot: SpotLight | null = null;
+  private headlightBeamMesh: Mesh | null = null;
   private readonly initialX: number;
   private readonly initialZ: number;
   private impactCooldown = 0;
@@ -2103,6 +2203,41 @@ export class ChallengerMechanicsController {
   private impactRollJolt = 0;
   private prevWheelCurb: [number, number, number, number] = [0, 0, 0, 0];
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
+  private readonly telemetryBuf: CarTelemetry = {
+    speedKmh: 0,
+    rpm: 840,
+    gear: 1,
+    gearLabel: 'P',
+    steerDeg: 0,
+    pitchDeg: 0,
+    rollDeg: 0,
+    suspTravelMm: [0, 0, 0, 0],
+    isBraking: false,
+    throttle: 0,
+    brake: 0,
+    posX: 0,
+    posZ: 0,
+    yawRad: 0,
+    impactSpeed: 0,
+    impactLateralScrape: 0,
+    lap: 1,
+    totalLaps: 3,
+    position: 1,
+    totalRacers: 5,
+    lapTimeMs: 0,
+    bestLapMs: null,
+    totalRaceMs: 0,
+    racePhase: 'ready',
+    countdownLights: 0,
+    raceStarted: false,
+    raceFinished: false,
+    isVictory: false,
+    latAccel: 0,
+    nitro: 0,
+    nitroActive: false,
+    npcDots: [],
+    standings: [],
+  };
 
   constructor(
     rig: CarRig,
@@ -2149,49 +2284,34 @@ export class ChallengerMechanicsController {
     this.physBody.setAngularDamping(2.0);
     this.physBody.disablePreStep = true;
 
-    if (enableHeadlightSpots) {
-      const [hx, hy, hz] = spec.headlightPos;
-      this.headlightLeftSpot = new SpotLight(
-        'headlightL',
-        new Vector3(hx, hy + 0.08, hz + 0.12),
-        new Vector3(-0.03, -0.10, 1).normalize(),
-        Math.PI / 2.5,
-        3.0,
+    if (enableHeadlightSpots && !isSoftwareGl) {
+      const mat = getHeadlightBeamMaterial(scene);
+      const beamLen = 11.2;
+      const beamMesh = MeshBuilder.CreateGround(
+        `${physPrefix}headlightBeam`,
+        { width: 3.15, height: beamLen, subdivisions: 4 },
         scene,
       );
-      this.headlightLeftSpot.innerAngle = Math.PI / 5.0;
-      this.headlightLeftSpot.parent = rig.root;
-      this.headlightLeftSpot.diffuse = Color3.FromHexString('#fff3d6');
-      this.headlightLeftSpot.specular = Color3.FromHexString('#fff9eb');
-      this.headlightLeftSpot.intensity = isSoftwareGl ? 0 : 28;
-      this.headlightLeftSpot.range = 46;
-      this.headlightLeftSpot.setEnabled(!isSoftwareGl);
-
-      this.headlightRightSpot = new SpotLight(
-        'headlightR',
-        new Vector3(-hx, hy + 0.08, hz + 0.12),
-        new Vector3(0.03, -0.10, 1).normalize(),
-        Math.PI / 2.5,
-        3.0,
-        scene,
-      );
-      this.headlightRightSpot.innerAngle = Math.PI / 5.0;
-      this.headlightRightSpot.parent = rig.root;
-      this.headlightRightSpot.diffuse = Color3.FromHexString('#fff3d6');
-      this.headlightRightSpot.specular = Color3.FromHexString('#fff9eb');
-      this.headlightRightSpot.intensity = isSoftwareGl ? 0 : 28;
-      this.headlightRightSpot.range = 46;
-      this.headlightRightSpot.setEnabled(!isSoftwareGl);
-
-      const ownCarMeshes = rig.root.getChildMeshes(false);
-      this.headlightLeftSpot.excludedMeshes = ownCarMeshes;
-      this.headlightRightSpot.excludedMeshes = ownCarMeshes;
+      const bPos = beamMesh.getVerticesData(VertexBuffer.PositionKind);
+      if (bPos) {
+        for (let i = 0; i < bPos.length; i += 3) {
+          const zNorm = Math.max(0, Math.min(1, (bPos[i + 2] + beamLen * 0.5) / beamLen));
+          bPos[i + 1] += 0.015 + zNorm * zNorm * 0.055;
+        }
+        beamMesh.updateVerticesData(VertexBuffer.PositionKind, bPos);
+      }
+      beamMesh.parent = rig.root;
+      beamMesh.position.set(0, 0.025, spec.headlightPos[2] + 0.36 + beamLen * 0.5);
+      beamMesh.rotationQuaternion = Quaternion.Identity();
+      beamMesh.material = mat;
+      beamMesh.receiveShadows = false;
+      beamMesh.isPickable = false;
+      this.headlightBeamMesh = beamMesh;
     }
   }
 
   public dispose() {
-    this.headlightLeftSpot?.dispose();
-    this.headlightRightSpot?.dispose();
+    this.headlightBeamMesh?.dispose();
     this.physBody.shape?.dispose();
     this.physBody.dispose();
     this.physNode.dispose();
@@ -2323,11 +2443,12 @@ export class ChallengerMechanicsController {
     const cosY = Math.cos(this.yaw);
     const vx = sinY * this.speed + cosY * this.latVel;
     const vz = cosY * this.speed - sinY * this.latVel;
-    const targetGroundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
+    const targetGroundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
     const vy = clamp((targetGroundY - this.physNode.position.y) * 18.0, -12, 12);
     this.lastCommandedVx = vx;
     this.lastCommandedVz = vz;
-    this.physBody.setLinearVelocity(new Vector3(vx, vy, vz));
+    _tmpLinVel.set(vx, vy, vz);
+    this.physBody.setLinearVelocity(_tmpLinVel);
   }
 
   public shiftUp() {
@@ -3277,7 +3398,7 @@ export class ChallengerMechanicsController {
         vz += wallGrazeNormalZ * pushDelta;
       }
     }
-    const targetGroundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
+    const targetGroundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
     const groundDeltaVel = (targetGroundY - this.prevGroundY) / Math.max(safeDt, 0.008);
     this.prevGroundY = targetGroundY;
     const suspStiffSqrt = Math.sqrt(clamp(tune.suspensionStiffnessScale, 0.45, 2.0));
@@ -3291,15 +3412,24 @@ export class ChallengerMechanicsController {
     this.lastCommandedYaw = this.yaw;
     this.hasPrevCommand = true;
 
-    this.physBody.setLinearVelocity(new Vector3(vx, vy, vz));
-    this.physBody.setAngularVelocity(new Vector3(0, this.yawRate, 0));
+    _tmpLinVel.set(vx, vy, vz);
+    _tmpAngVel.set(0, this.yawRate, 0);
+    this.physBody.setLinearVelocity(_tmpLinVel);
+    this.physBody.setAngularVelocity(_tmpAngVel);
   }
 
   /**
    * Called AFTER Havok steps (inside scene.onAfterPhysicsObservable)
    * so car meshes, wheels, suspension, and camera render the exact resolved pose.
    */
-  public postPhysicsSync(dt: number, input: CarInputState, flags: CarControlFlags, isSoftwareGl: boolean): CarTelemetry {
+  public postPhysicsSync(
+    dt: number,
+    input: CarInputState,
+    flags: CarControlFlags,
+    isSoftwareGl: boolean,
+    skipTelemetry = false,
+    reuseBuffer = false,
+  ): CarTelemetry {
     const safeDt = Math.min(dt, 0.05);
 
     // Read Havok-resolved XZ position and yaw right after physics step
@@ -3407,36 +3537,47 @@ export class ChallengerMechanicsController {
     );
 
     // 7. 4-Corner Tire Footprint Sampling (including 3D Curbs) & Suspension Articulation + Pitch/Roll
-    const getCornerWorld = (lx: number, lz: number) => ({
-      x: this.pos.x + lx * cosY + lz * sinY,
-      z: this.pos.z - lx * sinY + lz * cosY,
-    });
-    const sampleTirePatch = (lx: number, lz: number, halfTireW: number) => {
+    const px = this.pos.x;
+    const pz = this.pos.z;
+    const sampleTirePatchInto = (
+      lx: number,
+      lz: number,
+      halfTireW: number,
+      out: DriveSurfaceSample,
+    ): DriveSurfaceSample => {
       const sign = lx >= 0 ? 1 : -1;
-      const latOffsets = [0, sign * halfTireW * 0.78, -sign * halfTireW * 0.65];
       let bestY = -Infinity;
       let maxCurb = 0;
-      for (let i = 0; i < latOffsets.length; i++) {
-        const w = getCornerWorld(lx + latOffsets[i], lz);
-        const s = driveSurfaceHeightAt(w.x, w.z);
-        if (s.y > bestY) bestY = s.y;
-        if (s.curbFactor > maxCurb) maxCurb = s.curbFactor;
+
+      for (let i = 0; i < 3; i++) {
+        const latOff = i === 0 ? 0 : i === 1 ? sign * halfTireW * 0.78 : -sign * halfTireW * 0.65;
+        const clx = lx + latOff;
+        const wx = px + clx * cosY + lz * sinY;
+        const wz = pz - clx * sinY + lz * cosY;
+        driveSurfaceHeightAtToRef(wx, wz, _tmpSurfSample);
+        if (_tmpSurfSample.y > bestY) bestY = _tmpSurfSample.y;
+        if (_tmpSurfSample.curbFactor > maxCurb) maxCurb = _tmpSurfSample.curbFactor;
       }
       // Circular tire tread leading/trailing edge clearance (+/-0.15m)
-      for (const dlz of [0.15, -0.15]) {
-        const w = getCornerWorld(lx + sign * halfTireW * 0.35, lz + dlz);
-        const s = driveSurfaceHeightAt(w.x, w.z);
-        const arcDrop = 0.032;
-        if (s.y - arcDrop > bestY) bestY = s.y - arcDrop;
-        if (s.curbFactor > maxCurb) maxCurb = s.curbFactor;
+      const edgeLx = lx + sign * halfTireW * 0.35;
+      for (let i = 0; i < 2; i++) {
+        const clz = lz + (i === 0 ? 0.15 : -0.15);
+        const wx = px + edgeLx * cosY + clz * sinY;
+        const wz = pz - edgeLx * sinY + clz * cosY;
+        driveSurfaceHeightAtToRef(wx, wz, _tmpSurfSample);
+        const arcDropY = _tmpSurfSample.y - 0.032;
+        if (arcDropY > bestY) bestY = arcDropY;
+        if (_tmpSurfSample.curbFactor > maxCurb) maxCurb = _tmpSurfSample.curbFactor;
       }
-      return { y: bestY, curbFactor: maxCurb };
+      out.y = bestY;
+      out.curbFactor = maxCurb;
+      return out;
     };
 
-    const sFL = sampleTirePatch(frontHalfTrack, this.spec.frontTireZ, this.spec.frontHalfTireW);
-    const sFR = sampleTirePatch(-frontHalfTrack, this.spec.frontTireZ, this.spec.frontHalfTireW);
-    const sRL = sampleTirePatch(rearHalfTrack, this.spec.rearTireZ, this.spec.rearHalfTireW);
-    const sRR = sampleTirePatch(-rearHalfTrack, this.spec.rearTireZ, this.spec.rearHalfTireW);
+    const sFL = sampleTirePatchInto(frontHalfTrack, this.spec.frontTireZ, this.spec.frontHalfTireW, _sFL);
+    const sFR = sampleTirePatchInto(-frontHalfTrack, this.spec.frontTireZ, this.spec.frontHalfTireW, _sFR);
+    const sRL = sampleTirePatchInto(rearHalfTrack, this.spec.rearTireZ, this.spec.rearHalfTireW, _sRL);
+    const sRR = sampleTirePatchInto(-rearHalfTrack, this.spec.rearTireZ, this.spec.rearHalfTireW, _sRR);
 
     const gFL = sFL.y;
     const gFR = sFR.y;
@@ -3621,14 +3762,10 @@ export class ChallengerMechanicsController {
     // 9. Headlights, Taillights, Brake Lights & Hazard Blinkers
     const isBraking = input.brake > 0.05 || (input.handbrake && absSpeed > 0.45);
     if (this.rig.headlightMat) {
-      this.rig.headlightMat.emissiveIntensity = flags.headlightsOn ? 2.6 : 0.35;
+      this.rig.headlightMat.emissiveIntensity = flags.headlightsOn ? 1.55 : 0.22;
     }
-    const spotEnabled = flags.headlightsOn && !isSoftwareGl;
-    if (this.headlightLeftSpot && this.headlightLeftSpot.isEnabled() !== spotEnabled) {
-      this.headlightLeftSpot.setEnabled(spotEnabled);
-    }
-    if (this.headlightRightSpot && this.headlightRightSpot.isEnabled() !== spotEnabled) {
-      this.headlightRightSpot.setEnabled(spotEnabled);
+    if (this.headlightBeamMesh) {
+      this.headlightBeamMesh.isVisible = flags.headlightsOn && !isSoftwareGl;
     }
 
     if (this.rig.taillightMat) {
@@ -3646,6 +3783,15 @@ export class ChallengerMechanicsController {
       this.rig.rearMarkerMat.emissiveIntensity = blinkOn ? 3.5 : flags.headlightsOn ? 1.2 : 0.3;
     }
 
+    if (skipTelemetry) {
+      const buf = this.telemetryBuf;
+      buf.rpm = Math.round(this.rpm);
+      buf.gear = this.gear;
+      buf.speedKmh = Math.round(absSpeed * 3.6);
+      buf.isBraking = isBraking;
+      return buf;
+    }
+
     const isParked = absSpeed < 0.15 && effectiveThrottle < 0.05 && input.brake < 0.05;
     const gearLabel = isManual
       ? this.gear === -1
@@ -3658,6 +3804,45 @@ export class ChallengerMechanicsController {
         : isParked
           ? 'P'
           : 'D';
+
+    if (reuseBuffer) {
+      const buf = this.telemetryBuf;
+      buf.speedKmh = Math.round(absSpeed * 3.6);
+      buf.rpm = Math.round(this.rpm);
+      buf.gear = this.gear;
+      buf.gearLabel = gearLabel;
+      buf.steerDeg = Math.round(centerSteerRad * RAD2DEG);
+      buf.pitchDeg = Number((this.pitchRad * RAD2DEG).toFixed(1));
+      buf.rollDeg = Number((this.rollRad * RAD2DEG).toFixed(1));
+      buf.suspTravelMm[0] = Math.round(this.suspOffsets[0]);
+      buf.suspTravelMm[1] = Math.round(this.suspOffsets[1]);
+      buf.suspTravelMm[2] = Math.round(this.suspOffsets[2]);
+      buf.suspTravelMm[3] = Math.round(this.suspOffsets[3]);
+      buf.isBraking = isBraking;
+      buf.throttle = input.throttle;
+      buf.brake = input.brake;
+      buf.posX = this.pos.x;
+      buf.posZ = this.pos.z;
+      buf.yawRad = this.yaw;
+      buf.impactSpeed = this.pendingImpactSpeed;
+      buf.impactLateralScrape = this.pendingImpactScrape;
+      buf.lap = 1;
+      buf.totalLaps = 3;
+      buf.position = 1;
+      buf.totalRacers = 5;
+      buf.lapTimeMs = 0;
+      buf.bestLapMs = null;
+      buf.totalRaceMs = 0;
+      buf.racePhase = 'ready';
+      buf.countdownLights = 0;
+      buf.raceStarted = false;
+      buf.raceFinished = false;
+      buf.isVictory = false;
+      buf.latAccel = this.speed * this.yawRate;
+      buf.nitro = Number(this.nitro.toFixed(3));
+      buf.nitroActive = this.nitroActive;
+      return buf;
+    }
 
     return {
       speedKmh: Math.round(absSpeed * 3.6),

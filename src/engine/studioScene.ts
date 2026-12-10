@@ -41,7 +41,6 @@ import {
   extractCarRig,
   isCarShadowCasterMesh,
   normalizeHandlingTuning,
-  pruneUnseenInternalCarParts,
   type RacePhase,
   type RaceStandingEntry,
 } from './carMechanics';
@@ -51,7 +50,8 @@ import {
 } from './destructibleProps';
 import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from './exhaustSmoke';
 import {
-  driveSurfaceHeightAt,
+  driveSurfaceHeightAtToRef,
+  type DriveSurfaceSample,
   getTrackProgressFromXZ,
   groundHeightAt,
   terrainBedHeightAt,
@@ -91,6 +91,7 @@ const _camCurTarget = new Vector3();
 const _camSetPos = new Vector3();
 const _camSetTarget = new Vector3();
 const _camRollMatrix = new Matrix();
+const _groundSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -158,6 +159,7 @@ export class ChallengerStudioScene {
   private npcManager: NpcRacerManager | null = null;
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
+  private worldProximityCull: ((playerX: number, playerZ: number) => void) | null = null;
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
   private soundEngine = new V8SoundEngine();
@@ -180,6 +182,15 @@ export class ChallengerStudioScene {
   private virtualInput: Partial<CarInputState> = {};
   private lastThrottleTapMs = 0;
   private doubleTapNitroLatched = false;
+  private readonly rawInputBuf: CarInputState = {
+    throttle: 0,
+    brake: 0,
+    steerInput: 0,
+    handbrake: false,
+    revBlip: false,
+    nitro: false,
+    slipstreamDraft: 0,
+  };
 
   private frameId = 0;
   private lastTickMs = 0;
@@ -187,6 +198,9 @@ export class ChallengerStudioScene {
   private lastTelemetryEmit = 0;
   private lastEmittedPhase: RacePhase = 'ready';
   private lastEmittedLights = 0;
+  private lastEmittedSteerSign = 0;
+  private lastEmittedThrottleActive = false;
+  private lastEmittedBrakeActive = false;
   private lastLivePosition = 1;
   private cachedStandings: RaceStandingEntry[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
@@ -218,6 +232,37 @@ export class ChallengerStudioScene {
     vx: 0,
     vy: 0,
     vz: 0,
+  };
+  private readonly effectiveInputBuf: CarInputState = {
+    throttle: 0,
+    brake: 0,
+    steerInput: 0,
+    handbrake: false,
+    revBlip: false,
+    nitro: false,
+    slipstreamDraft: 0,
+  };
+  private readonly npcPlayerCtxBuf = { x: 0, z: 0, speed: 0 };
+  private readonly gantryTelemetryBuf: {
+    lapTimeMs: number;
+    totalRaceMs: number;
+    bestLapMs: number | null;
+    lap: number;
+    totalLaps: number;
+    position: number;
+    totalRacers: number;
+    speedKmh: number;
+    raceFinished: boolean;
+  } = {
+    lapTimeMs: 0,
+    totalRaceMs: 0,
+    bestLapMs: null,
+    lap: 1,
+    totalLaps: 3,
+    position: 1,
+    totalRacers: 5,
+    speedKmh: 0,
+    raceFinished: false,
   };
   private latestInput: CarInputState = {
     throttle: 0,
@@ -291,7 +336,7 @@ export class ChallengerStudioScene {
 
     const dpr = this.isSoftwareGl
       ? 1
-      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.5);
+      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25);
     this.engine.setHardwareScalingLevel(1 / dpr);
     this.engine.doNotHandleContextLost = false;
 
@@ -396,19 +441,17 @@ export class ChallengerStudioScene {
       this.keyLight.intensity = 3.146;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
-      this.keyLight.shadowMinZ = 8;
-      this.keyLight.shadowMaxZ = 210;
-      this.keyLight.orthoLeft = -60;
-      this.keyLight.orthoRight = 60;
-      this.keyLight.orthoTop = 60;
-      this.keyLight.orthoBottom = -60;
+      this.keyLight.shadowMinZ = 10;
+      this.keyLight.shadowMaxZ = 175;
+      this.keyLight.orthoLeft = -52;
+      this.keyLight.orthoRight = 52;
+      this.keyLight.orthoTop = 52;
+      this.keyLight.orthoBottom = -52;
 
       if (!this.isSoftwareGl) {
-        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 512 : 2048, this.keyLight);
+        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 512 : 1024, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
-        this.shadowGenerator.filteringQuality = this.isMobile
-          ? ShadowGenerator.QUALITY_LOW
-          : ShadowGenerator.QUALITY_MEDIUM;
+        this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
         this.shadowGenerator.bias = 0.00018;
         this.shadowGenerator.normalBias = 0.014;
         this.shadowGenerator.setDarkness(0.0);
@@ -425,6 +468,7 @@ export class ChallengerStudioScene {
       );
       this.destructibleWorld = world.destructibleWorld;
       this.startGantryLights = world.startGantryLights;
+      this.worldProximityCull = world.updateProximityCulling;
       this.startGantryLights.setState('ready', 0, false, {
         lapTimeMs: 0,
         totalRaceMs: 0,
@@ -449,14 +493,12 @@ export class ChallengerStudioScene {
       // Garante que nenhuma malha do cenário ou dos carros renderize contornos/arestas pretas
       for (const m of this.scene.meshes) {
         m.isPickable = false;
-        m.cullingStrategy = AbstractMesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY;
         if (typeof m.disableEdgesRendering === 'function') {
           m.disableEdgesRendering();
         }
       }
       this.scene.onNewMeshAddedObservable.add((m) => {
         m.isPickable = false;
-        m.cullingStrategy = AbstractMesh.CULLINGSTRATEGY_BOUNDINGSPHERE_ONLY;
         if (typeof m.disableEdgesRendering === 'function') {
           m.disableEdgesRendering();
         }
@@ -469,8 +511,6 @@ export class ChallengerStudioScene {
           this.glowLayer.addIncludedOnlyMesh(m);
         }
       });
-
-      this.freezeStaticWorldResources();
 
       // --- 7. SOMBRA DE CONTATO NO CHÃO (BLOB SHADOW) ---
       this.contactShadow = criarSombraContato(this.scene, 2.78, 5.6);
@@ -507,12 +547,12 @@ export class ChallengerStudioScene {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
           mainTextureFixedSize: 256,
-          blurKernelSize: 36,
+          blurKernelSize: 16,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.intensity = 0.62;
+        this.glowLayer.intensity = 0.56;
         this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (!this.shouldGlowMesh(mesh)) {
@@ -536,10 +576,10 @@ export class ChallengerStudioScene {
         this.syncGlowLayerMeshes();
       }
 
-      // 6. Post-processing MSAA, sharpen & FXAA on GPU desktop
+      // 6. Post-processing FXAA & sharpen on GPU desktop (avoid redundant 2x FP16 MSAA resolve)
       if (!this.isSoftwareGl && !this.isMobile) {
         this.pipeline = new DefaultRenderingPipeline('studioPipeline', true, this.scene, [this.camera]);
-        this.pipeline.samples = 4;
+        this.pipeline.samples = 1;
         this.pipeline.fxaaEnabled = true;
         this.pipeline.bloomEnabled = false;
         this.pipeline.sharpenEnabled = true;
@@ -547,13 +587,12 @@ export class ChallengerStudioScene {
         this.pipeline.sharpen.colorAmount = 1.0;
       }
 
-      // 7. Load 1970 Dodge Challenger R/T GLB once, prune unseen internal parts, and instantiate Player + 4 NPCs
+      // 7. Load 1970 Dodge Challenger R/T GLB once and instantiate Player + 4 NPCs
       const container = await LoadAssetContainerAsync(CAR_SPECS.challenger.glbPath, this.scene);
       if (this.disposed) {
         container.dispose();
         return;
       }
-      pruneUnseenInternalCarParts(container);
       this.carContainers.set('challenger', container);
       this.mountPlayerCar('challenger', container);
       this.npcManager = new NpcRacerManager(
@@ -599,22 +638,29 @@ export class ChallengerStudioScene {
     const input = this.latestInput;
     const now = performance.now();
 
-    const telemetry = this.controller.postPhysicsSync(dt, input, this.flags, this.isSoftwareGl);
+    const telemetry = this.controller.postPhysicsSync(dt, input, this.flags, this.isSoftwareGl, false, true);
     this.npcManager?.postPhysicsSync(dt);
 
     const phaseChanged =
       this.racePhase !== this.lastEmittedPhase ||
       this.litRedLights !== this.lastEmittedLights;
+    const steerSign = telemetry.steerDeg > 2 ? 1 : telemetry.steerDeg < -2 ? -1 : 0;
+    const throttleAct = telemetry.throttle > 0.05;
+    const brakeAct = telemetry.brake > 0.05;
+    const controlsChanged =
+      steerSign !== this.lastEmittedSteerSign ||
+      throttleAct !== this.lastEmittedThrottleActive ||
+      brakeAct !== this.lastEmittedBrakeActive;
     const isIdleReady =
       this.racePhase === 'ready' &&
       telemetry.speedKmh === 0 &&
       Math.abs(telemetry.steerDeg) < 0.5 &&
-      telemetry.throttle < 0.02 &&
-      telemetry.brake < 0.02 &&
+      !throttleAct &&
+      !brakeAct &&
       !telemetry.nitroActive;
-    const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 0;
+    const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 40;
     const willEmitTelemetry =
-      phaseChanged || emitIntervalMs === 0 || now - this.lastTelemetryEmit >= emitIntervalMs;
+      phaseChanged || controlsChanged || now - this.lastTelemetryEmit >= emitIntervalMs;
 
     if (this.npcManager) {
       const progInfo = this.npcManager.getProgressFromXZ(
@@ -1024,10 +1070,12 @@ export class ChallengerStudioScene {
     // Directional sunLight & grounded blobShadow offset follow player car
     const { pos } = this.controller;
     if (this.contactShadow) {
-      const groundDeltaY = driveSurfaceHeightAt(pos.x, pos.z).y - this.controller.rig.root.position.y;
+      const groundDeltaY =
+        driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), 0);
     }
     this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+    this.worldProximityCull?.(pos.x, pos.z);
 
     this.updateCamera(dt, telemetry);
 
@@ -1050,7 +1098,18 @@ export class ChallengerStudioScene {
       this.lastTelemetryEmit = now;
       this.lastEmittedPhase = telemetry.racePhase;
       this.lastEmittedLights = telemetry.countdownLights;
-      this.callbacks.onTelemetry(telemetry);
+      this.lastEmittedSteerSign = steerSign;
+      this.lastEmittedThrottleActive = throttleAct;
+      this.lastEmittedBrakeActive = brakeAct;
+      this.callbacks.onTelemetry({
+        ...telemetry,
+        suspTravelMm: [
+          telemetry.suspTravelMm[0],
+          telemetry.suspTravelMm[1],
+          telemetry.suspTravelMm[2],
+          telemetry.suspTravelMm[3],
+        ],
+      });
     }
   }
 
@@ -1189,7 +1248,7 @@ export class ChallengerStudioScene {
     return ctrl;
   }
 
-  private shouldGlowMesh(mesh: AbstractMesh): mesh is Mesh {
+  private shouldGlowMesh(mesh: AbstractMesh): boolean {
     if (!(mesh instanceof Mesh)) return false;
     const lower = (mesh.name || '').toLowerCase();
     if (lower.includes('creaselines')) return false;
@@ -1245,6 +1304,8 @@ export class ChallengerStudioScene {
       lower.includes('blobshadow') ||
       lower.includes('headlightbeam') ||
       lower.includes('glass') ||
+      lower.includes('window') ||
+      lower.includes('vidro') ||
       lower.includes('skydome') ||
       lower.includes('cloud') ||
       lower.includes('smoke') ||
@@ -1257,22 +1318,20 @@ export class ChallengerStudioScene {
       return false;
     }
 
-    if (this.shouldGlowMesh(mesh)) return true;
+    const targetMesh: Mesh = mesh;
+    if (this.shouldGlowMesh(targetMesh)) return true;
 
-    return (
-      lower.startsWith('player_') ||
-      /^npc\d+_/.test(lower) ||
-      lower.includes('terrain') ||
-      lower.includes('roadribbon') ||
-      lower.includes('bridgeslab') ||
-      lower.includes('pitwall') ||
-      lower.includes('jersey') ||
-      lower.includes('guardrail') ||
-      lower.includes('tower') ||
-      lower.includes('grandstand') ||
-      lower.includes('diner') ||
-      lower.includes('lighthouse')
-    );
+    // Include ALL opaque car meshes as black depth/color occluders in GlowLayer so headlights
+    // and taillights never bleed through the hood, bumper, wheel wells, fenders, or floorpan.
+    if (lower.startsWith('player_') || /^npc\d+_/.test(lower)) {
+      const mat = targetMesh.material;
+      if (mat && 'alpha' in mat && typeof mat.alpha === 'number' && mat.alpha < 0.99) {
+        return false;
+      }
+      return true;
+    }
+
+    return false;
   }
 
   private syncGlowLayerMeshes(): void {
@@ -1281,62 +1340,6 @@ export class ChallengerStudioScene {
       if (this.shouldIncludeInGlowLayer(mesh)) {
         this.glowLayer.addIncludedOnlyMesh(mesh);
       }
-    }
-  }
-
-  private freezeStaticWorldResources(): void {
-    for (const mesh of this.scene.meshes) {
-      if (mesh.infiniteDistance) continue;
-      let parentNode = mesh.parent;
-      let isDynamicProp = false;
-      while (parentNode) {
-        if (parentNode.name === 'DestructiblePropsRoot') {
-          isDynamicProp = true;
-          break;
-        }
-        parentNode = parentNode.parent;
-      }
-      if (isDynamicProp) continue;
-
-      const lower = (mesh.name || '').toLowerCase();
-      if (
-        lower.includes('skydome') ||
-        lower.includes('cloud') ||
-        lower.includes('blobshadow') ||
-        lower.includes('destruct') ||
-        lower.includes('debris') ||
-        lower.includes('delin')
-      ) {
-        continue;
-      }
-      mesh.computeWorldMatrix(true);
-      mesh.freezeWorldMatrix();
-    }
-
-    for (const mat of this.scene.materials) {
-      if (!(mat instanceof PBRMaterial) || mat.isFrozen) continue;
-      if (mat.emissiveTexture) continue;
-      const ec = mat.emissiveColor;
-      if (ec && (ec.r > 0.01 || ec.g > 0.01 || ec.b > 0.01)) continue;
-      const lower = (mat.name || '').toLowerCase();
-      if (
-        lower.includes('water') ||
-        lower.includes('gantry') ||
-        lower.includes('sig') ||
-        lower.includes('led') ||
-        lower.includes('pod') ||
-        lower.includes('sign') ||
-        lower.includes('delin') ||
-        lower.includes('spark') ||
-        lower.includes('burnt') ||
-        lower.includes('stump') ||
-        lower.includes('bulb') ||
-        lower.includes('amber') ||
-        lower.includes('beacon')
-      ) {
-        continue;
-      }
-      mat.freeze();
     }
   }
 
@@ -1353,7 +1356,6 @@ export class ChallengerStudioScene {
         container.dispose();
         return;
       }
-      pruneUnseenInternalCarParts(container);
       this.carContainers.set(carId, container);
     }
 
@@ -1641,15 +1643,14 @@ export class ChallengerStudioScene {
           )
         : 0;
 
-    return {
-      throttle: Math.max(throttleKey, this.virtualInput.throttle ?? 0),
-      brake: Math.max(brakeKey, this.virtualInput.brake ?? 0),
-      steerInput: clamp(leftKey - rightKey + (this.virtualInput.steerInput ?? 0), -1, 1),
-      handbrake: spaceKey || Boolean(this.virtualInput.handbrake),
-      revBlip: revKey || Boolean(this.virtualInput.revBlip),
-      nitro: nitroKey || Boolean(this.virtualInput.nitro),
-      slipstreamDraft,
-    };
+    this.rawInputBuf.throttle = Math.max(throttleKey, this.virtualInput.throttle ?? 0);
+    this.rawInputBuf.brake = Math.max(brakeKey, this.virtualInput.brake ?? 0);
+    this.rawInputBuf.steerInput = clamp(leftKey - rightKey + (this.virtualInput.steerInput ?? 0), -1, 1);
+    this.rawInputBuf.handbrake = spaceKey || Boolean(this.virtualInput.handbrake);
+    this.rawInputBuf.revBlip = revKey || Boolean(this.virtualInput.revBlip);
+    this.rawInputBuf.nitro = nitroKey || Boolean(this.virtualInput.nitro);
+    this.rawInputBuf.slipstreamDraft = slipstreamDraft;
+    return this.rawInputBuf;
   }
 
   private updateCamera(dt: number, telemetry: CarTelemetry | null) {
@@ -1960,7 +1961,11 @@ export class ChallengerStudioScene {
   private updateGantryChronoOnRender() {
     if (this.disposed || this.paused || !this.startGantryLights) return;
     const now = performance.now();
-    if (now - this.lastGantryChronoDrawMs < 33) return;
+    const px = this.controller?.pos.x ?? 0;
+    const pz = this.controller?.pos.z ?? 0;
+    const nearGantry = Math.abs(px) < 120 && pz > -160 && pz < 160;
+    const intervalMs = nearGantry ? 50 : 450;
+    if (now - this.lastGantryChronoDrawMs < intervalMs) return;
     this.lastGantryChronoDrawMs = now;
 
     const elapsedMs =
@@ -2026,35 +2031,37 @@ export class ChallengerStudioScene {
             : 0
         : 0;
 
+      const gBuf = this.gantryTelemetryBuf;
+      gBuf.lapTimeMs = liveLapMs;
+      gBuf.totalRaceMs = liveTotalMs;
+      gBuf.bestLapMs = this.bestLapMs;
+      gBuf.lap = Math.min(this.totalLaps, this.playerCompletedLaps + 1);
+      gBuf.totalLaps = this.totalLaps;
+      gBuf.position = this.latestTelemetry?.position ?? 1;
+      gBuf.totalRacers = this.latestTelemetry?.totalRacers ?? 5;
+      gBuf.speedKmh = Math.round(Math.abs(this.controller.speed) * 3.6);
+      gBuf.raceFinished = this.raceFinished;
       this.startGantryLights?.setState(
         this.racePhase,
         this.litRedLights,
         isRacing && this.greenFlashTimer > 0,
-        {
-          lapTimeMs: liveLapMs,
-          totalRaceMs: liveTotalMs,
-          bestLapMs: this.bestLapMs,
-          lap: Math.min(this.totalLaps, this.playerCompletedLaps + 1),
-          totalLaps: this.totalLaps,
-          position: this.latestTelemetry?.position ?? 1,
-          totalRacers: this.latestTelemetry?.totalRacers ?? 5,
-          speedKmh: Math.round(Math.abs(this.controller.speed) * 3.6),
-          raceFinished: this.raceFinished,
-        },
+        gBuf,
       );
 
       // Hold the car on the starting grid until green light, while allowing V8 revving with throttle or R and reactive brake lights
-      const effectiveInput: CarInputState =
-        this.racePhase !== 'racing'
-          ? {
-              throttle: 0,
-              brake: rawInput.brake,
-              steerInput: rawInput.steerInput,
-              handbrake: true,
-              revBlip: rawInput.revBlip || rawInput.throttle > 0.08,
-              nitro: false,
-            }
-          : rawInput;
+      let effectiveInput: CarInputState;
+      if (this.racePhase !== 'racing') {
+        this.effectiveInputBuf.throttle = 0;
+        this.effectiveInputBuf.brake = rawInput.brake;
+        this.effectiveInputBuf.steerInput = rawInput.steerInput;
+        this.effectiveInputBuf.handbrake = true;
+        this.effectiveInputBuf.revBlip = rawInput.revBlip || rawInput.throttle > 0.08;
+        this.effectiveInputBuf.nitro = false;
+        this.effectiveInputBuf.slipstreamDraft = 0;
+        effectiveInput = this.effectiveInputBuf;
+      } else {
+        effectiveInput = rawInput;
+      }
       this.latestInput = effectiveInput;
 
       const signedPlayerU =
@@ -2064,13 +2071,12 @@ export class ChallengerStudioScene {
       const playerTotalProg = this.playerCompletedLaps + signedPlayerU;
 
       this.controller.prePhysicsStep(dt, effectiveInput, this.flags);
+      this.npcPlayerCtxBuf.x = this.controller.pos.x;
+      this.npcPlayerCtxBuf.z = this.controller.pos.z;
+      this.npcPlayerCtxBuf.speed = this.controller.speed;
       this.npcManager?.prePhysicsStep(
         dt,
-        {
-          x: this.controller.pos.x,
-          z: this.controller.pos.z,
-          speed: this.controller.speed,
-        },
+        this.npcPlayerCtxBuf,
         this.racePhase === 'racing',
         playerTotalProg,
       );

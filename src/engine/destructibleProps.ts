@@ -181,6 +181,7 @@ export class DestructibleWorldManager {
   private templates = new Map<DebrisPieceKind, Mesh>();
   private debrisPool = new Map<DebrisPieceKind, ActiveDebris[]>();
   private allActiveDebris: ActiveDebris[] = [];
+  private readonly impactsBuf: PropImpactInfo[] = [];
   private lampBulbCenter = new Vector3(0, 6.16, 0);
   private lampPoleComY = 2.85;
   private lampBulbMat: Material | null = null;
@@ -1164,13 +1165,13 @@ export class DestructibleWorldManager {
 
     // 1. Check intact props against all vehicles
     if (vehicles.length > 0) {
-      const impacts: PropImpactInfo[] = [];
+      this.impactsBuf.length = 0;
       for (let i = 0; i < vehicles.length; i++) {
-        this.checkVehicleVsProps(vehicles[i], impacts);
+        this.checkVehicleVsProps(vehicles[i], this.impactsBuf);
       }
       if (onImpact) {
-        for (let i = 0; i < impacts.length; i++) {
-          onImpact(impacts[i]);
+        for (let i = 0; i < this.impactsBuf.length; i++) {
+          onImpact(this.impactsBuf[i]);
         }
       }
     }
