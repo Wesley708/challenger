@@ -4,6 +4,7 @@ import {
   type CarHandlingTuning,
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
+  type SteeringControlMode,
   type TransmissionMode,
 } from '../engine/carMechanics';
 import { OFFICIAL_HANDLING_PRESETS, OfficialHandlingPreset } from '../engine/handlingPresets';
@@ -228,10 +229,12 @@ interface HandlingTuningPanelProps {
   tuning: CarHandlingTuning;
   driveMode: DriveMode;
   transmissionMode: TransmissionMode;
+  steeringMode: SteeringControlMode;
   onChangeTuning: (patch: Partial<CarHandlingTuning>) => void;
   onResetTuning: () => void;
   onChangeDriveMode: (mode: DriveMode) => void;
   onChangeTransmissionMode: (mode: TransmissionMode) => void;
+  onChangeSteeringMode: (mode: SteeringControlMode) => void;
   onClose: () => void;
 }
 
@@ -239,29 +242,39 @@ export function HandlingTuningPanel({
   tuning,
   driveMode,
   transmissionMode,
+  steeringMode,
   onChangeTuning,
   onResetTuning,
   onChangeDriveMode,
   onChangeTransmissionMode,
+  onChangeSteeringMode,
   onClose,
 }: HandlingTuningPanelProps) {
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('stock_rt');
   const [copiedCode, setCopiedCode] = useState(false);
 
+  const initialW = Math.min(345, Math.max(280, window.innerWidth - 20));
+  const initialH = Math.min(560, Math.max(300, window.innerHeight - 90));
+  const initialX = Math.max(10, Math.min(window.innerWidth - initialW - 16, window.innerWidth - 370));
+  const initialY = Math.max(10, Math.min(window.innerHeight - initialH - 16, 70));
+
   // Position and resizing state
-  const [pos, setPos] = useState({ x: window.innerWidth - 370, y: 70 });
-  const [size, setSize] = useState({ w: 345, h: 560 });
+  const [pos, setPos] = useState({ x: initialX, y: initialY });
+  const [size, setSize] = useState({ w: initialW, h: initialH });
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
-  const resizeStartRef = useRef({ x: 0, y: 0, w: 345, h: 560 });
+  const resizeStartRef = useRef({ x: 0, y: 0, w: initialW, h: initialH });
 
-  const isModified = (Object.keys(DEFAULT_HANDLING_TUNING) as Array<keyof CarHandlingTuning>).some(
+  const tuningKeys = Object.keys(DEFAULT_HANDLING_TUNING) as Array<keyof CarHandlingTuning>;
+  const isModified = tuningKeys.some(
     (k) => Math.abs(tuning[k] - DEFAULT_HANDLING_TUNING[k]) > 0.001,
   );
+  const activePresetId =
+    OFFICIAL_HANDLING_PRESETS.find((preset) =>
+      tuningKeys.every((k) => Math.abs(tuning[k] - preset.tuning[k]) <= 0.001),
+    )?.id ?? null;
 
   const handleSelectPreset = (preset: OfficialHandlingPreset) => {
-    setSelectedPresetId(preset.id);
     onChangeTuning(preset.tuning);
   };
 
@@ -410,7 +423,7 @@ export function HandlingTuningPanel({
 
           <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1 bg-black/35 p-1.5 rounded-xl border border-white/15 shadow-inner">
             {OFFICIAL_HANDLING_PRESETS.map((preset) => {
-              const active = selectedPresetId === preset.id;
+              const active = activePresetId === preset.id;
               return (
                 <button
                   key={preset.id}
@@ -481,6 +494,38 @@ export function HandlingTuningPanel({
                 </button>
               );
             })}
+          </div>
+
+          <div className="pt-0.5 space-y-1">
+            <div className="text-[9.5px] font-display font-semibold uppercase tracking-wider text-white/70">
+              Controle na Tela
+            </div>
+            <div className="grid grid-cols-4 gap-1 bg-black/35 p-1 rounded-xl border border-white/15">
+              {(
+                [
+                  ['arrows', 'Setas'],
+                  ['wheel', 'Volante'],
+                  ['slider', 'Barra'],
+                  ['gyro', 'Giro'],
+                ] as const
+              ).map(([mode, label]) => {
+                const active = steeringMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => onChangeSteeringMode(mode)}
+                    className={`h-7 px-1 rounded-lg text-[10px] font-semibold tracking-wide transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-cyan-400/30 border border-cyan-300 text-white shadow-[0_0_10px_rgba(34,211,238,0.3)]'
+                        : 'border border-transparent text-white/60 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 

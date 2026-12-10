@@ -257,7 +257,10 @@ export class ChallengerStudioScene {
     this.container = container;
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareWebGL();
-    this.isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || window.innerWidth < 768;
+    this.isMobile =
+      /Mobi|Android|iPhone|iPad|Tablet|Mobile/i.test(navigator.userAgent) ||
+      window.innerWidth < 1024 ||
+      (navigator.maxTouchPoints ?? 0) > 0;
 
     this.canvas = document.createElement('canvas');
     this.canvas.style.display = 'block';
@@ -270,7 +273,7 @@ export class ChallengerStudioScene {
     this.engine = new Engine(this.canvas, !this.isSoftwareGl, {
       preserveDrawingBuffer: false,
       stencil: false,
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
       failIfMajorPerformanceCaveat: false,
     });
@@ -288,7 +291,7 @@ export class ChallengerStudioScene {
 
     const dpr = this.isSoftwareGl
       ? 1
-      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5);
+      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.5);
     this.engine.setHardwareScalingLevel(1 / dpr);
     this.engine.doNotHandleContextLost = false;
 
@@ -401,7 +404,7 @@ export class ChallengerStudioScene {
       this.keyLight.orthoBottom = -60;
 
       if (!this.isSoftwareGl) {
-        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 1024 : 2048, this.keyLight);
+        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 512 : 2048, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
         this.shadowGenerator.filteringQuality = this.isMobile
           ? ShadowGenerator.QUALITY_LOW
@@ -500,7 +503,7 @@ export class ChallengerStudioScene {
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
       // --- 5. GLOW LAYER (BRILHO DAS LANTERNAS E POSTES) ---
-      if (!this.isSoftwareGl) {
+      if (!this.isSoftwareGl && !this.isMobile) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
           mainTextureFixedSize: 256,

@@ -234,6 +234,9 @@ As seguintes melhorias do backlog de 20 tarefas foram implementadas, testadas e 
 6. **Fogo de Escapamento (*Backfire*) e Faíscas**: Rajadas assimétricas de 65–110 ms com núcleo azul (`#44aaff`) e ponta laranja (`#ff6600`) em trocas de marcha e alívios acima de 3600 RPM, além de rajadas de 12–18 faíscas laranjas com gravidade em impactos/raspões laterais (`deltaV > 1.15 m/s`).
 7. **Luzes de Freio Reativas e Facho de Faróis**: Lanternas traseiras alternando entre vermelho-âmbar suave (`#cc2900`, intensidade 1.2) e vermelho intenso (`#ff0d00`, intensidade 3.4) no freio com GlowLayer, acompanhadas por dois fachos de luz quente no asfalto (`#ffdf9e`, alpha 0.14).
 8. **Áudio AAA V8 Cross-Plane**: Sintetizador Web Audio combinando subgrave pulsante (32–110 Hz) com modulação de ignição (`RPM / 120`), saturação assimétrica (`WaveShaperNode`), filtro de carga dinâmico (450 Hz a 4.8 kHz) e pipocos com eco metálico de 65 ms nas trocas e reduções.
+9. **Fundo do Chassi (*Floorpan*)**: Assoalho sólido escuro e caixas de roda internas nos dois veículos (Challenger e i30 N) e NPCs para eliminar a visão vazada do asfalto.
+10. **Traçado de Corrida Profissional (Outside-Inside-Outside)**: Otimizador em múltiplas escalas (k²+k⁴) para traçados de corrida suaves com entradas abertas e tangência de zebras.
+11. **Painel de Dirigibilidade & Presets Oficiais**: Painel interativo de ajustes de suspensão, aderência, motor e freios com 10 modos oficiais, salvamento local e alternância rápida de modos de condução (`Normal`, `Sport`, `Drift`) via tecla `M` ou HUD.
 
 ---
 

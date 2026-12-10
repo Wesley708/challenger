@@ -16,11 +16,17 @@ import {
 import {
   ArcTachometerHud,
   ArrowSteeringControl,
+  getInitialGyroPermission,
+  type GyroPermissionResult,
+  GyroSteeringControl,
   HurstShifterControl,
   MiniMapRadar,
   PedalsControl,
   RaceHudStrip,
   RaceStartBanner,
+  requestGyroPermissionIfNeeded,
+  SliderSteeringControl,
+  SteeringWheelControl,
 } from './components/DrivingControls';
 import { HandlingTuningPanel } from './components/HandlingTuningPanel';
 import { NpcTuningPanel } from './components/NpcTuningPanel';
@@ -32,6 +38,7 @@ import {
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
   normalizeHandlingTuning,
+  type SteeringControlMode,
   type TransmissionMode,
 } from './engine/carMechanics';
 import {
@@ -44,6 +51,8 @@ import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
 const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v1';
 const NPC_STORAGE_KEY = 'challenger_npc_tuning_v6';
 const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
+const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
+const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
 
@@ -137,13 +146,52 @@ export default function App() {
       : false,
   );
 
-  const [flags, setFlags] = useState<CarControlFlags>({
-    doorsOpen: false,
-    headlightsOn: true,
-    hazardsOn: false,
-    transmissionMode: 'auto',
-    driveMode: 'normal',
+  const [flags, setFlags] = useState<CarControlFlags>(() => {
+    let driveMode: DriveMode = 'normal';
+    let transmissionMode: TransmissionMode = 'auto';
+    try {
+      const raw =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(DRIVE_FLAGS_STORAGE_KEY)
+          : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<CarControlFlags>;
+        if (parsed.driveMode === 'normal' || parsed.driveMode === 'sport' || parsed.driveMode === 'drift') {
+          driveMode = parsed.driveMode;
+        }
+        if (parsed.transmissionMode === 'auto' || parsed.transmissionMode === 'manual') {
+          transmissionMode = parsed.transmissionMode;
+        }
+      }
+    } catch {
+      // Ignore storage or parse errors
+    }
+    return {
+      doorsOpen: false,
+      headlightsOn: true,
+      hazardsOn: false,
+      transmissionMode,
+      driveMode,
+    };
   });
+  const initialFlagsRef = useRef(flags);
+  const [steeringMode, setSteeringMode] = useState<SteeringControlMode>(() => {
+    try {
+      const saved =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(STEERING_MODE_STORAGE_KEY)
+          : null;
+      if (saved === 'arrows' || saved === 'wheel' || saved === 'slider' || saved === 'gyro') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'arrows';
+  });
+  const [gyroPermission, setGyroPermission] = useState<GyroPermissionResult>(() =>
+    getInitialGyroPermission(),
+  );
   const [tuningOpen, setTuningOpen] = useState(false);
   const [npcOpen, setNpcOpen] = useState(false);
   const [handlingTuning, setHandlingTuning] = useState<CarHandlingTuning>(() => {
@@ -182,6 +230,53 @@ export default function App() {
     setFlags((prev) => {
       const next = { ...prev, ...patch };
       sceneRef.current?.setFlags(next);
+      try {
+        window.localStorage.setItem(
+          DRIVE_FLAGS_STORAGE_KEY,
+          JSON.stringify({
+            driveMode: next.driveMode,
+            transmissionMode: next.transmissionMode,
+          }),
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeSteeringMode = useCallback((mode: SteeringControlMode) => {
+    setSteeringMode(mode);
+    sceneRef.current?.setVirtualInput({ steerInput: 0 });
+    try {
+      window.localStorage.setItem(STEERING_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const handleRequestGyroPermission = useCallback(async () => {
+    const res = await requestGyroPermissionIfNeeded();
+    setGyroPermission(res);
+  }, []);
+
+  const cycleDriveMode = useCallback(() => {
+    setFlags((prev) => {
+      const order: DriveMode[] = ['normal', 'sport', 'drift'];
+      const nextMode = order[(order.indexOf(prev.driveMode) + 1) % order.length];
+      const next = { ...prev, driveMode: nextMode };
+      sceneRef.current?.setFlags(next);
+      try {
+        window.localStorage.setItem(
+          DRIVE_FLAGS_STORAGE_KEY,
+          JSON.stringify({
+            driveMode: next.driveMode,
+            transmissionMode: next.transmissionMode,
+          }),
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
       return next;
     });
   }, []);
@@ -428,6 +523,7 @@ export default function App() {
       onContextLost: (lost) => setContextLost(lost),
     });
 
+    studio.setFlags(initialFlagsRef.current);
     studio.setHandlingTuning(initialTuningRef.current);
     studio.setNpcTuning(initialNpcTuningRef.current);
     studio.setAudioVolume(initialVolumeRef.current);
@@ -534,6 +630,8 @@ export default function App() {
         handleStartRace();
       } else if (e.code === 'KeyC') {
         cycleCamera();
+      } else if (e.code === 'KeyM' && loaded) {
+        cycleDriveMode();
       } else if (e.code === 'KeyL') {
         updateFlags({ headlightsOn: !flags.headlightsOn });
       } else if (e.code === 'KeyB') {
@@ -548,6 +646,7 @@ export default function App() {
     };
   }, [
     cycleCamera,
+    cycleDriveMode,
     flags.headlightsOn,
     handleHorn,
     handleStartRace,
@@ -835,6 +934,9 @@ export default function App() {
             throttle={telemetry.throttle}
             nitro={telemetry.nitro}
             nitroActive={telemetry.nitroActive}
+            driveMode={flags.driveMode}
+            transmissionMode={flags.transmissionMode}
+            onCycleDriveMode={cycleDriveMode}
             compact={compactHud}
           />
           <div className="pointer-events-auto flex items-end gap-2.5">
@@ -868,12 +970,14 @@ export default function App() {
           tuning={handlingTuning}
           driveMode={flags.driveMode}
           transmissionMode={flags.transmissionMode}
+          steeringMode={steeringMode}
           onChangeTuning={updateHandlingTuning}
           onResetTuning={resetHandlingTuning}
           onChangeDriveMode={(driveMode: DriveMode) => updateFlags({ driveMode })}
           onChangeTransmissionMode={(transmissionMode: TransmissionMode) =>
             updateFlags({ transmissionMode })
           }
+          onChangeSteeringMode={handleChangeSteeringMode}
           onClose={() => setTuningOpen(false)}
         />
       )}
@@ -939,6 +1043,64 @@ export default function App() {
                   />
                 </span>
               </button>
+              <div className="rounded-xl border border-white/20 bg-black/30 p-2.5 text-left space-y-2">
+                <div>
+                  <div className="text-[10px] font-display font-bold uppercase tracking-wider text-white/70 mb-1">
+                    Controle na Tela
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        ['arrows', 'Setas'],
+                        ['wheel', 'Volante'],
+                        ['slider', 'Barra'],
+                        ['gyro', 'Giro'],
+                      ] as const
+                    ).map(([mode, label]) => {
+                      const active = steeringMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => handleChangeSteeringMode(mode)}
+                          className={`h-7 rounded-lg font-display text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-cyan-400/35 border border-cyan-300 text-white'
+                              : 'border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-display font-bold uppercase tracking-wider text-white/70 mb-1">
+                    Modo de Condução (M)
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['normal', 'sport', 'drift'] as const).map((mode) => {
+                      const active = flags.driveMode === mode;
+                      const label = mode === 'normal' ? 'Normal' : mode === 'sport' ? 'Sport' : 'Drift';
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => updateFlags({ driveMode: mode })}
+                          className={`h-7 rounded-lg font-display text-[10.5px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-white/30 border border-white text-white'
+                              : 'border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>

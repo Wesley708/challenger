@@ -1241,6 +1241,9 @@ export interface ArcTachometerHudProps {
   throttle?: number;
   nitro?: number;
   nitroActive?: boolean;
+  driveMode?: DriveMode;
+  transmissionMode?: TransmissionMode;
+  onCycleDriveMode?: () => void;
   compact?: boolean;
 }
 
@@ -1252,6 +1255,9 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
   throttle: _throttle = 0,
   nitro = 1,
   nitroActive = false,
+  driveMode = 'normal',
+  transmissionMode = 'auto',
+  onCycleDriveMode,
   compact = false,
 }: ArcTachometerHudProps) {
   const uid = useId().replace(/:/g, '');
@@ -1431,9 +1437,34 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
         </div>
       </div>
 
+      {/* Drive & Transmission Mode Indicator (Click or press M to cycle Normal / Sport / Drift) */}
+      <button
+        type="button"
+        onClick={onCycleDriveMode}
+        title="Alternar modo de condução (M): Normal / Sport / Drift"
+        className={`pointer-events-auto mt-0.5 flex items-center gap-1.5 font-display font-bold italic tracking-[0.14em] uppercase transition-colors cursor-pointer bg-transparent border-0 px-1 py-0.5 ${
+          compact ? 'text-[8.5px]' : 'text-[9.5px]'
+        }`}
+        style={{ textShadow: '0 1px 5px rgba(0, 0, 0, 0.92)' }}
+      >
+        <span className="text-white/65">{transmissionMode === 'manual' ? 'MAN' : 'AUTO'}</span>
+        <span className="text-white/35">·</span>
+        <span
+          className={
+            driveMode === 'drift'
+              ? 'text-red-400'
+              : driveMode === 'sport'
+                ? 'text-amber-300'
+                : 'text-cyan-300'
+          }
+        >
+          {driveMode.toUpperCase()}
+        </span>
+      </button>
+
       {/* Functional NITRO Boost Bar */}
       <div
-        className={`mt-1 flex items-center gap-2 ${
+        className={`mt-0.5 flex items-center gap-2 ${
           compact ? 'w-[144px]' : 'w-[178px] sm:w-[190px]'
         }`}
       >

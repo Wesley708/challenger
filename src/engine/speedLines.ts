@@ -19,7 +19,7 @@ interface SpeedStreak {
   speedMul: number;
 }
 
-const STREAK_COUNT = 22;
+const STREAK_COUNT = 36;
 
 const _fwd = new Vector3();
 const _right = new Vector3();
@@ -58,39 +58,39 @@ export class SpeedLinesSystem {
     this.mesh.doNotSyncBoundingInfo = true;
     this.mesh.isVisible = false;
 
-    // Distribuir 22 traços finos exclusivamente nas bordas externas do campo de visão
+    // Distribuir 36 traços finos nas bordas externas do campo de visão para forte sensação de velocidade
     for (let i = 0; i < STREAK_COUNT; i++) {
       const side = i % 4; // 0: esquerda, 1: direita, 2: canto sup./inf., 3: cantos externos
       const frac = ((i * 0.61803398875) % 1) * 2 - 1; // -1..+1 distribuído
-      const outer = 0.82 + ((i * 7) % 5) * 0.032; // 0.82..0.948 nas bordas externas
+      const outer = 0.78 + ((i * 7) % 6) * 0.035; // 0.78..0.955 nas bordas externas
 
       let nx = 0;
       let ny = 0;
       if (side === 0) {
         nx = -outer;
-        ny = frac * 0.86;
+        ny = frac * 0.88;
       } else if (side === 1) {
         nx = outer;
-        ny = frac * 0.86;
+        ny = frac * 0.88;
       } else if (side === 2) {
-        nx = frac * 0.90;
+        nx = frac * 0.92;
         ny = i % 8 === 2 ? outer : -outer;
       } else {
-        nx = (i % 2 === 0 ? 1 : -1) * (0.78 + ((i * 3) % 4) * 0.045);
-        ny = (i % 8 < 4 ? 1 : -1) * (0.64 + ((i * 5) % 4) * 0.075);
+        nx = (i % 2 === 0 ? 1 : -1) * (0.74 + ((i * 3) % 4) * 0.05);
+        ny = (i % 8 < 4 ? 1 : -1) * (0.60 + ((i * 5) % 4) * 0.08);
       }
 
-      const zMin = 1.25;
-      const zMax = 4.85;
+      const zMin = 1.15;
+      const zMax = 4.95;
       this.streaks.push({
         nx,
         ny,
         z: zMin + ((i + 0.5) / STREAK_COUNT) * (zMax - zMin),
         zMin,
         zMax,
-        length: 0.42 + (i % 4) * 0.14,
-        thickness: 0.0038 + (i % 3) * 0.0011,
-        speedMul: 0.88 + (i % 5) * 0.08,
+        length: 0.48 + (i % 5) * 0.15,
+        thickness: 0.0042 + (i % 3) * 0.0012,
+        speedMul: 0.85 + (i % 6) * 0.08,
       });
     }
 
@@ -110,14 +110,14 @@ export class SpeedLinesSystem {
     speedKmh: number,
     enabled: boolean,
   ) {
-    if (!enabled || speedKmh <= 115) {
+    if (!enabled || speedKmh <= 85) {
       this.material.alpha = 0;
       this.mesh.isVisible = false;
       return;
     }
 
-    const intensity = Math.min(1, (speedKmh - 115) / 65);
-    this.material.alpha = 0.28 * intensity;
+    const intensity = Math.min(1, (speedKmh - 85) / 55);
+    this.material.alpha = 0.38 * intensity;
 
     const camPos = camera.position;
     const camTarget =
