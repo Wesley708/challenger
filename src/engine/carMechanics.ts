@@ -534,11 +534,9 @@ export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boole
     lower.includes('reverse') ||
     lower.includes('lugnuts') ||
     lower.includes('bigrotor') ||
-    lower.includes('deepdishbarrel') ||
-    lower.includes('blackspokes') ||
-    lower.includes('caliper') ||
     lower.includes('creaselines') ||
     lower.includes('blobshadow') ||
+    lower.includes('headlightbeam') ||
     lower.includes('wiper') ||
     lower.includes('plate') ||
     lower.includes('emblem') ||
@@ -1498,21 +1496,19 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Cabin_Glass')) {
       mat.albedoColor = Color3.FromHexString('#121822');
-      mat.metallic = 0.06;
-      mat.roughness = 0.08;
+      mat.metallic = 0.08;
+      mat.roughness = 0.036;
       mat.alpha = 0.38;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       mat.backFaceCulling = true;
       mat.needDepthPrePass = false;
-      mat.environmentIntensity = 0.85;
-      mat.directIntensity = 1.2;
-      mat.specularIntensity = 1.25;
+      mat.environmentIntensity = 1.62;
+      mat.directIntensity = 1.26;
+      mat.specularIntensity = 1.8;
       mat.zOffset = 0;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.65;
-      mat.clearCoat.roughness = 0.06;
-      mat.clearCoat.indexOfRefraction = 1.5;
-      mat.clearCoat.isTintEnabled = false;
+      mat.clearCoat.intensity = 1.0;
+      mat.clearCoat.roughness = 0.03;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
       mat.albedoColor = Color3.FromHexString('#3a0402');
       mat.emissiveColor = Color3.FromHexString('#cc2900');
@@ -1967,6 +1963,7 @@ export function extractCarRig(
       mat instanceof PBRMaterial &&
       !mat.name.includes('CarPaint_Crimson') &&
       !mat.name.includes('CarPaint_PerformanceBlue') &&
+      !mat.name.endsWith('Paint') &&
       !mat.name.includes('Accent_SportRed') &&
       !mat.name.includes('Wheel_DarkPocket') &&
       !mat.name.includes('Plate_White') &&
@@ -2025,6 +2022,8 @@ export function extractCarRig(
       }
     }
   }
+  const markerMat = getEmissiveMat('MarkerLamps', '#f59e0b');
+  const rearMarkerMat = getEmissiveMat('RearSideMarkers', '#dc2626');
 
   return {
     root: rootNode,
@@ -2043,8 +2042,8 @@ export function extractCarRig(
     suspRR,
     headlightMat,
     taillightMat,
-    markerMat: getEmissiveMat('MarkerLamps', '#f59e0b'),
-    rearMarkerMat: getEmissiveMat('RearSideMarkers', '#dc2626'),
+    markerMat,
+    rearMarkerMat,
     baseHeights: {
       suspFL: suspFL ? suspFL.position.y : FRONT_RADIUS,
       suspFR: suspFR ? suspFR.position.y : FRONT_RADIUS,
@@ -3767,7 +3766,6 @@ export class ChallengerMechanicsController {
     if (this.headlightBeamMesh) {
       this.headlightBeamMesh.isVisible = flags.headlightsOn && !isSoftwareGl;
     }
-
     if (this.rig.taillightMat) {
       this.rig.taillightMat.emissiveColor.copyFrom(
         isBraking ? TAILLIGHT_BRAKE_EMISSIVE : TAILLIGHT_NORMAL_EMISSIVE,

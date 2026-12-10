@@ -8,6 +8,7 @@ import {
   Matrix,
   Mesh,
   MeshBuilder,
+  Node as BabylonNode,
   PBRMaterial,
   PhysicsBody,
   PhysicsMotionType,
@@ -149,21 +150,19 @@ export function aplicarEstiloLowPoly(
 
     // Força convertToFlatShadedMesh() para que o sombreamento seja puramente facetado pelas faces dos polígonos
     const geom = mesh.geometry;
-    if (geom) {
-      if (!geometriasConvertidas.has(geom.id) || isCarro) {
-        try {
-          mesh.convertToFlatShadedMesh();
-          if (mesh.hasThinInstances) {
-            mesh.thinInstanceRefreshBoundingInfo(false);
-          }
-          if (mesh.geometry) {
-            geometriasConvertidas.add(mesh.geometry.id);
-          }
-        } catch {
-          // caso não possa ser convertida
+    if (geom && (!geometriasConvertidas.has(geom.id) || isCarro)) {
+      try {
+        mesh.convertToFlatShadedMesh();
+        if (mesh.hasThinInstances) {
+          mesh.thinInstanceRefreshBoundingInfo(false);
         }
-        geometriasConvertidas.add(geom.id);
+        if (mesh.geometry) {
+          geometriasConvertidas.add(mesh.geometry.id);
+        }
+      } catch {
+        // caso não possa ser convertida
       }
+      geometriasConvertidas.add(geom.id);
     }
 
     if (gerarSombra && shadowGenerator && !meshLower.includes('glass')) {
@@ -239,18 +238,18 @@ export function aplicarEstiloLowPoly(
 
           if (isGlass) {
             mat.albedoColor = Color3.FromHexString('#121822');
-            mat.roughness = 0.08;
-            mat.metallic = 0.06;
+            mat.roughness = 0.036;
+            mat.metallic = 0.08;
             mat.alpha = 0.38;
             mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
             mat.backFaceCulling = true;
             mat.needDepthPrePass = false;
-            mat.environmentIntensity = 0.85;
-            mat.directIntensity = 1.2;
-            mat.specularIntensity = 1.25;
+            mat.environmentIntensity = 1.62;
+            mat.directIntensity = 1.26;
+            mat.specularIntensity = 1.8;
             mat.clearCoat.isEnabled = true;
-            mat.clearCoat.intensity = 0.65;
-            mat.clearCoat.roughness = 0.06;
+            mat.clearCoat.intensity = 1.0;
+            mat.clearCoat.roughness = 0.03;
           } else if (isBumperOrDiffuser) {
             mat.albedoColor = new Color3(0.036, 0.039, 0.046);
             mat.roughness = 0.78;
@@ -296,16 +295,25 @@ export function aplicarEstiloLowPoly(
             mat.specularIntensity = 1.26;
             mat.clearCoat.isEnabled = false;
           }
-        } else if (!isGlass) {
-          if (nome.includes('jersey_concrete')) {
-            mat.albedoColor = Color3.FromHexString('#c7beb4');
-            mat.roughness = 0.92;
-          } else {
-            mat.roughness = 0.88;
+        } else {
+          if (mat instanceof PBRMaterial && !isGlass) {
+            if (nome.includes('jersey_concrete')) {
+              mat.albedoColor = Color3.FromHexString('#c7beb4');
+              mat.roughness = 0.92;
+            } else {
+              mat.roughness = 0.88;
+            }
+            mat.metallic = 0.0;
+            mat.environmentIntensity = 0.4; // Evita reflexos lavados do ambiente padrão
+            mat.clearCoat.isEnabled = false;
           }
-          mat.metallic = 0.0;
-          mat.environmentIntensity = 0.4; // Evita reflexos lavados do ambiente padrão
-          mat.clearCoat.isEnabled = false;
+          if (!mat.isFrozen && !nome.includes('pitgarage') && !nome.includes('gantrystart')) {
+            mat.maxSimultaneousLights = 2;
+          }
+        }
+      } else if (!isCarro && mat instanceof StandardMaterial) {
+        if (!mat.isFrozen && !nome.includes('pitgarage') && !nome.includes('gantrystart')) {
+          mat.maxSimultaneousLights = 2;
         }
       }
 
@@ -454,6 +462,8 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
   cloudMat.maxSimultaneousLights = 2;
+  cloudMat.alpha = 0.6;
+  cloudMat.alphaCutOff = 0.05;
 
   const cloudParts: Mesh[] = [];
   // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
@@ -1990,6 +2000,210 @@ function applyThinInstances(
   mesh.alwaysSelectAsActiveMesh = alwaysActive;
 }
 
+function mergeStaticGroup(
+  name: string,
+  meshes: Mesh[],
+  parent: TransformNode,
+  options?: {
+    receiveShadows?: boolean;
+    castShadows?: boolean;
+    shadowGenerator?: ShadowGenerator | null;
+    shadowCasters?: Mesh[];
+  },
+): Mesh | null {
+  const valid = meshes.filter((m) => m && !m.isDisposed() && m.getTotalVertices() > 0);
+  if (valid.length === 0) return null;
+  if (valid.length === 1) {
+    const single = valid[0];
+    single.isPickable = false;
+    single.receiveShadows = options?.receiveShadows ?? single.receiveShadows;
+    if (options?.castShadows) {
+      if (options.shadowCasters && !options.shadowCasters.includes(single)) {
+        options.shadowCasters.push(single);
+      }
+      options.shadowGenerator?.addShadowCaster(single, false);
+    }
+    return single;
+  }
+
+  for (const m of valid) {
+    m.computeWorldMatrix(true);
+  }
+  const merged = Mesh.MergeMeshes(valid, false, true, undefined, false, false);
+  if (!merged) return null;
+
+  for (const src of valid) {
+    options?.shadowGenerator?.removeShadowCaster(src, false);
+    for (const child of src.getChildren(undefined, true)) {
+      if (child instanceof TransformNode) {
+        child.setParent(parent);
+      }
+    }
+    src.dispose(true, false);
+  }
+
+  merged.name = name;
+  merged.parent = parent;
+  merged.isPickable = false;
+  merged.checkCollisions = false;
+  merged.disableEdgesRendering();
+  merged.receiveShadows = options?.receiveShadows ?? false;
+  if (options?.castShadows) {
+    if (options.shadowCasters) {
+      options.shadowCasters.push(merged);
+    }
+    options.shadowGenerator?.addShadowCaster(merged, false);
+  }
+  return merged;
+}
+
+function consolidateGlbMeshesByMaterial(
+  prefix: string,
+  meshes: ReadonlyArray<unknown>,
+  worldRoot: TransformNode,
+  options: {
+    receiveShadows: boolean;
+    castShadows: boolean;
+    shadowGenerator?: ShadowGenerator | null;
+  },
+): Mesh[] {
+  const buckets = new Map<string, Mesh[]>();
+  const singletons: Mesh[] = [];
+  for (const raw of meshes) {
+    if (!(raw instanceof Mesh) || raw.isDisposed() || !raw.isEnabled() || !raw.isVisible) continue;
+    if (raw.getTotalVertices() === 0 || raw.hasThinInstances || raw.skeleton) continue;
+    const mat = raw.material;
+    if (!mat) continue;
+
+    const lower = (raw.name || '').toLowerCase();
+    const matLower = (mat.name || '').toLowerCase();
+    if (
+      lower.includes('sigred') ||
+      lower.includes('siggreen') ||
+      lower.includes('gantry_led') ||
+      lower.includes('gantry_panel') ||
+      lower.includes('glass') ||
+      lower.includes('window') ||
+      lower.includes('vidro') ||
+      lower.includes('lamp') ||
+      lower.includes('bulb') ||
+      lower.includes('beacon') ||
+      matLower.includes('gantry_led') ||
+      matLower.includes('gantry_panel') ||
+      matLower.includes('glass')
+    ) {
+      continue;
+    }
+
+    if (mat instanceof PBRMaterial) {
+      if (mat.emissiveTexture || mat.alpha < 0.99) continue;
+      const ec = mat.emissiveColor;
+      if (ec && (ec.r > 0.01 || ec.g > 0.01 || ec.b > 0.01)) continue;
+    }
+
+    const key = `${mat.uniqueId}_${raw.sideOrientation}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(raw);
+  }
+
+  const outMeshes: Mesh[] = [];
+  let idx = 0;
+  for (const group of buckets.values()) {
+    if (group.length < 2) {
+      singletons.push(group[0]);
+      continue;
+    }
+    const merged = mergeStaticGroup(`${prefix}_merged_${idx++}`, group, worldRoot, {
+      receiveShadows: options.receiveShadows,
+      castShadows: options.castShadows && !((group[0].name || '').toLowerCase().includes('glass')),
+      shadowGenerator: options.shadowGenerator,
+    });
+    if (merged) {
+      freezeStaticSubtree(merged, { freezeMaterials: true, freezeBounds: true });
+      outMeshes.push(merged);
+    }
+  }
+  for (const s of singletons) {
+    if (!s.isDisposed()) outMeshes.push(s);
+  }
+  return outMeshes;
+}
+
+function shouldFreezeStaticMaterial(mat: unknown): mat is PBRMaterial | StandardMaterial {
+  if (!(mat instanceof PBRMaterial) && !(mat instanceof StandardMaterial)) return false;
+  if (mat.isFrozen) return false;
+  const lower = (mat.name || '').toLowerCase();
+  if (
+    lower.includes('water') ||
+    lower.includes('chrono') ||
+    lower.includes('towersign') ||
+    lower.includes('_signmat') ||
+    lower.includes('_podmat') ||
+    lower.includes('sigred') ||
+    lower.includes('siggreen') ||
+    lower.includes('road') ||
+    lower.includes('plaza') ||
+    lower.includes('concrete') ||
+    lower.includes('redtrim') ||
+    lower.includes('pitwall') ||
+    lower.includes('checker') ||
+    lower.includes('gridline') ||
+    lower.includes('garage') ||
+    lower.includes('grandstand') ||
+    lower.includes('gantrystart')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function freezeStaticSubtree(
+  root: BabylonNode,
+  options?: { freezeMaterials?: boolean; freezeBounds?: boolean },
+): void {
+  const freezeMaterials = options?.freezeMaterials ?? true;
+  const freezeBounds = options?.freezeBounds ?? true;
+
+  const visitNode = (node: BabylonNode) => {
+    const lower = (node.name || '').toLowerCase();
+    if (
+      lower.startsWith('distboard_') ||
+      lower.startsWith('dpst_') ||
+      lower.startsWith('dbrd_')
+    ) {
+      return;
+    }
+    if (node instanceof TransformNode) {
+      node.computeWorldMatrix(true);
+      node.freezeWorldMatrix();
+    }
+    if (node instanceof AbstractMesh) {
+      node.isPickable = false;
+      if (freezeBounds && !node.hasThinInstances) {
+        node.doNotSyncBoundingInfo = true;
+      }
+      if (freezeMaterials && shouldFreezeStaticMaterial(node.material)) {
+        if (
+          (node.material instanceof PBRMaterial || node.material instanceof StandardMaterial) &&
+          !node.material.isFrozen
+        ) {
+          node.material.maxSimultaneousLights = 2;
+        }
+        node.material.freeze();
+      }
+    }
+  };
+
+  visitNode(root);
+  for (const desc of root.getDescendants(false)) {
+    visitNode(desc);
+  }
+}
+
 function loadThinInstancedGlb(
   scene: Scene,
   parent: TransformNode,
@@ -2045,6 +2259,7 @@ function loadThinInstancedGlb(
         });
         for (const pair of templatePairs) {
           applyThinInstances(pair.mesh, pair.transforms, alwaysActive);
+          freezeStaticSubtree(pair.mesh, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -2130,6 +2345,39 @@ export function buildDrivingWorld(
   const colliderRoot = new TransformNode('StaticColliders', scene);
   const destructibleWorld = new DestructibleWorldManager(scene, worldRoot);
   const shadowCasters: Mesh[] = [];
+  let shadowPlayerX = 0;
+  let shadowPlayerZ = 0;
+  const shadowZones: Array<{
+    x: number;
+    z: number;
+    radiusSq: number;
+    meshes: Mesh[];
+    active: boolean;
+  }> = [];
+  const registerShadowZone = (
+    x: number,
+    z: number,
+    radius: number,
+    meshes: Array<Mesh | null | undefined>,
+    alreadyAddedToInitialList = false,
+  ) => {
+    const valid = meshes.filter((m): m is Mesh => Boolean(m && !m.isDisposed()));
+    if (valid.length === 0) return;
+    const radiusSq = radius * radius;
+    const dx = shadowPlayerX - x;
+    const dz = shadowPlayerZ - z;
+    const inRange = dx * dx + dz * dz <= radiusSq;
+    if (inRange) {
+      for (let i = 0; i < valid.length; i++) {
+        if (alreadyAddedToInitialList) {
+          shadowCasters.push(valid[i]);
+        } else {
+          shadowGenerator?.addShadowCaster(valid[i], false);
+        }
+      }
+    }
+    shadowZones.push({ x, z, radiusSq, meshes: valid, active: inRange });
+  };
   let colliderCount = 0;
 
   const addBoxCol = (
@@ -2156,10 +2404,12 @@ export function buildDrivingWorld(
   // perfeitamente no Babylon.js e acompanhe a câmera em qualquer setor do circuito (~3.7 km).
   const skyDome = criarCeuPorDoSol(scene);
   skyDome.parent = null;
+  freezeStaticSubtree(skyDome, { freezeMaterials: true, freezeBounds: true });
   const skyMat: ShaderMaterial | null = null;
   const cloudsMesh = criarNuvensLowPoly(scene);
   if (cloudsMesh) {
     cloudsMesh.parent = null;
+    freezeStaticSubtree(cloudsMesh, { freezeMaterials: true, freezeBounds: true });
   }
 
   // Dense road centerline lookup for terrain recessing & off-road placement
@@ -2557,7 +2807,7 @@ export function buildDrivingWorld(
   plazaMat.metallic = 0.0;
   plazaMat.specularIntensity = 0.25;
   plazaMat.environmentIntensity = 0.62;
-  plazaMat.maxSimultaneousLights = 4;
+  plazaMat.maxSimultaneousLights = 2;
   plazaMat.zOffset = -1;
   plaza.material = plazaMat;
   plaza.receiveShadows = true;
@@ -2747,7 +2997,7 @@ export function buildDrivingWorld(
   roadMat.specularIntensity = 0.16;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
-  roadMat.maxSimultaneousLights = 4;
+  roadMat.maxSimultaneousLights = 2;
   roadMat.backFaceCulling = false;
   roadMat.zOffset = -2;
   roadMesh.material = roadMat;
@@ -3216,6 +3466,8 @@ export function buildDrivingWorld(
   stripeMat.roughness = 0.48;
   stripeMat.metallic = 0.1;
 
+  const bumpMeshes: Mesh[] = [];
+  const bumpMarkMeshes: Mesh[] = [];
   const addBump = (x: number, z: number, width: number, rotY: number, height: number) => {
     const bump = MeshBuilder.CreateCylinder(
       `bump_${z}`,
@@ -3229,6 +3481,7 @@ export function buildDrivingWorld(
     bump.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
     bump.material = bumpMat;
     bump.receiveShadows = true;
+    bumpMeshes.push(bump);
 
     const marker = MeshBuilder.CreateBox(
       `bumpMark_${z}`,
@@ -3239,9 +3492,12 @@ export function buildDrivingWorld(
     marker.position.set(x, height + 0.028, z);
     marker.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
     marker.material = stripeMat;
+    bumpMarkMeshes.push(marker);
   };
   addBump(0, 34.0, 13.6, 0, 0.055);
   addBump(0, 48.0, 13.6, Math.atan(0.3), 0.065);
+  mergeStaticGroup('speedBumps', bumpMeshes, worldRoot, { receiveShadows: true });
+  mergeStaticGroup('speedBumpMarks', bumpMarkMeshes, worldRoot, { receiveShadows: false });
 
   // 7. Grand Coastal Arch Bridge Architecture + Havok Static Parapets
   const bridgeGroup = new TransformNode('CoastalBridge', scene);
@@ -3396,7 +3652,24 @@ export function buildDrivingWorld(
     const archRMesh = buildTube('archR', archPtsR, 0.46, archMat);
     const deckBarLMesh = buildTube('deckBarL', deckBarL, 0.28, concreteMat);
     const deckBarRMesh = buildTube('deckBarR', deckBarR, 0.28, concreteMat);
-    shadowCasters.push(cableBase, strutBase, archLMesh, archRMesh, deckBarLMesh, deckBarRMesh);
+    const archMerged = mergeStaticGroup('bridgeArches', [archLMesh, archRMesh], worldRoot, {
+      receiveShadows: false,
+      castShadows: false,
+    });
+    const deckMerged = mergeStaticGroup('bridgeDeckBars', [deckBarLMesh, deckBarRMesh], worldRoot, {
+      receiveShadows: false,
+      castShadows: false,
+    });
+    const bridgeMid = spine[Math.floor(spine.length / 2)] ?? spine[0];
+    if (bridgeMid) {
+      registerShadowZone(
+        bridgeMid.x,
+        bridgeMid.z,
+        155,
+        [cableBase, strutBase, archMerged, deckMerged],
+        true,
+      );
+    }
   }
 
   // 8. Low-Poly Blender Space-Frame Lattice Start/Finish Gantry & Sector Gantries
@@ -3701,7 +3974,7 @@ export function buildDrivingWorld(
             }
             m.receiveShadows = true;
             if (m.material && 'maxSimultaneousLights' in m.material) {
-              (m.material as any).maxSimultaneousLights = 4;
+              (m.material as any).maxSimultaneousLights = isStartFinish ? 4 : 2;
             }
             if (m.material instanceof PBRMaterial) {
               if (m.name.includes('SigRed')) {
@@ -3733,11 +4006,16 @@ export function buildDrivingWorld(
           }
           aplicarEstiloLowPoly(gantryMeshes, {
             isCarro: false,
-            gerarSombra: true,
+            gerarSombra: false,
             receberSombra: true,
-            shadowGenerator,
+            shadowGenerator: null,
             preserveEmissive: true,
           });
+          const gantryCasters = consolidateGlbMeshesByMaterial(`${name}_glb`, gantryMeshes, worldRoot, {
+            receiveShadows: true,
+            castShadows: false,
+          });
+          registerShadowZone(x, z, 90, gantryCasters, false);
           if (isStartFinish) {
             const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
             const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
@@ -3746,6 +4024,7 @@ export function buildDrivingWorld(
             lastScreenPhase = '';
             applyStartGantryState(prevPhase, prevLit, prevGreen, gantryStateBuf);
           }
+          freezeStaticSubtree(g, { freezeMaterials: !isStartFinish, freezeBounds: true });
         }
       })
       .catch((err) => {
@@ -3775,6 +4054,7 @@ export function buildDrivingWorld(
       bannerB.position.set(0, 7.45, -0.56);
       bannerB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       bannerB.material = bannerMat;
+      mergeStaticGroup(`${name}_banners`, [bannerF, bannerB], worldRoot, { receiveShadows: false });
 
       // Single centered digital chronometer panel (MM:SS.cc) replacing the 3 split displays (00 0:00 00)
       startChronoTex = new DynamicTexture(
@@ -3813,6 +4093,9 @@ export function buildDrivingWorld(
       chronoScreenB.position.set(0, 5.82, -0.265);
       chronoScreenB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       chronoScreenB.material = chronoMat;
+      mergeStaticGroup(`${name}_chronoFB`, [chronoScreenF, chronoScreenB], worldRoot, {
+        receiveShadows: false,
+      });
 
       // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the centered chronometer
       const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
@@ -3820,6 +4103,7 @@ export function buildDrivingWorld(
       bridgeHousingMat.roughness = 0.48;
       bridgeHousingMat.metallic = 0.5;
 
+      const housingParts: Mesh[] = [];
       const lightBarY = 4.34;
       const lightBar = MeshBuilder.CreateBox(
         `${name}_lightBar`,
@@ -3829,6 +4113,7 @@ export function buildDrivingWorld(
       lightBar.parent = g;
       lightBar.position.set(0, lightBarY, -0.56);
       lightBar.material = bridgeHousingMat;
+      housingParts.push(lightBar);
 
       for (const hx of [-1.75, 1.75]) {
         const hanger = MeshBuilder.CreateBox(
@@ -3839,6 +4124,7 @@ export function buildDrivingWorld(
         hanger.parent = g;
         hanger.position.set(hx, 4.88, -0.4);
         hanger.material = bridgeHousingMat;
+        housingParts.push(hanger);
       }
 
       const podOffsets = [-2.2, -1.1, 0, 1.1, 2.2];
@@ -3853,6 +4139,7 @@ export function buildDrivingWorld(
         visor.position.set(px, lightBarY, -0.78);
         visor.rotation.x = Math.PI * 0.5;
         visor.material = bridgeHousingMat;
+        housingParts.push(visor);
 
         const podMat = new PBRMaterial(`${name}_podMat_${idx}`, scene);
         podMat.albedoColor = Color3.FromHexString('#1e2028');
@@ -3872,6 +4159,9 @@ export function buildDrivingWorld(
         lens.rotation.x = Math.PI * 0.5;
         lens.material = podMat;
       }
+      mergeStaticGroup(`${name}_lightBridgeHousing`, housingParts, worldRoot, {
+        receiveShadows: false,
+      });
 
       if (!isSoftwareGl) {
         startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY, -1.8), scene);
@@ -3920,6 +4210,7 @@ export function buildDrivingWorld(
       signB.position.set(0, 7.45, -0.58);
       signB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       signB.material = signMat;
+      mergeStaticGroup(`${name}_signFB`, [signF, signB], worldRoot, { receiveShadows: false });
     }
   };
 
@@ -3975,6 +4266,7 @@ export function buildDrivingWorld(
   gridLineMat.metallic = 0.05;
   gridLineMat.zOffset = -3;
 
+  const gridBarMeshes: Mesh[] = [];
   for (const [gx, gz] of [
     [-3.2, 15.2],
     [3.2, 12.7],
@@ -3990,7 +4282,9 @@ export function buildDrivingWorld(
     boxBar.parent = worldRoot;
     boxBar.position.set(gx, groundHeightAt(gx, gz) + 0.048, gz);
     boxBar.material = gridLineMat;
+    gridBarMeshes.push(boxBar);
   }
+  mergeStaticGroup('gridBars', gridBarMeshes, worldRoot, { receiveShadows: false });
 
   // 8c. Low-Poly Trackside Grandstand Stadium generated via Blender CLI
   const grandstand = new TransformNode('Grandstand', scene);
@@ -4006,15 +4300,21 @@ export function buildDrivingWorld(
         rootMesh.position.set(0, 0, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 4;
+            (m.material as any).maxSimultaneousLights = 2;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
-          shadowGenerator,
+          shadowGenerator: null,
         });
+        const gsCasters = consolidateGlbMeshesByMaterial('grandstand', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+        });
+        registerShadowZone(18.5, 22, 92, gsCasters, false);
+        freezeStaticSubtree(grandstand, { freezeMaterials: false, freezeBounds: true });
       }
     })
     .catch((err) => {
@@ -4034,14 +4334,14 @@ export function buildDrivingWorld(
         rootMesh.position.set(0, 0, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 4;
+            (m.material as any).maxSimultaneousLights = 2;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
-          shadowGenerator,
+          shadowGenerator: null,
         });
         for (const m of result.meshes) {
           if (m.name.includes('Body') && m.material instanceof PBRMaterial) {
@@ -4050,6 +4350,12 @@ export function buildDrivingWorld(
             m.material.metallic = 0.0;
           }
         }
+        const gsBarCasters = consolidateGlbMeshesByMaterial('gsBarrier', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+        });
+        registerShadowZone(18.5, 22, 92, gsBarCasters, false);
+        freezeStaticSubtree(gsBarrierHolder, { freezeMaterials: false, freezeBounds: true });
       }
     })
     .catch((err) => {
@@ -4069,7 +4375,7 @@ export function buildDrivingWorld(
         rootMesh.position.set(0, 0, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 4;
+            (m.material as any).maxSimultaneousLights = 2;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
@@ -4078,6 +4384,12 @@ export function buildDrivingWorld(
           receberSombra: true,
           shadowGenerator,
         });
+        consolidateGlbMeshesByMaterial('gsFence', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+          shadowGenerator,
+        });
+        freezeStaticSubtree(gsFenceHolder, { freezeMaterials: false, freezeBounds: true });
       }
     })
     .catch((err) => {
@@ -4119,19 +4431,24 @@ export function buildDrivingWorld(
   catwalk.parent = tower;
   catwalk.position.set(0, 7.8, 0);
   catwalk.material = steelMat;
+  mergeStaticGroup('towerSteelFrame', [towerShaft, catwalk], worldRoot, { receiveShadows: false });
 
   // Catwalk yellow safety railing
+  const towerRails: Mesh[] = [];
   for (const s of [-2.45, 2.45]) {
     const railZ = MeshBuilder.CreateBox(`towerRailZ_${s}`, { width: 5.1, height: 0.95, depth: 0.08 }, scene);
     railZ.parent = tower;
     railZ.position.set(0, 8.35, s);
     railZ.material = yellowSafetyMat;
+    towerRails.push(railZ);
 
     const railX = MeshBuilder.CreateBox(`towerRailX_${s}`, { width: 0.08, height: 0.95, depth: 5.1 }, scene);
     railX.parent = tower;
     railX.position.set(s, 8.35, 0);
     railX.material = yellowSafetyMat;
+    towerRails.push(railX);
   }
+  mergeStaticGroup('towerSafetyRails', towerRails, worldRoot, { receiveShadows: false });
 
   // Level 3: Panoramic Hexagonal Observation Bridge with Outward-Angled Tinted Glass
   const boothCore = MeshBuilder.CreateCylinder(
@@ -4173,6 +4490,7 @@ export function buildDrivingWorld(
   dish.parent = tower;
   dish.position.set(0.65, 12.8, 0.4);
   dish.material = aluminumMat;
+  mergeStaticGroup('towerMastAndDish', [towerMast, dish], worldRoot, { receiveShadows: false });
 
   // Dual flashing hazard beacons
   const towerBeaconL = MeshBuilder.CreateSphere('towerBeaconL', { diameter: 0.42, segments: 8 }, scene);
@@ -4205,6 +4523,9 @@ export function buildDrivingWorld(
   towerSignApproach.position.set(-1.82, 5.6, 0);
   towerSignApproach.rotationQuaternion = Quaternion.RotationYawPitchRoll(-Math.PI * 0.5, 0, 0);
   towerSignApproach.material = towerSignMat;
+  mergeStaticGroup('towerSigns_signF', [towerSignTrack, towerSignApproach], worldRoot, {
+    receiveShadows: false,
+  });
 
   addBoxCol('towerCol', 15.5, towerY + 3.5, -4, 5.4, 9, 5.4, -Math.PI * 0.5);
 
@@ -4227,14 +4548,14 @@ export function buildDrivingWorld(
   pitWallSponsorMat.albedoTexture = createCircuitSponsorStripTexture(scene, 'pitWallSponsorTex', maxAniso, 4);
   pitWallSponsorMat.roughness = 0.44;
   pitWallSponsorMat.metallic = 0.08;
-  pitWallSponsorMat.maxSimultaneousLights = 4;
+  pitWallSponsorMat.maxSimultaneousLights = 2;
 
   const pitSponsorFascia = MeshBuilder.CreateBox('pitSponsorFascia', { width: 0.86, height: 0.98, depth: 61.6 }, scene);
   pitSponsorFascia.parent = pitWall;
   pitSponsorFascia.position.set(0, 0.02, 0);
   pitSponsorFascia.material = pitWallSponsorMat;
   pitSponsorFascia.receiveShadows = true;
-  shadowCasters.push(pitWall, pitCap, pitSponsorFascia);
+  registerShadowZone(9.4, 12, 92, [pitWall], true);
 
   // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall
   SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
@@ -4245,7 +4566,7 @@ export function buildDrivingWorld(
         rootMesh.position.set(0, 0.67, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 4;
+            (m.material as any).maxSimultaneousLights = 2;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
@@ -4254,6 +4575,12 @@ export function buildDrivingWorld(
           receberSombra: true,
           shadowGenerator,
         });
+        consolidateGlbMeshesByMaterial('pitWallFence', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+          shadowGenerator,
+        });
+        freezeStaticSubtree(pitWall, { freezeMaterials: false, freezeBounds: true });
       }
     })
     .catch((err) => {
@@ -4265,19 +4592,26 @@ export function buildDrivingWorld(
     { name: 'westPitWallSouth', zCenter: -18.2, depth: 8.2, uScale: 1 },
     { name: 'westPitWallNorth', zCenter: 29.0, depth: 18.0, uScale: 2 },
   ];
+  const pitSponsorMeshes: Mesh[] = [pitSponsorFascia];
+  const pitCapMeshes: Mesh[] = [pitCap];
   for (const seg of westWallSegments) {
     const wy = groundHeightAt(-10.8, seg.zCenter);
+    const wWallAnchor = new TransformNode(`${seg.name}_anchor`, scene);
+    wWallAnchor.parent = worldRoot;
+    wWallAnchor.position.set(-10.8, wy + 0.55, seg.zCenter);
+
     const wWall = MeshBuilder.CreateBox(`${seg.name}_body`, { width: 0.68, height: 1.1, depth: seg.depth }, scene);
-    wWall.parent = worldRoot;
-    wWall.position.set(-10.8, wy + 0.55, seg.zCenter);
+    wWall.parent = wWallAnchor;
+    wWall.position.set(0, 0, 0);
     wWall.material = pitWallSponsorMat;
     wWall.receiveShadows = true;
+    pitSponsorMeshes.push(wWall);
 
     const wCap = MeshBuilder.CreateBox(`${seg.name}_cap`, { width: 0.74, height: 0.1, depth: seg.depth }, scene);
-    wCap.parent = wWall;
+    wCap.parent = wWallAnchor;
     wCap.position.set(0, 0.6, 0);
     wCap.material = redTrimMat;
-    shadowCasters.push(wWall, wCap);
+    pitCapMeshes.push(wCap);
 
     const fenceModel = seg.name === 'westPitWallSouth' ? 'west_pit_fence_south.glb' : 'west_pit_fence_north.glb';
     SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fenceModel, scene)
@@ -4285,14 +4619,14 @@ export function buildDrivingWorld(
         const rootMesh = result.meshes[0];
         if (rootMesh) {
           const wFenceHolder = new TransformNode(`${seg.name}_fenceHolder`, scene);
-          wFenceHolder.parent = wWall;
+          wFenceHolder.parent = wWallAnchor;
           wFenceHolder.position.set(0, 0.65, 0);
           wFenceHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
           rootMesh.parent = wFenceHolder;
           rootMesh.position.set(0, 0, 0);
           for (const m of result.meshes) {
             if (m.material && 'maxSimultaneousLights' in m.material) {
-              (m.material as any).maxSimultaneousLights = 4;
+              (m.material as any).maxSimultaneousLights = 2;
             }
           }
           aplicarEstiloLowPoly(result.meshes, {
@@ -4301,12 +4635,27 @@ export function buildDrivingWorld(
             receberSombra: true,
             shadowGenerator,
           });
+          consolidateGlbMeshesByMaterial(seg.name, result.meshes, worldRoot, {
+            receiveShadows: true,
+            castShadows: false,
+            shadowGenerator,
+          });
+          freezeStaticSubtree(wFenceHolder, { freezeMaterials: false, freezeBounds: true });
         }
       })
       .catch((err) => {
         console.error(`Failed to load ${fenceModel} from Blender:`, err);
       });
   }
+  const pitSponsorMerged = mergeStaticGroup('pitSponsorWalls', pitSponsorMeshes, worldRoot, {
+    receiveShadows: true,
+    castShadows: false,
+  });
+  const pitCapsMerged = mergeStaticGroup('pitWallCaps', pitCapMeshes, worldRoot, {
+    receiveShadows: false,
+    castShadows: false,
+  });
+  registerShadowZone(0, 10, 92, [pitSponsorMerged, pitCapsMerged], true);
 
   // Heavy-duty wrapped tire barrier bundles (3 layers of tires)
   const tireMesh = MeshBuilder.CreateCylinder(
@@ -4337,7 +4686,7 @@ export function buildDrivingWorld(
   }
   tireMesh.receiveShadows = true;
   applyThinInstances(tireMesh, tireInstances);
-  shadowCasters.push(tireMesh);
+  registerShadowZone(0, 10, 92, [tireMesh], true);
   addBoxCol('tireRowEast', 10.4, 1.5, 9, 1.1, 4, 58);
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
@@ -4362,10 +4711,16 @@ export function buildDrivingWorld(
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
-          shadowGenerator,
+          shadowGenerator: null,
         });
+        const garageCasters = consolidateGlbMeshesByMaterial('pitGarage', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+        });
+        registerShadowZone(24.5, 4.0, 95, garageCasters, false);
+        freezeStaticSubtree(garageNode, { freezeMaterials: false, freezeBounds: true });
       }
     })
     .catch((err) => {
@@ -4469,19 +4824,30 @@ export function buildDrivingWorld(
         bulbMesh.scaling.set(1, 1, 1);
         bulbMesh.material = bridgeAmberMat;
       }
-      const lampMeshes = [poleMesh, bulbMesh].filter((m): m is Mesh => m !== null);
-      aplicarEstiloLowPoly(lampMeshes, {
-        isCarro: false,
-        gerarSombra: true,
-        receberSombra: true,
-        shadowGenerator,
-      });
+      if (poleMesh) {
+        aplicarEstiloLowPoly([poleMesh], {
+          isCarro: false,
+          gerarSombra: true,
+          receberSombra: true,
+          shadowGenerator,
+        });
+      }
+      if (bulbMesh) {
+        aplicarEstiloLowPoly([bulbMesh], {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: false,
+          shadowGenerator: null,
+        });
+      }
       if (poleMesh) {
         destructibleWorld.registerLampTemplates(poleMesh, bulbMesh, lampInstances.length);
         applyThinInstances(poleMesh, lampInstances, true, false);
+        freezeStaticSubtree(poleMesh, { freezeMaterials: true, freezeBounds: false });
       }
       if (bulbMesh) {
         applyThinInstances(bulbMesh, lampInstances, true, false);
+        freezeStaticSubtree(bulbMesh, { freezeMaterials: true, freezeBounds: false });
       }
       destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
     })
@@ -4518,7 +4884,7 @@ export function buildDrivingWorld(
   }
   loadThinInstancedGlb(scene, worldRoot, 'canyon_mesa.glb', () => mesaInstances, {
     shadowGenerator,
-    castShadows: true,
+    castShadows: false,
     receiveShadows: true,
   });
 
@@ -4993,6 +5359,7 @@ export function buildDrivingWorld(
         }
         for (const tm of templates) {
           applyThinInstances(tm, guardrailInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -5031,6 +5398,7 @@ export function buildDrivingWorld(
         });
         for (const tm of templates) {
           applyThinInstances(tm, wBeamInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -5069,6 +5437,7 @@ export function buildDrivingWorld(
         });
         for (const tm of templates) {
           applyThinInstances(tm, catchFenceInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -5121,7 +5490,6 @@ export function buildDrivingWorld(
   chevPanelRightMesh.material = chevRightMat;
   applyThinInstances(chevPanelRightMesh, chevronRightInstances, true, false);
   chevPanelRightMesh.receiveShadows = true;
-  shadowCasters.push(chevPostMesh, chevPanelLeftMesh, chevPanelRightMesh);
 
   destructibleWorld.bindChevronMeshes(
     chevPostMesh,
@@ -5158,7 +5526,6 @@ export function buildDrivingWorld(
     brd.position.set(0, 2.1, 0);
     brd.material = bMat;
     brd.receiveShadows = true;
-    shadowCasters.push(pst, brd);
     destructibleWorld.registerProp({
       kind: 'distBoard',
       x,
@@ -5308,11 +5675,13 @@ export function buildDrivingWorld(
   addBoxCol('dinerBodyCol', -25.8, dinerY + 2.0, -78, 6.8, 4.2, 12.0);
 
   // Ribbed stainless steel accent trim bands
+  const dinerRedMeshes: Mesh[] = [];
   for (let yb = 0.5; yb <= 3.4; yb += 0.95) {
     const strip = MeshBuilder.CreateBox(`dinerRib_${yb}`, { width: 12.1, height: 0.12, depth: 6.9 }, scene);
     strip.parent = diner;
     strip.position.set(0, yb, -3.8);
     strip.material = redTrimMat;
+    dinerRedMeshes.push(strip);
   }
 
   // Glowing panoramic diner windows with warm interior booth lighting
@@ -5331,35 +5700,45 @@ export function buildDrivingWorld(
   dinerCanopy.parent = diner;
   dinerCanopy.position.set(0, 4.0, 2.4);
   dinerCanopy.material = redTrimMat;
+  dinerRedMeshes.push(dinerCanopy);
 
   // Canopy support columns
+  const dinerColMeshes: Mesh[] = [];
   for (const cx of [-5.6, 5.6]) {
     const col = MeshBuilder.CreateCylinder(`dinerCol_${cx}`, { diameter: 0.32, height: 4.0, tessellation: 10 }, scene);
     col.parent = diner;
     col.position.set(cx, 2.0, 2.4);
     col.material = aluminumMat;
+    dinerColMeshes.push(col);
     addCylCol(`dinerColPhys_${cx}`, -19.6, dinerY + 2.0, -78 - cx, 0.25, 4.0);
   }
+  mergeStaticGroup('dinerColumns', dinerColMeshes, worldRoot, { receiveShadows: false });
 
   // Dual vintage 1970s twin-globe gas pumps with price dials & hoses
+  const dinerGlowMeshes: Mesh[] = [];
   for (const px of [-2.4, 2.4]) {
     const pumpBase = MeshBuilder.CreateBox(`dinerPumpBase_${px}`, { width: 0.85, height: 1.8, depth: 0.65 }, scene);
     pumpBase.parent = diner;
     pumpBase.position.set(px, 1.0, 2.4);
     pumpBase.material = redTrimMat;
+    dinerRedMeshes.push(pumpBase);
 
-    // Glowing glass brand globe atop pump
+    // Glowing glass brand globe atop pump (parented to diner so pumpBase merges cleanly)
     const globe = MeshBuilder.CreateSphere(`dinerGlobe_${px}`, { diameter: 0.44, segments: 8 }, scene);
-    globe.parent = pumpBase;
-    globe.position.set(0, 1.15, 0);
+    globe.parent = diner;
+    globe.position.set(px, 2.15, 2.4);
     globe.material = bridgeAmberMat;
+    dinerGlowMeshes.push(globe);
 
     const dial = MeshBuilder.CreateBox(`dinerDial_${px}`, { width: 0.55, height: 0.45, depth: 0.72 }, scene);
-    dial.parent = pumpBase;
-    dial.position.set(0, 0.42, 0);
+    dial.parent = diner;
+    dial.position.set(px, 1.42, 2.4);
     dial.material = bridgeAmberMat;
+    dinerGlowMeshes.push(dial);
     addCylCol(`dinerPumpPhys_${px}`, -19.6, dinerY + 1.0, -78 - px, 0.55, 2.2);
   }
+  mergeStaticGroup('dinerRedTrim', dinerRedMeshes, worldRoot, { receiveShadows: false });
+  mergeStaticGroup('dinerGlobeDials', dinerGlowMeshes, worldRoot, { receiveShadows: false });
 
   const dinerSignTex = createSignTexture(
     scene,
@@ -5389,11 +5768,13 @@ export function buildDrivingWorld(
   woodMat.roughness = 0.88;
   woodMat.metallic = 0.02;
 
+  const overlookWoodMeshes: Mesh[] = [];
   const deck = MeshBuilder.CreateBox('overlookDeck', { width: 15.0, height: 0.38, depth: 7.2 }, scene);
   deck.parent = overlook;
   deck.position.set(0, 0.2, 0);
   deck.material = woodMat;
   deck.receiveShadows = true;
+  overlookWoodMeshes.push(deck);
 
   // Timber handrails & balusters
   for (let rx = -6.8; rx <= 6.8; rx += 1.7) {
@@ -5401,11 +5782,13 @@ export function buildDrivingWorld(
     rPost.parent = overlook;
     rPost.position.set(rx, 0.9, 3.4);
     rPost.material = woodMat;
+    overlookWoodMeshes.push(rPost);
   }
   const topRail = MeshBuilder.CreateBox('overlookRail', { width: 14.4, height: 0.14, depth: 0.18 }, scene);
   topRail.parent = overlook;
   topRail.position.set(0, 1.48, 3.4);
   topRail.material = woodMat;
+  overlookWoodMeshes.push(topRail);
 
   // Tourist coin observation telescope
   const telescope = new TransformNode('telescope', scene);
@@ -5443,17 +5826,21 @@ export function buildDrivingWorld(
     sPost.parent = overlook;
     sPost.position.set(sx, 1.5, -3.0);
     sPost.material = woodMat;
+    overlookWoodMeshes.push(sPost);
   }
+  mergeStaticGroup('overlookTimber', overlookWoodMeshes, worldRoot, { receiveShadows: true });
   addBoxCol('overlookCol', 240, overlookY + 1.5, 526, 15.0, 4.5, 7.2);
 
   // 17. Coastal Bay Wooden Pier, Moored Sailboat & Spiral Striped Lighthouse
   const pier = new TransformNode('CoastalPier', scene);
   pier.parent = worldRoot;
   pier.position.set(422, WATER_LEVEL, -140);
+  const pierWoodMeshes: Mesh[] = [];
   const pierDeck = MeshBuilder.CreateBox('pierDeck', { width: 26, height: 0.32, depth: 4.2 }, scene);
   pierDeck.parent = pier;
   pierDeck.position.set(11, 0.75, 0);
   pierDeck.material = woodMat;
+  pierWoodMeshes.push(pierDeck);
 
   for (let px = 0; px <= 22; px += 4.2) {
     for (const pz of [-1.8, 1.8]) {
@@ -5465,8 +5852,10 @@ export function buildDrivingWorld(
       piling.parent = pier;
       piling.position.set(px, -0.4, pz);
       piling.material = woodMat;
+      pierWoodMeshes.push(piling);
     }
   }
+  mergeStaticGroup('coastalPierTimber', pierWoodMeshes, worldRoot, { receiveShadows: false });
 
   const dockLantern = MeshBuilder.CreateSphere('dockLantern', { diameter: 0.48, segments: 8 }, scene);
   dockLantern.parent = pier;
@@ -5497,6 +5886,7 @@ export function buildDrivingWorld(
   cabin.parent = boat;
   cabin.position.set(0, 0.95, -0.4);
   cabin.material = whiteMat;
+  mergeStaticGroup('boatBody', [hull, cabin], worldRoot, { receiveShadows: false });
 
   const mast = MeshBuilder.CreateCylinder(
     'boatMast',
@@ -5547,6 +5937,7 @@ export function buildDrivingWorld(
   lhUpper.parent = lighthouse;
   lhUpper.position.set(0, 16.2, 0);
   lhUpper.material = whiteMat;
+  mergeStaticGroup('lhWhiteShaft', [lhLower, lhUpper], worldRoot, { receiveShadows: false });
 
   const lhLantern = MeshBuilder.CreateCylinder('lhLantern', { diameter: 2.5, height: 2.2, tessellation: 12 }, scene);
   lhLantern.parent = lighthouse;
@@ -5557,6 +5948,7 @@ export function buildDrivingWorld(
   lhCap.parent = lighthouse;
   lhCap.position.set(0, 20.9, 0);
   lhCap.material = redTrimMat;
+  mergeStaticGroup('lhRedParts', [lhBand, lhCap], worldRoot, { receiveShadows: false });
   addCylCol('lighthouseCol', 585, lhBaseY + 6, -195, 4.0, 13);
 
   // 18. ThinInstanced Low-Poly Rocks/Boulders, Bush Shrubs & Grass Tufts generated via Blender CLI
@@ -5880,6 +6272,8 @@ export function buildDrivingWorld(
   const updateProximityCulling = (playerX: number, playerZ: number) => {
     trackedPlayerX = playerX;
     trackedPlayerZ = playerZ;
+    shadowPlayerX = playerX;
+    shadowPlayerZ = playerZ;
     const nearPit = Math.abs(playerX - 20) < 75 && Math.abs(playerZ - 4) < 85;
     if (nearPit !== pitLightsEnabled) {
       pitLightsEnabled = nearPit;
@@ -5893,7 +6287,28 @@ export function buildDrivingWorld(
         startSignalLight.setEnabled(false);
       }
     }
+    if (shadowGenerator) {
+      for (let i = 0; i < shadowZones.length; i++) {
+        const zone = shadowZones[i];
+        const dx = playerX - zone.x;
+        const dz = playerZ - zone.z;
+        const inRange = dx * dx + dz * dz <= zone.radiusSq;
+        if (inRange !== zone.active) {
+          zone.active = inRange;
+          for (let m = 0; m < zone.meshes.length; m++) {
+            if (inRange) {
+              shadowGenerator.addShadowCaster(zone.meshes[m], false);
+            } else {
+              shadowGenerator.removeShadowCaster(zone.meshes[m], false);
+            }
+          }
+        }
+      }
+    }
   };
+
+  freezeStaticSubtree(worldRoot, { freezeMaterials: true, freezeBounds: true });
+  freezeStaticSubtree(colliderRoot, { freezeMaterials: false, freezeBounds: true });
 
   return {
     waterTex,

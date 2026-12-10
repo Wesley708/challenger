@@ -226,7 +226,7 @@ export class SkidMarkSystem {
       const rootPos = src.root.position;
       const dxCam = rootPos.x - camPos.x;
       const dzCam = rootPos.z - camPos.z;
-      if (!src.isPlayer && dxCam * dxCam + dzCam * dzCam > 155 * 155) {
+      if (!src.isPlayer && dxCam * dxCam + dzCam * dzCam > 95 * 95) {
         const cursors = this.tireCursors.get(src.id);
         if (cursors) {
           for (let t = 0; t < cursors.length; t++) {

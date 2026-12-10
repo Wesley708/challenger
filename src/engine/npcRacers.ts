@@ -1179,7 +1179,7 @@ export class NpcRacerManager {
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
     mat.zOffset = -4;
-    mat.maxSimultaneousLights = 4;
+    mat.maxSimultaneousLights = 2;
 
     lineMesh.material = mat;
     this.racingLineMesh = lineMesh;
@@ -1459,8 +1459,8 @@ export class NpcRacerManager {
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
         Boolean(shadowGenerator) &&
-        Math.abs(spec.startX) <= 64 &&
-        Math.abs(spec.startZ) <= 64;
+        Math.abs(spec.startX) <= 54 &&
+        Math.abs(spec.startZ) <= 54;
       for (const mesh of root.getChildMeshes(false)) {
         if (isCarShadowCasterMesh(mesh, prefix)) {
           npcShadowCasters.push(mesh);
@@ -1520,16 +1520,17 @@ export class NpcRacerManager {
     if (!shadowGenerator) return;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      const inRange =
-        Math.abs(npc.controller.pos.x - playerX) <= 64 &&
-        Math.abs(npc.controller.pos.z - playerZ) <= 64;
-      if (inRange === npc.inShadowRange) continue;
-      npc.inShadowRange = inRange;
-      for (let m = 0; m < npc.shadowCasters.length; m++) {
-        if (inRange) {
-          shadowGenerator.addShadowCaster(npc.shadowCasters[m], false);
-        } else {
-          shadowGenerator.removeShadowCaster(npc.shadowCasters[m], false);
+      const dx = Math.abs(npc.controller.pos.x - playerX);
+      const dz = Math.abs(npc.controller.pos.z - playerZ);
+      const inRange = npc.runtimeEnabled && dx <= 54 && dz <= 54;
+      if (inRange !== npc.inShadowRange) {
+        npc.inShadowRange = inRange;
+        for (let m = 0; m < npc.shadowCasters.length; m++) {
+          if (inRange) {
+            shadowGenerator.addShadowCaster(npc.shadowCasters[m], false);
+          } else {
+            shadowGenerator.removeShadowCaster(npc.shadowCasters[m], false);
+          }
         }
       }
     }

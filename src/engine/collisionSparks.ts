@@ -37,8 +37,8 @@ interface SparkParticle {
   seed: number;
 }
 
-const MAX_SPARKS_DESKTOP = 260;
-const MAX_SPARKS_LOW = 140;
+const MAX_SPARKS_DESKTOP = 78;
+const MAX_SPARKS_LOW = 42;
 const SPARK_GRAVITY = -16.5;
 
 const _dir = new Vector3();
@@ -187,13 +187,14 @@ export class CollisionSparksSystem {
     return oldest;
   }
 
-  public emit(ev: CollisionSparkEvent, isPlayer = true) {
-    if (!ev.active || ev.deltaV <= 1.15) return;
+  public emit(ev: CollisionSparkEvent, isPlayer = true, countScale = 1.0) {
+    if (!ev.active || ev.deltaV <= 1.15 || countScale <= 0) return;
 
     const strength = Math.max(0.25, Math.min(1.6, (ev.deltaV - 1.0) / 5.5 + ev.scrapeFactor * 0.45));
-    const baseCount = isPlayer
+    const rawCount = isPlayer
       ? Math.min(18, Math.max(12, Math.round(12 + Math.min(6, Math.max(0, strength - 0.15) * 4.8))))
       : Math.min(14, Math.max(6, Math.round(6 + Math.min(8, strength * 5.2))));
+    const baseCount = Math.max(1, Math.round(rawCount * 0.3 * countScale));
 
     const carSpeed = Math.hypot(ev.carVx, ev.carVz);
     const invCarSpd = carSpeed > 0.5 ? 1 / carSpeed : 0;
@@ -273,7 +274,7 @@ export class CollisionSparksSystem {
       const dx = s.pos.x - camPos.x;
       const dy = s.pos.y - camPos.y;
       const dz = s.pos.z - camPos.z;
-      if (dx * dx + dy * dy + dz * dz > 160 * 160) {
+      if (dx * dx + dy * dy + dz * dz > 95 * 95) {
         continue;
       }
 

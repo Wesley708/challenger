@@ -90,6 +90,7 @@ const _camCurPos = new Vector3();
 const _camCurTarget = new Vector3();
 const _camSetPos = new Vector3();
 const _camSetTarget = new Vector3();
+const _camForwardSpark = new Vector3();
 const _camRollMatrix = new Matrix();
 const _groundSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 
@@ -121,6 +122,7 @@ export class ChallengerStudioScene {
   private callbacks: StudioSceneCallbacks;
   private isSoftwareGl: boolean;
   private isMobile: boolean;
+  private useFxaaPipeline: boolean;
   private canvas: HTMLCanvasElement;
   private engine: Engine;
   private scene: Scene;
@@ -297,6 +299,12 @@ export class ChallengerStudioScene {
   private paused = false;
   private pauseStartedMs = 0;
   private lastGantryChronoDrawMs = 0;
+  private drsRatio = 1;
+  private drsWarmupSec = 1.6;
+  private drsCooldownSec = 0;
+  private drsAvgFrameMs = 16.67;
+  private drsLowPerfSec = 0;
+  private drsHighPerfSec = 0;
 
   constructor(container: HTMLElement, callbacks: StudioSceneCallbacks) {
     this.container = container;
@@ -307,6 +315,9 @@ export class ChallengerStudioScene {
       window.innerWidth < 1024 ||
       (navigator.maxTouchPoints ?? 0) > 0;
 
+    this.useFxaaPipeline = !this.isSoftwareGl && !this.isMobile;
+    const useNativeAntialias = !this.useFxaaPipeline;
+
     this.canvas = document.createElement('canvas');
     this.canvas.style.display = 'block';
     this.canvas.style.width = '100%';
@@ -315,10 +326,10 @@ export class ChallengerStudioScene {
     this.canvas.style.outline = 'none';
     container.appendChild(this.canvas);
 
-    this.engine = new Engine(this.canvas, !this.isSoftwareGl, {
+    this.engine = new Engine(this.canvas, useNativeAntialias, {
       preserveDrawingBuffer: false,
       stencil: false,
-      antialias: !this.isSoftwareGl && !this.isMobile,
+      antialias: useNativeAntialias,
       powerPreference: 'high-performance',
       failIfMajorPerformanceCaveat: false,
     });
@@ -334,10 +345,8 @@ export class ChallengerStudioScene {
       this.engine.disableUniformBuffers = true;
     }
 
-    const dpr = this.isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25);
-    this.engine.setHardwareScalingLevel(1 / dpr);
+    this.drsRatio = 1;
+    this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
     this.engine.doNotHandleContextLost = false;
 
     this.scene = new Scene(this.engine);
@@ -455,6 +464,16 @@ export class ChallengerStudioScene {
         this.shadowGenerator.bias = 0.00018;
         this.shadowGenerator.normalBias = 0.014;
         this.shadowGenerator.setDarkness(0.0);
+
+        const shadowMap = this.shadowGenerator.getShadowMap();
+        if (shadowMap) {
+          shadowMap.refreshRate = 2;
+          shadowMap.onBeforeBindObservable.add(() => {
+            if (this.disposed || !this.controller) return;
+            const { pos } = this.controller;
+            this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+          });
+        }
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
@@ -542,49 +561,63 @@ export class ChallengerStudioScene {
       // 3. Peripheral high-speed wind streaks (> 115 km/h)
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
-      // --- 5. GLOW LAYER (BRILHO DAS LANTERNAS E POSTES) ---
-      if (!this.isSoftwareGl && !this.isMobile) {
+      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (16-bit half-float e blur otimizado) ---
+      if (this.useFxaaPipeline) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureFixedSize: 256,
-          blurKernelSize: 16,
+          mainTextureFixedSize: 192,
+          blurKernelSize: 10,
+          mainTextureSamples: 1,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.intensity = 0.56;
+        this.glowLayer.intensity = 0.6;
         this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
+          if (
+            !mesh.isEnabled() ||
+            !mesh.isVisible ||
+            (!(material instanceof PBRMaterial) && !(material instanceof StandardMaterial))
+          ) {
+            result.set(0, 0, 0, 1);
+            return;
+          }
+          const ec = material.emissiveColor;
+          const hasEmissiveColor = Boolean(ec && (ec.r > 0.001 || ec.g > 0.001 || ec.b > 0.001));
+          const hasEmissiveTexture = Boolean(material.emissiveTexture);
+          if (!hasEmissiveColor && !hasEmissiveTexture) {
+            result.set(0, 0, 0, 1);
+            return;
+          }
           if (!this.shouldGlowMesh(mesh)) {
             result.set(0, 0, 0, 1);
             return;
           }
-          if (material instanceof PBRMaterial || material instanceof StandardMaterial) {
-            const ec = material.emissiveColor;
-            const intensity = material instanceof PBRMaterial ? (material.emissiveIntensity ?? 1) : 1;
-            if (ec && (ec.r > 0.001 || ec.g > 0.001 || ec.b > 0.001)) {
-              result.set(ec.r * intensity, ec.g * intensity, ec.b * intensity, material.alpha);
-              return;
-            }
-            if (material.emissiveTexture) {
-              result.set(intensity, intensity, intensity, material.alpha);
-              return;
-            }
+          const intensity = material instanceof PBRMaterial ? (material.emissiveIntensity ?? 1) : 1;
+          if (hasEmissiveColor) {
+            result.set(ec.r * intensity, ec.g * intensity, ec.b * intensity, material.alpha);
+            return;
           }
-          result.set(0, 0, 0, 1);
+          result.set(intensity, intensity, intensity, material.alpha);
         };
         this.syncGlowLayerMeshes();
-      }
 
-      // 6. Post-processing FXAA & sharpen on GPU desktop (avoid redundant 2x FP16 MSAA resolve)
-      if (!this.isSoftwareGl && !this.isMobile) {
-        this.pipeline = new DefaultRenderingPipeline('studioPipeline', true, this.scene, [this.camera]);
+        this.pipeline = new DefaultRenderingPipeline(
+          'studioPipeline',
+          supportsHalfFloat,
+          this.scene,
+          [this.camera],
+          false,
+        );
         this.pipeline.samples = 1;
         this.pipeline.fxaaEnabled = true;
         this.pipeline.bloomEnabled = false;
         this.pipeline.sharpenEnabled = true;
         this.pipeline.sharpen.edgeAmount = 0.22;
         this.pipeline.sharpen.colorAmount = 1.0;
+        this.pipeline.prepare();
+        this.pipeline.automaticBuild = true;
       }
 
       // 7. Load 1970 Dodge Challenger R/T GLB once and instantiate Player + 4 NPCs
@@ -859,12 +892,28 @@ export class ChallengerStudioScene {
 
     if (this.collisionSparks) {
       if (this.controller.pendingSpark.active) {
-        this.collisionSparks.emit(this.controller.pendingSpark, true);
+        this.collisionSparks.emit(this.controller.pendingSpark, true, 1.0);
       }
       if (this.npcManager) {
         const npcSparks = this.npcManager.getPendingSparks();
-        for (let i = 0; i < npcSparks.length; i++) {
-          this.collisionSparks.emit(npcSparks[i], false);
+        if (npcSparks.length > 0) {
+          const camPos = this.camera.globalPosition;
+          this.camera.getDirectionToRef(Vector3.Forward(), _camForwardSpark);
+          for (let i = 0; i < npcSparks.length; i++) {
+            const sp = npcSparks[i];
+            const dx = sp.worldX - camPos.x;
+            const dy = sp.worldY - camPos.y;
+            const dz = sp.worldZ - camPos.z;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 85 * 85) continue;
+            const fwdDot =
+              dx * _camForwardSpark.x +
+              dy * _camForwardSpark.y +
+              dz * _camForwardSpark.z;
+            if (fwdDot < -0.25 && distSq > 22 * 22) continue;
+            const countScale = distSq > 48 * 48 ? 0.35 : distSq > 26 * 26 ? 0.65 : 1.0;
+            this.collisionSparks.emit(sp, false, countScale);
+          }
         }
       }
       this.collisionSparks.update(dt, this.camera);
@@ -1067,14 +1116,16 @@ export class ChallengerStudioScene {
       this.waterBumpTex.vOffset = (this.waterBumpTex.vOffset + dt * 0.018) % 1;
     }
 
-    // Directional sunLight & grounded blobShadow offset follow player car
+    // Grounded blobShadow offset follows player car; sunLight position updates in lockstep with shadowMap.refreshRate = 2
     const { pos } = this.controller;
     if (this.contactShadow) {
       const groundDeltaY =
         driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), 0);
     }
-    this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+    if (!this.shadowGenerator?.getShadowMap()) {
+      this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+    }
     this.worldProximityCull?.(pos.x, pos.z);
 
     this.updateCamera(dt, telemetry);
@@ -1128,12 +1179,13 @@ export class ChallengerStudioScene {
   };
 
   private onContextRestored = () => {
+    this.drsWarmupSec = Math.max(this.drsWarmupSec, 0.8);
     this.callbacks.onContextLost(false);
   };
 
   private onResize = () => {
     if (this.disposed) return;
-    this.engine.resize();
+    this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1297,6 +1349,7 @@ export class ChallengerStudioScene {
   private shouldIncludeInGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     if (!(mesh instanceof Mesh)) return false;
     if (mesh.infiniteDistance) return false;
+
     const lower = (mesh.name || '').toLowerCase();
     if (
       lower.includes('creaselines') ||
@@ -1318,20 +1371,14 @@ export class ChallengerStudioScene {
       return false;
     }
 
-    const targetMesh: Mesh = mesh;
-    if (this.shouldGlowMesh(targetMesh)) return true;
-
-    // Include ALL opaque car meshes as black depth/color occluders in GlowLayer so headlights
-    // and taillights never bleed through the hood, bumper, wheel wells, fenders, or floorpan.
-    if (lower.startsWith('player_') || /^npc\d+_/.test(lower)) {
-      const mat = targetMesh.material;
-      if (mat && 'alpha' in mat && typeof mat.alpha === 'number' && mat.alpha < 0.99) {
-        return false;
-      }
+    if (this.shouldGlowMesh(mesh)) {
       return true;
     }
 
-    return false;
+    return (
+      lower.startsWith('player_') ||
+      /^npc\d+_/.test(lower)
+    );
   }
 
   private syncGlowLayerMeshes(): void {
@@ -1514,6 +1561,7 @@ export class ChallengerStudioScene {
         if (this.lapStartMs > 0) this.lapStartMs += delta;
       }
       this.lastTickMs = now;
+      this.drsWarmupSec = Math.max(this.drsWarmupSec, 0.8);
       if (this.audioDesired) {
         this.soundEngine.start();
         this.soundEngine.resumeIfSuspended();
@@ -1616,6 +1664,9 @@ export class ChallengerStudioScene {
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.cameraTransitionActive = true;
+    const startY = groundHeightAt(0, 0);
+    this.keyLight?.position.set(68.45, startY + 27.38, -74.77);
+    this.shadowGenerator?.getShadowMap()?.resetRefreshCounter();
   }
 
   private readInput(): CarInputState {
@@ -1979,6 +2030,63 @@ export class ChallengerStudioScene {
     this.startGantryLights.setChronoTimeMs(elapsedMs);
   }
 
+  private getMaxDrsScale(): number {
+    if (this.isSoftwareGl) return 1;
+    return Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25);
+  }
+
+  private updateDynamicResolution(rawDt: number) {
+    if (this.isSoftwareGl || this.paused || document.hidden) return;
+    if (rawDt <= 0 || rawDt > 0.15) return;
+
+    if (this.drsWarmupSec > 0) {
+      this.drsWarmupSec = Math.max(0, this.drsWarmupSec - rawDt);
+      return;
+    }
+    if (this.drsCooldownSec > 0) {
+      this.drsCooldownSec = Math.max(0, this.drsCooldownSec - rawDt);
+    }
+
+    const frameMs = rawDt * 1000;
+    const alpha = 1 - Math.exp(-3.5 * Math.min(rawDt, 0.05));
+    this.drsAvgFrameMs += (frameMs - this.drsAvgFrameMs) * alpha;
+
+    // Monitora queda abaixo de 60 FPS (> 18.0 ms) e reduz escala linear em apenas 10% a 15% (0.90 / 0.85),
+    // reduzindo a carga de pixels em até ~28%-30% sem perda perceptível e restaurando quando estabilizar.
+    if (this.drsAvgFrameMs > 18.0) {
+      this.drsLowPerfSec += rawDt;
+      this.drsHighPerfSec = 0;
+    } else if (this.drsAvgFrameMs <= 17.0) {
+      this.drsHighPerfSec += rawDt;
+      this.drsLowPerfSec = 0;
+    } else {
+      this.drsLowPerfSec = Math.max(0, this.drsLowPerfSec - rawDt * 0.5);
+      this.drsHighPerfSec = Math.max(0, this.drsHighPerfSec - rawDt * 0.5);
+    }
+
+    if (this.drsCooldownSec > 0) return;
+
+    if (this.drsLowPerfSec >= 0.55 && this.drsRatio > 0.85) {
+      const nextRatio = this.drsAvgFrameMs > 21.0 || this.drsRatio <= 0.91 ? 0.85 : 0.90;
+      if (nextRatio < this.drsRatio - 0.005) {
+        this.drsRatio = nextRatio;
+        this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+      }
+      this.drsLowPerfSec = 0;
+      this.drsHighPerfSec = 0;
+      this.drsCooldownSec = 1.2;
+    } else if (this.drsHighPerfSec >= 1.8 && this.drsRatio < 1.0) {
+      const nextRatio = this.drsRatio < 0.89 ? 0.90 : 1.0;
+      if (nextRatio > this.drsRatio + 0.005) {
+        this.drsRatio = nextRatio;
+        this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+      }
+      this.drsHighPerfSec = 0;
+      this.drsLowPerfSec = 0;
+      this.drsCooldownSec = 1.8;
+    }
+  }
+
   private stepSimulationAndRender() {
     if (this.disposed) return;
     if (this.paused) {
@@ -1989,6 +2097,7 @@ export class ChallengerStudioScene {
     const now = performance.now();
     const rawDt = this.lastTickMs > 0 ? (now - this.lastTickMs) / 1000 : 1 / 60;
     this.lastTickMs = now;
+    this.updateDynamicResolution(rawDt);
     const dt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
     this.latestDt = dt;
 

@@ -100,6 +100,7 @@ const _worldPt = new Vector3();
 const _worldBack = new Vector3();
 const _worldFwd = new Vector3();
 const _worldRight = new Vector3();
+const _camFwd = new Vector3();
 const _flameUp = new Vector3();
 const _flameRight = new Vector3();
 const _upRef = new Vector3(0, 1, 0);
@@ -294,6 +295,9 @@ export class VolumetricExhaustSmokeSystem {
 
   private tireAccumByVehicle = new Map<string, number>();
   private nitroFlameAccumByVehicle = new Map<string, number>();
+  private lastCamPos = new Vector3(0, 4, -10);
+  private lastCamFwd = new Vector3(0, 0, 1);
+  private hasCamPose = false;
 
   constructor(scene: Scene, _maxAniso: number, isMobile: boolean, isSoftwareGl: boolean) {
     this.maxPuffs = isMobile || isSoftwareGl ? MAX_PUFFS_LOW : MAX_PUFFS_DESKTOP;
@@ -440,6 +444,16 @@ export class VolumetricExhaustSmokeSystem {
   }
 
   public triggerBackfireFlame(src: ExhaustVehicleSource, intensity = 1.0) {
+    if (!src.isPlayer && this.hasCamPose) {
+      const rp = src.root.position;
+      const dx = rp.x - this.lastCamPos.x;
+      const dy = rp.y - this.lastCamPos.y;
+      const dz = rp.z - this.lastCamPos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > 85 * 85) return;
+      const fwdDot = dx * this.lastCamFwd.x + dy * this.lastCamFwd.y + dz * this.lastCamFwd.z;
+      if (fwdDot < -0.25 && distSq > 24 * 24) return;
+    }
     src.root.computeWorldMatrix(true);
     const anchor = src.bodyShell ?? src.root;
     anchor.computeWorldMatrix(true);
@@ -553,6 +567,10 @@ export class VolumetricExhaustSmokeSystem {
 
   public update(dt: number, camera: Camera, vehicles: ExhaustVehicleSource[]) {
     const camPos = camera.globalPosition;
+    this.lastCamPos.copyFrom(camPos);
+    camera.getDirectionToRef(Vector3.Forward(), _camFwd);
+    this.lastCamFwd.copyFrom(_camFwd);
+    this.hasCamPose = true;
     this.material.setVector3('uCameraPos', camPos);
 
     // 1. Emitir esferas facetadas low poly pelos dois escapamentos e pneus traseiros no drift
@@ -563,7 +581,13 @@ export class VolumetricExhaustSmokeSystem {
       const dyApprox = rootPos.y - camPos.y;
       const dzApprox = rootPos.z - camPos.z;
       const carDistSq = dxApprox * dxApprox + dyApprox * dyApprox + dzApprox * dzApprox;
-      if (!src.isPlayer && carDistSq > 145 * 145) {
+      const fwdDot = dxApprox * _camFwd.x + dyApprox * _camFwd.y + dzApprox * _camFwd.z;
+      if (
+        !src.isPlayer &&
+        (carDistSq > 95 * 95 || (fwdDot < -0.25 && carDistSq > 24 * 24))
+      ) {
+        this.tireAccumByVehicle.set(src.id, 0.5);
+        this.nitroFlameAccumByVehicle.set(src.id, 1.0);
         continue;
       }
 
@@ -583,11 +607,16 @@ export class VolumetricExhaustSmokeSystem {
       // Fumaça realista diretamente no contato dos pneus traseiros com o asfalto apenas quando slipRatio > 0.26 ou wheelspinSlip > 0.3
       const wheelspin = src.wheelspinSlip ?? 0;
       if (src.slipRatio > 0.26 || wheelspin > 0.3) {
-        src.root.computeWorldMatrix(true);
         const rootMat = src.root.getWorldMatrix();
         const slipMetric = Math.max(src.slipRatio - 0.26, wheelspin - 0.3, 0);
         const slipStrength = Math.max(0.15, Math.min(1, slipMetric / 0.62));
-        const distScale = src.isPlayer ? 1.0 : carDistSq > 75 * 75 ? 0.45 : 0.75;
+        const distScale = src.isPlayer
+          ? 1.0
+          : carDistSq > 60 * 60
+            ? 0.30
+            : carDistSq > 32 * 32
+              ? 0.55
+              : 0.85;
         const emitHz = (24 + slipStrength * 32) * distScale;
 
         const prevTireAcc = this.tireAccumByVehicle.get(src.id) ?? 0.65;
