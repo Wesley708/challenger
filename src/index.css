@@ -28,3 +28,19 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+@keyframes gentle-pulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 10px rgba(251, 191, 36, 0.45));
+  }
+  50% {
+    transform: scale(1.038);
+    filter: drop-shadow(0 0 24px rgba(251, 191, 36, 0.85));
+  }
+}
+
+.animate-gentle-pulse {
+  animation: gentle-pulse 1.8s ease-in-out infinite;
+}
+

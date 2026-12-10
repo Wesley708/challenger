@@ -2286,6 +2286,15 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
           </span>
         </div>
 
+        {racePhase === 'ready' && (
+          <div className="mt-1 flex items-center gap-1.5 opacity-90 transition-opacity">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping" />
+            <span className="text-[10px] sm:text-[11px] font-mono tracking-widest text-amber-200/90 font-semibold uppercase">
+              Clique para largar
+            </span>
+          </div>
+        )}
+
         {racePhase === 'countdown' && (
           <div className="mt-1.5 flex items-center gap-2">
             {[1, 2, 3, 4, 5].map((idx) => {
@@ -2323,7 +2332,7 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
           type="button"
           onClick={onStartRace}
           aria-label="Iniciar largada da corrida"
-          className="group cursor-pointer bg-transparent border-0 p-0 focus:outline-none active:scale-95 transition-transform"
+          className="group cursor-pointer bg-transparent border-0 p-0 focus:outline-none animate-gentle-pulse hover:brightness-110 active:scale-95 transition-all"
         >
           {bannerRibbon}
         </button>
