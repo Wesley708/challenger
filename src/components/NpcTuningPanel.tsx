@@ -876,7 +876,7 @@ export function NpcTuningPanel({
                     key: 'baseTopSpeedMs',
                     label: 'Velocidade Base',
                     min: 42,
-                    max: 110,
+                    max: 155,
                     step: 1,
                     fmt: (v: number) => `${Math.round(v * 3.6)} km/h`,
                   },

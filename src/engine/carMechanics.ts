@@ -1778,6 +1778,70 @@ export interface ChallengerControllerOptions {
   physPrefix?: string;
 }
 
+function buildCarUnderbodyFloorpan(
+  bodyShell: TransformNode,
+  scene: Scene,
+  prefix: string,
+  isI30: boolean,
+  wheelWellsMesh: AbstractMesh | null,
+): Mesh | null {
+  const mat = new PBRMaterial(`${prefix}Underbody_InteriorFloorMat`, scene);
+  mat.albedoColor = Color3.FromHexString('#111318');
+  mat.metallic = 0.0;
+  mat.roughness = 0.85;
+  mat.environmentIntensity = 0.28;
+  mat.specularIntensity = 0.24;
+  mat.directIntensity = 0.95;
+  mat.clearCoat.isEnabled = false;
+  mat.backFaceCulling = false;
+
+  if (wheelWellsMesh) {
+    wheelWellsMesh.material = mat;
+  }
+
+  const parts: Mesh[] = [];
+  const addPan = (
+    name: string,
+    width: number,
+    height: number,
+    depth: number,
+    y: number,
+    z: number,
+  ) => {
+    const box = MeshBuilder.CreateBox(
+      `${prefix}${name}`,
+      { width, height, depth },
+      scene,
+    );
+    box.position.set(0, y, z);
+    parts.push(box);
+  };
+
+  if (isI30) {
+    // Hot Hatch i30 N: fitted inside rocker sills (|x|>=0.711), wheel wells (|x|>=0.420), and under console/seats (y>=0.270)
+    addPan('Underbody_CabinPan', 1.48, 0.030, 1.98, 0.215, 0.0);
+    addPan('Underbody_FrontTunnelPan', 0.82, 0.030, 0.78, 0.222, 1.33);
+    addPan('Underbody_FrontApronPan', 1.28, 0.028, 0.38, 0.234, 1.86);
+    addPan('Underbody_RearAxlePan', 0.82, 0.030, 0.80, 0.222, -1.33);
+    addPan('Underbody_RearTrunkPan', 1.32, 0.028, 0.44, 0.236, -1.90);
+  } else {
+    // Dodge Challenger R/T: fitted inside rocker sills (|x|>=0.713), wheel wells (|x|>=0.440), and under console/seats (y>=0.250)
+    addPan('Underbody_CabinPan', 1.50, 0.030, 2.12, 0.224, 0.04);
+    addPan('Underbody_FrontTunnelPan', 0.86, 0.032, 0.80, 0.236, 1.45);
+    addPan('Underbody_FrontApronPan', 1.48, 0.030, 0.56, 0.246, 2.07);
+    addPan('Underbody_RearAxlePan', 0.86, 0.032, 0.86, 0.236, -1.39);
+    addPan('Underbody_RearTrunkPan', 1.46, 0.030, 0.58, 0.242, -2.07);
+  }
+
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+  if (!merged) return null;
+  merged.name = `${prefix}Underbody_Floorpan`;
+  merged.parent = bodyShell;
+  merged.material = mat;
+  merged.receiveShadows = true;
+  return merged;
+}
+
 export function extractCarRig(
   rootNode: TransformNode,
   prefix = 'player_',
@@ -1836,6 +1900,24 @@ export function extractCarRig(
     interiorGroup.setParent(bodyShell);
   }
 
+  const isI30 =
+    prefix.toLowerCase().includes('i30') ||
+    (rootNode.name || '').toLowerCase().includes('i30') ||
+    meshByName('RearHatch_Emblem') !== null;
+
+  if (bodyShell && !meshByName('Underbody_Floorpan')) {
+    const floorpan = buildCarUnderbodyFloorpan(
+      bodyShell,
+      rootNode.getScene(),
+      prefix,
+      isI30,
+      meshByName('WheelWells_Inner'),
+    );
+    if (floorpan) {
+      meshMap.set('Underbody_Floorpan', floorpan);
+    }
+  }
+
   upgradeChallengerPaintAndGlass(rootNode);
   upgradeChallengerGeometryAndOutlines(
     rootNode,
@@ -1860,7 +1942,8 @@ export function extractCarRig(
       !mat.name.includes('RacingStripe') &&
       !mat.name.includes('TailPanel_MatteBlack') &&
       !mat.name.includes('Trim_DarkAnodized') &&
-      !mat.name.includes('Tire_Rubber')
+      !mat.name.includes('Tire_Rubber') &&
+      !mat.name.includes('Underbody_InteriorFloorMat')
     ) {
       mat.environmentIntensity = 0.504;
       mat.directIntensity = 1.26;
