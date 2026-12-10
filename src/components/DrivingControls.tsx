@@ -2344,6 +2344,98 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
 });
 
 /* -------------------------------------------------------------------------- */
+/*                     FLOATING TRANSLUCENT FINISH BANNER                     */
+/* -------------------------------------------------------------------------- */
+
+interface RaceFinishBannerProps {
+  isVictory: boolean;
+  position: number;
+  totalRaceMs: number;
+  bestLapMs: number | null;
+  onRestart: () => void;
+  compact?: boolean;
+}
+
+export const RaceFinishBanner = React.memo(function RaceFinishBanner({
+  isVictory,
+  position,
+  totalRaceMs,
+  bestLapMs,
+  onRestart,
+  compact = false,
+}: RaceFinishBannerProps) {
+  const label = isVictory ? 'CHEGADA · VITÓRIA!' : `CHEGADA · ${position}º LUGAR`;
+
+  const bannerRibbon = (
+    <div
+      className={`relative flex flex-col items-center ${
+        compact ? 'w-[min(82vw,420px)]' : 'w-[min(94vw,600px)]'
+      }`}
+    >
+      {/* Top Luminous Golden Hairline */}
+      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
+
+      {/* Translucent Golden Glow Ribbon (No Dark Opaque Box) */}
+      <div
+        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.22)_16%,rgba(245,158,11,0.40)_50%,rgba(217,119,6,0.22)_84%,transparent_100%)] ${
+          compact ? 'py-2 px-5' : 'py-2.5 sm:py-3 px-8'
+        }`}
+      >
+        <div className="relative inline-block font-display font-extrabold italic uppercase tracking-[0.06em] leading-none whitespace-nowrap">
+          {/* Glowing Golden Outline & Soft Glow Layer */}
+          <span
+            aria-hidden="true"
+            className={`${
+              compact ? 'text-[22px]' : 'text-[26px] sm:text-[36px]'
+            } text-[#fff7d6] [-webkit-text-stroke:1.5px_rgba(255,251,235,0.85)] [text-shadow:0_0_18px_rgba(251,191,36,0.95),0_0_34px_rgba(245,158,11,0.72),0_2px_6px_rgba(120,53,15,0.6)]`}
+          >
+            {label}
+          </span>
+          {/* Crisp White-to-Gold Gradient Fill */}
+          <span
+            className={`absolute inset-0 ${
+              compact ? 'text-[22px]' : 'text-[26px] sm:text-[36px]'
+            } bg-gradient-to-b from-white via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent`}
+          >
+            {label}
+          </span>
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tracking-widest text-amber-100/95 font-semibold uppercase">
+          <span>TEMPO {formatRaceTime(totalRaceMs)}</span>
+          {bestLapMs !== null && (
+            <span className="text-amber-200/85">MELHOR {formatRaceTime(bestLapMs)}</span>
+          )}
+        </div>
+
+        <div className="mt-1 flex items-center gap-1.5 opacity-90 transition-opacity">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping" />
+          <span className="text-[10px] sm:text-[11px] font-mono tracking-widest text-amber-200/90 font-semibold uppercase">
+            Clique para correr novamente
+          </span>
+        </div>
+      </div>
+
+      {/* Bottom Luminous Golden Hairline */}
+      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
+    </div>
+  );
+
+  return (
+    <div className="fixed left-1/2 top-[15%] -translate-x-1/2 -translate-y-1/2 z-20 select-none pointer-events-auto transition-all duration-500 ease-out opacity-100 scale-100">
+      <button
+        type="button"
+        onClick={onRestart}
+        aria-label="Correr novamente"
+        className="group cursor-pointer bg-transparent border-0 p-0 focus:outline-none animate-gentle-pulse hover:brightness-110 active:scale-95 transition-all"
+      >
+        {bannerRibbon}
+      </button>
+    </div>
+  );
+});
+
+/* -------------------------------------------------------------------------- */
 /*                            RACE FINISH OVERLAY                             */
 /* -------------------------------------------------------------------------- */
 

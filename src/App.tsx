@@ -22,6 +22,7 @@ import {
   HurstShifterControl,
   MiniMapRadar,
   PedalsControl,
+  RaceFinishBanner,
   RaceHudStrip,
   RaceStartBanner,
   requestGyroPermissionIfNeeded,
@@ -626,8 +627,12 @@ export default function App() {
         } else {
           handleTogglePause();
         }
-      } else if (e.code === 'Enter' && loaded && !paused && telemetry.racePhase === 'ready') {
-        handleStartRace();
+      } else if (e.code === 'Enter' && loaded && !paused) {
+        if (telemetry.raceFinished) {
+          handleRestartRace();
+        } else if (telemetry.racePhase === 'ready') {
+          handleStartRace();
+        }
       } else if (e.code === 'KeyC') {
         cycleCamera();
       } else if (e.code === 'KeyM' && loaded) {
@@ -649,11 +654,13 @@ export default function App() {
     cycleDriveMode,
     flags.headlightsOn,
     handleHorn,
+    handleRestartRace,
     handleStartRace,
     handleTogglePause,
     loaded,
     npcOpen,
     paused,
+    telemetry.raceFinished,
     telemetry.racePhase,
     tuningOpen,
     updateFlags,
@@ -886,8 +893,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Center Stylized Translucent Floating Start Banner */}
-      {loaded && !paused && (
+      {/* Center Stylized Translucent Floating Start / Finish Banners */}
+      {loaded && !paused && !telemetry.raceFinished && (
         <RaceStartBanner
           racePhase={telemetry.racePhase}
           countdownLights={telemetry.countdownLights}
@@ -897,6 +904,17 @@ export default function App() {
               : telemetry.totalRaceMs
           }
           onStartRace={handleStartRace}
+          compact={compactHud}
+        />
+      )}
+
+      {loaded && !paused && telemetry.raceFinished && (
+        <RaceFinishBanner
+          isVictory={telemetry.isVictory}
+          position={telemetry.position}
+          totalRaceMs={telemetry.totalRaceMs}
+          bestLapMs={telemetry.bestLapMs}
+          onRestart={handleRestartRace}
           compact={compactHud}
         />
       )}
