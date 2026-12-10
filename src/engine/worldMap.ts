@@ -190,6 +190,7 @@ export function aplicarEstiloLowPoly(
       // Ajuste de PBRMaterial (padrão de arquivos .glb no Babylon.js)
       if (mat instanceof PBRMaterial) {
         if (isCarro) {
+          mat.enableSpecularAntiAliasing = true;
           const isBumperOrDiffuser =
             nome.includes('tailpanel') ||
             nome.includes('diffuser') ||
@@ -237,19 +238,19 @@ export function aplicarEstiloLowPoly(
             nome.includes('plate_');
 
           if (isGlass) {
-            mat.albedoColor = Color3.FromHexString('#121822');
-            mat.roughness = 0.036;
-            mat.metallic = 0.08;
-            mat.alpha = 0.38;
+            mat.albedoColor = Color3.FromHexString('#0e131c');
+            mat.roughness = 0.022;
+            mat.metallic = 0.13;
+            mat.alpha = 0.49;
             mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
             mat.backFaceCulling = true;
             mat.needDepthPrePass = false;
-            mat.environmentIntensity = 1.62;
-            mat.directIntensity = 1.26;
-            mat.specularIntensity = 1.8;
+            mat.environmentIntensity = 2.05;
+            mat.directIntensity = 1.52;
+            mat.specularIntensity = 2.30;
             mat.clearCoat.isEnabled = true;
             mat.clearCoat.intensity = 1.0;
-            mat.clearCoat.roughness = 0.03;
+            mat.clearCoat.roughness = 0.018;
           } else if (isBumperOrDiffuser) {
             mat.albedoColor = new Color3(0.036, 0.039, 0.046);
             mat.roughness = 0.78;
@@ -307,12 +308,24 @@ export function aplicarEstiloLowPoly(
             mat.environmentIntensity = 0.4; // Evita reflexos lavados do ambiente padrão
             mat.clearCoat.isEnabled = false;
           }
-          if (!mat.isFrozen && !nome.includes('pitgarage') && !nome.includes('gantrystart')) {
+          if (
+            !mat.isFrozen &&
+            !nome.includes('pitgarage') &&
+            !nome.includes('gantrystart') &&
+            !meshLower.includes('pitgarage') &&
+            !meshLower.includes('gantrystart')
+          ) {
             mat.maxSimultaneousLights = 2;
           }
         }
       } else if (!isCarro && mat instanceof StandardMaterial) {
-        if (!mat.isFrozen && !nome.includes('pitgarage') && !nome.includes('gantrystart')) {
+        if (
+          !mat.isFrozen &&
+          !nome.includes('pitgarage') &&
+          !nome.includes('gantrystart') &&
+          !meshLower.includes('pitgarage') &&
+          !meshLower.includes('gantrystart')
+        ) {
           mat.maxSimultaneousLights = 2;
         }
       }
@@ -375,6 +388,7 @@ export function criarCeuPorDoSol(scene: Scene): Mesh {
   skyDome.material = skyMat;
   skyDome.parent = null; // CRÍTICO: parent DEVE ser null para que infiniteDistance funcione no Babylon.js!
   skyDome.infiniteDistance = true;
+  skyDome.alwaysSelectAsActiveMesh = true;
   skyDome.applyFog = false;
   skyDome.isPickable = false;
   return skyDome;
@@ -463,7 +477,7 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
   cloudMat.fogEnabled = false;
   cloudMat.maxSimultaneousLights = 2;
   cloudMat.alpha = 0.6;
-  cloudMat.alphaCutOff = 0.05;
+  cloudMat.disableDepthWrite = true;
 
   const cloudParts: Mesh[] = [];
   // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
@@ -937,179 +951,6 @@ export function createSunsetEnvironmentCube(scene: Scene, isLowRes = false): Raw
     false,
     Texture.TRILINEAR_SAMPLINGMODE,
   );
-}
-
-function createTerrainTexture(scene: Scene, maxAniso: number): DynamicTexture {
-  const size = 512;
-  const tex = new DynamicTexture('terrainTex', { width: size, height: size }, scene, true);
-  const ctx = tex.getContext();
-
-  // Vibrant Low-Poly Lush Green Grass Terrain Base
-  ctx.fillStyle = '#3f6832';
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft organic patches of deep emerald grass, clover, and sunlit lime tufts
-  for (let i = 0; i < 480; i++) {
-    const x = (i * 97.3) % size;
-    const y = (i * 149.7) % size;
-    const r = 10 + (i % 28);
-    const type = i % 4;
-    if (type === 0) {
-      // Lush emerald patch
-      ctx.fillStyle = 'rgba(52, 98, 41, 0.32)';
-    } else if (type === 1) {
-      // Sunlit lime clover
-      ctx.fillStyle = 'rgba(92, 142, 54, 0.28)';
-    } else if (type === 2) {
-      // Deep forest moss
-      ctx.fillStyle = 'rgba(34, 68, 28, 0.35)';
-    } else {
-      // Golden yellow-green sun patch
-      ctx.fillStyle = 'rgba(114, 156, 62, 0.25)';
-    }
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Multi-frequency grass flecks, clover dots and wildflower spots
-  for (let i = 0; i < 9500; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 45 + Math.floor(Math.random() * 55);
-    const g = 110 + Math.floor(Math.random() * 65);
-    const b = 35 + Math.floor(Math.random() * 45);
-    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.58)`;
-    ctx.fillRect(x, y, Math.random() < 0.8 ? 2 : 3, Math.random() < 0.8 ? 2 : 3);
-  }
-
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = 72;
-  tex.vScale = 72;
-  tex.anisotropicFilteringLevel = maxAniso;
-  tex.update(true);
-  return tex;
-}
-
-/**
- * Coherent fBm terrain tangent-space normal map creating soil, dry grass, and scree relief.
- */
-function createTerrainBumpTexture(scene: Scene, maxAniso: number): DynamicTexture {
-  const size = 256;
-  const tex = new DynamicTexture('terrainBumpTex', { width: size, height: size }, scene, true);
-  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-  const hMap = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y++) {
-    const ay = (y / size) * Math.PI * 2;
-    const cy = Math.cos(ay);
-    const sy = Math.sin(ay);
-    for (let x = 0; x < size; x++) {
-      const ax = (x / size) * Math.PI * 2;
-      const cx = Math.cos(ax);
-      const sx = Math.sin(ax);
-      const n1 = fbm3(cx * 3.5, sx * 3.5 + cy * 3.5, sy * 3.5, 4);
-      const n2 = hashNoise3(cx * 14.0 + cy * 7.0, sx * 14.0, sy * 14.0);
-      hMap[y * size + x] = n1 * 0.75 + n2 * 0.25;
-    }
-  }
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  for (let y = 0; y < size; y++) {
-    const ym = (y - 1 + size) % size;
-    const yp = (y + 1) % size;
-    for (let x = 0; x < size; x++) {
-      const xm = (x - 1 + size) % size;
-      const xp = (x + 1) % size;
-      const dx = (hMap[y * size + xm] - hMap[y * size + xp]) * 5.2;
-      const dy = (hMap[ym * size + x] - hMap[yp * size + x]) * 5.2;
-      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = 72;
-  tex.vScale = 72;
-  tex.anisotropicFilteringLevel = maxAniso;
-  tex.update(true);
-  return tex;
-}
-
-/**
- * Babylon PBR DetailMap texture (R = diffuse micro-contrast, G = normal Y, B = roughness micro-contrast, A = normal X).
- */
-function createMicroDetailTexture(
-  scene: Scene,
-  maxAniso: number,
-  name: string,
-  uScale: number,
-  vScale: number,
-  mode: 'earth' | 'rock',
-): DynamicTexture {
-  const size = 256;
-  const tex = new DynamicTexture(name, { width: size, height: size }, scene, true);
-  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
-  const hMap = new Float32Array(size * size);
-
-  for (let y = 0; y < size; y++) {
-    const ay = (y / size) * Math.PI * 2;
-    const cy = Math.cos(ay);
-    const sy = Math.sin(ay);
-    for (let x = 0; x < size; x++) {
-      const ax = (x / size) * Math.PI * 2;
-      const cx = Math.cos(ax);
-      const sx = Math.sin(ax);
-      const n1 = fbm3(cx * 3.0 + 1.1, sx * 3.0 + sy * 2.2, cy * 3.0, 3);
-      const n2 = hashNoise3(cx * 16.0, sx * 16.0 + cy * 12.0, sy * 16.0);
-      const sharp = mode === 'rock' ? 1 - Math.abs(n1 * 2 - 1) : n1;
-      hMap[y * size + x] = sharp * 0.65 + n2 * 0.35;
-    }
-  }
-
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-  const slopeGain = mode === 'rock' ? 6.2 : 4.4;
-  for (let y = 0; y < size; y++) {
-    const ym = (y - 1 + size) % size;
-    const yp = (y + 1) % size;
-    for (let x = 0; x < size; x++) {
-      const xm = (x - 1 + size) % size;
-      const xp = (x + 1) % size;
-      const dx = (hMap[y * size + xm] - hMap[y * size + xp]) * slopeGain;
-      const dy = (hMap[ym * size + x] - hMap[yp * size + x]) * slopeGain;
-      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
-      const nx = Math.max(-1, Math.min(1, dx * invLen));
-      const ny = Math.max(-1, Math.min(1, dy * invLen));
-
-      const h = hMap[y * size + x];
-      const diff = Math.round((0.36 + h * 0.30) * 255);
-      const rough = Math.round((0.42 + (1 - h) * 0.24) * 255);
-
-      const idx = (y * size + x) * 4;
-      data[idx] = diff;
-      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      data[idx + 2] = rough;
-      data[idx + 3] = Math.round((nx * 0.5 + 0.5) * 255);
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  tex.wrapU = Texture.WRAP_ADDRESSMODE;
-  tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = uScale;
-  tex.vScale = vScale;
-  tex.anisotropicFilteringLevel = maxAniso;
-  tex.update(true);
-  return tex;
 }
 
 
@@ -1682,7 +1523,7 @@ function drawStartChronoPanel(tex: DynamicTexture, formattedTime = '00:00.00'): 
   ctx.fillText(formattedTime, W / 2, H / 2 + 4);
   ctx.textBaseline = 'alphabetic';
 
-  tex.update(true);
+  tex.update(false);
 }
 
 function drawStartBannerPanel(tex: DynamicTexture, title: string, subtitle: string, bg: string): void {
@@ -1711,7 +1552,7 @@ function drawStartBannerPanel(tex: DynamicTexture, title: string, subtitle: stri
   ctx.fillText(subtitle, W / 2, 112);
   ctx.textBaseline = 'alphabetic';
 
-  tex.update(true);
+  tex.update(false);
 }
 
 
@@ -1782,7 +1623,7 @@ function drawTimingScoreboard(
   ctx.fillText(footerText, W / 2, 134);
   ctx.textBaseline = 'alphabetic';
 
-  tex.update(true);
+  tex.update(false);
 }
 
 
@@ -2177,17 +2018,20 @@ function freezeStaticSubtree(
     ) {
       return;
     }
-    if (node instanceof TransformNode) {
+    if (node instanceof TransformNode && !node.infiniteDistance) {
       node.computeWorldMatrix(true);
       node.freezeWorldMatrix();
     }
     if (node instanceof AbstractMesh) {
       node.isPickable = false;
-      if (freezeBounds && !node.hasThinInstances) {
+      if (freezeBounds && !node.hasThinInstances && !node.infiniteDistance) {
         node.doNotSyncBoundingInfo = true;
       }
       if (freezeMaterials && shouldFreezeStaticMaterial(node.material)) {
+        const isHeroLightMesh =
+          lower.includes('pitgarage') || lower.includes('gantrystart');
         if (
+          !isHeroLightMesh &&
           (node.material instanceof PBRMaterial || node.material instanceof StandardMaterial) &&
           !node.material.isFrozen
         ) {
@@ -2480,7 +2324,7 @@ export function buildDrivingWorld(
     return y;
   };
 
-  // 2. Vast Multi-Biome Terrain (1260m x 1360m) with Micro-Detail PBR & Forest Floor Shading
+  // 2. Unified Low-Poly Grass Terrain (1260m x 1360m) matching trackside verges seamlessly
   const terrainW = 1260;
   const terrainD = 1360;
   const segX = isMobile ? 168 : 220;
@@ -2490,17 +2334,7 @@ export function buildDrivingWorld(
 
   const tPositions: number[] = [];
   const tUvs: number[] = [];
-  const tColors: number[] = [];
   const tIndices: number[] = [];
-
-  const cSand = new Color3(0.74, 0.59, 0.42);
-  const cGrassA = new Color3(0.32, 0.41, 0.21);
-  const cGrassB = new Color3(0.42, 0.49, 0.24);
-  const cForestFloor = new Color3(0.24, 0.31, 0.16);
-  const cCanyon = new Color3(0.48, 0.44, 0.36);
-  const cVergeDust = new Color3(0.38, 0.47, 0.23);
-  const cShoulderGravel = new Color3(0.36, 0.45, 0.22);
-  const cTmp = new Color3();
 
   for (let iz = 0; iz <= segZ; iz++) {
     const vz = iz / segZ;
@@ -2522,32 +2356,6 @@ export function buildDrivingWorld(
 
       tPositions.push(x, y, z);
       tUvs.push(ux, vz);
-
-      const meadowBlend = 0.5 + 0.5 * Math.sin(x * 0.032) * Math.cos(z * 0.032);
-      Color3.LerpToRef(cGrassA, cGrassB, meadowBlend, cTmp);
-      // Pine-grove humus darkening beneath wooded patches
-      const groveFactor = fbm3(x * 0.0085 + 1.2, 0.5, z * 0.0085 - 2.1, 2);
-      if (groveFactor > 0.44 && y > WATER_LEVEL + 0.8) {
-        Color3.LerpToRef(cTmp, cForestFloor, Math.min(0.65, (groveFactor - 0.44) * 2.2), cTmp);
-      }
-
-      if (y < WATER_LEVEL + 1.0) {
-        const sandBlend = Math.min(1, Math.max(0, (WATER_LEVEL + 1.0 - y) / 1.4));
-        Color3.LerpToRef(cTmp, cSand, sandBlend, cTmp);
-      } else if (y > 2.4) {
-        const canyonBlend = Math.min(1, (y - 2.4) / 5.2);
-        Color3.LerpToRef(cTmp, cCanyon, canyonBlend, cTmp);
-      }
-
-      if (!isBridgeCorridor(x, z) && dRoad < 32.0) {
-        const vergeFactor = 1 - Math.min(1, Math.max(0, (dRoad - 10.5) / 21.5));
-        Color3.LerpToRef(cTmp, cVergeDust, vergeFactor * 0.82, cTmp);
-        if (dRoad < 13.5) {
-          const shoulderFactor = 1 - Math.min(1, Math.max(0, (dRoad - 7.5) / 6.0));
-          Color3.LerpToRef(cTmp, cShoulderGravel, shoulderFactor * 0.76, cTmp);
-        }
-      }
-      tColors.push(cTmp.r, cTmp.g, cTmp.b, 1);
     }
   }
 
@@ -2568,33 +2376,22 @@ export function buildDrivingWorld(
   tVd.positions = tPositions;
   tVd.normals = tNormals;
   tVd.uvs = tUvs;
-  tVd.colors = tColors;
   tVd.indices = tIndices;
   tVd.applyToMesh(terrainMesh, false);
+  terrainMesh.convertToFlatShadedMesh();
+  terrainMesh.disableEdgesRendering();
 
   const terrainMat = new PBRMaterial('terrainMat', scene);
-  terrainMat.albedoTexture = createTerrainTexture(scene, maxAniso);
-  terrainMat.bumpTexture = createTerrainBumpTexture(scene, maxAniso);
-  if (terrainMat.bumpTexture) terrainMat.bumpTexture.level = 1.05;
-  terrainMat.detailMap.texture = createMicroDetailTexture(
-    scene,
-    maxAniso,
-    'terrainDetailTex',
-    165,
-    165,
-    'earth',
-  );
-  terrainMat.detailMap.isEnabled = true;
-  terrainMat.detailMap.diffuseBlendLevel = 0.25;
-  terrainMat.detailMap.bumpLevel = 0.65;
-  terrainMat.detailMap.roughnessBlendLevel = 0.2;
-  terrainMat.roughness = 0.88;
+  terrainMat.wireframe = false;
+  terrainMat.albedoColor = Color3.FromHexString('#3f6329');
+  terrainMat.roughness = 0.95;
   terrainMat.metallic = 0.0;
   terrainMat.environmentIntensity = 0.4;
+  terrainMat.maxSimultaneousLights = 2;
   terrainMesh.material = terrainMat;
   terrainMesh.receiveShadows = true;
 
-  // 2b. Low-Poly Cordillera Mountain Ranges generated via Blender CLI (Snow Peaks + Sage Ridges + Ochre Foothills)
+  // 2b. Sculpted Faceted Low-Poly Alpine Mountain Ranges (4 distinct ridge/spur variants, layered across 3 horizon tiers)
   const distToRoadExact = (px: number, pz: number): number => {
     let minSq = Infinity;
     for (let s = 0; s < roadSamples.length; s++) {
@@ -2607,7 +2404,311 @@ export function buildDrivingWorld(
     return Math.sqrt(minSq);
   };
 
-  const mountainInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  interface AlpinePeakSpec {
+    x: number;
+    z: number;
+    h: number;
+    rx: number;
+    rz: number;
+    rot: number;
+    ribAngles: number[];
+    ribStrength: number;
+    slopeExp: number;
+  }
+
+  interface AlpineRidgeVariant {
+    peaks: AlpinePeakSpec[];
+    ridgeLinks: Array<[number, number, number]>; // [peakIdxA, peakIdxB, saddleWidth]
+    seed: number;
+  }
+
+  const mountainVariants: AlpineRidgeVariant[] = [
+    // Variant 0: Grand central alpine massif flanked by twin shoulder summits
+    {
+      seed: 17,
+      peaks: [
+        { x: -128, z: 14, h: 66, rx: 112, rz: 92, rot: 0.25, ribAngles: [-2.4, -0.7, 1.1, 2.5], ribStrength: 0.34, slopeExp: 1.24 },
+        { x: -8, z: -10, h: 96, rx: 132, rz: 108, rot: -0.18, ribAngles: [-2.1, -0.55, 0.95, 2.25], ribStrength: 0.38, slopeExp: 1.22 },
+        { x: 122, z: 12, h: 74, rx: 118, rz: 96, rot: 0.14, ribAngles: [-2.5, -0.85, 0.7, 2.0], ribStrength: 0.34, slopeExp: 1.25 },
+      ],
+      ridgeLinks: [
+        [0, 1, 74],
+        [1, 2, 76],
+      ],
+    },
+    // Variant 1: Twin scenic horns separated by a sweeping glacial col
+    {
+      seed: 43,
+      peaks: [
+        { x: -94, z: -6, h: 92, rx: 124, rz: 102, rot: -0.22, ribAngles: [-2.6, -1.0, 0.45, 1.9], ribStrength: 0.36, slopeExp: 1.21 },
+        { x: 6, z: 18, h: 52, rx: 98, rz: 86, rot: 0.12, ribAngles: [-2.2, -0.4, 1.5, 2.7], ribStrength: 0.28, slopeExp: 1.32 },
+        { x: 102, z: -8, h: 86, rx: 122, rz: 100, rot: 0.28, ribAngles: [-2.3, -0.7, 0.85, 2.45], ribStrength: 0.36, slopeExp: 1.22 },
+      ],
+      ridgeLinks: [
+        [0, 1, 72],
+        [1, 2, 72],
+      ],
+    },
+    // Variant 2: Sweeping asymmetric crest stepping down along terraced arêtes
+    {
+      seed: 79,
+      peaks: [
+        { x: -136, z: 18, h: 58, rx: 108, rz: 90, rot: -0.1, ribAngles: [-2.4, -0.8, 0.9, 2.3], ribStrength: 0.32, slopeExp: 1.28 },
+        { x: -34, z: -12, h: 100, rx: 136, rz: 108, rot: 0.2, ribAngles: [-2.55, -0.95, 0.55, 1.95], ribStrength: 0.38, slopeExp: 1.20 },
+        { x: 84, z: 6, h: 78, rx: 118, rz: 98, rot: -0.24, ribAngles: [-2.15, -0.5, 1.15, 2.55], ribStrength: 0.34, slopeExp: 1.24 },
+        { x: 158, z: 22, h: 48, rx: 94, rz: 80, rot: 0.15, ribAngles: [-2.3, -0.6, 1.2, 2.6], ribStrength: 0.28, slopeExp: 1.34 },
+      ],
+      ridgeLinks: [
+        [0, 1, 72],
+        [1, 2, 78],
+        [2, 3, 66],
+      ],
+    },
+    // Variant 3: Layered triplet with rugged foothill spurs facing the valley
+    {
+      seed: 113,
+      peaks: [
+        { x: -116, z: -14, h: 80, rx: 118, rz: 98, rot: 0.18, ribAngles: [-2.5, -0.85, 0.75, 2.25], ribStrength: 0.35, slopeExp: 1.23 },
+        { x: 14, z: 10, h: 90, rx: 128, rz: 104, rot: -0.14, ribAngles: [-2.25, -0.6, 0.95, 2.45], ribStrength: 0.37, slopeExp: 1.22 },
+        { x: 128, z: -10, h: 70, rx: 114, rz: 94, rot: 0.22, ribAngles: [-2.6, -0.9, 0.65, 2.1], ribStrength: 0.33, slopeExp: 1.26 },
+        { x: -42, z: -48, h: 42, rx: 86, rz: 66, rot: -0.32, ribAngles: [-2.4, -0.75, 0.9, 2.35], ribStrength: 0.30, slopeExp: 1.30 },
+      ],
+      ridgeLinks: [
+        [0, 1, 76],
+        [1, 2, 74],
+        [1, 3, 58],
+      ],
+    },
+  ];
+
+  const mtnLinFoothill = Color3.FromHexString('#4c5c34').toLinearSpace();
+  const mtnLinMeadowRock = Color3.FromHexString('#67614c').toLinearSpace();
+  const mtnLinMidRock = Color3.FromHexString('#695d62').toLinearSpace();
+  const mtnLinCliffSlate = Color3.FromHexString('#574e5e').toLinearSpace();
+  const mtnLinUpperCrag = Color3.FromHexString('#8b7a78').toLinearSpace();
+  const mtnLinSnowDust = Color3.FromHexString('#bda9a2').toLinearSpace();
+  const mtnLinSnowCap = Color3.FromHexString('#ecddd1').toLinearSpace();
+
+  const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
+    const spanX = 468;
+    const spanZ = 256;
+    const cols = 22;
+    const rows = 12;
+    const cellX = spanX / cols;
+    const cellZ = spanZ / rows;
+    const stride = cols + 1;
+
+    const hash2 = (a: number, b: number, salt: number): number => {
+      const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
+
+    const smax = (a: number, b: number, k: number): number => {
+      const h = Math.max(k - Math.abs(a - b), 0) / k;
+      return Math.max(a, b) + h * h * k * 0.25;
+    };
+
+    const evalHeight = (px: number, pz: number): number => {
+      let elev = 0;
+
+      for (let p = 0; p < spec.peaks.length; p++) {
+        const pk = spec.peaks[p];
+        const dx0 = px - pk.x;
+        const dz0 = pz - pk.z;
+        const cosR = Math.cos(pk.rot);
+        const sinR = Math.sin(pk.rot);
+        const dx = dx0 * cosR - dz0 * sinR;
+        const dz = dx0 * sinR + dz0 * cosR;
+        const r = Math.hypot(dx / pk.rx, dz / pk.rz);
+        if (r >= 1.35) continue;
+
+        const ang = Math.atan2(dz, dx);
+        let rib = 0;
+        for (let k = 0; k < pk.ribAngles.length; k++) {
+          const dAng = Math.abs(Math.atan2(Math.sin(ang - pk.ribAngles[k]), Math.cos(ang - pk.ribAngles[k])));
+          const angularCone = Math.max(0, 1 - dAng / 0.88);
+          rib = Math.max(rib, Math.pow(angularCone, 1.35));
+        }
+
+        const radialScale = 0.74 + pk.ribStrength * rib;
+        const u = r / radialScale;
+        if (u < 1) {
+          const hPeak = pk.h * Math.pow(Math.max(0, 1 - u), pk.slopeExp);
+          elev = smax(elev, hPeak, 9.5);
+        }
+      }
+
+      for (let l = 0; l < spec.ridgeLinks.length; l++) {
+        const [idxA, idxB, saddleW] = spec.ridgeLinks[l];
+        const a = spec.peaks[idxA];
+        const b = spec.peaks[idxB];
+        const abx = b.x - a.x;
+        const abz = b.z - a.z;
+        const abLenSq = abx * abx + abz * abz;
+        const t = abLenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - a.x) * abx + (pz - a.z) * abz) / abLenSq)) : 0;
+        const cx = a.x + abx * t;
+        const cz = a.z + abz * t;
+        const dSeg = Math.hypot(px - cx, pz - cz);
+        const uSeg = dSeg / saddleW;
+        if (uSeg < 1) {
+          const sag = 1 - 0.34 * Math.sin(t * Math.PI);
+          const ridgeH = (a.h * (1 - t) + b.h * t) * 0.62 * sag * Math.pow(1 - uSeg, 1.42);
+          elev = smax(elev, ridgeH, 11.0);
+        }
+      }
+
+      const ex = Math.max(0, Math.min(1, (spanX * 0.5 - Math.abs(px)) / 42));
+      const ez = Math.max(0, Math.min(1, (spanZ * 0.5 - Math.abs(pz)) / 34));
+      const skirtFade = ex * ex * (3 - 2 * ex) * ez * ez * (3 - 2 * ez);
+      return elev * skirtFade - 5.5;
+    };
+
+    const gridX = new Float32Array((cols + 1) * (rows + 1));
+    const gridY = new Float32Array((cols + 1) * (rows + 1));
+    const gridZ = new Float32Array((cols + 1) * (rows + 1));
+    let maxVariantH = 1;
+
+    for (let iz = 0; iz <= rows; iz++) {
+      for (let ix = 0; ix <= cols; ix++) {
+        const idx = iz * stride + ix;
+        const isEdgeX = ix === 0 || ix === cols;
+        const isEdgeZ = iz === 0 || iz === rows;
+        const jx = isEdgeX ? 0 : (hash2(ix, iz, spec.seed) - 0.5) * cellX * 0.52;
+        const jz = isEdgeZ ? 0 : (hash2(ix, iz, spec.seed + 19) - 0.5) * cellZ * 0.52;
+        const vx = -spanX * 0.5 + ix * cellX + jx;
+        const vz = -spanZ * 0.5 + iz * cellZ + jz;
+        const vy = evalHeight(vx, vz);
+        gridX[idx] = vx;
+        gridY[idx] = vy;
+        gridZ[idx] = vz;
+        if (vy > maxVariantH) maxVariantH = vy;
+      }
+    }
+
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const colsOut: number[] = [];
+    const indices: number[] = [];
+    let vertCursor = 0;
+
+    const cTmp = new Color3();
+    const cRock = new Color3();
+    const mixColor = (a: Color3, b: Color3, t: number, out: Color3) => {
+      const k = Math.max(0, Math.min(1, t));
+      out.r = a.r + (b.r - a.r) * k;
+      out.g = a.g + (b.g - a.g) * k;
+      out.b = a.b + (b.b - a.b) * k;
+    };
+
+    const pushTriangle = (ia: number, ib: number, ic: number, triId: number) => {
+      const ax = gridX[ia];
+      const ay = gridY[ia];
+      const az = gridZ[ia];
+      const bx = gridX[ib];
+      const by = gridY[ib];
+      const bz = gridZ[ib];
+      const cx = gridX[ic];
+      const cy = gridY[ic];
+      const cz = gridZ[ic];
+
+      // Exact clockwise RHS flat normal matching Babylon _getFlattenedNormals: (p1 - p2) x (p3 - p2)
+      const p12x = ax - bx;
+      const p12y = ay - by;
+      const p12z = az - bz;
+      const p32x = cx - bx;
+      const p32y = cy - by;
+      const p32z = cz - bz;
+      let nx = p12y * p32z - p12z * p32y;
+      let ny = p12z * p32x - p12x * p32z;
+      let nz = p12x * p32y - p12y * p32x;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+
+      const midY = (ay + by + cy) / 3;
+      const hRatio = Math.max(0, Math.min(1, midY / maxVariantH));
+      const steepness = Math.max(0, Math.min(1, 1 - ny));
+      const facetJitter = hash2(triId, variantIdx, spec.seed + 53) - 0.5;
+
+      if (hRatio < 0.22) {
+        mixColor(mtnLinFoothill, mtnLinMeadowRock, hRatio / 0.22, cTmp);
+      } else if (hRatio < 0.56) {
+        mixColor(mtnLinMeadowRock, mtnLinMidRock, (hRatio - 0.22) / 0.34, cTmp);
+      } else {
+        mixColor(mtnLinMidRock, mtnLinUpperCrag, (hRatio - 0.56) / 0.44, cTmp);
+      }
+
+      // Steeper faces expose cooler twilight slate crag stone
+      const cliffBlend = Math.max(0, Math.min(0.82, (steepness - 0.16) * 2.1));
+      mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
+      mixColor(cTmp, cRock, cliffBlend, cTmp);
+
+      // Gentle alpine summit snow cap along high ridge crests & non-vertical summit facets
+      const snowScore = hRatio - steepness * 0.26 + facetJitter * 0.045;
+      if (snowScore > 0.63) {
+        mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - 0.63) / 0.10), cTmp);
+      } else if (snowScore > 0.54) {
+        mixColor(cTmp, mtnLinSnowDust, ((snowScore - 0.54) / 0.09) * 0.65, cTmp);
+      }
+
+      const facetScale = 1 + facetJitter * 0.07;
+      const r = Math.max(0, Math.min(1, cTmp.r * facetScale));
+      const g = Math.max(0, Math.min(1, cTmp.g * facetScale));
+      const b = Math.max(0, Math.min(1, cTmp.b * facetScale));
+
+      pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      colsOut.push(r, g, b, 1, r, g, b, 1, r, g, b, 1);
+      indices.push(vertCursor, vertCursor + 1, vertCursor + 2);
+      vertCursor += 3;
+    };
+
+    let triId = 0;
+    for (let iz = 0; iz < rows; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const a = iz * stride + ix;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        // Align diagonal along the ridge contour (smaller elevation delta) for razor-sharp facets
+        if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
+          pushTriangle(a, b, d, triId++);
+          pushTriangle(a, d, c, triId++);
+        } else {
+          pushTriangle(a, b, c, triId++);
+          pushTriangle(b, d, c, triId++);
+        }
+      }
+    }
+
+    const mesh = new Mesh(`mountainRangeVar_${variantIdx}`, scene);
+    const vd = new VertexData();
+    vd.positions = pos;
+    vd.normals = norm;
+    vd.colors = colsOut;
+    vd.indices = indices;
+    vd.applyToMesh(mesh, false);
+    mesh.parent = worldRoot;
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.disableEdgesRendering();
+
+    const mat = new PBRMaterial(`mountainRangeMat_${variantIdx}`, scene);
+    mat.albedoColor = Color3.White();
+    mat.roughness = 0.94;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.24;
+    mat.maxSimultaneousLights = 2;
+    mat.fogEnabled = false;
+    mat.backFaceCulling = true;
+    mesh.material = mat;
+    return mesh;
+  };
+
+  const mountainVariantBuckets: Array<
+    Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>
+  > = mountainVariants.map(() => []);
   const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
   const mountainCount = 98;
   for (let i = 0; i < mountainCount; i++) {
@@ -2615,25 +2716,26 @@ export function buildDrivingWorld(
     const tierIdx = tier === 0 ? i : tier === 1 ? i - 42 : i - 72;
     const tierTotal = tier === 0 ? 42 : tier === 1 ? 30 : mountainCount - 72;
     const ang = (tierIdx / tierTotal) * Math.PI * 2 + tier * 0.095;
+    const variantIdx = (i + tier * 2) % mountainVariants.length;
 
     const wScale =
       tier === 0
-        ? 1.06 + (i % 4) * 0.10
+        ? 0.86 + (i % 4) * 0.06
         : tier === 1
-          ? 1.32 + (i % 4) * 0.12
-          : 1.65 + (i % 3) * 0.18;
+          ? 1.06 + (i % 4) * 0.07
+          : 1.32 + (i % 3) * 0.10;
     const hScale =
-      (tier === 0
-        ? 0.56 + ((i * 7) % 5) * 0.05
+      tier === 0
+        ? 0.78 + ((i * 7) % 5) * 0.05
         : tier === 1
-          ? 0.72 + ((i * 7) % 5) * 0.06
-          : 0.90 + ((i * 5) % 4) * 0.07) * 1.3;
+          ? 0.98 + ((i * 7) % 5) * 0.06
+          : 1.18 + ((i * 5) % 4) * 0.07;
     let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
     let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
     let mx = 165 + Math.cos(ang) * radX;
     let mz = 45 + Math.sin(ang) * radZ;
 
-    const minClearance = 210 * wScale + 36;
+    const minClearance = 195 * wScale + 36;
     let guard = 0;
     while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
       radX += 36;
@@ -2646,61 +2748,30 @@ export function buildDrivingWorld(
     const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
     const color: [number, number, number] =
       tier === 2
-        ? [0.96 + sunFacing * 0.08, 0.78 + sunFacing * 0.08, 0.70]
+        ? [0.90 + sunFacing * 0.08, 0.74 + sunFacing * 0.06, 0.76]
         : tier === 1
-          ? [0.98 + sunFacing * 0.08, 0.84 + sunFacing * 0.08, 0.76]
-          : [1.02 + sunFacing * 0.08, 0.90 + sunFacing * 0.06, 0.82];
+          ? [0.95 + sunFacing * 0.07, 0.84 + sunFacing * 0.06, 0.82]
+          : [1.00 + sunFacing * 0.06, 0.94 + sunFacing * 0.05, 0.90];
+    const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
 
-    mountainInstances.push({
+    mountainVariantBuckets[variantIdx].push({
       pos: new Vector3(mx, -4, mz),
-      yaw: ang + Math.PI * 0.5 + ((i % 5) - 2) * 0.12,
+      yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
       scale: new Vector3(wScale, hScale, wScale * 0.94),
       color,
     });
   }
-  loadThinInstancedGlb(scene, worldRoot, 'mountain_range.glb', () => mountainInstances, {
-    receiveShadows: false,
-    castShadows: false,
-    disableFog: true,
-    transformMesh: (m) => {
-      const pos = m.getVerticesData(VertexBuffer.PositionKind);
-      const idx = m.getIndices();
-      if (!pos) return;
-      const oldNorm = m.getVerticesData(VertexBuffer.NormalKind);
-      for (let vi = 1; vi < pos.length; vi += 3) {
-        const y = pos[vi];
-        if (y > 20) {
-          const baseHeight = 20;
-          const peakHeight = 20 + (52 * 1.3);
-          const span = peakHeight - baseHeight;
-          const currentY = baseHeight + (52 * 1.3) * Math.tanh((y - 20) / (62 / 1.3));
-          const rawNorm = Math.min(1, Math.max(0, (currentY - baseHeight) / span));
-          const sharpNorm = Math.pow(rawNorm, 1.3);
-          pos[vi] = baseHeight + sharpNorm * span;
-        }
-      }
-      m.setVerticesData(VertexBuffer.PositionKind, pos);
-      if (idx && idx.length > 0) {
-        const norms = new Float32Array(pos.length);
-        VertexData.ComputeNormals(pos, idx, norms, { useRightHandedSystem: true });
-        if (oldNorm && oldNorm.length === norms.length) {
-          let dotSum = 0;
-          for (let ni = 0; ni < norms.length; ni += 3) {
-            dotSum += norms[ni] * oldNorm[ni] + norms[ni + 1] * oldNorm[ni + 1] + norms[ni + 2] * oldNorm[ni + 2];
-          }
-          if (dotSum < 0) {
-            for (let ni = 0; ni < norms.length; ni++) norms[ni] = -norms[ni];
-          }
-        }
-        m.setVerticesData(VertexBuffer.NormalKind, norms);
-      }
-    },
-  });
+
+  for (let v = 0; v < mountainVariants.length; v++) {
+    const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
+    applyThinInstances(mMesh, mountainVariantBuckets[v], true);
+    freezeStaticSubtree(mMesh, { freezeMaterials: true, freezeBounds: false });
+  }
 
   // 2c. Layered Airy Sky-Blue Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 700, height: 102, y: 20, alpha: 0.17, warmBias: 0.08, phase: 0.4 },
-    { name: 'valleyHazeFar', radius: 1030, height: 136, y: 29, alpha: 0.25, warmBias: 0.14, phase: 2.8 },
+    { name: 'valleyHazeNear', radius: 700, height: 76, y: 13, alpha: 0.16, warmBias: 0.08, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1030, height: 100, y: 21, alpha: 0.24, warmBias: 0.14, phase: 2.8 },
   ];
   const hazeMats: ShaderMaterial[] = [];
   for (const spec of hazeLayerSpecs) {
@@ -2923,22 +2994,26 @@ export function buildDrivingWorld(
       };
     }
 
-    // Gravel Runoff Trap strip outside the curbs
+    // Grass runoff strip starting flush at the asphalt edge (tucks cleanly beneath raised curbs)
+    const gilx = curr.x - rxDir * (halfW + 0.015);
+    const gilz = curr.z - rzDir * (halfW + 0.015);
+    const girx = curr.x + rxDir * (halfW + 0.015);
+    const girz = curr.z + rzDir * (halfW + 0.015);
     const glx = curr.x - rxDir * (halfW + curbW + gravelW);
     const glz = curr.z - rzDir * (halfW + curbW + gravelW);
     const grx = curr.x + rxDir * (halfW + curbW + gravelW);
     const grz = curr.z + rzDir * (halfW + curbW + gravelW);
 
     gravelPositions.push(
-      olx, groundHeightAt(olx, olz) + 0.015, olz,
+      gilx, groundHeightAt(gilx, gilz) + 0.012, gilz,
       glx, groundHeightAt(glx, glz) + 0.008, glz,
-      orx, groundHeightAt(orx, orz) + 0.015, orz,
+      girx, groundHeightAt(girx, girz) + 0.012, girz,
       grx, groundHeightAt(grx, grz) + 0.008, grz,
     );
     const gCoord = (accumDist / totalLen) * 120;
     gravelUvs.push(0, gCoord, 1, gCoord, 0, gCoord, 1, gCoord);
 
-    // Soft Roadside Verge Ribbon (seamlessly blends gravel shoulder into surrounding terrain)
+    // Soft Roadside Verge Ribbon (seamlessly blends roadside grass into surrounding terrain)
     const vlx = curr.x - rxDir * (halfW + curbW + gravelW + vergeW);
     const vlz = curr.z - rzDir * (halfW + curbW + gravelW + vergeW);
     const vrx = curr.x + rxDir * (halfW + curbW + gravelW + vergeW);
@@ -2958,17 +3033,17 @@ export function buildDrivingWorld(
       const b = i * 2;
       roadIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
 
-      // Gravel Indices
+      // Gravel Indices (both left and right strips wound clockwise from above for +Y normals)
       const gb = i * 4;
       gravelIndices.push(
-        gb, gb + 4, gb + 1, gb + 1, gb + 4, gb + 5,
+        gb, gb + 1, gb + 4, gb + 1, gb + 5, gb + 4,
         gb + 2, gb + 6, gb + 3, gb + 3, gb + 6, gb + 7,
       );
 
-      // Verge Indices
+      // Verge Indices (both left and right strips wound clockwise from above for +Y normals)
       const vb = i * 4;
       vergeIndices.push(
-        vb, vb + 4, vb + 1, vb + 1, vb + 4, vb + 5,
+        vb, vb + 1, vb + 4, vb + 1, vb + 5, vb + 4,
         vb + 2, vb + 6, vb + 3, vb + 3, vb + 6, vb + 7,
       );
     }
@@ -2997,7 +3072,7 @@ export function buildDrivingWorld(
   roadMat.specularIntensity = 0.16;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
-  roadMat.maxSimultaneousLights = 2;
+  roadMat.maxSimultaneousLights = 3;
   roadMat.backFaceCulling = false;
   roadMat.zOffset = -2;
   roadMesh.material = roadMat;
@@ -3377,15 +3452,16 @@ export function buildDrivingWorld(
   gravelMesh.convertToFlatShadedMesh();
   gravelMesh.disableEdgesRendering();
 
-  // Gramado lateral limpo em estilo low poly entre a zebra e a mureta (#5e7337, roughness = 0.95)
+  // Gramado lateral limpo em estilo low poly unificado com o terreno (#3f6329, roughness = 0.95)
   const gravelMat = new PBRMaterial('gravelMat', scene);
   gravelMat.wireframe = false;
-  gravelMat.albedoColor = Color3.FromHexString('#5e7337');
+  gravelMat.albedoColor = Color3.FromHexString('#3f6329');
   gravelMat.roughness = 0.95;
   gravelMat.metallic = 0.0;
   gravelMat.environmentIntensity = 0.4;
-  gravelMat.backFaceCulling = false;
+  gravelMat.backFaceCulling = true;
   gravelMat.zOffset = -1;
+  gravelMat.maxSimultaneousLights = 2;
   gravelMesh.material = gravelMat;
   gravelMesh.receiveShadows = true;
 
@@ -3400,14 +3476,17 @@ export function buildDrivingWorld(
   vergeVd.uvs = vergeUvs;
   vergeVd.indices = vergeIndices;
   vergeVd.applyToMesh(vergeMesh, false);
+  vergeMesh.convertToFlatShadedMesh();
+  vergeMesh.disableEdgesRendering();
 
   const vergeMat = new PBRMaterial('vergeMat', scene);
-  vergeMat.albedoColor = Color3.FromHexString('#5e7337');
+  vergeMat.albedoColor = Color3.FromHexString('#3f6329');
   vergeMat.roughness = 0.95;
   vergeMat.metallic = 0.0;
   vergeMat.environmentIntensity = 0.4;
-  vergeMat.backFaceCulling = false;
+  vergeMat.backFaceCulling = true;
   vergeMat.zOffset = -1;
+  vergeMat.maxSimultaneousLights = 2;
   vergeMesh.material = vergeMat;
   vergeMesh.receiveShadows = true;
 
@@ -3923,18 +4002,17 @@ export function buildDrivingWorld(
           const gantryMeshes: Mesh[] = [];
           for (const m of root.getChildMeshes()) {
             if (
-              isStartFinish &&
-              (m.name.includes('Gantry_LEDs') ||
-                m.material?.name?.includes('Gantry_LED') ||
-                m.name.includes('Gantry_Panel') ||
-                m.material?.name?.includes('Gantry_Panel'))
+              m.name.includes('Gantry_LEDs') ||
+              m.material?.name?.includes('Gantry_LED') ||
+              m.name.includes('Gantry_Panel') ||
+              m.material?.name?.includes('Gantry_Panel')
             ) {
               m.isVisible = false;
               m.setEnabled(false);
               continue;
             }
             if (m instanceof Mesh) {
-              if (isStartFinish && (m.name.includes('Gantry_DarkSteel') || m.name.includes('Gantry_Steel'))) {
+              if (m.name.includes('Gantry_DarkSteel') || m.name.includes('Gantry_Steel')) {
                 if (m.geometry) {
                   m.geometry.copy(`${name}_${m.name}_uniq`).applyToMesh(m);
                 }
@@ -3960,8 +4038,11 @@ export function buildDrivingWorld(
                     Vector3.TransformCoordinatesToRef(v2, toGantryLocal, v2);
                     const cx = (v0.x + v1.x + v2.x) / 3;
                     const cy = (v0.y + v1.y + v2.y) / 3;
-                    // Remove the two split flanking timer housings (LeftTimer & RightTimer) on the start gantry
-                    if (cy < 6.66 && Math.abs(cx) > 2.48 && Math.abs(cx) < 8.4) {
+                    // On start gantry remove flanking LeftTimer & RightTimer housings; on sector gantries remove all 3 static timer housings
+                    const stripTimerBox = isStartFinish
+                      ? cy < 6.66 && Math.abs(cx) > 2.48 && Math.abs(cx) < 8.4
+                      : cy < 6.66 && Math.abs(cx) < 8.4;
+                    if (stripTimerBox) {
                       continue;
                     }
                     filteredIndices.push(i0, i1, i2);
@@ -3995,12 +4076,6 @@ export function buildDrivingWorld(
                   cloned.emissiveColor = Color3.FromHexString('#14532d');
                   cloned.emissiveIntensity = 0.8;
                 }
-              } else if (!isStartFinish && (m.name.includes('Gantry_LEDs') || m.material.name.includes('Gantry_LED'))) {
-                const cloned = m.material.clone(`${name}_TrussLedMat`);
-                m.material = cloned;
-                cloned.albedoColor = Color3.FromHexString(bg);
-                cloned.emissiveColor = Color3.FromHexString('#38bdf8');
-                cloned.emissiveIntensity = 0.55;
               }
             }
           }
@@ -4011,6 +4086,11 @@ export function buildDrivingWorld(
             shadowGenerator: null,
             preserveEmissive: true,
           });
+          for (const gm of gantryMeshes) {
+            if (gm.material && 'maxSimultaneousLights' in gm.material) {
+              (gm.material as any).maxSimultaneousLights = isStartFinish ? 4 : 2;
+            }
+          }
           const gantryCasters = consolidateGlbMeshesByMaterial(`${name}_glb`, gantryMeshes, worldRoot, {
             receiveShadows: true,
             castShadows: false,
@@ -4100,8 +4180,9 @@ export function buildDrivingWorld(
       // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the centered chronometer
       const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
       bridgeHousingMat.albedoColor = Color3.FromHexString('#090d16');
-      bridgeHousingMat.roughness = 0.48;
-      bridgeHousingMat.metallic = 0.5;
+      bridgeHousingMat.roughness = 0.78;
+      bridgeHousingMat.metallic = 0.14;
+      bridgeHousingMat.backFaceCulling = false;
 
       const housingParts: Mesh[] = [];
       const lightBarY = 4.34;
@@ -4127,16 +4208,17 @@ export function buildDrivingWorld(
         housingParts.push(hanger);
       }
 
-      const podOffsets = [-2.2, -1.1, 0, 1.1, 2.2];
+      // Order left-to-right from the starting grid perspective (+X is screen left in RHS)
+      const podOffsets = [2.2, 1.1, 0, -1.1, -2.2];
       for (let idx = 0; idx < podOffsets.length; idx++) {
         const px = podOffsets[idx];
         const visor = MeshBuilder.CreateCylinder(
           `${name}_podVisor_${idx}`,
-          { diameter: 0.74, height: 0.32, tessellation: 16 },
+          { diameter: 0.74, height: 0.34, tessellation: 18, cap: Mesh.NO_CAP },
           scene,
         );
         visor.parent = g;
-        visor.position.set(px, lightBarY, -0.78);
+        visor.position.set(px, lightBarY, -0.84);
         visor.rotation.x = Math.PI * 0.5;
         visor.material = bridgeHousingMat;
         housingParts.push(visor);
@@ -4151,11 +4233,11 @@ export function buildDrivingWorld(
 
         const lens = MeshBuilder.CreateCylinder(
           `${name}_podLens_${idx}`,
-          { diameter: 0.6, height: 0.16, tessellation: 18 },
+          { diameter: 0.6, height: 0.14, tessellation: 18 },
           scene,
         );
         lens.parent = g;
-        lens.position.set(px, lightBarY, -0.82);
+        lens.position.set(px, lightBarY, -0.79);
         lens.rotation.x = Math.PI * 0.5;
         lens.material = podMat;
       }
@@ -4164,7 +4246,7 @@ export function buildDrivingWorld(
       });
 
       if (!isSoftwareGl) {
-        startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY, -1.8), scene);
+        startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY - 0.85, -2.5), scene);
         startSignalLight.parent = g;
         startSignalLight.range = 34;
         startSignalLight.intensity = 0;
@@ -4313,7 +4395,7 @@ export function buildDrivingWorld(
           receiveShadows: true,
           castShadows: false,
         });
-        registerShadowZone(18.5, 22, 92, gsCasters, false);
+        void gsCasters;
         freezeStaticSubtree(grandstand, { freezeMaterials: false, freezeBounds: true });
       }
     })
@@ -4354,7 +4436,7 @@ export function buildDrivingWorld(
           receiveShadows: true,
           castShadows: false,
         });
-        registerShadowZone(18.5, 22, 92, gsBarCasters, false);
+        void gsBarCasters;
         freezeStaticSubtree(gsBarrierHolder, { freezeMaterials: false, freezeBounds: true });
       }
     })
@@ -4535,7 +4617,7 @@ export function buildDrivingWorld(
   pitWall.parent = worldRoot;
   pitWall.position.set(9.4, pitWallY + 0.58, 12);
   pitWall.material = concreteMat;
-  pitWall.receiveShadows = true;
+  pitWall.receiveShadows = false;
   addBoxCol('pitWallCol', 9.4, pitWallY + 2, 12, 0.9, 6, 62);
 
   // Red safety wall top cap + continuous trackside sponsor fascia panels
@@ -4655,7 +4737,8 @@ export function buildDrivingWorld(
     receiveShadows: false,
     castShadows: false,
   });
-  registerShadowZone(0, 10, 92, [pitSponsorMerged, pitCapsMerged], true);
+  void pitSponsorMerged;
+  void pitCapsMerged;
 
   // Heavy-duty wrapped tire barrier bundles (3 layers of tires)
   const tireMesh = MeshBuilder.CreateCylinder(
@@ -4697,38 +4780,9 @@ export function buildDrivingWorld(
   garageNode.parent = worldRoot;
   garageNode.position.set(24.5, 0, 4.0);
 
-  // Load optimized 3D GLB model generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_garage.glb', scene)
-    .then((result) => {
-      const rootMesh = result.meshes[0];
-      if (rootMesh) {
-        rootMesh.parent = garageNode;
-        rootMesh.position.set(0, 0, 0);
-        for (const m of result.meshes) {
-          if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 4;
-          }
-        }
-        aplicarEstiloLowPoly(result.meshes, {
-          isCarro: false,
-          gerarSombra: false,
-          receberSombra: true,
-          shadowGenerator: null,
-        });
-        const garageCasters = consolidateGlbMeshesByMaterial('pitGarage', result.meshes, worldRoot, {
-          receiveShadows: true,
-          castShadows: false,
-        });
-        registerShadowZone(24.5, 4.0, 95, garageCasters, false);
-        freezeStaticSubtree(garageNode, { freezeMaterials: false, freezeBounds: true });
-      }
-    })
-    .catch((err) => {
-      console.error('Failed to load pit_garage.glb from Blender:', err);
-    });
-
-  // Interior LED workshop lighting (contained inside bays & distance-culled when far from Pit Straight)
+  // Interior LED workshop lighting (scoped strictly to pit garage bays so it never steals car/track light slots)
   const pitLights: PointLight[] = [];
+  const pitLightTargetMeshes: AbstractMesh[] = [];
   const bayOffsetsZ = [-12.75, -4.25, 4.25, 12.75];
   for (const [idx, bz] of bayOffsetsZ.entries()) {
     const worldZ = 4.0 + bz;
@@ -4737,8 +4791,41 @@ export function buildDrivingWorld(
     intLight.specular = Color3.FromHexString('#ffe0b5');
     intLight.intensity = isMobile ? 16 : 22;
     intLight.range = 14;
+    intLight.includedOnlyMeshes = pitLightTargetMeshes;
     pitLights.push(intLight);
   }
+
+  // Load optimized 3D GLB model generated via Blender CLI
+  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_garage.glb', scene)
+    .then((result) => {
+      const rootMesh = result.meshes[0];
+      if (rootMesh) {
+        rootMesh.parent = garageNode;
+        rootMesh.position.set(0, 0, 0);
+        aplicarEstiloLowPoly(result.meshes, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        for (const m of result.meshes) {
+          if (m.material && 'maxSimultaneousLights' in m.material) {
+            (m.material as any).maxSimultaneousLights = 6;
+          }
+        }
+        const garageCasters = consolidateGlbMeshesByMaterial('pitGarage', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+        });
+        for (const gc of garageCasters) {
+          pitLightTargetMeshes.push(gc);
+        }
+        freezeStaticSubtree(garageNode, { freezeMaterials: false, freezeBounds: true });
+      }
+    })
+    .catch((err) => {
+      console.error('Failed to load pit_garage.glb from Blender:', err);
+    });
 
   // Havok physics colliders aligned with the pit garage building structure
   addBoxCol('garageBackPhys', 31.0, 2.7, 4.0, 0.8, 6.0, 35.0);
@@ -4855,38 +4942,7 @@ export function buildDrivingWorld(
       console.error('Failed to load street_light.glb from Blender:', err);
     });
 
-  // 11. ThinInstanced Low-Poly Canyon Mesas & Faceted Rock Outcrops generated via Blender CLI
-  const rockSpots = [
-    [-305, 385], [-265, 535], [-115, 570], [35, 595], [180, 585],
-    [355, 550], [515, 430], [-120, 385], [140, 375], [335, 340],
-    [625, 295], [635, 130], [630, 15], [-105, 185], [-185, -180],
-    [-165, -405], [75, -500], [295, -460], [490, -420], [595, -280],
-    [135, 120], [310, 115], [185, -145], [335, -175],
-  ];
-  const mesaInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
-  for (let i = 0; i < 48; i++) {
-    const base = rockSpots[i % rockSpots.length];
-    const rx = base[0] + ((i * 23) % 44) - 22;
-    const rz = base[1] + ((i * 31) % 44) - 22;
-    if (rx > -45 && rx < 35 && Math.abs(rz) < 55) continue;
-    const ry = terrainSurfaceHeightAt(rx, rz);
-    if (ry < WATER_LEVEL + 0.5) continue;
-    const sx = 0.78 + (i % 4) * 0.26;
-    const sy = 0.54 + (i % 5) * 0.14;
-    if (isRestrictedPropZone(rx, rz, 24 + 13.5 * sx, 8.0)) continue;
-    mesaInstances.push({
-      pos: new Vector3(rx, ry - 2.6 * sy, rz),
-      yaw: i * 0.7,
-      scale: new Vector3(sx, sy, sx * 0.85),
-      color: [0.90 + (i % 4) * 0.03, 0.89 + (i % 5) * 0.03, 0.86 + (i % 3) * 0.04],
-    });
-    addCylCol(`mesaCol_${i}`, rx, ry + 7, rz, 10.5 * sx, 16);
-  }
-  loadThinInstancedGlb(scene, worldRoot, 'canyon_mesa.glb', () => mesaInstances, {
-    shadowGenerator,
-    castShadows: false,
-    receiveShadows: true,
-  });
+  // 11. ThinInstanced Low-Poly Faceted Rock Outcrops generated via Blender CLI
 
   const outcropInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let oAttempt = 0;
@@ -6079,9 +6135,9 @@ export function buildDrivingWorld(
       if (isRestrictedPropZone(jx, jz, 11.6, 1.6)) continue;
       const gy = terrainSurfaceHeightAt(jx, jz);
       if (gy > WATER_LEVEL + 0.25) {
-        const gs = 0.85 + ((z * 13 + lx * 7) % 35) / 100;
+        const gs = (0.85 + ((z * 13 + lx * 7) % 35) / 100) * 0.4;
         grassInst.push({
-          pos: new Vector3(jx, gy - 0.03, jz),
+          pos: new Vector3(jx, gy - 0.01, jz),
           yaw: (z * 1.7 + lx) % (Math.PI * 2),
           scale: new Vector3(gs * 1.15, gs, gs * 1.15),
           color: [0.90 + ((z * 3) % 5) * 0.035, 0.95 + ((z * 7) % 4) * 0.03, 0.85 + ((z * 5) % 3) * 0.04],
@@ -6094,9 +6150,9 @@ export function buildDrivingWorld(
       if (isRestrictedPropZone(rx, rz, 11.6, 1.6)) continue;
       const gy = terrainSurfaceHeightAt(rx, rz);
       if (gy > WATER_LEVEL + 0.25) {
-        const gs = 0.80 + ((z * 17) % 30) / 100;
+        const gs = (0.80 + ((z * 17) % 30) / 100) * 0.4;
         grassInst.push({
-          pos: new Vector3(rx, gy - 0.03, rz),
+          pos: new Vector3(rx, gy - 0.01, rz),
           yaw: z * 1.4,
           scale: new Vector3(gs * 1.15, gs, gs * 1.15),
           color: [0.90 + ((z * 5) % 4) * 0.035, 0.94 + ((z * 3) % 4) * 0.03, 0.86 + ((z * 7) % 3) * 0.035],
@@ -6130,9 +6186,9 @@ export function buildDrivingWorld(
     if (isRestrictedPropZone(gx, gz, 9.1, 1.2)) continue;
     const gy = lateralGrassHeightAt(gx, gz, distLat);
     if (gy < WATER_LEVEL + 0.2) continue;
-    const gs = 0.78 + ((i * 19) % 55) / 100;
+    const gs = (0.78 + ((i * 19) % 55) / 100) * 0.4;
     grassInst.push({
-      pos: new Vector3(gx, gy - 0.03, gz),
+      pos: new Vector3(gx, gy - 0.01, gz),
       yaw: i * 1.7,
       scale: new Vector3(gs * 1.15, gs, gs * 1.15),
       color: [0.88 + (i % 6) * 0.03, 0.93 + (i % 5) * 0.03, 0.84 + (i % 4) * 0.035],
@@ -6149,9 +6205,9 @@ export function buildDrivingWorld(
     if (isRestrictedPropZone(mx, mz, 12.0, 1.8)) continue;
     const my = terrainSurfaceHeightAt(mx, mz);
     if (my < WATER_LEVEL + 0.3) continue;
-    const ms = 0.82 + ((m * 23) % 55) / 100;
+    const ms = (0.82 + ((m * 23) % 55) / 100) * 0.4;
     grassInst.push({
-      pos: new Vector3(mx, my - 0.03, mz),
+      pos: new Vector3(mx, my - 0.01, mz),
       yaw: m * 1.45,
       scale: new Vector3(ms * 1.2, ms, ms * 1.2),
       color: [0.89 + (m % 5) * 0.03, 0.94 + (m % 4) * 0.03, 0.85 + (m % 3) * 0.04],

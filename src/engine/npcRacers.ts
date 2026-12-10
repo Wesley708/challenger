@@ -1355,7 +1355,7 @@ export class NpcRacerManager {
       const customMatCache = new Map<string, PBRMaterial>();
       for (const node of [root, ...root.getDescendants(false)]) {
         if (!(node instanceof AbstractMesh)) continue;
-        node.receiveShadows = true;
+        node.receiveShadows = false;
         const m = node.material;
         if (!(m instanceof PBRMaterial)) continue;
 
@@ -1369,6 +1369,7 @@ export class NpcRacerManager {
             painted.environmentIntensity = 0.504;
             painted.directIntensity = 1.26;
             painted.specularIntensity = 1.26;
+            painted.enableSpecularAntiAliasing = true;
             painted.clearCoat.isEnabled = false;
             customMatCache.set(m.name, painted);
           }
@@ -1379,6 +1380,7 @@ export class NpcRacerManager {
             hl = m.clone(`${prefix}Headlight`);
             hl.emissiveColor = Color3.FromHexString('#fff2d4');
             hl.emissiveIntensity = 1.6;
+            hl.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, hl);
           }
           node.material = hl;
@@ -1389,6 +1391,7 @@ export class NpcRacerManager {
             tl.albedoColor = Color3.FromHexString('#3a0402');
             tl.emissiveColor = Color3.FromHexString('#cc2900');
             tl.emissiveIntensity = 1.2;
+            tl.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, tl);
           }
           node.material = tl;
@@ -1396,6 +1399,7 @@ export class NpcRacerManager {
           let mk = customMatCache.get(m.name);
           if (!mk) {
             mk = m.clone(`${prefix}${m.name}`);
+            mk.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, mk);
           }
           node.material = mk;
@@ -1406,7 +1410,7 @@ export class NpcRacerManager {
       aplicarEstiloLowPoly(root.getChildMeshes(false), {
         isCarro: true,
         gerarSombra: false,
-        receberSombra: true,
+        receberSombra: false,
         shadowGenerator: null,
         preserveEmissive: true,
       });

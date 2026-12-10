@@ -659,7 +659,7 @@ export function upgradeChallengerTaillights(
     mergedHousing.name = `${prefix}TailPanel_MatteBlack`;
     mergedHousing.parent = tailPivot;
     mergedHousing.material = matteBlackMat;
-    mergedHousing.receiveShadows = true;
+    mergedHousing.receiveShadows = false;
   }
 
   // Dark smoked acrylic pockets inside each dual-ring cluster
@@ -678,7 +678,7 @@ export function upgradeChallengerTaillights(
     mergedLens.name = `${prefix}TailLens_DarkCore`;
     mergedLens.parent = tailPivot;
     mergedLens.material = smokedLensMat;
-    mergedLens.receiveShadows = true;
+    mergedLens.receiveShadows = false;
   }
 
   // 2. Dual Concentric Hollow LED Rings (Left & Right)
@@ -871,7 +871,7 @@ function buildWidebodyFlaresMesh(
   if (paintMat) {
     mesh.material = paintMat;
   }
-  mesh.receiveShadows = true;
+  mesh.receiveShadows = false;
   return mesh;
 }
 
@@ -1071,7 +1071,7 @@ export function upgradeChallengerRearDiffuserAndExhaust(
     mergedDiffuser.name = `${prefix}RearDiffuser_MatteBlack`;
     mergedDiffuser.parent = bodyShell;
     mergedDiffuser.material = diffuserMat;
-    mergedDiffuser.receiveShadows = true;
+    mergedDiffuser.receiveShadows = false;
   }
 
   // 3. Dual Twin Rear Exhaust Tips (thick-walled brushed-chrome sleeves + deep soot bores)
@@ -1132,7 +1132,7 @@ export function upgradeChallengerRearDiffuserAndExhaust(
     mergedTips.name = `${prefix}Exhaust_RearDualTips`;
     mergedTips.parent = bodyShell;
     mergedTips.material = chromeMat;
-    mergedTips.receiveShadows = true;
+    mergedTips.receiveShadows = false;
   }
 
   const mergedBores = Mesh.MergeMeshes(boreParts, true, true, undefined, false, false);
@@ -1193,7 +1193,7 @@ export function upgradeChallengerRearDiffuserAndExhaust(
       mergedUnder.name = `${prefix}Exhaust_RearDualPipes`;
       mergedUnder.parent = mechanicsGroup;
       mergedUnder.material = steelMat;
-      mergedUnder.receiveShadows = true;
+      mergedUnder.receiveShadows = false;
     }
   }
 }
@@ -1272,6 +1272,7 @@ export function upgradeChallengerSpoilerAndStripes(
   spoilerMat.metallic = 0.14;
   spoilerMat.roughness = 0.38;
   spoilerMat.environmentIntensity = 0.80;
+  spoilerMat.enableSpecularAntiAliasing = true;
   spoilerMat.clearCoat.isEnabled = true;
   spoilerMat.clearCoat.intensity = 0.26;
   spoilerMat.clearCoat.roughness = 0.26;
@@ -1343,7 +1344,7 @@ export function upgradeChallengerSpoilerAndStripes(
 
   spoilerMesh.parent = bodyShell;
   spoilerMesh.material = spoilerMat;
-  spoilerMesh.receiveShadows = true;
+  spoilerMesh.receiveShadows = false;
   return spoilerMesh;
 }
 
@@ -1419,6 +1420,7 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
     const mat = n.material;
     if (!(mat instanceof PBRMaterial) || visited.has(mat)) continue;
     visited.add(mat);
+    mat.enableSpecularAntiAliasing = true;
 
     if (
       mat.name.includes('CarPaint_Crimson') ||
@@ -1576,7 +1578,7 @@ function buildRevolvedRingMesh(
 
   mesh.parent = parent;
   mesh.material = mat;
-  mesh.receiveShadows = true;
+  mesh.receiveShadows = false;
   return mesh;
 }
 
@@ -1617,6 +1619,7 @@ export function upgradeChallengerWheels(
   barrelMat.metallic = 0.74;
   barrelMat.roughness = 0.14;
   barrelMat.environmentIntensity = 1.55;
+  barrelMat.enableSpecularAntiAliasing = true;
   barrelMat.clearCoat.isEnabled = true;
   barrelMat.clearCoat.intensity = 0.95;
   barrelMat.clearCoat.roughness = 0.05;
@@ -1626,6 +1629,7 @@ export function upgradeChallengerWheels(
   spokeMat.metallic = 0.62;
   spokeMat.roughness = 0.22;
   spokeMat.environmentIntensity = 1.40;
+  spokeMat.enableSpecularAntiAliasing = true;
   spokeMat.clearCoat.isEnabled = true;
   spokeMat.clearCoat.intensity = 0.75;
   spokeMat.clearCoat.roughness = 0.10;
@@ -1635,12 +1639,14 @@ export function upgradeChallengerWheels(
   lugMat.metallic = 1.0;
   lugMat.roughness = 0.12;
   lugMat.environmentIntensity = 1.4;
+  lugMat.enableSpecularAntiAliasing = true;
 
   const rotorMat = new PBRMaterial(`${prefix}BigRotor_Mat`, scene);
   rotorMat.albedoColor = Color3.FromHexString('#9ca3af');
   rotorMat.metallic = 0.92;
   rotorMat.roughness = 0.24;
   rotorMat.environmentIntensity = 1.25;
+  rotorMat.enableSpecularAntiAliasing = true;
 
   const wheelSpecs: { tag: string; isLeft: boolean; radius: number; width: number }[] = [
     { tag: 'FL', isLeft: true, radius: 0.345, width: 0.285 },
@@ -1753,7 +1759,7 @@ export function upgradeChallengerWheels(
       mergedSpokes.name = `${prefix}Wheel_${spec.tag}_BlackSpokes`;
       mergedSpokes.parent = wheelNode;
       mergedSpokes.material = spokeMat;
-      mergedSpokes.receiveShadows = true;
+      mergedSpokes.receiveShadows = false;
     }
 
     // 4. Center cap ring + 5 bright metallic lug nuts recessed in the deep dish
@@ -1797,7 +1803,7 @@ export function upgradeChallengerWheels(
     rotor.position.set(-sign * 0.026, 0, 0);
     rotor.parent = wheelNode;
     rotor.material = rotorMat;
-    rotor.receiveShadows = true;
+    rotor.receiveShadows = false;
   }
 }
 
@@ -1868,7 +1874,7 @@ function buildCarUnderbodyFloorpan(
   merged.name = `${prefix}Underbody_Floorpan`;
   merged.parent = bodyShell;
   merged.material = mat;
-  merged.receiveShadows = true;
+  merged.receiveShadows = false;
   return merged;
 }
 
@@ -1956,8 +1962,11 @@ export function extractCarRig(
   );
 
   for (const mesh of meshMap.values()) {
-    mesh.receiveShadows = true;
+    mesh.receiveShadows = false;
     const mat = mesh.material;
+    if (mat instanceof PBRMaterial) {
+      mat.enableSpecularAntiAliasing = true;
+    }
     if (
       mat &&
       mat instanceof PBRMaterial &&
@@ -2065,36 +2074,76 @@ function getHeadlightBeamMaterial(scene: Scene): StandardMaterial {
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, size, size);
 
-  // Twin feathered forward headlight beams (y=256 is near front bumper, y=0 is +11m ahead)
-  for (const cx of [74, 182]) {
+  // Twin softly feathered elliptical headlight pools (y=256 is near front bumper, y=0 is +10.6m ahead)
+  // Using unclipped elliptical radial gradients avoids hard triangle edges on the asphalt.
+  for (const [nearX, farX] of [
+    [98, 86],
+    [158, 170],
+  ] as const) {
+    // 1. Soft far-throw elliptical wash
     ctx.save();
+    ctx.translate(farX, 142);
+    ctx.scale(0.68, 1.38);
+    const farGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 76);
+    farGrad.addColorStop(0.0, 'rgba(255, 238, 198, 0.38)');
+    farGrad.addColorStop(0.32, 'rgba(255, 232, 184, 0.22)');
+    farGrad.addColorStop(0.68, 'rgba(255, 226, 172, 0.07)');
+    farGrad.addColorStop(1.0, 'rgba(255, 222, 165, 0.0)');
+    ctx.fillStyle = farGrad;
     ctx.beginPath();
-    ctx.moveTo(cx - 18, 250);
-    ctx.lineTo(cx + 18, 250);
-    ctx.lineTo(cx + 68, 8);
-    ctx.lineTo(cx - 68, 8);
-    ctx.closePath();
-    ctx.clip();
+    ctx.arc(0, 0, 76, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
-    const grad = ctx.createRadialGradient(cx, 242, 4, cx, 185, 215);
-    grad.addColorStop(0.0, 'rgba(255, 244, 216, 0.96)');
-    grad.addColorStop(0.24, 'rgba(255, 238, 198, 0.68)');
-    grad.addColorStop(0.62, 'rgba(255, 232, 184, 0.24)');
-    grad.addColorStop(1.0, 'rgba(255, 228, 176, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    // 2. Warm near-bumper lamp focus pool
+    ctx.save();
+    ctx.translate(nearX, 214);
+    ctx.scale(0.52, 0.96);
+    const nearGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, 46);
+    nearGrad.addColorStop(0.0, 'rgba(255, 246, 220, 0.56)');
+    nearGrad.addColorStop(0.38, 'rgba(255, 238, 198, 0.26)');
+    nearGrad.addColorStop(0.76, 'rgba(255, 230, 180, 0.06)');
+    nearGrad.addColorStop(1.0, 'rgba(255, 226, 170, 0.0)');
+    ctx.fillStyle = nearGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 46, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
-  // Smooth vertical + edge feathering so beam never starts with a sharp cutoff
+  // 3. Subtle central overlapping beam blend
+  ctx.save();
+  ctx.translate(128, 148);
+  ctx.scale(0.84, 1.28);
+  const centerGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 78);
+  centerGrad.addColorStop(0.0, 'rgba(255, 236, 194, 0.18)');
+  centerGrad.addColorStop(0.5, 'rgba(255, 230, 180, 0.07)');
+  centerGrad.addColorStop(1.0, 'rgba(255, 224, 168, 0.0)');
+  ctx.fillStyle = centerGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 78, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Smooth vertical & horizontal border feathering so all 4 quad edges stay 100% invisible
   ctx.save();
   ctx.globalCompositeOperation = 'destination-in';
   const vMask = ctx.createLinearGradient(0, 256, 0, 0);
   vMask.addColorStop(0.0, 'rgba(0,0,0,0)');
-  vMask.addColorStop(0.08, 'rgba(0,0,0,1)');
-  vMask.addColorStop(0.75, 'rgba(0,0,0,0.45)');
+  vMask.addColorStop(0.08, 'rgba(0,0,0,0.85)');
+  vMask.addColorStop(0.22, 'rgba(0,0,0,1)');
+  vMask.addColorStop(0.68, 'rgba(0,0,0,0.52)');
+  vMask.addColorStop(0.92, 'rgba(0,0,0,0.10)');
   vMask.addColorStop(1.0, 'rgba(0,0,0,0)');
   ctx.fillStyle = vMask;
+  ctx.fillRect(0, 0, size, size);
+
+  const hMask = ctx.createLinearGradient(0, 0, size, 0);
+  hMask.addColorStop(0.0, 'rgba(0,0,0,0)');
+  hMask.addColorStop(0.14, 'rgba(0,0,0,1)');
+  hMask.addColorStop(0.86, 'rgba(0,0,0,1)');
+  hMask.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = hMask;
   ctx.fillRect(0, 0, size, size);
   ctx.restore();
 
@@ -2106,10 +2155,10 @@ function getHeadlightBeamMaterial(scene: Scene): StandardMaterial {
   mat.emissiveTexture = tex;
   mat.useAlphaFromDiffuseTexture = true;
   mat.diffuseColor = Color3.Black();
-  mat.emissiveColor = Color3.FromHexString('#ffefc8');
+  mat.emissiveColor = Color3.FromHexString('#ffe6b3');
   mat.specularColor = Color3.Black();
   mat.disableLighting = true;
-  mat.alpha = 0.22;
+  mat.alpha = 0.16;
   mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
   mat.alphaMode = Engine.ALPHA_ADD;
   mat.disableDepthWrite = true;
@@ -2285,22 +2334,22 @@ export class ChallengerMechanicsController {
 
     if (enableHeadlightSpots && !isSoftwareGl) {
       const mat = getHeadlightBeamMaterial(scene);
-      const beamLen = 11.2;
+      const beamLen = 10.6;
       const beamMesh = MeshBuilder.CreateGround(
         `${physPrefix}headlightBeam`,
-        { width: 3.15, height: beamLen, subdivisions: 4 },
+        { width: 4.35, height: beamLen, subdivisions: 6 },
         scene,
       );
       const bPos = beamMesh.getVerticesData(VertexBuffer.PositionKind);
       if (bPos) {
         for (let i = 0; i < bPos.length; i += 3) {
           const zNorm = Math.max(0, Math.min(1, (bPos[i + 2] + beamLen * 0.5) / beamLen));
-          bPos[i + 1] += 0.015 + zNorm * zNorm * 0.055;
+          bPos[i + 1] += 0.02 + zNorm * zNorm * 0.06;
         }
         beamMesh.updateVerticesData(VertexBuffer.PositionKind, bPos);
       }
       beamMesh.parent = rig.root;
-      beamMesh.position.set(0, 0.025, spec.headlightPos[2] + 0.36 + beamLen * 0.5);
+      beamMesh.position.set(0, 0.032, spec.headlightPos[2] + 0.34 + beamLen * 0.5);
       beamMesh.rotationQuaternion = Quaternion.Identity();
       beamMesh.material = mat;
       beamMesh.receiveShadows = false;

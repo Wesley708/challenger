@@ -15,6 +15,7 @@ import {
   HemisphericLight,
   ImageProcessingConfiguration,
   LoadAssetContainerAsync,
+  Material,
   Matrix,
   Mesh,
   PBRMaterial,
@@ -93,6 +94,12 @@ const _camSetTarget = new Vector3();
 const _camForwardSpark = new Vector3();
 const _camRollMatrix = new Matrix();
 const _groundSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
+const SUN_DIR = new Vector3(-0.65, -0.26, 0.71).normalize();
+const SUN_LIGHT_RIGHT = Vector3.Cross(Vector3.Up(), SUN_DIR).normalize();
+const SUN_LIGHT_UP = Vector3.Cross(SUN_DIR, SUN_LIGHT_RIGHT).normalize();
+const SUN_KEY_OFFSET_X = 68.45;
+const SUN_KEY_OFFSET_Y = 27.38;
+const SUN_KEY_OFFSET_Z = -74.77;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -157,7 +164,7 @@ export class ChallengerStudioScene {
   private pendingCarId: CarModelId = 'challenger';
   private carContainers = new Map<CarModelId, AssetContainer>();
   private playerCastMeshes: AbstractMesh[] = [];
-  private playerGlowMeshes: Mesh[] = [];
+  private playerGlowExcludedMeshes: Mesh[] = [];
   private npcManager: NpcRacerManager | null = null;
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
@@ -442,36 +449,48 @@ export class ChallengerStudioScene {
       hemi.groundColor = Color3.FromHexString('#352538');
       hemi.intensity = 0.7695;
 
-      const sunDir = new Vector3(-0.65, -0.26, 0.71).normalize();
+      const sunDir = SUN_DIR;
       this.keyLight = new DirectionalLight('sunLight', sunDir, this.scene);
-      this.keyLight.position = new Vector3(68.45, 27.38, -74.77);
+      this.keyLight.position = new Vector3(SUN_KEY_OFFSET_X, SUN_KEY_OFFSET_Y, SUN_KEY_OFFSET_Z);
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 3.146;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
-      this.keyLight.shadowMinZ = 10;
-      this.keyLight.shadowMaxZ = 175;
-      this.keyLight.orthoLeft = -52;
-      this.keyLight.orthoRight = 52;
-      this.keyLight.orthoTop = 52;
-      this.keyLight.orthoBottom = -52;
+      this.keyLight.shadowMinZ = 25;
+      this.keyLight.shadowMaxZ = 155;
+      this.keyLight.orthoLeft = -42;
+      this.keyLight.orthoRight = 42;
+      this.keyLight.orthoTop = 42;
+      this.keyLight.orthoBottom = -42;
 
       if (!this.isSoftwareGl) {
-        this.shadowGenerator = new ShadowGenerator(this.isMobile ? 512 : 1024, this.keyLight);
+        const shadowMapSize = this.isMobile ? 512 : 1024;
+        const shadowTexelSize = 84 / shadowMapSize;
+        this.shadowGenerator = new ShadowGenerator(shadowMapSize, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
         this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.00018;
-        this.shadowGenerator.normalBias = 0.014;
+        this.shadowGenerator.bias = 0.0016;
+        this.shadowGenerator.normalBias = 0.075;
         this.shadowGenerator.setDarkness(0.0);
 
         const shadowMap = this.shadowGenerator.getShadowMap();
         if (shadowMap) {
-          shadowMap.refreshRate = 2;
+          shadowMap.refreshRate = 1;
           shadowMap.onBeforeBindObservable.add(() => {
             if (this.disposed || !this.controller) return;
             const { pos } = this.controller;
-            this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+            const u = Math.round(Vector3.Dot(pos, SUN_LIGHT_RIGHT) / shadowTexelSize) * shadowTexelSize;
+            const v = Math.round(Vector3.Dot(pos, SUN_LIGHT_UP) / shadowTexelSize) * shadowTexelSize;
+            const w = Math.round(Vector3.Dot(pos, SUN_DIR) / shadowTexelSize) * shadowTexelSize;
+            const snapX = SUN_LIGHT_RIGHT.x * u + SUN_LIGHT_UP.x * v + SUN_DIR.x * w;
+            const snapY = SUN_LIGHT_RIGHT.y * u + SUN_LIGHT_UP.y * v + SUN_DIR.y * w;
+            const snapZ = SUN_LIGHT_RIGHT.z * u + SUN_LIGHT_UP.z * v + SUN_DIR.z * w;
+            this.keyLight.position.set(
+              snapX + SUN_KEY_OFFSET_X,
+              snapY + SUN_KEY_OFFSET_Y,
+              snapZ + SUN_KEY_OFFSET_Z,
+            );
           });
         }
       }
@@ -526,8 +545,8 @@ export class ChallengerStudioScene {
           m.dispose();
           return;
         }
-        if (this.glowLayer && this.shouldIncludeInGlowLayer(m)) {
-          this.glowLayer.addIncludedOnlyMesh(m);
+        if (this.glowLayer && this.shouldExcludeFromGlowLayer(m)) {
+          this.glowLayer.addExcludedMesh(m);
         }
       });
 
@@ -561,19 +580,19 @@ export class ChallengerStudioScene {
       // 3. Peripheral high-speed wind streaks (> 115 km/h)
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
-      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (16-bit half-float e blur otimizado) ---
+      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (16-bit half-float + MSAA anti-flicker para luzes pequenas) ---
       if (this.useFxaaPipeline) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
+        const glowSamples = Math.min(4, Math.max(1, this.engine.getCaps().maxMSAASamples || 1));
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureFixedSize: 192,
-          blurKernelSize: 10,
-          mainTextureSamples: 1,
+          mainTextureFixedSize: 512,
+          blurKernelSize: 14,
+          mainTextureSamples: glowSamples,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
         this.glowLayer.intensity = 0.6;
-        this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (
             !mesh.isEnabled() ||
@@ -613,9 +632,7 @@ export class ChallengerStudioScene {
         this.pipeline.samples = 1;
         this.pipeline.fxaaEnabled = true;
         this.pipeline.bloomEnabled = false;
-        this.pipeline.sharpenEnabled = true;
-        this.pipeline.sharpen.edgeAmount = 0.22;
-        this.pipeline.sharpen.colorAmount = 1.0;
+        this.pipeline.sharpenEnabled = false;
         this.pipeline.prepare();
         this.pipeline.automaticBuild = true;
       }
@@ -1116,7 +1133,7 @@ export class ChallengerStudioScene {
       this.waterBumpTex.vOffset = (this.waterBumpTex.vOffset + dt * 0.018) % 1;
     }
 
-    // Grounded blobShadow offset follows player car; sunLight position updates in lockstep with shadowMap.refreshRate = 2
+    // Grounded blobShadow offset follows player car; sunLight position snaps in shadow-texel increments
     const { pos } = this.controller;
     if (this.contactShadow) {
       const groundDeltaY =
@@ -1124,7 +1141,7 @@ export class ChallengerStudioScene {
       this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), 0);
     }
     if (!this.shadowGenerator?.getShadowMap()) {
-      this.keyLight.position.set(pos.x + 68.45, pos.y + 27.38, pos.z - 74.77);
+      this.keyLight.position.set(pos.x + SUN_KEY_OFFSET_X, pos.y + SUN_KEY_OFFSET_Y, pos.z + SUN_KEY_OFFSET_Z);
     }
     this.worldProximityCull?.(pos.x, pos.z);
 
@@ -1254,7 +1271,7 @@ export class ChallengerStudioScene {
     aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
       isCarro: true,
       gerarSombra: false,
-      receberSombra: true,
+      receberSombra: false,
       shadowGenerator: null,
       preserveEmissive: true,
     });
@@ -1276,15 +1293,15 @@ export class ChallengerStudioScene {
     }
 
     this.playerCastMeshes = [];
-    this.playerGlowMeshes = [];
+    this.playerGlowExcludedMeshes = [];
     for (const mesh of playerRoot.getChildMeshes(false)) {
       if (mesh.name.toLowerCase().includes('headlightbeam')) continue;
       if (this.shadowGenerator && isCarShadowCasterMesh(mesh, prefix)) {
         this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
       }
-      if (this.shouldIncludeInGlowLayer(mesh)) {
-        this.playerGlowMeshes.push(mesh);
+      if (this.shouldExcludeFromGlowLayer(mesh)) {
+        this.playerGlowExcludedMeshes.push(mesh);
       }
     }
 
@@ -1346,11 +1363,12 @@ export class ChallengerStudioScene {
     );
   }
 
-  private shouldIncludeInGlowLayer(mesh: AbstractMesh): mesh is Mesh {
+  private shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     if (!(mesh instanceof Mesh)) return false;
-    if (mesh.infiniteDistance) return false;
+    if (mesh.infiniteDistance) return true;
 
     const lower = (mesh.name || '').toLowerCase();
+    const matLower = (mesh.material?.name || '').toLowerCase();
     if (
       lower.includes('creaselines') ||
       lower.includes('outline') ||
@@ -1358,34 +1376,39 @@ export class ChallengerStudioScene {
       lower.includes('headlightbeam') ||
       lower.includes('glass') ||
       lower.includes('window') ||
+      lower.includes('windshield') ||
       lower.includes('vidro') ||
+      matLower.includes('glass') ||
+      matLower.includes('window') ||
+      matLower.includes('vidro') ||
       lower.includes('skydome') ||
       lower.includes('cloud') ||
       lower.includes('smoke') ||
       lower.includes('speedline') ||
       lower.includes('flame') ||
       lower.includes('collisionspark') ||
-      lower.includes('skid') ||
-      lower.includes('water')
+      lower.includes('skid')
     ) {
-      return false;
-    }
-
-    if (this.shouldGlowMesh(mesh)) {
       return true;
     }
 
-    return (
-      lower.startsWith('player_') ||
-      /^npc\d+_/.test(lower)
-    );
+    if (
+      !this.shouldGlowMesh(mesh) &&
+      mesh.material &&
+      typeof (mesh.material as Material).needAlphaBlendingForMesh === 'function' &&
+      (mesh.material as Material).needAlphaBlendingForMesh(mesh)
+    ) {
+      return true;
+    }
+
+    return false;
   }
 
   private syncGlowLayerMeshes(): void {
     if (!this.glowLayer) return;
     for (const mesh of this.scene.meshes) {
-      if (this.shouldIncludeInGlowLayer(mesh)) {
-        this.glowLayer.addIncludedOnlyMesh(mesh);
+      if (this.shouldExcludeFromGlowLayer(mesh)) {
+        this.glowLayer.addExcludedMesh(mesh);
       }
     }
   }
@@ -1422,11 +1445,11 @@ export class ChallengerStudioScene {
     }
     this.playerCastMeshes = [];
     if (this.glowLayer) {
-      for (const mesh of this.playerGlowMeshes) {
-        this.glowLayer.removeIncludedOnlyMesh(mesh);
+      for (const mesh of this.playerGlowExcludedMeshes) {
+        this.glowLayer.removeExcludedMesh(mesh);
       }
     }
-    this.playerGlowMeshes = [];
+    this.playerGlowExcludedMeshes = [];
     if (this.contactShadow) {
       this.contactShadow.parent = null;
     }

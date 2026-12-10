@@ -171,13 +171,15 @@ O simulador adota uma estética estilizada **Low Poly Sunset** inspirada em clá
    - `scene.imageProcessingConfiguration.toneMappingEnabled = true`
    - `scene.imageProcessingConfiguration.toneMappingType = BABYLON.ImageProcessingConfiguration.TONEMAPPING_ACES`
    - `scene.imageProcessingConfiguration.exposure = 1.12`
-2. **Neblina Exponencial Sutil (Horizonte Dourado)**:
+2. **Neblina Exponencial Sutil (Horizonte Dourado) & Anéis Atmosféricos de Vale**:
    - `scene.fogMode = BABYLON.Scene.FOGMODE_EXP2`
    - `scene.fogColor = BABYLON.Color3.FromHexString('#e89b6b')`
-   - `scene.fogDensity = 0.0014` (densidade suave calibrada para não lavar montanhas ou árvores distantes).
-3. **Iluminação Direcional de Pôr do Sol & Sombras Dinâmicas**:
+   - `scene.fogDensity = 0.0014` (densidade suave calibrada para manter legíveis as cordilheiras e nuvens no horizonte).
+   - Anéis concêntricos de névoa de vale (`valleyHazeNear` e `valleyHazeFar`) com altura calibrada (76m e 100m) aninhados na base das cordilheiras.
+3. **Iluminação Direcional de Pôr do Sol & Sombras Sem Acne**:
    - **DirectionalLight (`sunLight`)**: Cor `#ffaa55`, `intensity = 2.6`, vetor direcional `(-0.65, -0.26, 0.71).normalize()`.
-   - **Frustum Ortográfico com Tracking em Tempo Real**: `orthoLeft = -35, orthoRight = 35, orthoTop = 35, orthoBottom = -35`, com `autoUpdateExtends = false` e `shadowOrthoScale = 0`. A posição da luz segue o carro do jogador a cada quadro (`keyLight.position.set(pos.x + 55, pos.y + 24, pos.z - 60)`), garantindo sombras nítidas no asfalto mesmo em alta velocidade.
+   - **Frustum Ortográfico com Tracking em Tempo Real**: `orthoLeft = -42, orthoRight = 42, orthoTop = 42, orthoBottom = -42`, `shadowMinZ = 25`, `shadowMaxZ = 155`, `bias = 0.0016`, `normalBias = 0.075`.
+   - **Prevenção de Shadow Acne**: Os veículos (`player` e NPCs) projetam sombras nítidas no asfalto mas possuem `receiveShadows = false` em suas próprias peças móveis e na mureta interna dos boxes, eliminando listras pretas triangulares de auto-sombreamento.
    - **HemisphereLight (`hemiLight`)**: Difusa `#8c6bb1` (céu arroxeado) e solo `#3a2d45` (sombras arroxeadas quentes), `intensity = 0.95`.
 4. **Céu Gradiente Low Poly (SkyDome Estável)**:
    - Esfera `CreateSphere('skyDome', { diameter: 800, segments: 16 })` com textura dinâmica vertical 256px:
@@ -187,18 +189,27 @@ O simulador adota uma estética estilizada **Low Poly Sunset** inspirada em clá
      - Base abaixo do horizonte (0.58 a 1.0): Névoa dourada `#e89b6b`
    - `fogEnabled = false`, `disableLighting = true`, `disableDepthWrite = true`, `infiniteDistance = true` e **`parent = null`** (requisito do Babylon.js para que `infiniteDistance` acompanhe dinamicamente a matriz da câmera em todo o trajeto de 3.7 km sem distorcer o gradiente).
 5. **Nuvens Volumétricas Low Poly Geométricas**:
-   - 6 nuvens volumétricas low poly espalhadas mais alto no céu (cada uma feita com 3 a 4 `CreateIcoSphere` de `subdivisions: 1`, `convertToFlatShadedMesh()`, cor pêssego-claro `#ffd6b3`, `fogEnabled = false`, `infiniteDistance = true` e `parent = null`).
-6. **Fumaça de Escapamento Low Poly**:
-   - Pequenas esferas facetadas `CreateIcoSphere` (`subdivisions: 1`, `convertToFlatShadedMesh()`) cor branca/cinza-clara (`#e8eaed`), emitidas simultaneamente pelos dois escapamentos e pelos pneus traseiros em derrapagem. Possuem rotação 3D angular, crescimento rápido e dissipação ágil sem acumular borrões no cenário.
+   - 6 nuvens volumétricas low poly espalhadas mais alto no céu (cada uma feita com 3 a 4 `CreateIcoSphere` de `subdivisions: 1`, `convertToFlatShadedMesh()`, cor pêssego-claro `#ffd6b3`, transparência equilibrada, `fogEnabled = false`, `infiniteDistance = true` e `parent = null`).
+6. **Fumaça de Escapamento Low Poly & Faíscas**:
+   - Pequenas esferas facetadas `CreateIcoSphere` (`subdivisions: 1`, `convertToFlatShadedMesh()`) cor branca/cinza-clara (`#e8eaed`), emitidas simultaneamente pelos dois escapamentos e pelos pneus traseiros em derrapagem. Faíscas direcionais em impactos contra muretas.
 7. **Sombra de Contato no Chão (Blob Shadow & Directional Shadows)**:
    - Plano horizontal fino (`y = 0.02`) com textura radial preta transparente nas bordas anexado abaixo do chassi do jogador e de todos os rivais, complementado por sombras diagonais projetadas pela luz direcional na pista e muretas.
-8. **Asfalto Limpo Low Poly**:
-   - Base fosca cinza-chumbo (`#383a42`, roughness `0.9`, metallic `0.0`) com ranhuras longitudinais de rolamento suaves e faixas laterais/centrais nítidas, substituindo texturas fotográficas granuladas.
-9. **Materiais dos Carros (Flat Shaded & PBR Refinado sem Vazamento de Faróis)**:
-   - `mesh.convertToFlatShadedMesh()` aplicado nas malhas dos veículos para destacar as facetas angulares da lataria. Feixes de faróis otimizados sem vazamento através do interior do veículo.
-10. **HUD, Cronômetro do Pórtico e Elementos Removidos**:
-    - Cronômetro do pórtico formatado exatamente como `MM:SS.cc` (`00:00.00`), igual ao da HUD. A barra de nitro foi completamente removida conforme diretriz.
-    - Gramado lateral verde-oliva (`#5e7337`), pedras angulares no solo, zebras nítidas em vermelho (`#d63c2f`) e branco-gelo (`#f0ece6`), e muretas Jersey de concreto bege-claro (`#c7beb4`).
+8. **Gramado Low Poly Unificado e Vegetação**:
+   - Todo o terreno (`terrainMesh`), as faixas de brita (`gravelMesh`) e bordas externas (`vergeMesh`) compartilham o mesmo tom verde-oliva low poly (`#3f6329`, roughness `0.95`, flat shaded).
+   - A junção entre o asfalto e as faixas laterais é contínua e sem frestas; os tufos de matinhos (`grass_tuft.glb`) foram reduzidos em escala (40% do tamanho inicial) para proporcionalidade harmoniosa com a pista.
+9. **Cordilheiras Alpinas Low Poly e Limpeza de Relevo Próximo**:
+   - Substituição total do modelo `mountain_range.glb` por 4 variantes procedurais de cordilheiras alpinas facetadas (`mountainVariants`), com cristas assimétricas, selas suaves, esporões laterais e topos com neve em degradê angular pelas faces.
+   - A altura das 3 camadas de montanhas ao fundo foi reduzida em 30% para equilibrar o horizonte com o céu e as nuvens.
+   - Remoção completa de montanhas e morros isolados próximos à pista (`canyon_mesa.glb`), deixando o vale limpo e a visão desobstruída.
+10. **GlowLayer com Oclusão de Profundidade & Faróis Suaves**:
+    - O `GlowLayer` do Babylon.js utiliza `customEmissiveColorSelector` retornando `(0, 0, 0, 1)` para malhas opacas do cenário e dos carros, agindo como oclusores de profundidade reais. Isso impede que lanternas traseiras ou faróis vazem através da lataria ou de pontes distantes.
+    - O facho de luz no chão (`headlightBeam`) usa projeções radiais elípticas com penas graduais nas bordas (`Engine.ALPHA_ADD`, alpha 0.16), sem polígonos triangulares duros sobre o asfalto.
+11. **Vidros e Transparência dos Carros**:
+    - Material PBR para os vidros (`Mat_Car_Glass`) com opacidade calibrada em `alpha = 0.49` (+15% no total) e reflexibilidade ampliada (`environmentIntensity = 2.05`, `specularIntensity = 2.30`, `metallic = 0.13`, roughness ultra-fina `0.022` com clear coat), gerando reflexos vívidos e espelhados do céu dourado e das montanhas sem bloquear a visão do interior/volante.
+12. **Pórticos, Cronômetros e Semáforo de Largada**:
+    - Texturas dinâmicas configuradas com `tex.update(false)` para manter painéis, cronômetros e letreiros em pé e perfeitamente legíveis (sem inversão vertical).
+    - Remoção dos mostradores estáticos parados (`00 00:0 00`) e seus suportes dos pórticos dos setores intermediários, mantendo as placas informativas funcionais do circuito e apenas o cronômetro vivo na largada.
+    - Barra inferior de luzes de largada com 5 pods automotivos: proteções abertas (`Mesh.NO_CAP`), acendimento sequencial da esquerda para a direita e iluminação pontual limpa sem borrões centrais.
 
 ---
 
@@ -232,11 +243,14 @@ As seguintes melhorias do backlog de 20 tarefas foram implementadas, testadas e 
 4. **Fumaça Realista de Pneus**: Substituição de esferas poligonais por partículas volumétricas billboard em planos com alpha fade, emitidas diretamente no ponto de contato dos pneus traseiros (`slipRatio > 0.26` ou `wheelspin > 0.3`).
 5. **Marcas de Pneu Persistentes (*Skidmarks*)**: Fitas contínuas em cinza-carvão translúcido sobre o asfalto (`y = 0.015`) com desaparecimento gradual após 18 segundos.
 6. **Fogo de Escapamento (*Backfire*) e Faíscas**: Rajadas assimétricas de 65–110 ms com núcleo azul (`#44aaff`) e ponta laranja (`#ff6600`) em trocas de marcha e alívios acima de 3600 RPM, além de rajadas de 12–18 faíscas laranjas com gravidade em impactos/raspões laterais (`deltaV > 1.15 m/s`).
-7. **Luzes de Freio Reativas e Facho de Faróis**: Lanternas traseiras alternando entre vermelho-âmbar suave (`#cc2900`, intensidade 1.2) e vermelho intenso (`#ff0d00`, intensidade 3.4) no freio com GlowLayer, acompanhadas por dois fachos de luz quente no asfalto (`#ffdf9e`, alpha 0.14).
+7. **Luzes de Freio Reativas e Facho de Faróis Suave**: Lanternas traseiras alternando entre vermelho-âmbar suave (`#cc2900`, intensidade 1.2) e vermelho intenso (`#ff0d00`, intensidade 3.4) no freio com GlowLayer protegido contra vazamento de profundidade. Fachos no asfalto com gradiente elíptico suave sem bordas triangulares.
 8. **Áudio AAA V8 Cross-Plane**: Sintetizador Web Audio combinando subgrave pulsante (32–110 Hz) com modulação de ignição (`RPM / 120`), saturação assimétrica (`WaveShaperNode`), filtro de carga dinâmico (450 Hz a 4.8 kHz) e pipocos com eco metálico de 65 ms nas trocas e reduções.
 9. **Fundo do Chassi (*Floorpan*)**: Assoalho sólido escuro e caixas de roda internas nos dois veículos (Challenger e i30 N) e NPCs para eliminar a visão vazada do asfalto.
-10. **Traçado de Corrida Profissional (Outside-Inside-Outside)**: Otimizador em múltiplas escalas (k²+k⁴) para traçados de corrida suaves com entradas abertas e tangência de zebras.
-11. **Painel de Dirigibilidade & Presets Oficiais**: Painel interativo de ajustes de suspensão, aderência, motor e freios com 10 modos oficiais, salvamento local e alternância rápida de modos de condução (`Normal`, `Sport`, `Drift`) via tecla `M` ou HUD.
+10. **Gramado Low Poly Único e Harmonizado**: Toda a malha de solo, brita e bordas unificada em tom verde-oliva low poly com facetas nítidas, sem texturas fotográficas discrepantes, e matinhos reduzidos em escala (40%).
+11. **Cordilheiras e Horizonte sem Morros Próximos**: Reconstrução procedural das montanhas ao fundo com cristas vivas e topos nevados proporcionais (-30% de altura) e remoção total dos morros isolados perto do circuito.
+12. **Pórticos Corrigidos e Limpos**: Correção da rotação vertical de painéis e cronômetros, remoção de mostradores estáticos parados nos setores e semáforo de largada com 5 pods desobstruídos.
+13. **Vidros com Opacidade e Reflexibilidade Calibradas**: Vidros dos carros com `alpha = 0.49`, intensidade de reflexão de ambiente 2.05, specular 2.30 e acabamento espelhado esportivo.
+14. **Painel de Dirigibilidade & Presets Oficiais**: Painel interativo de ajustes de suspensão, aderência, motor e freios com 10 modos oficiais, salvamento local e alternância rápida de modos de condução (`Normal`, `Sport`, `Drift`) via tecla `M` ou HUD.
 
 ---
 
@@ -272,15 +286,15 @@ Abaixo está o roteiro de melhorias técnicas e físicas integradas recentemente
 
 ---
 
-## 11. Guia de Continuidade para Outras LLMs
+## 12. Guia de Continuidade para Outras LLMs
 
 Se você for uma inteligência artificial recebendo este projeto para implementar qualquer alteração:
 
-1. **Nunca quebre o TypeScript**: Sempre compile e verifique com `npx tsc --noEmit` antes de encerrar sua tarefa.
+1. **Nunca quebre o TypeScript**: Sempre compile e verifique com `compile_applet` e `lint_applet` (`npx tsc --noEmit`) antes de encerrar sua tarefa.
 2. **Respeite os sistemas existentes**:
    - Para mexer em dirigibilidade e modelos de carros (Challenger R/T ou i30 N), altere `src/engine/carMechanics.ts`.
    - Para mexer em sons, altere `src/engine/soundEngine.ts` ou execute `python3 scripts/build_car_audio.py` com o Csound instalado.
-   - Para mexer na pista, cenário, céu ou iluminação, altere `src/engine/mapLayout.ts` e `src/engine/worldMap.ts`. Lembre-se que o `skyDome` e as nuvens **nunca** devem ter parent (`parent = null`) para que `infiniteDistance = true` funcione e acompanhe a câmera pelo circuito.
+   - Para mexer na pista, cenário, céu, montanhas ou iluminação, altere `src/engine/mapLayout.ts` e `src/engine/worldMap.ts`. Lembre-se que o `skyDome` e as nuvens **nunca** devem ter parent (`parent = null`) para que `infiniteDistance = true` funcione e acompanhe a câmera pelo circuito.
    - Para mexer em câmeras ou loop de cena, altere `src/engine/studioScene.ts`.
    - Para mexer no HUD ou nos controles em tela, altere `src/components/DrivingControls.tsx` e `src/App.tsx`.
 3. **Mantenha a identidade do projeto**: É um simulador simcade estético e sonoro refinado, com suporte ao Dodge Challenger R/T 1970 clássico e ao Hot Hatch i30 N.
