@@ -18,6 +18,7 @@ import {
   Material,
   Matrix,
   Mesh,
+  MeshBuilder,
   PBRMaterial,
   PointerEventTypes,
   Quaternion,
@@ -67,6 +68,7 @@ import { CollisionSparksSystem } from './collisionSparks';
 import { type AudioListenerState, V8SoundEngine } from './soundEngine';
 import { SkidMarkSystem, type SkidVehicleSource } from './skidMarks';
 import { SpeedLinesSystem } from './speedLines';
+import { createProceduralBajaBuggyRoot } from './bajaBuggyProcedural';
 import {
   aplicarEstiloLowPoly,
   buildDrivingWorld,
@@ -163,8 +165,19 @@ export class ChallengerStudioScene {
   private selectedCarId: CarModelId = 'challenger';
   private pendingCarId: CarModelId = 'challenger';
   private carContainers = new Map<CarModelId, AssetContainer>();
+  private useProceduralBaja = true;
   private playerCastMeshes: AbstractMesh[] = [];
   private playerGlowExcludedMeshes: Mesh[] = [];
+  private wheelMotionBlurDiscs: Array<{
+    mesh: Mesh;
+    isFront: boolean;
+    sideSign: number;
+  }> = [];
+  private wheelMotionBlurTex: DynamicTexture | null = null;
+  private wheelMotionBlurFrontMat: StandardMaterial | null = null;
+  private wheelMotionBlurRearMat: StandardMaterial | null = null;
+  private wheelSpinFrontRad = 0;
+  private wheelSpinRearRad = 0;
   private npcManager: NpcRacerManager | null = null;
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
@@ -282,6 +295,11 @@ export class ChallengerStudioScene {
     nitro: false,
   };
   private latestDt = 1 / 60;
+  private latestRealDt = 1 / 60;
+  private finishTimeScale = 1.0;
+  private finishElapsed = 0;
+  private finishOrbitAngle = 0;
+  private finishOrbitInitialized = false;
   private latestTelemetry: CarTelemetry | null = null;
 
   private readonly totalLaps = 3;
@@ -353,7 +371,7 @@ export class ChallengerStudioScene {
     }
 
     this.drsRatio = 1;
-    this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+    this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel());
     this.engine.doNotHandleContextLost = false;
 
     this.scene = new Scene(this.engine);
@@ -852,7 +870,7 @@ export class ChallengerStudioScene {
     const fdy = camTarget.y - camPos.y;
     const fdz = camTarget.z - camPos.z;
     const fLen = Math.hypot(fdx, fdy, fdz) || 1;
-    const safeDtCam = Math.max(0.004, Math.min(0.05, dt));
+    const safeDtCam = Math.max(0.004, Math.min(0.05, this.raceFinished ? this.latestRealDt : dt));
     let camVx = 0;
     let camVy = 0;
     let camVz = 0;
@@ -1145,20 +1163,24 @@ export class ChallengerStudioScene {
     }
     this.worldProximityCull?.(pos.x, pos.z);
 
-    this.updateCamera(dt, telemetry);
+    this.updateCamera(this.raceFinished ? this.latestRealDt : dt, telemetry);
+
+    this.updateWheelMotionBlur(dt, input);
 
     if (this.speedLinesSystem) {
       const rw = this.engine.getRenderWidth();
       const rh = Math.max(1, this.engine.getRenderHeight());
       const showWindLines =
         (this.cameraPreset === 'chase' || this.cameraPreset === 'hood') &&
-        this.racePhase === 'racing';
+        this.racePhase === 'racing' &&
+        !this.raceFinished;
       this.speedLinesSystem.update(
         dt,
         this.camera,
         rw / rh,
         Math.abs(this.controller.speed) * 3.6,
         showWindLines,
+        this.controller.nitroActive,
       );
     }
 
@@ -1202,7 +1224,7 @@ export class ChallengerStudioScene {
 
   private onResize = () => {
     if (this.disposed) return;
-    this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+    this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel() / this.drsRatio);
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1253,7 +1275,6 @@ export class ChallengerStudioScene {
   };
 
   private mountPlayerCar(carId: CarModelId, container: AssetContainer): ChallengerMechanicsController {
-    const spec = CAR_SPECS[carId];
     const prefix = `player_${carId}_`;
     const playerEntries = container.instantiateModelsToScene(
       (name) => `${prefix}${name}`,
@@ -1262,11 +1283,21 @@ export class ChallengerStudioScene {
     );
     const playerRoot =
       (playerEntries.rootNodes[0] as TransformNode) ?? new TransformNode(`${prefix}root`, this.scene);
+    return this.mountPlayerCarRoot(carId, playerRoot, prefix);
+  }
+
+  private mountPlayerCarRoot(
+    carId: CarModelId,
+    playerRoot: TransformNode,
+    prefix: string,
+  ): ChallengerMechanicsController {
+    const spec = CAR_SPECS[carId];
     const rig = extractCarRig(playerRoot, prefix);
     const ctrl = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
     ctrl.setHandlingTuning(this.handlingTuning);
     this.controller = ctrl;
     this.selectedCarId = carId;
+    this.soundEngine.setVehicleProfile(carId);
 
     aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
       isCarro: true,
@@ -1314,7 +1345,198 @@ export class ChallengerStudioScene {
       }
       this.contactShadow.scaling.set(cw / 2.78, 1, ch / 5.6);
     }
+
+    this.attachWheelMotionBlurDiscs(ctrl, prefix);
     return ctrl;
+  }
+
+  private ensureWheelMotionBlurResources(): void {
+    if (!this.wheelMotionBlurTex) {
+      const size = 256;
+      const tex = new DynamicTexture(
+        'wheelMotionBlurTex',
+        { width: size, height: size },
+        this.scene,
+        true,
+      );
+      tex.hasAlpha = true;
+      const ctx = tex.getContext();
+      const cx = size * 0.5;
+      const cy = size * 0.5;
+      const outerR = size * 0.485;
+      ctx.clearRect(0, 0, size, size);
+      const img = ctx.getImageData(0, 0, size, size);
+      const data = img.data;
+      const smoothstep = (e0: number, e1: number, v: number) => {
+        const t = clamp((v - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const dx = x - cx;
+          const dy = y - cy;
+          const rNorm = Math.hypot(dx, dy) / outerR;
+          const idx = (y * size + x) * 4;
+          if (rNorm <= 0.17 || rNorm >= 1.0) {
+            data[idx] = 0;
+            data[idx + 1] = 0;
+            data[idx + 2] = 0;
+            data[idx + 3] = 0;
+            continue;
+          }
+
+          const radFade = smoothstep(0.17, 0.28, rNorm) * (1 - smoothstep(0.82, 0.99, rNorm));
+          const theta = Math.atan2(dy, dx);
+          const wave5 = 0.5 + 0.5 * Math.cos(theta * 5.0 + rNorm * 0.35);
+          const wave10 = 0.5 + 0.5 * Math.cos(theta * 10.0 - rNorm * 0.25);
+          const microStreak = 0.5 + 0.5 * Math.sin(theta * 24.0 + rNorm * 0.5);
+          const lum = Math.round(
+            52 + wave5 * 74 + wave10 * 32 + microStreak * 12 + (rNorm > 0.78 ? 22 : 0),
+          );
+          const alpha = Math.round(255 * radFade * (0.46 + 0.36 * wave5 + 0.18 * wave10));
+          data[idx] = clamp(lum - 4, 0, 255);
+          data[idx + 1] = clamp(lum, 0, 255);
+          data[idx + 2] = clamp(lum + 6, 0, 255);
+          data[idx + 3] = clamp(alpha, 0, 255);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      tex.update(false);
+      this.wheelMotionBlurTex = tex;
+    }
+
+    const createBlurMat = (name: string): StandardMaterial => {
+      const mat = new StandardMaterial(name, this.scene);
+      mat.diffuseTexture = this.wheelMotionBlurTex;
+      mat.useAlphaFromDiffuseTexture = true;
+      mat.diffuseColor = Color3.White();
+      mat.specularColor = new Color3(0.24, 0.26, 0.3);
+      mat.specularPower = 48;
+      mat.emissiveColor = new Color3(0.06, 0.07, 0.09);
+      mat.alpha = 0;
+      mat.disableDepthWrite = true;
+      mat.backFaceCulling = false;
+      mat.transparencyMode = Material.MATERIAL_ALPHABLEND;
+      return mat;
+    };
+
+    if (!this.wheelMotionBlurFrontMat) {
+      this.wheelMotionBlurFrontMat = createBlurMat('wheelMotionBlurFrontMat');
+    }
+    if (!this.wheelMotionBlurRearMat) {
+      this.wheelMotionBlurRearMat = createBlurMat('wheelMotionBlurRearMat');
+    }
+  }
+
+  private attachWheelMotionBlurDiscs(ctrl: ChallengerMechanicsController, prefix: string): void {
+    this.ensureWheelMotionBlurResources();
+    this.wheelMotionBlurDiscs.length = 0;
+    this.wheelSpinFrontRad = 0;
+    this.wheelSpinRearRad = 0;
+
+    const wheelSpecs: Array<{
+      node: TransformNode | null;
+      tag: string;
+      isFront: boolean;
+      isLeft: boolean;
+    }> = [
+      { node: ctrl.rig.wheelFL, tag: 'FL', isFront: true, isLeft: true },
+      { node: ctrl.rig.wheelFR, tag: 'FR', isFront: true, isLeft: false },
+      { node: ctrl.rig.wheelRL, tag: 'RL', isFront: false, isLeft: true },
+      { node: ctrl.rig.wheelRR, tag: 'RR', isFront: false, isLeft: false },
+    ];
+
+    for (const w of wheelSpecs) {
+      if (!w.node) continue;
+      w.node.computeWorldMatrix(true);
+      const invWheel = Matrix.Invert(w.node.getWorldMatrix());
+      const childMeshes = w.node.getChildMeshes(false);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const m of childMeshes) {
+        if (!m.isVisible || m.getTotalVertices() === 0) continue;
+        m.computeWorldMatrix(true);
+        const bb = m.getBoundingInfo().boundingBox;
+        for (const v of bb.vectorsWorld) {
+          const localV = Vector3.TransformCoordinates(v, invWheel);
+          if (localV.x < minX) minX = localV.x;
+          if (localV.x > maxX) maxX = localV.x;
+        }
+      }
+
+      const sign = w.isLeft ? 1 : -1;
+      const cx = Number.isFinite(minX) && Number.isFinite(maxX) ? (minX + maxX) * 0.5 : 0;
+      const hw =
+        Number.isFinite(minX) && Number.isFinite(maxX) && maxX > minX
+          ? (maxX - minX) * 0.5
+          : w.isFront
+            ? ctrl.spec.frontHalfTireW
+            : ctrl.spec.rearHalfTireW;
+      const wheelRadius = w.isFront ? ctrl.spec.frontRadius : ctrl.spec.rearRadius;
+      const rimRadius = wheelRadius * (ctrl.spec.id === 'baja_buggy' ? 0.525 : 0.705);
+      const discX = cx + sign * hw * 0.5;
+
+      const disc = MeshBuilder.CreateDisc(
+        `${prefix}Wheel_${w.tag}_MotionBlur`,
+        {
+          radius: rimRadius,
+          tessellation: 32,
+          sideOrientation: Mesh.DOUBLESIDE,
+        },
+        this.scene,
+      );
+      disc.parent = w.node;
+      disc.position.set(discX, 0, 0);
+      disc.rotation.set(0, Math.PI * 0.5, 0);
+      disc.material = w.isFront ? this.wheelMotionBlurFrontMat : this.wheelMotionBlurRearMat;
+      disc.isPickable = false;
+      disc.receiveShadows = false;
+      disc.isVisible = false;
+
+      this.wheelMotionBlurDiscs.push({ mesh: disc, isFront: w.isFront, sideSign: sign });
+      this.playerGlowExcludedMeshes.push(disc);
+    }
+  }
+
+  private updateWheelMotionBlur(dt: number, input: CarInputState): void {
+    const ctrl = this.controller;
+    if (!ctrl || this.wheelMotionBlurDiscs.length === 0) return;
+
+    const frontRadius = Math.max(0.15, ctrl.spec.frontRadius);
+    const rearRadius = Math.max(0.15, ctrl.spec.rearRadius);
+    const frontRollSpeed = input.brake > 0.65 ? ctrl.speed * 0.28 : ctrl.speed;
+    const rearRollSpeed = input.handbrake ? 0 : ctrl.speed;
+    const frontOmega = frontRollSpeed / frontRadius;
+    const rearOmega = rearRollSpeed / rearRadius;
+
+    this.wheelSpinFrontRad = (this.wheelSpinFrontRad + frontOmega * dt) % (Math.PI * 2);
+    this.wheelSpinRearRad = (this.wheelSpinRearRad + rearOmega * dt) % (Math.PI * 2);
+
+    const carSpeedKmh = Math.abs(ctrl.speed) * 3.6;
+    const frontWheelKmh = Math.abs(frontOmega) * frontRadius * 3.6;
+    const rearWheelKmh = Math.abs(rearOmega) * rearRadius * 3.6;
+    const frontVisible = carSpeedKmh > 95 && frontWheelKmh > 95;
+    const rearVisible = carSpeedKmh > 95 && rearWheelKmh > 95;
+
+    if (this.wheelMotionBlurFrontMat) {
+      const frontIntensity = frontVisible ? clamp((frontWheelKmh - 95) / 115, 0.04, 1) : 0;
+      this.wheelMotionBlurFrontMat.alpha = 0.42 * frontIntensity;
+    }
+    if (this.wheelMotionBlurRearMat) {
+      const rearIntensity = rearVisible ? clamp((rearWheelKmh - 95) / 115, 0.04, 1) : 0;
+      this.wheelMotionBlurRearMat.alpha = 0.42 * rearIntensity;
+    }
+
+    for (let i = 0; i < this.wheelMotionBlurDiscs.length; i++) {
+      const entry = this.wheelMotionBlurDiscs[i];
+      const visible = entry.isFront ? frontVisible : rearVisible;
+      entry.mesh.isVisible = visible;
+      if (visible) {
+        const spinPhase = entry.isFront ? this.wheelSpinFrontRad : this.wheelSpinRearRad;
+        entry.mesh.rotation.z = entry.sideSign * spinPhase * 0.35;
+      }
+    }
   }
 
   private shouldGlowMesh(mesh: AbstractMesh): boolean {
@@ -1385,6 +1607,7 @@ export class ChallengerStudioScene {
       lower.includes('cloud') ||
       lower.includes('smoke') ||
       lower.includes('speedline') ||
+      lower.includes('motionblur') ||
       lower.includes('flame') ||
       lower.includes('collisionspark') ||
       lower.includes('skid')
@@ -1414,19 +1637,47 @@ export class ChallengerStudioScene {
   }
 
   public async setPlayerCar(carId: CarModelId): Promise<void> {
-    if (this.disposed || this.racePhase !== 'ready') return;
+    if (this.disposed) return;
+    if (this.racePhase !== 'ready' || this.raceFinished) {
+      this.resetCar();
+    }
     this.pendingCarId = carId;
     if (this.selectedCarId === carId) return;
 
     const spec = CAR_SPECS[carId];
     let container = this.carContainers.get(carId);
-    if (!container) {
-      container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
-      if (this.disposed) {
-        container.dispose();
-        return;
+    if (!container && !(carId === 'baja_buggy' && this.useProceduralBaja)) {
+      if (carId === 'baja_buggy') {
+        let hasGlb = false;
+        try {
+          const probe = await fetch(spec.glbPath, { method: 'HEAD' });
+          const ct = (probe.headers.get('content-type') || '').toLowerCase();
+          hasGlb = probe.ok && !ct.includes('text/html');
+        } catch {
+          hasGlb = false;
+        }
+        if (hasGlb) {
+          try {
+            container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
+            if (this.disposed) {
+              container.dispose();
+              return;
+            }
+            this.carContainers.set(carId, container);
+          } catch {
+            this.useProceduralBaja = true;
+          }
+        } else {
+          this.useProceduralBaja = true;
+        }
+      } else {
+        container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
+        if (this.disposed) {
+          container.dispose();
+          return;
+        }
+        this.carContainers.set(carId, container);
       }
-      this.carContainers.set(carId, container);
     }
 
     if (
@@ -1450,13 +1701,24 @@ export class ChallengerStudioScene {
       }
     }
     this.playerGlowExcludedMeshes = [];
+    for (const entry of this.wheelMotionBlurDiscs) {
+      entry.mesh.dispose();
+    }
+    this.wheelMotionBlurDiscs.length = 0;
     if (this.contactShadow) {
       this.contactShadow.parent = null;
     }
     this.controller?.dispose();
     this.controller = null;
 
-    const nextCtrl = this.mountPlayerCar(carId, container);
+    const prefix = `player_${carId}_`;
+    const nextCtrl = container
+      ? this.mountPlayerCar(carId, container)
+      : this.mountPlayerCarRoot(
+          carId,
+          createProceduralBajaBuggyRoot(this.scene, prefix),
+          prefix,
+        );
     this.syncGlowLayerMeshes();
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
@@ -1482,6 +1744,10 @@ export class ChallengerStudioScene {
     this.camTrackVibPhase = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
+    this.finishTimeScale = 1.0;
+    this.finishElapsed = 0;
+    this.finishOrbitAngle = 0;
+    this.finishOrbitInitialized = false;
     this.cameraTransitionActive = true;
   }
 
@@ -1691,6 +1957,10 @@ export class ChallengerStudioScene {
     this.lastThrottleTapMs = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
+    this.finishTimeScale = 1.0;
+    this.finishElapsed = 0;
+    this.finishOrbitAngle = 0;
+    this.finishOrbitInitialized = false;
     this.cameraTransitionActive = true;
     const startY = groundHeightAt(0, 0);
     this.keyLight?.position.set(68.45, startY + 27.38, -74.77);
@@ -1759,6 +2029,50 @@ export class ChallengerStudioScene {
       carDy = pos.y - this.prevCamCarPos.y;
       carDz = pos.z - this.prevCamCarPos.z;
       canShiftWithCar = carDx * carDx + carDy * carDy + carDz * carDz < 100;
+    }
+
+    if (this.raceFinished) {
+      const leaderPose = !this.isVictory ? this.npcManager?.getLeaderPose() : null;
+      const winX = leaderPose ? leaderPose.x : pos.x;
+      const winY = leaderPose ? leaderPose.y : pos.y;
+      const winZ = leaderPose ? leaderPose.z : pos.z;
+
+      if (!this.finishOrbitInitialized) {
+        this.finishOrbitAngle = Math.atan2(_camCurPos.x - winX, _camCurPos.z - winZ);
+        this.finishOrbitInitialized = true;
+      }
+      this.finishOrbitAngle += dt * 0.42;
+
+      const orbitRadius = (isPortrait ? 6.6 : 5.4) + Math.sin(this.finishElapsed * 0.65) * 0.35;
+      const camX = winX + Math.sin(this.finishOrbitAngle) * orbitRadius;
+      const camZ = winZ + Math.cos(this.finishOrbitAngle) * orbitRadius;
+      const orbitGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
+      const desiredCamY = Math.max(
+        winY + 1.52 + Math.sin(this.finishElapsed * 0.5) * 0.24,
+        orbitGround + 0.95,
+      );
+
+      _camTargetPos.set(camX, desiredCamY, camZ);
+      _camLookAt.set(winX, winY + 0.72, winZ);
+
+      const nx = damp(_camCurPos.x, _camTargetPos.x, 4.8, dt);
+      const ny = damp(_camCurPos.y, _camTargetPos.y, 4.8, dt);
+      const nz = damp(_camCurPos.z, _camTargetPos.z, 4.8, dt);
+      const tx = damp(_camCurTarget.x, _camLookAt.x, 5.5, dt);
+      const ty = damp(_camCurTarget.y, _camLookAt.y, 5.5, dt);
+      const tz = damp(_camCurTarget.z, _camLookAt.z, 5.5, dt);
+
+      const finalGround = Math.max(groundHeightAt(nx, nz), terrainBedHeightAt(nx, nz));
+      this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
+      this.camera.setPosition(_camSetPos.set(nx, Math.max(ny, finalGround + 0.95), nz));
+      this.camera.inertialAlphaOffset = 0;
+      this.camera.inertialBetaOffset = 0;
+      this.camera.inertialRadiusOffset = 0;
+      this.camera.fov = damp(this.camera.fov, (isPortrait ? 52 : 45) * DEG2RAD, 4.2, dt);
+      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 6.0, dt);
+      this.prevCamCarPos.set(winX, winY, winZ);
+      this.hasPrevCamCarPos = true;
+      return;
     }
 
     if (this.cameraPreset === 'chase') {
@@ -2059,9 +2373,13 @@ export class ChallengerStudioScene {
     this.startGantryLights.setChronoTimeMs(elapsedMs);
   }
 
-  private getMaxDrsScale(): number {
-    if (this.isSoftwareGl) return 1;
-    return Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.0 : 1.25);
+  private isHighDensityScreen(): boolean {
+    return this.isMobile || (window.devicePixelRatio || 1) > 1.05;
+  }
+
+  private getBaseHardwareScalingLevel(): number {
+    if (this.isSoftwareGl || this.isHighDensityScreen()) return 1.2;
+    return 1.0;
   }
 
   private updateDynamicResolution(rawDt: number) {
@@ -2099,7 +2417,7 @@ export class ChallengerStudioScene {
       const nextRatio = this.drsAvgFrameMs > 21.0 || this.drsRatio <= 0.91 ? 0.85 : 0.90;
       if (nextRatio < this.drsRatio - 0.005) {
         this.drsRatio = nextRatio;
-        this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+        this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel() / this.drsRatio);
       }
       this.drsLowPerfSec = 0;
       this.drsHighPerfSec = 0;
@@ -2108,7 +2426,7 @@ export class ChallengerStudioScene {
       const nextRatio = this.drsRatio < 0.89 ? 0.90 : 1.0;
       if (nextRatio > this.drsRatio + 0.005) {
         this.drsRatio = nextRatio;
-        this.engine.setHardwareScalingLevel(1 / (this.getMaxDrsScale() * this.drsRatio));
+        this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel() / this.drsRatio);
       }
       this.drsHighPerfSec = 0;
       this.drsLowPerfSec = 0;
@@ -2127,7 +2445,17 @@ export class ChallengerStudioScene {
     const rawDt = this.lastTickMs > 0 ? (now - this.lastTickMs) / 1000 : 1 / 60;
     this.lastTickMs = now;
     this.updateDynamicResolution(rawDt);
-    const dt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
+    const rawClampedDt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
+    this.latestRealDt = rawClampedDt;
+    if (this.raceFinished) {
+      this.finishTimeScale = damp(this.finishTimeScale, 0.28, 3.6, rawClampedDt);
+      this.finishElapsed += rawClampedDt;
+    } else {
+      this.finishTimeScale = 1.0;
+    }
+    const dt = this.raceFinished
+      ? Math.max(1 / 240, rawClampedDt * this.finishTimeScale)
+      : rawClampedDt;
     this.latestDt = dt;
 
     if (this.controller) {
@@ -2194,6 +2522,15 @@ export class ChallengerStudioScene {
         this.effectiveInputBuf.steerInput = rawInput.steerInput;
         this.effectiveInputBuf.handbrake = true;
         this.effectiveInputBuf.revBlip = rawInput.revBlip || rawInput.throttle > 0.08;
+        this.effectiveInputBuf.nitro = false;
+        this.effectiveInputBuf.slipstreamDraft = 0;
+        effectiveInput = this.effectiveInputBuf;
+      } else if (this.raceFinished) {
+        this.effectiveInputBuf.throttle = 0.18;
+        this.effectiveInputBuf.brake = 0;
+        this.effectiveInputBuf.steerInput = 0;
+        this.effectiveInputBuf.handbrake = false;
+        this.effectiveInputBuf.revBlip = false;
         this.effectiveInputBuf.nitro = false;
         this.effectiveInputBuf.slipstreamDraft = 0;
         effectiveInput = this.effectiveInputBuf;
@@ -2339,6 +2676,16 @@ export class ChallengerStudioScene {
     this.skidMarkSystem = null;
     this.speedLinesSystem?.dispose();
     this.speedLinesSystem = null;
+    for (const entry of this.wheelMotionBlurDiscs) {
+      entry.mesh.dispose();
+    }
+    this.wheelMotionBlurDiscs.length = 0;
+    this.wheelMotionBlurFrontMat?.dispose();
+    this.wheelMotionBlurFrontMat = null;
+    this.wheelMotionBlurRearMat?.dispose();
+    this.wheelMotionBlurRearMat = null;
+    this.wheelMotionBlurTex?.dispose();
+    this.wheelMotionBlurTex = null;
     this.soundEngine.dispose();
     this.glowLayer?.dispose();
     this.pipeline?.dispose();

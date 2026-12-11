@@ -2498,6 +2498,39 @@ export class NpcRacerManager {
     return this.telemetryDotsBuf;
   }
 
+  public getLeaderPose(): {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    id: number;
+    name: string;
+    colorHex: string;
+  } | null {
+    let leader: (typeof this.npcs)[number] | null = null;
+    let bestProg = -Infinity;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      if (!n.runtimeEnabled) continue;
+      const totalProg = n.completedLaps + n.lapProgress;
+      if (totalProg > bestProg) {
+        bestProg = totalProg;
+        leader = n;
+      }
+    }
+    if (!leader) return null;
+    const profile = this.tuning.perNpc[leader.spec.id];
+    return {
+      x: leader.controller.pos.x,
+      y: leader.controller.pos.y,
+      z: leader.controller.pos.z,
+      yaw: leader.controller.yaw,
+      id: leader.spec.id,
+      name: profile?.name ?? leader.spec.name,
+      colorHex: profile?.cssHex ?? leader.spec.cssHex,
+    };
+  }
+
   public getAudioSources(): NpcAudioSource[] {
     let outIdx = 0;
     for (let i = 0; i < this.npcs.length; i++) {

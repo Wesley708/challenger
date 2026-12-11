@@ -109,15 +109,25 @@ export class SpeedLinesSystem {
     aspect: number,
     speedKmh: number,
     enabled: boolean,
+    nitroActive = false,
   ) {
-    if (!enabled || speedKmh <= 85) {
+    if (!enabled || (speedKmh <= 125 && !nitroActive)) {
       this.material.alpha = 0;
       this.mesh.isVisible = false;
       return;
     }
 
-    const intensity = Math.min(1, (speedKmh - 85) / 55);
-    this.material.alpha = 0.38 * intensity;
+    const speedIntensity = Math.min(1, Math.max(0, (speedKmh - 125) / 85));
+    const nitroIntensity = nitroActive
+      ? Math.min(1, 0.24 + (Math.max(0, speedKmh) / 185) * 0.76)
+      : 0;
+    const intensity = Math.max(speedIntensity, nitroIntensity);
+    this.material.alpha = (nitroActive ? 0.44 : 0.38) * intensity;
+    this.material.emissiveColor.set(
+      nitroActive ? 0.84 : 1.0,
+      nitroActive ? 0.94 : 1.0,
+      1.0,
+    );
 
     const camPos = camera.position;
     const camTarget =
@@ -140,8 +150,9 @@ export class SpeedLinesSystem {
 
     const tanHalfV = Math.tan(camera.fov * 0.5);
     const tanHalfH = tanHalfV * Math.max(0.55, aspect);
-    const travelSpeed = (14.5 + (speedKmh - 115) * 0.18) * dt;
-    const lenScale = 0.85 + intensity * 0.75;
+    const travelSpeed =
+      (15.0 + Math.max(0, speedKmh - 95) * 0.2 + (nitroActive ? 7.5 : 0)) * dt;
+    const lenScale = 0.85 + intensity * 0.85;
 
     for (let i = 0; i < STREAK_COUNT; i++) {
       const s = this.streaks[i];

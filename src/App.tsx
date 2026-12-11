@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Car,
   Maximize,
   Minimize,
   Pause,
@@ -32,9 +33,11 @@ import {
 import { HandlingTuningPanel } from './components/HandlingTuningPanel';
 import { NpcTuningPanel } from './components/NpcTuningPanel';
 import {
+  CAR_LIST,
   CAR_SPECS,
   type CarControlFlags,
   type CarHandlingTuning,
+  type CarModelId,
   type CarTelemetry,
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
@@ -120,6 +123,12 @@ export default function App() {
     }
     return 100;
   });
+  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('challenger');
+  const [switchingCar, setSwitchingCar] = useState(false);
+  const [carHudVisible, setCarHudVisible] = useState(false);
+  const carHudTimerRef = useRef<number | null>(null);
+  const selectedCarIdRef = useRef<CarModelId>(selectedCarId);
+  selectedCarIdRef.current = selectedCarId;
   const [audioOn, setAudioOn] = useState<boolean>(() => volume > 0);
   const [volumeHudVisible, setVolumeHudVisible] = useState(false);
   const muteBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -359,6 +368,44 @@ export default function App() {
     });
   }, []);
 
+  const handleCycleCar = useCallback(async () => {
+    const studio = sceneRef.current;
+    if (!studio || switchingCar) return;
+    const currentIdx = CAR_LIST.findIndex((c) => c.id === selectedCarIdRef.current);
+    const nextSpec = CAR_LIST[(currentIdx + 1) % CAR_LIST.length];
+
+    setSwitchingCar(true);
+    setSelectedCarId(nextSpec.id);
+    if (carHudTimerRef.current !== null) {
+      window.clearTimeout(carHudTimerRef.current);
+      carHudTimerRef.current = null;
+    }
+    setCarHudVisible(true);
+
+    try {
+      if (telemetry.racePhase !== 'ready' || telemetry.raceFinished) {
+        setPaused(false);
+        setHandbrakeHeld(false);
+        studio.setVirtualInput({
+          throttle: 0,
+          brake: 0,
+          steerInput: 0,
+          handbrake: false,
+          nitro: false,
+        });
+        studio.setPaused(false);
+        studio.resetCar();
+      }
+      await studio.setPlayerCar(nextSpec.id);
+    } finally {
+      setSwitchingCar(false);
+      carHudTimerRef.current = window.setTimeout(() => {
+        setCarHudVisible(false);
+        carHudTimerRef.current = null;
+      }, 1800);
+    }
+  }, [switchingCar, telemetry.raceFinished, telemetry.racePhase]);
+
   const triggerVolumeHud = useCallback(() => {
     setVolumeHudVisible(true);
     if (volumeHudTimerRef.current !== null) {
@@ -537,6 +584,9 @@ export default function App() {
       if (volumeHudTimerRef.current !== null) {
         window.clearTimeout(volumeHudTimerRef.current);
       }
+      if (carHudTimerRef.current !== null) {
+        window.clearTimeout(carHudTimerRef.current);
+      }
       studio.dispose();
       sceneRef.current = null;
     };
@@ -714,7 +764,7 @@ export default function App() {
             posZ={telemetry.posZ}
             yawRad={telemetry.yawRad}
             npcDots={telemetry.npcDots}
-            playerColor={CAR_SPECS.challenger.standingsColor}
+            playerColor={CAR_SPECS[selectedCarId].standingsColor}
             compact={compactHud}
           />
         </div>
@@ -727,7 +777,37 @@ export default function App() {
             compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
           }`}
         >
-          <div className={`flex items-center ${compactHud ? 'gap-2.5' : 'gap-3'}`}>
+          <div className={`flex items-center ${compactHud ? 'gap-1.5' : 'gap-2.5 sm:gap-3'}`}>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => void handleCycleCar()}
+                disabled={switchingCar}
+                aria-label={`Trocar carro (${CAR_SPECS[selectedCarId].shortName})`}
+                title={`Trocar carro: ${CAR_SPECS[selectedCarId].name}`}
+                className={`${
+                  compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+                } relative rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer disabled:opacity-60`}
+              >
+                <Car className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
+                <span
+                  className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white/80 shadow-sm"
+                  style={{ backgroundColor: CAR_SPECS[selectedCarId].swatchHex }}
+                />
+              </button>
+
+              {carHudVisible && (
+                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 rounded-lg border border-white/25 bg-[#0b0f17]/92 px-2.5 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: CAR_SPECS[selectedCarId].swatchHex }}
+                  />
+                  <span className="font-display text-[11px] font-bold text-white leading-none">
+                    {switchingCar ? 'Trocando...' : CAR_SPECS[selectedCarId].shortName}
+                  </span>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleToggleNpc}
@@ -914,13 +994,14 @@ export default function App() {
           position={telemetry.position}
           totalRaceMs={telemetry.totalRaceMs}
           bestLapMs={telemetry.bestLapMs}
+          standings={telemetry.standings}
           onRestart={handleRestartRace}
           compact={compactHud}
         />
       )}
 
       {/* Bottom-Left AAA Translucent Chamfered Steering Arrows */}
-      {loaded && !paused && (
+      {loaded && !paused && !telemetry.raceFinished && (
         <div
           className={`fixed bottom-0 left-0 z-20 ${
             compactHud ? 'p-3' : 'p-4 sm:p-5'
@@ -935,7 +1016,7 @@ export default function App() {
       )}
 
       {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
-      {loaded && !paused && !tuningOpen && !npcOpen && (
+      {loaded && !paused && !telemetry.raceFinished && !tuningOpen && !npcOpen && (
         <div
           className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
             compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'

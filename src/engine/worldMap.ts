@@ -4368,18 +4368,38 @@ export function buildDrivingWorld(
   }
   mergeStaticGroup('gridBars', gridBarMeshes, worldRoot, { receiveShadows: false });
 
-  // 8c. Low-Poly Trackside Grandstand Stadium generated via Blender CLI
-  const grandstand = new TransformNode('Grandstand', scene);
-  grandstand.parent = worldRoot;
-  grandstand.position.set(18.5, groundHeightAt(18.5, 22), 22);
-  grandstand.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
+  // 8c. Low-Poly Trackside Grandstand Stadiums (Thin Instanced) generated via Blender CLI
+  const grandstandTransforms: Array<{ pos: Vector3; yaw: number }> = [
+    { pos: new Vector3(18.5, groundHeightAt(18.5, 22), 22), yaw: Math.PI * 0.5 },
+    { pos: new Vector3(-23.5, groundHeightAt(-23.5, 12), 12), yaw: -Math.PI * 0.5 },
+  ];
 
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'grandstand.glb', scene)
-    .then((result) => {
-      const rootMesh = result.meshes[0];
-      if (rootMesh) {
-        rootMesh.parent = grandstand;
+  const loadGrandstandThinPart = (
+    prefix: string,
+    fileName: string,
+    options: {
+      localPos?: Vector3;
+      localYaw?: number;
+      shadowGen?: ShadowGenerator | null;
+      onMeshesReady?: (meshes: AbstractMesh[]) => void;
+    },
+  ) => {
+    SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fileName, scene)
+      .then((result) => {
+        const rootMesh = result.meshes[0];
+        if (!rootMesh) return;
+        const tempOrigin = new TransformNode(`${prefix}Origin`, scene);
+        const holder = new TransformNode(`${prefix}Holder`, scene);
+        holder.parent = tempOrigin;
+        if (options.localPos) {
+          holder.position.copyFrom(options.localPos);
+        }
+        if (options.localYaw) {
+          holder.rotationQuaternion = Quaternion.RotationYawPitchRoll(options.localYaw, 0, 0);
+        }
+        rootMesh.parent = holder;
         rootMesh.position.set(0, 0, 0);
+
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
             (m.material as any).maxSimultaneousLights = 2;
@@ -4389,96 +4409,83 @@ export function buildDrivingWorld(
           isCarro: false,
           gerarSombra: false,
           receberSombra: true,
-          shadowGenerator: null,
+          shadowGenerator: options.shadowGen ?? null,
         });
-        const gsCasters = consolidateGlbMeshesByMaterial('grandstand', result.meshes, worldRoot, {
+        options.onMeshesReady?.(result.meshes);
+
+        tempOrigin.computeWorldMatrix(true);
+        holder.computeWorldMatrix(true);
+        const consolidated = consolidateGlbMeshesByMaterial(prefix, result.meshes, worldRoot, {
           receiveShadows: true,
           castShadows: false,
+          shadowGenerator: options.shadowGen ?? null,
         });
-        void gsCasters;
-        freezeStaticSubtree(grandstand, { freezeMaterials: false, freezeBounds: true });
-      }
-    })
-    .catch((err) => {
-      console.error('Failed to load grandstand.glb from Blender:', err);
-    });
+
+        const thinMeshes = new Set<Mesh>(consolidated);
+        for (const raw of result.meshes) {
+          if (
+            raw instanceof Mesh &&
+            !raw.isDisposed() &&
+            raw.isEnabled() &&
+            raw.isVisible &&
+            raw.getTotalVertices() > 0 &&
+            !raw.skeleton
+          ) {
+            thinMeshes.add(raw);
+          }
+        }
+
+        for (const m of thinMeshes) {
+          if (m.isDisposed()) continue;
+          if (m.parent !== worldRoot) {
+            m.computeWorldMatrix(true);
+            m.bakeTransformIntoVertices(m.computeWorldMatrix(true));
+            m.parent = worldRoot;
+            m.position.set(0, 0, 0);
+            m.rotationQuaternion = null;
+            m.rotation.set(0, 0, 0);
+            m.scaling.set(1, 1, 1);
+          }
+          m.isPickable = false;
+          m.receiveShadows = true;
+          m.doNotSyncBoundingInfo = false;
+          applyThinInstances(m, grandstandTransforms, true);
+          freezeStaticSubtree(m, { freezeMaterials: true, freezeBounds: false });
+        }
+
+        tempOrigin.dispose();
+      })
+      .catch((err) => {
+        console.error(`Failed to load ${fileName} from Blender:`, err);
+      });
+  };
+
+  loadGrandstandThinPart('grandstand', 'grandstand.glb', {});
 
   // Low-poly faceted 30m Jersey concrete safety barrier generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'grandstand_jersey_barrier.glb', scene)
-    .then((result) => {
-      const rootMesh = result.meshes[0];
-      if (rootMesh) {
-        const gsBarrierHolder = new TransformNode('gsBarrierHolder', scene);
-        gsBarrierHolder.parent = grandstand;
-        gsBarrierHolder.position.set(0, 0.02, -5.7);
-        gsBarrierHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(-Math.PI / 2, 0, 0);
-        rootMesh.parent = gsBarrierHolder;
-        rootMesh.position.set(0, 0, 0);
-        for (const m of result.meshes) {
-          if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 2;
-          }
+  loadGrandstandThinPart('gsBarrier', 'grandstand_jersey_barrier.glb', {
+    localPos: new Vector3(0, 0.02, -5.7),
+    localYaw: -Math.PI / 2,
+    onMeshesReady: (meshes) => {
+      for (const m of meshes) {
+        if (m.name.includes('Body') && m.material instanceof PBRMaterial) {
+          m.material.albedoColor = Color3.FromHexString('#c7beb4');
+          m.material.roughness = 0.92;
+          m.material.metallic = 0.0;
         }
-        aplicarEstiloLowPoly(result.meshes, {
-          isCarro: false,
-          gerarSombra: false,
-          receberSombra: true,
-          shadowGenerator: null,
-        });
-        for (const m of result.meshes) {
-          if (m.name.includes('Body') && m.material instanceof PBRMaterial) {
-            m.material.albedoColor = Color3.FromHexString('#c7beb4');
-            m.material.roughness = 0.92;
-            m.material.metallic = 0.0;
-          }
-        }
-        const gsBarCasters = consolidateGlbMeshesByMaterial('gsBarrier', result.meshes, worldRoot, {
-          receiveShadows: true,
-          castShadows: false,
-        });
-        void gsBarCasters;
-        freezeStaticSubtree(gsBarrierHolder, { freezeMaterials: false, freezeBounds: true });
       }
-    })
-    .catch((err) => {
-      console.error('Failed to load grandstand_jersey_barrier.glb from Blender:', err);
-    });
+    },
+  });
 
   // Low-poly 3D diamond-lattice debris catch-fence generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'grandstand_fence.glb', scene)
-    .then((result) => {
-      const rootMesh = result.meshes[0];
-      if (rootMesh) {
-        const gsFenceHolder = new TransformNode('gsFenceHolder', scene);
-        gsFenceHolder.parent = grandstand;
-        gsFenceHolder.position.set(0, 1.07, -5.7);
-        gsFenceHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(-Math.PI / 2, 0, 0);
-        rootMesh.parent = gsFenceHolder;
-        rootMesh.position.set(0, 0, 0);
-        for (const m of result.meshes) {
-          if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 2;
-          }
-        }
-        aplicarEstiloLowPoly(result.meshes, {
-          isCarro: false,
-          gerarSombra: false,
-          receberSombra: true,
-          shadowGenerator,
-        });
-        consolidateGlbMeshesByMaterial('gsFence', result.meshes, worldRoot, {
-          receiveShadows: true,
-          castShadows: false,
-          shadowGenerator,
-        });
-        freezeStaticSubtree(gsFenceHolder, { freezeMaterials: false, freezeBounds: true });
-      }
-    })
-    .catch((err) => {
-      console.error('Failed to load grandstand_fence.glb from Blender:', err);
-    });
+  loadGrandstandThinPart('gsFence', 'grandstand_fence.glb', {
+    localPos: new Vector3(0, 1.07, -5.7),
+    localYaw: -Math.PI / 2,
+    shadowGen: shadowGenerator,
+  });
 
   addBoxCol('grandstandCol', 18.5, groundHeightAt(18.5, 22) + 3, 22, 32.2, 9, 11.2, Math.PI * 0.5);
+  addBoxCol('grandstandWestCol', -23.5, groundHeightAt(-23.5, 12) + 3, 12, 32.2, 9, 11.2, -Math.PI * 0.5);
 
   // 8d. Architectural 3-Level Race Control Tower
   const tower = new TransformNode('ControlTower', scene);
