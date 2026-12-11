@@ -11,8 +11,8 @@ import {
   VertexData,
 } from '@babylonjs/core';
 
-const WHEEL_FRONT_Z = -1.32;
-const WHEEL_REAR_Z = 1.32;
+const WHEEL_FRONT_Z = 1.32;
+const WHEEL_REAR_Z = -1.32;
 const WHEEL_RADIUS_F = 0.42;
 const WHEEL_RADIUS_R = 0.43;
 const WHEEL_TRACK_FRONT = 0.96;

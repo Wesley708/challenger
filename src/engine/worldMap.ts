@@ -191,6 +191,7 @@ export function aplicarEstiloLowPoly(
       if (mat instanceof PBRMaterial) {
         if (isCarro) {
           mat.enableSpecularAntiAliasing = true;
+          const isGlossBlack = nome.includes('glossblack');
           const isBumperOrDiffuser =
             nome.includes('tailpanel') ||
             nome.includes('diffuser') ||
@@ -238,19 +239,45 @@ export function aplicarEstiloLowPoly(
             nome.includes('plate_');
 
           if (isGlass) {
-            mat.albedoColor = Color3.FromHexString('#0e131c');
-            mat.roughness = 0.022;
-            mat.metallic = 0.13;
-            mat.alpha = 0.49;
-            mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-            mat.backFaceCulling = true;
-            mat.needDepthPrePass = false;
-            mat.environmentIntensity = 2.05;
-            mat.directIntensity = 1.52;
-            mat.specularIntensity = 2.30;
+            if (nome.includes('cabin_glass_smoked')) {
+              mat.albedoColor = Color3.FromHexString('#0b0e14');
+              mat.roughness = 0.12;
+              mat.metallic = 0.08;
+              mat.alpha = 0.76;
+              mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+              mat.backFaceCulling = true;
+              mat.needDepthPrePass = false;
+              mat.environmentIntensity = 2.05;
+              mat.directIntensity = 1.52;
+              mat.specularIntensity = 2.20;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 1.0;
+              mat.clearCoat.roughness = 0.03;
+            } else {
+              mat.albedoColor = Color3.FromHexString('#0e131c');
+              mat.roughness = 0.022;
+              mat.metallic = 0.13;
+              mat.alpha = 0.49;
+              mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+              mat.backFaceCulling = true;
+              mat.needDepthPrePass = false;
+              mat.environmentIntensity = 2.05;
+              mat.directIntensity = 1.52;
+              mat.specularIntensity = 2.30;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 1.0;
+              mat.clearCoat.roughness = 0.018;
+            }
+          } else if (isGlossBlack) {
+            mat.albedoColor = Color3.FromHexString('#111318');
+            mat.metallic = 0.22;
+            mat.roughness = 0.14;
+            mat.environmentIntensity = 0.95;
+            mat.specularIntensity = 1.35;
+            mat.directIntensity = 1.28;
             mat.clearCoat.isEnabled = true;
-            mat.clearCoat.intensity = 1.0;
-            mat.clearCoat.roughness = 0.018;
+            mat.clearCoat.intensity = 0.85;
+            mat.clearCoat.roughness = 0.08;
           } else if (isBumperOrDiffuser) {
             mat.albedoColor = new Color3(0.036, 0.039, 0.046);
             mat.roughness = 0.78;
@@ -260,12 +287,28 @@ export function aplicarEstiloLowPoly(
             mat.directIntensity = 0.95;
             mat.clearCoat.isEnabled = false;
           } else if (isPaint) {
-            mat.roughness = 0.266;
-            mat.metallic = 0.2;
-            mat.environmentIntensity = 0.504;
-            mat.directIntensity = 1.26;
-            mat.specularIntensity = 1.26;
-            mat.clearCoat.isEnabled = false;
+            if (
+              nome.includes('carpaint_performanceblue') ||
+              nome.includes('carpaint_sportred') ||
+              nome.includes('carpaint_nardogray')
+            ) {
+              if (nome.includes('carpaint_performanceblue')) {
+                mat.albedoColor = Color3.FromHexString('#1d70b8');
+              }
+              mat.roughness = 0.30;
+              mat.metallic = 0.26;
+              mat.environmentIntensity = 0.72;
+              mat.directIntensity = 1.28;
+              mat.specularIntensity = 1.32;
+              mat.clearCoat.isEnabled = false;
+            } else {
+              mat.roughness = 0.266;
+              mat.metallic = 0.2;
+              mat.environmentIntensity = 0.504;
+              mat.directIntensity = 1.26;
+              mat.specularIntensity = 1.26;
+              mat.clearCoat.isEnabled = false;
+            }
           } else if (isStripe) {
             mat.albedoColor = new Color3(0.036, 0.039, 0.046);
             mat.roughness = 0.76;

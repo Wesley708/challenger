@@ -102,6 +102,8 @@ const SUN_LIGHT_UP = Vector3.Cross(SUN_DIR, SUN_LIGHT_RIGHT).normalize();
 const SUN_KEY_OFFSET_X = 68.45;
 const SUN_KEY_OFFSET_Y = 27.38;
 const SUN_KEY_OFFSET_Z = -74.77;
+const TAILLIGHT_IDLE_RUBY = Color3.FromHexString('#b80a00');
+const TAILLIGHT_BRAKE_RUBY = Color3.FromHexString('#ff1100');
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -142,6 +144,7 @@ export class ChallengerStudioScene {
   private shadowGenerator: ShadowGenerator | null = null;
   private keyLight!: DirectionalLight;
   private contactShadow!: Mesh;
+  private contactShadowOffsetZ = 0;
   private waterTex: DynamicTexture | null = null;
   private waterBumpTex: DynamicTexture | null = null;
   private skyMat: ShaderMaterial | null = null;
@@ -240,6 +243,16 @@ export class ChallengerStudioScene {
   private camTrackVibPhase = 0;
   private prevCamCarPos = new Vector3();
   private hasPrevCamCarPos = false;
+  private cameraControlAttached = false;
+  private chaseOrbitYaw = 0;
+  private chaseOrbitYawSmooth = 0;
+  private chaseOrbitPitch = 0;
+  private chaseOrbitPitchSmooth = 0;
+  private chaseOrbitZoom = 0;
+  private chaseOrbitZoomSmooth = 0;
+  private chaseOrbitPointerId: number | null = null;
+  private chaseOrbitLastX = 0;
+  private chaseOrbitLastY = 0;
   private prevListenerCamX = 0;
   private prevListenerCamY = 2.0;
   private prevListenerCamZ = -5.5;
@@ -421,7 +434,7 @@ export class ChallengerStudioScene {
     this.camera.wheelPrecision = 20;
     this.camera.setPosition(new Vector3(0, startY + 1.82, -5.3));
     this.camera.setTarget(new Vector3(0, startY + 1.35, 12.0));
-    this.camera.attachControl(this.canvas, true);
+    this.updateCanvasCursor();
 
     const baseGetViewMatrix = (
       this.camera as unknown as { _getViewMatrix: () => Matrix }
@@ -707,6 +720,12 @@ export class ChallengerStudioScene {
     const now = performance.now();
 
     const telemetry = this.controller.postPhysicsSync(dt, input, this.flags, this.isSoftwareGl, false, true);
+    const tailMat = this.controller.rig.taillightMat;
+    if (tailMat) {
+      const braking = telemetry.isBraking || input.brake > 0.05;
+      tailMat.emissiveColor.copyFrom(braking ? TAILLIGHT_BRAKE_RUBY : TAILLIGHT_IDLE_RUBY);
+      tailMat.emissiveIntensity = braking ? 2.65 : 1.15;
+    }
     this.npcManager?.postPhysicsSync(dt);
 
     const phaseChanged =
@@ -1156,7 +1175,7 @@ export class ChallengerStudioScene {
     if (this.contactShadow) {
       const groundDeltaY =
         driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y - this.controller.rig.root.position.y;
-      this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), 0);
+      this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), this.contactShadowOffsetZ);
     }
     if (!this.shadowGenerator?.getShadowMap()) {
       this.keyLight.position.set(pos.x + SUN_KEY_OFFSET_X, pos.y + SUN_KEY_OFFSET_Y, pos.z + SUN_KEY_OFFSET_Z);
@@ -1210,7 +1229,108 @@ export class ChallengerStudioScene {
     window.addEventListener('blur', this.onBlur);
     this.canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
+    this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
+    this.canvas.addEventListener('pointermove', this.onCanvasPointerMove);
+    this.canvas.addEventListener('pointerup', this.onCanvasPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onCanvasPointerUp);
+    this.canvas.addEventListener('dblclick', this.onCanvasDoubleClick);
+    this.canvas.addEventListener('wheel', this.onCanvasWheel, { passive: false });
+    this.canvas.addEventListener('contextmenu', this.onCanvasContextMenu);
   }
+
+  private updateCanvasCursor() {
+    if (this.chaseOrbitPointerId !== null) {
+      this.canvas.style.cursor = 'grabbing';
+    } else if (this.cameraPreset === 'hood' || this.paused) {
+      this.canvas.style.cursor = 'default';
+    } else {
+      this.canvas.style.cursor = 'grab';
+    }
+  }
+
+  private releaseChaseOrbitPointer() {
+    if (this.chaseOrbitPointerId !== null) {
+      try {
+        if (this.canvas.hasPointerCapture?.(this.chaseOrbitPointerId)) {
+          this.canvas.releasePointerCapture(this.chaseOrbitPointerId);
+        }
+      } catch {
+        // Ignore pointer capture errors
+      }
+      this.chaseOrbitPointerId = null;
+    }
+    this.updateCanvasCursor();
+  }
+
+  private resetChaseOrbit(immediate = false) {
+    this.chaseOrbitYaw = 0;
+    this.chaseOrbitPitch = 0;
+    this.chaseOrbitZoom = 0;
+    if (immediate) {
+      this.chaseOrbitYawSmooth = 0;
+      this.chaseOrbitPitchSmooth = 0;
+      this.chaseOrbitZoomSmooth = 0;
+    }
+    this.releaseChaseOrbitPointer();
+  }
+
+  private onCanvasPointerDown = (e: PointerEvent) => {
+    if (this.disposed || this.paused || this.raceFinished || this.cameraPreset !== 'chase') {
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) {
+      return;
+    }
+    if (this.chaseOrbitPointerId !== null) return;
+    this.chaseOrbitPointerId = e.pointerId;
+    this.chaseOrbitLastX = e.clientX;
+    this.chaseOrbitLastY = e.clientY;
+    try {
+      this.canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
+    this.updateCanvasCursor();
+  };
+
+  private onCanvasPointerMove = (e: PointerEvent) => {
+    if (this.chaseOrbitPointerId !== e.pointerId) return;
+    if (this.disposed || this.paused || this.raceFinished || this.cameraPreset !== 'chase') {
+      this.releaseChaseOrbitPointer();
+      return;
+    }
+    const dx = e.clientX - this.chaseOrbitLastX;
+    const dy = e.clientY - this.chaseOrbitLastY;
+    this.chaseOrbitLastX = e.clientX;
+    this.chaseOrbitLastY = e.clientY;
+    const nextYaw = this.chaseOrbitYaw + dx * 0.0062;
+    this.chaseOrbitYaw = Math.atan2(Math.sin(nextYaw), Math.cos(nextYaw));
+    this.chaseOrbitPitch = clamp(this.chaseOrbitPitch + dy * 0.0045, -0.18, 0.85);
+  };
+
+  private onCanvasPointerUp = (e: PointerEvent) => {
+    if (e.pointerId === this.chaseOrbitPointerId) {
+      this.releaseChaseOrbitPointer();
+    }
+  };
+
+  private onCanvasDoubleClick = () => {
+    if (this.cameraPreset === 'chase' && !this.paused && !this.raceFinished) {
+      this.resetChaseOrbit(false);
+    }
+  };
+
+  private onCanvasWheel = (e: WheelEvent) => {
+    if (this.cameraPreset !== 'chase' || this.paused || this.raceFinished || e.deltaY === 0) {
+      return;
+    }
+    e.preventDefault();
+    this.chaseOrbitZoom = clamp(this.chaseOrbitZoom + Math.sign(e.deltaY) * 0.45, -1.5, 4.5);
+  };
+
+  private onCanvasContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+  };
 
   private onContextLost = (e: Event) => {
     e.preventDefault();
@@ -1272,6 +1392,7 @@ export class ChallengerStudioScene {
     this.virtualInput = {};
     this.doubleTapNitroLatched = false;
     this.lastThrottleTapMs = 0;
+    this.releaseChaseOrbitPointer();
   };
 
   private mountPlayerCar(carId: CarModelId, container: AssetContainer): ChallengerMechanicsController {
@@ -1338,8 +1459,9 @@ export class ChallengerStudioScene {
 
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
+      this.contactShadowOffsetZ = carId === 'i30' ? 0.065 : 0;
       this.contactShadow.parent = playerRoot;
-      this.contactShadow.position.set(0, 0.02, 0);
+      this.contactShadow.position.set(0, 0.02, this.contactShadowOffsetZ);
       if (this.contactShadow.rotationQuaternion) {
         this.contactShadow.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
       }
@@ -1744,6 +1866,7 @@ export class ChallengerStudioScene {
     this.camTrackVibPhase = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
+    this.resetChaseOrbit(true);
     this.finishTimeScale = 1.0;
     this.finishElapsed = 0;
     this.finishOrbitAngle = 0;
@@ -1807,12 +1930,23 @@ export class ChallengerStudioScene {
 
   public setCameraPreset(preset: CameraPreset) {
     this.cameraPreset = preset;
+    this.resetChaseOrbit(true);
+    if (preset === 'studio' || preset === 'suspension') {
+      if (!this.cameraControlAttached) {
+        this.camera.attachControl(this.canvas, true);
+        this.cameraControlAttached = true;
+      }
+    } else if (this.cameraControlAttached) {
+      this.camera.detachControl();
+      this.cameraControlAttached = false;
+    }
     if (preset === 'chase' && this.controller) {
       this.camFollowYaw = this.controller.yaw;
       this.cameraYawLag = 0;
       this.camLatOffset = 0;
     }
     this.cameraTransitionActive = true;
+    this.updateCanvasCursor();
     this.soundEngine.setCameraPerspective(preset === 'hood');
   }
 
@@ -1847,6 +1981,7 @@ export class ChallengerStudioScene {
     const now = performance.now();
     if (paused) {
       this.pauseStartedMs = now;
+      this.releaseChaseOrbitPointer();
       this.soundEngine.stop();
     } else {
       if (this.pauseStartedMs > 0) {
@@ -1860,6 +1995,7 @@ export class ChallengerStudioScene {
         this.soundEngine.start();
         this.soundEngine.resumeIfSuspended();
       }
+      this.updateCanvasCursor();
     }
   }
 
@@ -1957,6 +2093,7 @@ export class ChallengerStudioScene {
     this.lastThrottleTapMs = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
+    this.resetChaseOrbit(true);
     this.finishTimeScale = 1.0;
     this.finishElapsed = 0;
     this.finishOrbitAngle = 0;
@@ -2032,6 +2169,7 @@ export class ChallengerStudioScene {
     }
 
     if (this.raceFinished) {
+      this.releaseChaseOrbitPointer();
       const leaderPose = !this.isVictory ? this.npcManager?.getLeaderPose() : null;
       const winX = leaderPose ? leaderPose.x : pos.x;
       const winY = leaderPose ? leaderPose.y : pos.y;
@@ -2076,9 +2214,43 @@ export class ChallengerStudioScene {
     }
 
     if (this.cameraPreset === 'chase') {
+      const orbitYawDiff = Math.atan2(
+        Math.sin(this.chaseOrbitYaw - this.chaseOrbitYawSmooth),
+        Math.cos(this.chaseOrbitYaw - this.chaseOrbitYawSmooth),
+      );
+      const orbitYawAlpha = 1 - Math.exp(-16.0 * dt);
+      this.chaseOrbitYawSmooth = Math.atan2(
+        Math.sin(this.chaseOrbitYawSmooth + orbitYawDiff * orbitYawAlpha),
+        Math.cos(this.chaseOrbitYawSmooth + orbitYawDiff * orbitYawAlpha),
+      );
+      if (this.chaseOrbitYaw === 0 && Math.abs(this.chaseOrbitYawSmooth) < 1e-4) {
+        this.chaseOrbitYawSmooth = 0;
+      }
+      this.chaseOrbitPitchSmooth = damp(this.chaseOrbitPitchSmooth, this.chaseOrbitPitch, 16.0, dt);
+      if (this.chaseOrbitPitch === 0 && Math.abs(this.chaseOrbitPitchSmooth) < 1e-4) {
+        this.chaseOrbitPitchSmooth = 0;
+      }
+      this.chaseOrbitZoomSmooth = damp(this.chaseOrbitZoomSmooth, this.chaseOrbitZoom, 12.0, dt);
+      if (this.chaseOrbitZoom === 0 && Math.abs(this.chaseOrbitZoomSmooth) < 1e-4) {
+        this.chaseOrbitZoomSmooth = 0;
+      }
+
+      const absOrbitYaw = Math.abs(this.chaseOrbitYawSmooth);
+      const absOrbitPitch = Math.abs(this.chaseOrbitPitchSmooth);
+      const absOrbitZoom = Math.abs(this.chaseOrbitZoomSmooth);
+      const isOrbiting =
+        absOrbitYaw > 1e-4 ||
+        absOrbitPitch > 1e-4 ||
+        absOrbitZoom > 1e-4 ||
+        this.chaseOrbitPointerId !== null;
+      const lookBlendRaw = clamp(Math.max(absOrbitYaw / 0.32, absOrbitPitch / 0.24), 0, 1);
+      const lookBlend = lookBlendRaw * lookBlendRaw * (3 - 2 * lookBlendRaw);
+
       const preRaceView = this.racePhase !== 'racing';
       const slipOffset =
-        preRaceView || Math.abs(speed) < 3.0 ? 0 : clamp(-slipAngleRad * 0.62, -0.48, 0.48);
+        preRaceView || Math.abs(speed) < 3.0
+          ? 0
+          : clamp(-slipAngleRad * 0.62, -0.48, 0.48) * (1 - lookBlend);
       const desiredFollowYaw = yaw + slipOffset;
       const yawDiff = Math.atan2(
         Math.sin(desiredFollowYaw - this.camFollowYaw),
@@ -2089,27 +2261,46 @@ export class ChallengerStudioScene {
         Math.sin(this.camFollowYaw - yaw),
         Math.cos(this.camFollowYaw - yaw),
       );
-      const sinCam = Math.sin(this.camFollowYaw);
-      const cosCam = Math.cos(this.camFollowYaw);
+      const effectiveCamYaw = this.camFollowYaw + this.chaseOrbitYawSmooth;
+      const sinCam = Math.sin(effectiveCamYaw);
+      const cosCam = Math.cos(effectiveCamYaw);
 
       const targetLatOffset =
-        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.10, -1.15, 1.15);
+        preRaceView || Math.abs(speed) < 2.0
+          ? 0
+          : clamp(-latVel * 0.10, -1.15, 1.15) * (1 - lookBlend);
       this.camLatOffset = damp(this.camLatOffset, targetLatOffset, 6.8, dt);
 
       const maxAccelPull = 0.40;
-      const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.032, -0.18, maxAccelPull);
+      const targetAccelPull = preRaceView
+        ? 0
+        : clamp(smoothedLongAccel * 0.032, -0.18, maxAccelPull) * (1 - lookBlend);
       this.camAccelOffset = damp(this.camAccelOffset, targetAccelPull, 5.4, dt);
 
       const baseDist = 5.3 + this.controller.spec.cameraBaseDistOffset;
-      const dist = baseDist + clamp(this.camAccelOffset, -0.18, maxAccelPull);
-      const camX = pos.x - sinCam * dist + cosCam * this.camLatOffset;
-      const camZ = pos.z - cosCam * dist - sinCam * this.camLatOffset;
+      const portraitSideBoost = isPortrait ? 1.15 * lookBlend : 0;
+      const dist = Math.max(
+        2.8,
+        baseDist +
+          clamp(this.camAccelOffset, -0.18, maxAccelPull) +
+          this.chaseOrbitZoomSmooth +
+          portraitSideBoost,
+      );
+      const baseVertAbovePivot = 1.82 - 0.68;
+      const basePitch = Math.atan2(baseVertAbovePivot, baseDist);
+      const orbitPitch = clamp(basePitch + this.chaseOrbitPitchSmooth, 0.02, 1.12);
+      const sphereRadius = Math.hypot(dist, baseVertAbovePivot);
+      const horizDist = isOrbiting ? Math.cos(orbitPitch) * sphereRadius : dist;
+      const vertAbovePivot = isOrbiting ? Math.sin(orbitPitch) * sphereRadius : baseVertAbovePivot;
+
+      const camX = pos.x - sinCam * horizDist + cosCam * this.camLatOffset;
+      const camZ = pos.z - cosCam * horizDist - sinCam * this.camLatOffset;
       const behindGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
-      const slopeLift = Math.sin(slopePitchRad) * dist;
-      const camHeightOffset = 1.82;
+      const slopeLift = Math.sin(slopePitchRad) * horizDist * (1 - lookBlend);
+      const minGroundClearance = isOrbiting ? 0.72 : 1.28;
       const desiredCamY = Math.max(
-        pos.y + camHeightOffset + Math.max(-0.24, slopeLift * 0.72),
-        behindGround + 1.28,
+        pos.y + 0.68 + vertAbovePivot + Math.max(-0.24, slopeLift * 0.72),
+        behindGround + minGroundClearance,
       );
 
       const lookAhead = preRaceView ? 12.0 : 5.2 + Math.min(Math.abs(speed) * 0.03, 1.8);
@@ -2117,15 +2308,19 @@ export class ChallengerStudioScene {
       const aheadX = pos.x + Math.sin(lookYaw) * lookAhead;
       const aheadZ = pos.z + Math.cos(lookYaw) * lookAhead;
       const aheadGround = Math.max(groundHeightAt(aheadX, aheadZ), terrainBedHeightAt(aheadX, aheadZ));
-      const lookY = preRaceView
+      const chaseLookY = preRaceView
         ? Math.max(pos.y + 1.35, aheadGround + 1.25)
         : Math.max(
             pos.y + 0.62 - Math.sin(slopePitchRad) * 0.85,
             aheadGround + 0.45,
           );
+      const carCenterY = pos.y + 0.66;
+      const finalLookX = aheadX + (pos.x - aheadX) * lookBlend;
+      const finalLookY = chaseLookY + (carCenterY - chaseLookY) * lookBlend;
+      const finalLookZ = aheadZ + (pos.z - aheadZ) * lookBlend;
 
       _camTargetPos.set(camX, desiredCamY, camZ);
-      _camLookAt.set(aheadX, lookY, aheadZ);
+      _camLookAt.set(finalLookX, finalLookY, finalLookZ);
 
       if (canShiftWithCar) {
         _camCurPos.addInPlaceFromFloats(carDx, carDy, carDz);
@@ -2169,12 +2364,15 @@ export class ChallengerStudioScene {
         trackVibVert = Math.sin(this.camTrackVibPhase) * 0.005 * trackVibStrength;
       }
 
-      const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 11.5, dt);
-      const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 10.8, dt);
-      const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 11.5, dt);
-      const tx = teleportSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, 14.0, dt);
-      const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
-      const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
+      const posDampRate = isOrbiting ? 22.0 : 11.5;
+      const posYDampRate = isOrbiting ? 20.0 : 10.8;
+      const targetDampRate = isOrbiting ? 24.0 : 14.0;
+      const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, posDampRate, dt);
+      const ny = teleportSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, posYDampRate, dt);
+      const nz = teleportSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, posDampRate, dt);
+      const tx = teleportSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, targetDampRate, dt);
+      const ty = teleportSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, targetDampRate, dt);
+      const tz = teleportSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, targetDampRate, dt);
 
       this.camera.setTarget(
         _camSetTarget.set(
@@ -2203,7 +2401,8 @@ export class ChallengerStudioScene {
         dt,
       );
       const speedFov = 0.82 + (1.12 - 0.82) * Math.pow(speedNorm, 0.92);
-      const targetFov = clamp(speedFov + this.camNitroFov, 0.82, 1.18);
+      const rawTargetFov = clamp(speedFov + this.camNitroFov, 0.82, 1.18);
+      const targetFov = rawTargetFov + (0.82 - rawTargetFov) * (lookBlend * 0.65);
       this.camera.fov = damp(this.camera.fov, targetFov, 5.5, dt);
 
       const steerNorm = clamp(
@@ -2212,7 +2411,7 @@ export class ChallengerStudioScene {
         1,
       );
       const speedRollFactor = preRaceView ? 0 : clamp(Math.abs(speed) / 8.0, 0, 1);
-      const targetRollZ = steerNorm * 0.036 * speedRollFactor + shakeRoll;
+      const targetRollZ = steerNorm * 0.036 * speedRollFactor * (1 - lookBlend) + shakeRoll;
       this.camera.rotation.z = damp(this.camera.rotation.z, targetRollZ, 6.8, dt);
     } else if (this.cameraPreset === 'hood') {
       const aheadX = pos.x + sinY * 14.0;
@@ -2323,7 +2522,13 @@ export class ChallengerStudioScene {
       groundHeightAt(this.camera.position.x, this.camera.position.z),
       terrainBedHeightAt(this.camera.position.x, this.camera.position.z),
     );
-    const minCamClearance = this.cameraPreset === 'suspension' ? 0.38 : 0.85;
+    const minCamClearance =
+      this.cameraPreset === 'suspension'
+        ? 0.38
+        : this.cameraPreset === 'chase' &&
+            (Math.abs(this.chaseOrbitYawSmooth) > 1e-4 || Math.abs(this.chaseOrbitPitchSmooth) > 1e-4)
+          ? 0.65
+          : 0.85;
     if (this.camera.position.y < camGround + minCamClearance) {
       this.camera.setPosition(
         _camSetPos.set(this.camera.position.x, camGround + minCamClearance, this.camera.position.z),
@@ -2659,6 +2864,13 @@ export class ChallengerStudioScene {
     window.removeEventListener('blur', this.onBlur);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    this.canvas.removeEventListener('pointermove', this.onCanvasPointerMove);
+    this.canvas.removeEventListener('pointerup', this.onCanvasPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onCanvasPointerUp);
+    this.canvas.removeEventListener('dblclick', this.onCanvasDoubleClick);
+    this.canvas.removeEventListener('wheel', this.onCanvasWheel);
+    this.canvas.removeEventListener('contextmenu', this.onCanvasContextMenu);
 
     this.controller?.dispose();
     this.controller = null;

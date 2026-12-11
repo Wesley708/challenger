@@ -324,14 +324,14 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     shortName: 'Hot Hatch i30 N',
     subtitle: '2.0T Turbo · Ágil',
     standingsName: 'Você (i30 N)',
-    swatchHex: '#6fa4d8',
-    standingsColor: '#60a5fa',
+    swatchHex: '#1d70b8',
+    standingsColor: '#3b82f6',
     glbPath: getAssetUrl('models/i30_hothatch.glb'),
     rideHeight: 0.14,
     wheelbase: 2.65,
-    trackWidth: 1.6,
-    frontHalfTrack: 0.8,
-    rearHalfTrack: 0.808,
+    trackWidth: 1.616,
+    frontHalfTrack: 0.802,
+    rearHalfTrack: 0.816,
     frontTireZ: 1.32,
     rearTireZ: -1.33,
     wheelRadius: 0.335,
@@ -346,24 +346,24 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     finalDrive: 3.72,
     peakLatAccel: { normal: 22.44, sport: 24.2, drift: 20.46 },
     steerRespBoost: 1.188,
-    physBoxSize: [1.88, 1.24, 4.34],
+    physBoxSize: [1.88, 1.24, 4.10],
     mass: 1420,
     yawInertia: 3100,
     centerOfMassOffset: [0, 0.54, 0.14],
     offRoadRetention: 0.10,
     suspTravelScale: 0.92,
     torqueProfile: 'turbo_hatch',
-    contactShadowSize: [2.48, 4.92],
-    headlightPos: [0.54, 0.62, 2.20],
-    taillightZ: -2.3,
-    taillightY: 0.72,
+    contactShadowSize: [2.48, 4.70],
+    headlightPos: [0.54, 0.62, 2.08],
+    taillightZ: -1.97,
+    taillightY: 0.86,
     exhaustTips: [
-      [-0.51, 0.262, -2.135],
-      [0.51, 0.262, -2.135],
+      [-0.50, 0.262, -1.925],
+      [0.50, 0.262, -1.925],
     ],
     rearTireSmokeOffsets: [
-      [-0.808, 0.06, -1.33],
-      [0.808, 0.06, -1.33],
+      [-0.816, 0.06, -1.33],
+      [0.816, 0.06, -1.33],
     ],
     cameraBaseDistOffset: -0.35,
   },
@@ -438,8 +438,8 @@ const _sFL: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 const _sFR: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 const _sRL: DriveSurfaceSample = { y: 0, curbFactor: 0 };
 const _sRR: DriveSurfaceSample = { y: 0, curbFactor: 0 };
-const TAILLIGHT_NORMAL_EMISSIVE = Color3.FromHexString('#cc2900');
-const TAILLIGHT_BRAKE_EMISSIVE = Color3.FromHexString('#ff0d00');
+const TAILLIGHT_NORMAL_EMISSIVE = Color3.FromHexString('#b80a00');
+const TAILLIGHT_BRAKE_EMISSIVE = Color3.FromHexString('#ff1100');
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -1516,14 +1516,25 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.specularIntensity = 0.65;
       mat.clearCoat.isEnabled = false;
     } else if (
-      mat.name.includes('CarPaint_Crimson') ||
       mat.name.includes('CarPaint_PerformanceBlue') ||
+      mat.name.includes('CarPaint_SportRed') ||
+      mat.name.includes('CarPaint_NardoGray')
+    ) {
+      if (mat.name.includes('CarPaint_PerformanceBlue')) {
+        mat.albedoColor = Color3.FromHexString('#1d70b8');
+      }
+      mat.metallic = 0.26;
+      mat.roughness = 0.30;
+      mat.environmentIntensity = 0.72;
+      mat.directIntensity = 1.28;
+      mat.specularIntensity = 1.32;
+      mat.clearCoat.isEnabled = false;
+    } else if (
+      mat.name.includes('CarPaint_Crimson') ||
       mat.name.endsWith('Paint')
     ) {
       if (mat.name.includes('CarPaint_Crimson')) {
         mat.albedoColor = Color3.FromHexString('#a6231e');
-      } else if (mat.name.includes('CarPaint_PerformanceBlue')) {
-        mat.albedoColor = Color3.FromHexString('#6fa4d8');
       }
       mat.metallic = 0.2;
       mat.roughness = 0.266;
@@ -1563,6 +1574,16 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.specularIntensity = 0.28;
       mat.directIntensity = 0.95;
       mat.clearCoat.isEnabled = false;
+    } else if (mat.name.includes('Trim_GlossBlack')) {
+      mat.albedoColor = Color3.FromHexString('#111318');
+      mat.metallic = 0.22;
+      mat.roughness = 0.14;
+      mat.environmentIntensity = 0.95;
+      mat.specularIntensity = 1.35;
+      mat.directIntensity = 1.28;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.08;
     } else if (
       mat.name.includes('TailPanel_MatteBlack') ||
       mat.name.includes('Trim_DarkAnodized') ||
@@ -1589,6 +1610,21 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.specularIntensity = 0.24;
       mat.directIntensity = 0.95;
       mat.clearCoat.isEnabled = false;
+    } else if (mat.name.includes('Cabin_Glass_Smoked')) {
+      mat.albedoColor = Color3.FromHexString('#0b0e14');
+      mat.metallic = 0.08;
+      mat.roughness = 0.12;
+      mat.alpha = 0.76;
+      mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+      mat.backFaceCulling = true;
+      mat.needDepthPrePass = false;
+      mat.environmentIntensity = 2.05;
+      mat.directIntensity = 1.52;
+      mat.specularIntensity = 2.20;
+      mat.zOffset = 0;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 1.0;
+      mat.clearCoat.roughness = 0.03;
     } else if (mat.name.includes('Cabin_Glass')) {
       mat.albedoColor = Color3.FromHexString('#121822');
       mat.metallic = 0.08;
@@ -1605,11 +1641,11 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.clearCoat.intensity = 1.0;
       mat.clearCoat.roughness = 0.03;
     } else if (mat.name.includes('Lamp_Taillight') || mat.name.endsWith('Taillight')) {
-      mat.albedoColor = Color3.FromHexString('#3a0402');
-      mat.emissiveColor = Color3.FromHexString('#cc2900');
-      mat.emissiveIntensity = 1.2;
+      mat.albedoColor = Color3.FromHexString('#420200');
+      mat.emissiveColor = Color3.FromHexString('#b80a00');
+      mat.emissiveIntensity = 1.15;
       mat.metallic = 0.04;
-      mat.roughness = 0.22;
+      mat.roughness = 0.16;
     } else if (mat.name.includes('Chrome_Mirror')) {
       mat.metallic = 0.94;
       mat.roughness = 0.105;
@@ -2080,6 +2116,8 @@ export function extractCarRig(
       mat instanceof PBRMaterial &&
       !mat.name.includes('CarPaint_Crimson') &&
       !mat.name.includes('CarPaint_PerformanceBlue') &&
+      !mat.name.includes('CarPaint_SportRed') &&
+      !mat.name.includes('CarPaint_NardoGray') &&
       !mat.name.endsWith('Paint') &&
       !mat.name.includes('Accent_SportRed') &&
       !mat.name.includes('Wheel_DarkPocket') &&
@@ -2089,6 +2127,7 @@ export function extractCarRig(
       !mat.name.includes('Chrome_Mirror') &&
       !mat.name.includes('RacingStripe') &&
       !mat.name.includes('TailPanel_MatteBlack') &&
+      !mat.name.includes('Trim_GlossBlack') &&
       !mat.name.includes('Trim_DarkAnodized') &&
       !mat.name.includes('Tire_Rubber') &&
       !mat.name.includes('Underbody_InteriorFloorMat')
@@ -2106,8 +2145,14 @@ export function extractCarRig(
     }
     if (meshName === 'HeadlightLamps') {
       m.material.backFaceCulling = true;
-      m.material.albedoColor = Color3.FromHexString('#fff6e5');
-      m.material.emissiveColor = Color3.FromHexString('#ffefd1');
+      if (isI30) {
+        m.material.albedoColor = Color3.FromHexString('#f4f9ff');
+        m.material.emissiveColor = Color3.FromHexString('#ffffff');
+        m.material.emissiveIntensity = 1.55;
+      } else {
+        m.material.albedoColor = Color3.FromHexString('#fff6e5');
+        m.material.emissiveColor = Color3.FromHexString('#ffefd1');
+      }
     }
     return m.material;
   };
@@ -2116,7 +2161,7 @@ export function extractCarRig(
     rootNode.rotationQuaternion = Quaternion.Identity();
   }
   const headlightMat = getEmissiveMat('HeadlightLamps', '#fff2d4');
-  let taillightMat = getEmissiveMat('TaillightLamps', '#cc2900');
+  let taillightMat = getEmissiveMat('TaillightLamps', '#b80a00');
   if (taillightMat) {
     if (prefix.startsWith('player_') && !taillightMat.name.startsWith(prefix)) {
       const clonedTailMat = taillightMat.clone(`${prefix}TaillightMat`);
@@ -2126,9 +2171,9 @@ export function extractCarRig(
       }
       taillightMat = clonedTailMat;
     }
-    taillightMat.albedoColor = Color3.FromHexString('#3a0402');
+    taillightMat.albedoColor = Color3.FromHexString('#420200');
     taillightMat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
-    taillightMat.emissiveIntensity = 1.2;
+    taillightMat.emissiveIntensity = 1.15;
     for (const [cleanName, m] of meshMap.entries()) {
       if (
         cleanName.includes('TaillightLamps') ||
@@ -3956,7 +4001,7 @@ export class ChallengerMechanicsController {
       this.rig.taillightMat.emissiveColor.copyFrom(
         isBraking ? TAILLIGHT_BRAKE_EMISSIVE : TAILLIGHT_NORMAL_EMISSIVE,
       );
-      this.rig.taillightMat.emissiveIntensity = isBraking ? 3.4 : 1.2;
+      this.rig.taillightMat.emissiveIntensity = isBraking ? 2.65 : 1.15;
     }
 
     const blinkOn = flags.hazardsOn && Math.floor(this.elapsed * 2.4) % 2 === 0;

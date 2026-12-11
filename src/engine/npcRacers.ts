@@ -1388,9 +1388,9 @@ export class NpcRacerManager {
           let tl = customMatCache.get(m.name);
           if (!tl) {
             tl = m.clone(`${prefix}Taillight`);
-            tl.albedoColor = Color3.FromHexString('#3a0402');
-            tl.emissiveColor = Color3.FromHexString('#cc2900');
-            tl.emissiveIntensity = 1.2;
+            tl.albedoColor = Color3.FromHexString('#420200');
+            tl.emissiveColor = Color3.FromHexString('#b80a00');
+            tl.emissiveIntensity = 1.15;
             tl.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, tl);
           }
