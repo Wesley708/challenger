@@ -2612,7 +2612,7 @@ export class ChallengerMechanicsController {
             const vDotBarN = (preVx * barNx + preVz * barNz) / preVelMag;
             if (impIntoTrack >= -0.15 * deltaV && vDotBarN <= 0.35) {
               const barGrazingDeg = 90 - Math.acos(clamp(Math.abs(vDotBarN), 0, 1)) * RAD2DEG;
-              if (barGrazingDeg < 32 && barGrazingDeg < grazingAngleDeg) {
+              if (barGrazingDeg < 34 && barGrazingDeg < grazingAngleDeg) {
                 resolvedWallNx = barNx;
                 resolvedWallNz = barNz;
                 grazingAngleDeg = barGrazingDeg;
@@ -2630,7 +2630,7 @@ export class ChallengerMechanicsController {
         const longImpulseRatio = Math.abs(dvLocalZ) / deltaV;
         const latImpulseRatio = Math.abs(dvLocalX) / deltaV;
         const preSpeed = preVx * sinPre + preVz * cosPre;
-        const lateralContact = (longImpulseRatio < 0.84 && latImpulseRatio > 0.30) || grazingAngleDeg < 32;
+        const lateralContact = (longImpulseRatio < 0.84 && latImpulseRatio > 0.30) || grazingAngleDeg < 34;
         const slideFactor = clamp((Math.abs(preSpeed) - 1.5) / 14.0, 0, 1);
 
         if (this.sparkCooldown <= 0 && (nearBarrier || lateralContact || deltaV > 2.0)) {
@@ -2668,17 +2668,17 @@ export class ChallengerMechanicsController {
           this.pendingSpark.deltaV = deltaV;
           this.pendingSpark.scrapeFactor =
             nearBarrier || lateralContact
-              ? clamp(Math.max(latImpulseRatio, grazingAngleDeg < 32 ? 0.65 : 0.35) * (0.4 + 0.6 * slideFactor), 0.2, 1.0)
+              ? clamp(Math.max(latImpulseRatio, grazingAngleDeg < 34 ? 0.65 : 0.35) * (0.4 + 0.6 * slideFactor), 0.2, 1.0)
               : 0.25;
           this.sparkCooldown = 0.028;
         }
 
         if (deltaV > 1.15 && this.impactCooldown <= 0) {
           this.pendingImpactSpeed = deltaV;
-          const strictLateral = (longImpulseRatio < 0.78 && latImpulseRatio > 0.40) || grazingAngleDeg < 32;
+          const strictLateral = (longImpulseRatio < 0.78 && latImpulseRatio > 0.40) || grazingAngleDeg < 34;
           this.pendingImpactScrape =
             (nearBarrier || strictLateral) && slideFactor > 0.05
-              ? clamp(Math.max(latImpulseRatio, grazingAngleDeg < 32 ? 0.60 : 0.45) * (0.45 + 0.55 * slideFactor), 0.15, 1.0)
+              ? clamp(Math.max(latImpulseRatio, grazingAngleDeg < 34 ? 0.60 : 0.45) * (0.45 + 0.55 * slideFactor), 0.15, 1.0)
               : 0;
           this.impactCooldown = 0.15;
         }
@@ -2705,9 +2705,9 @@ export class ChallengerMechanicsController {
           this.spec.gearMaxSpeeds[this.spec.gearMaxSpeeds.length - 1] * 1.2,
         );
 
-        if (grazingAngleDeg < 32 && Math.abs(preSpeed) > 2.0 && preVelMag > 1.5) {
-          // Shallow (<32 deg) lateral barrier graze: project tangential velocity, preserve 88% on entry,
-          // apply light sliding friction on sustained contact, apply 0.4 m/s lateral separation away from guardrail
+        if (grazingAngleDeg < 34 && Math.abs(preSpeed) > 2.0 && preVelMag > 1.5) {
+          // Shallow (<34 deg) lateral barrier graze: project tangential velocity, preserve 88% on entry,
+          // apply light sliding friction on sustained contact, apply 0.45 m/s lateral separation away from guardrail
           const scrapeStrength = clamp(
             (preVelMag / 24.0) * (0.5 + 0.5 * clamp(deltaV / 4.5, 0.25, 1.0)),
             0.22,
@@ -2761,7 +2761,7 @@ export class ChallengerMechanicsController {
 
           wallGrazeNormalX = resolvedWallNx;
           wallGrazeNormalZ = resolvedWallNz;
-          this.latVel = clamp(postLatVel * 0.16 + sideSign * 0.4, -3.2, 3.2);
+          this.latVel = clamp(postLatVel * 0.16 + sideSign * 0.45, -3.2, 3.2);
           this.yawRate *= 0.22;
           const yawKick = wrapAngle(this.yaw - this.lastCommandedYaw);
           if (Math.abs(yawKick) > 0.065) {
@@ -2810,9 +2810,12 @@ export class ChallengerMechanicsController {
     this.curbBlend = clamp(1.0 - Math.abs(roadDist - 7.85) / 0.62, 0, 1);
     this.offRoadBlend = clamp((roadDist - 8.45) / 2.1, 0, 1);
     const offRoadPenalty =
-      (this.offRoadBlend * 0.224 + this.curbBlend * 0.02) / Math.max(0.45, tune.offRoadGripScale);
-    const surfaceGrip = clamp(1.0 - offRoadPenalty, 0.55, 1.0);
-    const surfaceRollDrag = (this.offRoadBlend * 0.85) / Math.max(0.5, tune.offRoadGripScale);
+      (this.offRoadBlend * 0.18 + this.curbBlend * 0.02) / Math.max(0.45, tune.offRoadGripScale);
+    const surfaceGrip = clamp(1.0 - offRoadPenalty, 0.82, 1.0);
+    const surfaceRollDrag = Math.min(
+      0.85 * this.offRoadBlend,
+      (this.offRoadBlend * 0.85) / Math.max(0.5, tune.offRoadGripScale),
+    );
 
     // 1. Forza Horizon 5 Progressive Non-Linear Steering + Speed-Sensitive Authority & Caster Auto-Align
     const rawSteer = input.steerInput;
@@ -3440,8 +3443,8 @@ export class ChallengerMechanicsController {
     let vz = cosY * this.speed - sinY * this.latVel;
     if (wallGrazeNormalX !== 0 || wallGrazeNormalZ !== 0) {
       const vDotWall = vx * wallGrazeNormalX + vz * wallGrazeNormalZ;
-      if (vDotWall < 0.4) {
-        const pushDelta = 0.4 - vDotWall;
+      if (vDotWall < 0.45) {
+        const pushDelta = 0.45 - vDotWall;
         vx += wallGrazeNormalX * pushDelta;
         vz += wallGrazeNormalZ * pushDelta;
       }

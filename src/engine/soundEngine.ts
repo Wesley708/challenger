@@ -19,6 +19,7 @@ type AudioAssetKey =
   | 'road_roll'
   | 'wind_rush'
   | 'gravel_curb'
+  | 'tire_screech'
   | 'exhaust_pop1'
   | 'exhaust_pop2'
   | 'exhaust_pop3'
@@ -53,6 +54,7 @@ const AUDIO_ASSET_URLS: Record<AudioAssetKey, string> = {
   road_roll: getAssetUrl('audio/road_roll.wav'),
   wind_rush: getAssetUrl('audio/wind_rush.wav'),
   gravel_curb: getAssetUrl('audio/gravel_curb.wav'),
+  tire_screech: getAssetUrl('audio/tire_screech.wav'),
   exhaust_pop1: getAssetUrl('audio/exhaust_pop1.wav'),
   exhaust_pop2: getAssetUrl('audio/exhaust_pop2.wav'),
   exhaust_pop3: getAssetUrl('audio/exhaust_pop3.wav'),
@@ -70,7 +72,35 @@ const AUDIO_ASSET_URLS: Record<AudioAssetKey, string> = {
   turn_blinker: getAssetUrl('audio/turn_blinker.wav'),
 };
 
-const TIRE_RESONANT_BANDS_HZ = [790, 1150, 1590, 2240] as const;
+const TIRE_RESONANT_BANDS_HZ = [480, 740, 1060, 1480] as const;
+
+const V8_RPM_BANDS = [840, 1400, 2100, 2900, 3700, 4500, 5400] as const;
+
+const V8_ON_KEYS: readonly AudioAssetKey[] = [
+  'v8_on_840',
+  'v8_on_1400',
+  'v8_on_2100',
+  'v8_on_2900',
+  'v8_on_3700',
+  'v8_on_4500',
+  'v8_on_5400',
+];
+
+const V8_OFF_KEYS: readonly AudioAssetKey[] = [
+  'v8_off_840',
+  'v8_off_1400',
+  'v8_off_2100',
+  'v8_off_2900',
+  'v8_off_3700',
+  'v8_off_4500',
+  'v8_off_5400',
+];
+
+const EXHAUST_POP_KEYS: readonly AudioAssetKey[] = [
+  'exhaust_pop1',
+  'exhaust_pop2',
+  'exhaust_pop3',
+];
 
 interface LoopChannel {
   source: AudioBufferSourceNode;
@@ -102,26 +132,10 @@ export class V8SoundEngine {
   private buffers = new Map<AudioAssetKey, AudioBuffer>();
   private loadPromise: Promise<void> | null = null;
 
-  private v8Bank1Saw: OscillatorNode | null = null;
-  private v8Bank1Pulse: OscillatorNode | null = null;
-  private v8Bank2Saw: OscillatorNode | null = null;
-  private v8Bank2Pulse: OscillatorNode | null = null;
-  private v8SubOsc: OscillatorNode | null = null;
-  private v8CrossPlaneOsc: OscillatorNode | null = null;
-  private v8Bank1Gain: GainNode | null = null;
-  private v8Bank2Gain: GainNode | null = null;
-  private v8SubGain: GainNode | null = null;
-  private v8SubModGain: GainNode | null = null;
-  private v8ModGain1: GainNode | null = null;
-  private v8ModGain2: GainNode | null = null;
-  private v8PitchMod1: GainNode | null = null;
-  private v8PitchMod2: GainNode | null = null;
-  private v8TextureNoiseSrc: AudioBufferSourceNode | null = null;
-  private v8ExhaustFilter: BiquadFilterNode | null = null;
-  private v8ExhaustGain: GainNode | null = null;
-  private v8ExhaustLopeGain: GainNode | null = null;
-  private v8IntakeFilter: BiquadFilterNode | null = null;
-  private v8IntakeGain: GainNode | null = null;
+  private v8OnChannels: (LoopChannel | null)[] = new Array(V8_RPM_BANDS.length).fill(null);
+  private v8OffChannels: (LoopChannel | null)[] = new Array(V8_RPM_BANDS.length).fill(null);
+  private v8OnMixGain: GainNode | null = null;
+  private v8OffMixGain: GainNode | null = null;
   private engineBus: GainNode | null = null;
   private tireNoiseSrc: AudioBufferSourceNode | null = null;
   private tireJitterOscA: OscillatorNode | null = null;
@@ -141,6 +155,8 @@ export class V8SoundEngine {
   private windHighshelf: BiquadFilterNode | null = null;
   private gravelChannel: LoopChannel | null = null;
   private gravelToneFilter: BiquadFilterNode | null = null;
+  private tireScreechChannel: LoopChannel | null = null;
+  private tireScreechFilter: BiquadFilterNode | null = null;
   private scrapeSrc: AudioBufferSourceNode | null = null;
   private scrapeBandFilter: BiquadFilterNode | null = null;
   private scrapePeakFilter: BiquadFilterNode | null = null;
@@ -178,6 +194,7 @@ export class V8SoundEngine {
   private prevRpm = 840;
   private overrunBurble = 0;
   private lastPopAtMs = 0;
+  private popKeyIndex = 0;
   private lastRevCutAtMs = 0;
   private lastBarkAtMs = 0;
   private lastStarterAtMs = 0;
@@ -235,6 +252,7 @@ export class V8SoundEngine {
         this.spawnLoopGraph();
       }
       if (this.enabled && this.loopsActive) {
+        this.attachEngineBufferLoops();
         this.attachAmbienceBufferLoops();
       }
       if (this.pendingStarter && this.enabled) {
@@ -244,45 +262,6 @@ export class V8SoundEngine {
     });
 
     return this.loadPromise;
-  }
-
-  private createPulsePeriodicWave(ctx: AudioContext, duty = 0.30, harmonics = 20): PeriodicWave {
-    const real = new Float32Array(harmonics + 1);
-    const imag = new Float32Array(harmonics + 1);
-    for (let n = 1; n <= harmonics; n++) {
-      // Band-limited rectangular pulse with gentle upper-harmonic rolloff
-      const rolloff = 1 / (1 + (n / 12) * (n / 12));
-      const a = (2 / (n * Math.PI)) * Math.sin(n * Math.PI * duty) * rolloff;
-      real[n] = a;
-      imag[n] = 0;
-    }
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
-  }
-
-  private createCrossPlaneLopeWave(ctx: AudioContext): PeriodicWave {
-    // Uneven cross-plane V8 firing cadence (90-180-270-180 deg) at RPM/120 Hz fundamental
-    const real = new Float32Array(5);
-    const imag = new Float32Array(5);
-    real[1] = 0.64;
-    imag[1] = 0.0;
-    real[2] = 0.24;
-    imag[2] = 0.28;
-    real[3] = -0.14;
-    imag[3] = 0.18;
-    real[4] = 0.08;
-    imag[4] = -0.09;
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
-  }
-
-  private createSubV8PeriodicWave(ctx: AudioContext): PeriodicWave {
-    // Deep fundamental + warm 2nd/3rd firing punch for 32-110 Hz V8 chest thump
-    const real = new Float32Array(5);
-    const imag = new Float32Array(5);
-    imag[1] = 1.0;
-    imag[2] = 0.42;
-    imag[3] = 0.18;
-    imag[4] = 0.06;
-    return ctx.createPeriodicWave(real, imag, { disableNormalization: false });
   }
 
   private createAsymmetricCylinderCurve(drive = 1.45, bias = 0.16): Float32Array<ArrayBuffer> {
@@ -524,6 +503,69 @@ export class V8SoundEngine {
         this.gravelToneFilter = filter;
       }
     }
+
+    if (!this.tireScreechChannel) {
+      const screechBuf = this.buffers.get('tire_screech');
+      if (screechBuf) {
+        const src = ctx.createBufferSource();
+        src.buffer = screechBuf;
+        src.loop = true;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 1900;
+        filter.Q.value = 0.65;
+        const gain = ctx.createGain();
+        gain.gain.value = 0.0;
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ambienceBus);
+        src.start(syncStartAt);
+        this.tireScreechChannel = { source: src, gain };
+        this.tireScreechFilter = filter;
+      }
+    }
+  }
+
+  private attachEngineBufferLoops() {
+    if (!this.ctx || !this.loopsActive || !this.v8OnMixGain || !this.v8OffMixGain) {
+      return;
+    }
+    const ctx = this.ctx;
+    const syncStartAt = ctx.currentTime + 0.015;
+
+    for (let i = 0; i < V8_RPM_BANDS.length; i++) {
+      if (!this.v8OnChannels[i]) {
+        const buf = this.buffers.get(V8_ON_KEYS[i]);
+        if (buf) {
+          const source = ctx.createBufferSource();
+          source.buffer = buf;
+          source.loop = true;
+          const gain = ctx.createGain();
+          gain.gain.value = i === 0 ? 1.0 : 0.0;
+          source.connect(gain);
+          gain.connect(this.v8OnMixGain);
+          const offset = (i * 0.13) % Math.max(0.2, buf.duration);
+          source.start(syncStartAt, offset);
+          this.v8OnChannels[i] = { source, gain };
+        }
+      }
+
+      if (!this.v8OffChannels[i]) {
+        const buf = this.buffers.get(V8_OFF_KEYS[i]);
+        if (buf) {
+          const source = ctx.createBufferSource();
+          source.buffer = buf;
+          source.loop = true;
+          const gain = ctx.createGain();
+          gain.gain.value = i === 0 ? 1.0 : 0.0;
+          source.connect(gain);
+          gain.connect(this.v8OffMixGain);
+          const offset = (i * 0.19 + 0.07) % Math.max(0.2, buf.duration);
+          source.start(syncStartAt, offset);
+          this.v8OffChannels[i] = { source, gain };
+        }
+      }
+    }
   }
 
   private spawnLoopGraph() {
@@ -586,10 +628,10 @@ export class V8SoundEngine {
     warmChest.Q.value = 0.85;
     warmChest.gain.value = 4.8;
 
-    // Load lowpass opens smoothly from 450 Hz (throttle = 0 / engine braking) up to 4800 Hz (throttle = 1)
+    // Load lowpass opens smoothly from 700 Hz (throttle = 0 / engine braking) up to 5200 Hz (throttle = 1)
     const loadLowpass = ctx.createBiquadFilter();
     loadLowpass.type = 'lowpass';
-    loadLowpass.frequency.value = 450;
+    loadLowpass.frequency.value = 700;
     loadLowpass.Q.value = 0.85;
 
     // Camera perspective EQ: muffles rear exhaust highs and boosts engine-block/intake mid-lows in hood view
@@ -655,128 +697,18 @@ export class V8SoundEngine {
     backfireEchoFilter.connect(backfireEchoWet);
     backfireEchoWet.connect(ambienceBus);
 
-    // Cross-Plane V8 Dual-Bank Synthesizer + Pulsating Sub-Bass (32..110 Hz) + Intake/Exhaust Noise Textures
+    // Multi-RPM V8 sample buses: on-throttle load (v8_on_*) vs off-throttle engine braking (v8_off_*)
     const syncStartAt = ctx.currentTime + 0.02;
-    const pulseWave = this.createPulsePeriodicWave(ctx, 0.30, 20);
-    const lopeWave = this.createCrossPlaneLopeWave(ctx);
-    const subV8Wave = this.createSubV8PeriodicWave(ctx);
+    const v8OnMixGain = ctx.createGain();
+    v8OnMixGain.gain.setValueAtTime(0.45, syncStartAt);
 
-    const v8SubOsc = ctx.createOscillator();
-    v8SubOsc.setPeriodicWave(subV8Wave);
-    v8SubOsc.frequency.setValueAtTime(32.0, syncStartAt);
+    const v8OffMixGain = ctx.createGain();
+    v8OffMixGain.gain.setValueAtTime(0.85, syncStartAt);
 
-    const v8SubGain = ctx.createGain();
-    v8SubGain.gain.setValueAtTime(0.76, syncStartAt);
+    v8OnMixGain.connect(engineBus);
+    v8OffMixGain.connect(engineBus);
 
-    const v8Bank1Saw = ctx.createOscillator();
-    v8Bank1Saw.type = 'sawtooth';
-    v8Bank1Saw.frequency.setValueAtTime(48.0, syncStartAt);
-
-    const v8Bank1Pulse = ctx.createOscillator();
-    v8Bank1Pulse.setPeriodicWave(pulseWave);
-    v8Bank1Pulse.frequency.setValueAtTime(48.3, syncStartAt);
-
-    const v8Bank2Saw = ctx.createOscillator();
-    v8Bank2Saw.type = 'sawtooth';
-    v8Bank2Saw.frequency.setValueAtTime(47.6, syncStartAt);
-
-    const v8Bank2Pulse = ctx.createOscillator();
-    v8Bank2Pulse.setPeriodicWave(pulseWave);
-    v8Bank2Pulse.frequency.setValueAtTime(48.6, syncStartAt);
-
-    const v8Bank1Gain = ctx.createGain();
-    v8Bank1Gain.gain.setValueAtTime(0.46, syncStartAt);
-
-    const v8Bank2Gain = ctx.createGain();
-    v8Bank2Gain.gain.setValueAtTime(0.44, syncStartAt);
-
-    // Cross-plane ignition modulator @ RPM / 120 Hz (7 Hz at 840 RPM .. 54 Hz at 6500 RPM)
-    const v8CrossPlaneOsc = ctx.createOscillator();
-    v8CrossPlaneOsc.setPeriodicWave(lopeWave);
-    v8CrossPlaneOsc.frequency.setValueAtTime(840 / 120, syncStartAt);
-
-    const v8SubModGain = ctx.createGain();
-    v8SubModGain.gain.setValueAtTime(0.34, syncStartAt);
-
-    const v8ModGain1 = ctx.createGain();
-    v8ModGain1.gain.setValueAtTime(0.28, syncStartAt);
-
-    const v8ModGain2 = ctx.createGain();
-    v8ModGain2.gain.setValueAtTime(-0.25, syncStartAt);
-
-    const v8PitchMod1 = ctx.createGain();
-    v8PitchMod1.gain.setValueAtTime(1.6, syncStartAt);
-
-    const v8PitchMod2 = ctx.createGain();
-    v8PitchMod2.gain.setValueAtTime(-1.4, syncStartAt);
-
-    v8SubOsc.connect(v8SubGain);
-    v8Bank1Saw.connect(v8Bank1Gain);
-    v8Bank1Pulse.connect(v8Bank1Gain);
-    v8Bank2Saw.connect(v8Bank2Gain);
-    v8Bank2Pulse.connect(v8Bank2Gain);
-
-    v8CrossPlaneOsc.connect(v8SubModGain);
-    v8SubModGain.connect(v8SubGain.gain);
-    v8CrossPlaneOsc.connect(v8ModGain1);
-    v8ModGain1.connect(v8Bank1Gain.gain);
-    v8CrossPlaneOsc.connect(v8ModGain2);
-    v8ModGain2.connect(v8Bank2Gain.gain);
-
-    v8CrossPlaneOsc.connect(v8PitchMod1);
-    v8PitchMod1.connect(v8Bank1Saw.frequency);
-    v8PitchMod1.connect(v8Bank1Pulse.frequency);
-
-    v8CrossPlaneOsc.connect(v8PitchMod2);
-    v8PitchMod2.connect(v8Bank2Saw.frequency);
-    v8PitchMod2.connect(v8Bank2Pulse.frequency);
-
-    v8SubGain.connect(engineBus);
-    v8Bank1Gain.connect(engineBus);
-    v8Bank2Gain.connect(engineBus);
-
-    // Intake & Exhaust Mechanical Texture Layers (pink noise modulated by RPM/120 firing cadence & throttle load)
     const tirePinkBuf = this.ensureTirePinkNoiseBuffer(ctx);
-    const v8TextureNoiseSrc = ctx.createBufferSource();
-    v8TextureNoiseSrc.buffer = tirePinkBuf;
-    v8TextureNoiseSrc.loop = true;
-
-    const v8ExhaustFilter = ctx.createBiquadFilter();
-    v8ExhaustFilter.type = 'bandpass';
-    v8ExhaustFilter.frequency.setValueAtTime(160, syncStartAt);
-    v8ExhaustFilter.Q.setValueAtTime(1.55, syncStartAt);
-
-    const v8ExhaustGain = ctx.createGain();
-    v8ExhaustGain.gain.setValueAtTime(0.24, syncStartAt);
-
-    const v8ExhaustLopeGain = ctx.createGain();
-    v8ExhaustLopeGain.gain.setValueAtTime(0.16, syncStartAt);
-    v8CrossPlaneOsc.connect(v8ExhaustLopeGain);
-    v8ExhaustLopeGain.connect(v8ExhaustGain.gain);
-
-    v8TextureNoiseSrc.connect(v8ExhaustFilter);
-    v8ExhaustFilter.connect(v8ExhaustGain);
-    v8ExhaustGain.connect(engineBus);
-
-    const v8IntakeFilter = ctx.createBiquadFilter();
-    v8IntakeFilter.type = 'bandpass';
-    v8IntakeFilter.frequency.setValueAtTime(420, syncStartAt);
-    v8IntakeFilter.Q.setValueAtTime(1.35, syncStartAt);
-
-    const v8IntakeGain = ctx.createGain();
-    v8IntakeGain.gain.setValueAtTime(0.06, syncStartAt);
-
-    v8TextureNoiseSrc.connect(v8IntakeFilter);
-    v8IntakeFilter.connect(v8IntakeGain);
-    v8IntakeGain.connect(engineBus);
-
-    v8SubOsc.start(syncStartAt);
-    v8Bank1Saw.start(syncStartAt);
-    v8Bank1Pulse.start(syncStartAt);
-    v8Bank2Saw.start(syncStartAt);
-    v8Bank2Pulse.start(syncStartAt);
-    v8CrossPlaneOsc.start(syncStartAt);
-    v8TextureNoiseSrc.start(syncStartAt, 0.37);
 
     // Two-phase procedural tire friction synthesizer:
     // Pink noise -> Phase 1 rubber scrub (560 Hz) + Phase 2 4-band resonant tearing (790, 1150, 1590, 2240 Hz with fast jitter) -> light tanh saturation
@@ -786,12 +718,12 @@ export class V8SoundEngine {
 
     const tirePreHighpass = ctx.createBiquadFilter();
     tirePreHighpass.type = 'highpass';
-    tirePreHighpass.frequency.setValueAtTime(340, syncStartAt);
+    tirePreHighpass.frequency.setValueAtTime(220, syncStartAt);
     tirePreHighpass.Q.setValueAtTime(0.7, syncStartAt);
 
     const tirePreLowpass = ctx.createBiquadFilter();
     tirePreLowpass.type = 'lowpass';
-    tirePreLowpass.frequency.setValueAtTime(4600, syncStartAt);
+    tirePreLowpass.frequency.setValueAtTime(2800, syncStartAt);
     tirePreLowpass.Q.setValueAtTime(0.7, syncStartAt);
 
     tireNoiseSrc.connect(tirePreHighpass);
@@ -806,7 +738,7 @@ export class V8SoundEngine {
 
     const tireOutLowpass = ctx.createBiquadFilter();
     tireOutLowpass.type = 'lowpass';
-    tireOutLowpass.frequency.setValueAtTime(3800, syncStartAt);
+    tireOutLowpass.frequency.setValueAtTime(2350, syncStartAt);
     tireOutLowpass.Q.setValueAtTime(0.65, syncStartAt);
 
     const tireMasterGain = ctx.createGain();
@@ -820,8 +752,8 @@ export class V8SoundEngine {
     // Phase 1: low-mid rubber tread scrub / pre-slip squirm
     const tireScrubFilter = ctx.createBiquadFilter();
     tireScrubFilter.type = 'bandpass';
-    tireScrubFilter.frequency.setValueAtTime(540, syncStartAt);
-    tireScrubFilter.Q.setValueAtTime(1.85, syncStartAt);
+    tireScrubFilter.frequency.setValueAtTime(400, syncStartAt);
+    tireScrubFilter.Q.setValueAtTime(1.35, syncStartAt);
 
     const tireScrubGain = ctx.createGain();
     tireScrubGain.gain.setValueAtTime(0.0, syncStartAt);
@@ -849,7 +781,7 @@ export class V8SoundEngine {
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
       bp.frequency.setValueAtTime(baseHz, syncStartAt);
-      bp.Q.setValueAtTime(4.5, syncStartAt);
+      bp.Q.setValueAtTime(2.0, syncStartAt);
 
       const bandGain = ctx.createGain();
       bandGain.gain.setValueAtTime(0.0, syncStartAt);
@@ -905,26 +837,8 @@ export class V8SoundEngine {
     scrapeGain.connect(ambienceBus);
     scrapeSrc.start(syncStartAt);
 
-    this.v8Bank1Saw = v8Bank1Saw;
-    this.v8Bank1Pulse = v8Bank1Pulse;
-    this.v8Bank2Saw = v8Bank2Saw;
-    this.v8Bank2Pulse = v8Bank2Pulse;
-    this.v8SubOsc = v8SubOsc;
-    this.v8CrossPlaneOsc = v8CrossPlaneOsc;
-    this.v8Bank1Gain = v8Bank1Gain;
-    this.v8Bank2Gain = v8Bank2Gain;
-    this.v8SubGain = v8SubGain;
-    this.v8SubModGain = v8SubModGain;
-    this.v8ModGain1 = v8ModGain1;
-    this.v8ModGain2 = v8ModGain2;
-    this.v8PitchMod1 = v8PitchMod1;
-    this.v8PitchMod2 = v8PitchMod2;
-    this.v8TextureNoiseSrc = v8TextureNoiseSrc;
-    this.v8ExhaustFilter = v8ExhaustFilter;
-    this.v8ExhaustGain = v8ExhaustGain;
-    this.v8ExhaustLopeGain = v8ExhaustLopeGain;
-    this.v8IntakeFilter = v8IntakeFilter;
-    this.v8IntakeGain = v8IntakeGain;
+    this.v8OnMixGain = v8OnMixGain;
+    this.v8OffMixGain = v8OffMixGain;
     this.engineBus = engineBus;
     this.tireNoiseSrc = tireNoiseSrc;
     this.tireJitterOscA = tireJitterOscA;
@@ -958,6 +872,7 @@ export class V8SoundEngine {
     this.pendingBackfireFlashes = [];
     this.loopsActive = true;
 
+    this.attachEngineBufferLoops();
     this.attachAmbienceBufferLoops();
   }
 
@@ -978,7 +893,7 @@ export class V8SoundEngine {
       if (this.scrapeGain && this.ctx) {
         this.scrapeGain.gain.setTargetAtTime(0, now, 0.025);
       }
-      for (const ch of [this.roadChannel, this.windChannel, this.gravelChannel]) {
+      for (const ch of [this.roadChannel, this.windChannel, this.gravelChannel, this.tireScreechChannel]) {
         if (ch && this.ctx) {
           ch.gain.gain.setTargetAtTime(0, now, 0.03);
         }
@@ -989,13 +904,18 @@ export class V8SoundEngine {
         }
         voice.source.stop(stopAt);
       }
-      this.v8Bank1Saw?.stop(stopAt);
-      this.v8Bank1Pulse?.stop(stopAt);
-      this.v8Bank2Saw?.stop(stopAt);
-      this.v8Bank2Pulse?.stop(stopAt);
-      this.v8SubOsc?.stop(stopAt);
-      this.v8CrossPlaneOsc?.stop(stopAt);
-      this.v8TextureNoiseSrc?.stop(stopAt);
+      for (const ch of this.v8OnChannels) {
+        if (ch && this.ctx) {
+          ch.gain.gain.setTargetAtTime(0, now, 0.03);
+        }
+        ch?.source.stop(stopAt);
+      }
+      for (const ch of this.v8OffChannels) {
+        if (ch && this.ctx) {
+          ch.gain.gain.setTargetAtTime(0, now, 0.03);
+        }
+        ch?.source.stop(stopAt);
+      }
       this.tireNoiseSrc?.stop(stopAt);
       this.tireJitterOscA?.stop(stopAt);
       this.tireJitterOscB?.stop(stopAt);
@@ -1003,30 +923,15 @@ export class V8SoundEngine {
       this.roadChannel?.source.stop(stopAt);
       this.windChannel?.source.stop(stopAt);
       this.gravelChannel?.source.stop(stopAt);
+      this.tireScreechChannel?.source.stop(stopAt);
     } catch {
       // ignore stop errors
     }
     this.npcVoices.clear();
-    this.v8Bank1Saw = null;
-    this.v8Bank1Pulse = null;
-    this.v8Bank2Saw = null;
-    this.v8Bank2Pulse = null;
-    this.v8SubOsc = null;
-    this.v8CrossPlaneOsc = null;
-    this.v8Bank1Gain = null;
-    this.v8Bank2Gain = null;
-    this.v8SubGain = null;
-    this.v8SubModGain = null;
-    this.v8ModGain1 = null;
-    this.v8ModGain2 = null;
-    this.v8PitchMod1 = null;
-    this.v8PitchMod2 = null;
-    this.v8TextureNoiseSrc = null;
-    this.v8ExhaustFilter = null;
-    this.v8ExhaustGain = null;
-    this.v8ExhaustLopeGain = null;
-    this.v8IntakeFilter = null;
-    this.v8IntakeGain = null;
+    this.v8OnChannels.fill(null);
+    this.v8OffChannels.fill(null);
+    this.v8OnMixGain = null;
+    this.v8OffMixGain = null;
     this.engineBus = null;
     this.tireNoiseSrc = null;
     this.tireJitterOscA = null;
@@ -1050,6 +955,8 @@ export class V8SoundEngine {
     this.windHighshelf = null;
     this.gravelChannel = null;
     this.gravelToneFilter = null;
+    this.tireScreechChannel = null;
+    this.tireScreechFilter = null;
     this.curbBlockPhase = 0;
     this.wasOnCurb = false;
     this.enginePreDrive = null;
@@ -1372,6 +1279,8 @@ export class V8SoundEngine {
     const nowMs = performance.now();
     let accDelaySec = 0;
 
+    const perspectiveScale = this.isInteriorCamera ? 0.62 : 1.0;
+
     for (let i = 0; i < count; i++) {
       if (i > 0) {
         accDelaySec += 0.068 + Math.random() * 0.064;
@@ -1380,7 +1289,11 @@ export class V8SoundEngine {
         0.35,
         Math.min(1.25, intensity * (i === 0 ? 1.0 : 0.72 + Math.random() * 0.28)),
       );
-      this.fireProceduralBackfireBurst(nowAudio + accDelaySec, burstStrength);
+      this.popKeyIndex = (this.popKeyIndex + 1 + Math.floor(Math.random() * 2)) % EXHAUST_POP_KEYS.length;
+      const popKey = EXHAUST_POP_KEYS[this.popKeyIndex];
+      const popVol = Math.min(0.42, (0.16 + burstStrength * 0.20) * perspectiveScale);
+      this.playBufferOneShot(popKey, popVol, 0.92 + Math.random() * 0.16, undefined, accDelaySec);
+      this.fireProceduralBackfireBurst(nowAudio + accDelaySec, burstStrength * 0.72);
       if (emitVisual) {
         this.pendingBackfireFlashes.push({
           fireAtMs: nowMs + accDelaySec * 1000,
@@ -1491,92 +1404,90 @@ export class V8SoundEngine {
     const thrLoad = Math.max(0, Math.min(1, this.smoothedThrottle));
     const isEngineBraking = thrLoad < 0.08 && clampedRpm > 1400;
 
-    // Pulsating Sub-Bass (32..110 Hz) + Dual-Bank V8 Oscillators modulated @ RPM/120 + Intake/Exhaust Noise Textures
-    if (
-      this.v8SubOsc &&
-      this.v8SubGain &&
-      this.v8SubModGain &&
-      this.v8Bank1Saw &&
-      this.v8Bank1Pulse &&
-      this.v8Bank2Saw &&
-      this.v8Bank2Pulse &&
-      this.v8CrossPlaneOsc &&
-      this.v8Bank1Gain &&
-      this.v8Bank2Gain &&
-      this.v8ModGain1 &&
-      this.v8ModGain2 &&
-      this.v8PitchMod1 &&
-      this.v8PitchMod2
-    ) {
-      const subBassHz = Math.max(32, Math.min(110, 32 + rpmNorm * (110 - 32)));
-      const upperBankHz = Math.max(46, Math.min(162, subBassHz * 1.48));
-      const crossPlaneHz = Math.max(4.5, clampedRpm / 120);
+    // Multi-RPM V8 crossfade across v8_on_* (load) and v8_off_* (engine braking) bands with continuous playbackRate pitch tracking
+    const lastBandIdx = V8_RPM_BANDS.length - 1;
+    let lowerIdx = 0;
+    let upperIdx = 0;
+    let wLow = 1.0;
+    let wHigh = 0.0;
 
-      this.v8SubOsc.frequency.setTargetAtTime(subBassHz, now, 0.024);
-      this.v8Bank1Saw.frequency.setTargetAtTime(upperBankHz, now, 0.025);
-      this.v8Bank1Pulse.frequency.setTargetAtTime(Math.min(165, upperBankHz * 1.006), now, 0.025);
-      this.v8Bank2Saw.frequency.setTargetAtTime(Math.max(45, upperBankHz * 0.991), now, 0.025);
-      this.v8Bank2Pulse.frequency.setTargetAtTime(Math.min(165, upperBankHz * 1.013), now, 0.025);
-      this.v8CrossPlaneOsc.frequency.setTargetAtTime(crossPlaneHz, now, 0.025);
-
-      // Stronger cross-plane lope at idle and on engine-braking overrun
-      const subModDepth = (0.36 - rpmNorm * 0.12) + (isEngineBraking ? 0.08 : 0);
-      const bankModDepth = (0.29 - rpmNorm * 0.09) + (isEngineBraking ? 0.06 : 0);
-      this.v8SubModGain.gain.setTargetAtTime(subModDepth, now, 0.03);
-      this.v8ModGain1.gain.setTargetAtTime(bankModDepth, now, 0.03);
-      this.v8ModGain2.gain.setTargetAtTime(-bankModDepth * 0.88, now, 0.03);
-      this.v8PitchMod1.gain.setTargetAtTime(1.3 + (1 - rpmNorm) * 1.1, now, 0.03);
-      this.v8PitchMod2.gain.setTargetAtTime(-(1.1 + (1 - rpmNorm) * 1.0), now, 0.03);
-
-      const subLevel = 0.72 + thrLoad * 0.20 + (isEngineBraking ? 0.10 : 0);
-      const bankMix = 0.42 + thrLoad * 0.18;
-      this.v8SubGain.gain.setTargetAtTime(subLevel, now, 0.03);
-      this.v8Bank1Gain.gain.setTargetAtTime(bankMix, now, 0.03);
-      this.v8Bank2Gain.gain.setTargetAtTime(bankMix * 0.95, now, 0.03);
-
-      if (
-        this.v8ExhaustFilter &&
-        this.v8ExhaustGain &&
-        this.v8ExhaustLopeGain &&
-        this.v8IntakeFilter &&
-        this.v8IntakeGain &&
-        this.v8TextureNoiseSrc
-      ) {
-        this.v8TextureNoiseSrc.playbackRate.setTargetAtTime(0.85 + rpmNorm * 0.65, now, 0.04);
-        const exhaustBandHz = 120 + rpmNorm * 320 + thrLoad * 85;
-        this.v8ExhaustFilter.frequency.setTargetAtTime(exhaustBandHz, now, 0.035);
-        const exhaustBaseGain = 0.18 + thrLoad * 0.18 + this.overrunBurble * 0.16;
-        this.v8ExhaustGain.gain.setTargetAtTime(exhaustBaseGain, now, 0.035);
-        this.v8ExhaustLopeGain.gain.setTargetAtTime(0.14 + thrLoad * 0.10, now, 0.035);
-
-        const intakeBandHz = 360 + rpmNorm * 820 + thrLoad * 340;
-        const interiorIntakeScale = this.isInteriorCamera ? 1.35 : 1.0;
-        this.v8IntakeFilter.frequency.setTargetAtTime(intakeBandHz, now, 0.035);
-        this.v8IntakeGain.gain.setTargetAtTime(
-          (0.035 + Math.pow(thrLoad, 1.15) * 0.36 * (0.55 + 0.45 * rpmNorm)) * interiorIntakeScale,
-          now,
-          0.03,
-        );
+    if (clampedRpm <= V8_RPM_BANDS[0]) {
+      lowerIdx = 0;
+      upperIdx = 0;
+    } else if (clampedRpm >= V8_RPM_BANDS[lastBandIdx]) {
+      lowerIdx = lastBandIdx;
+      upperIdx = lastBandIdx;
+    } else {
+      for (let i = 0; i < lastBandIdx; i++) {
+        const bandLo = V8_RPM_BANDS[i];
+        const bandHi = V8_RPM_BANDS[i + 1];
+        if (clampedRpm >= bandLo && clampedRpm <= bandHi) {
+          lowerIdx = i;
+          upperIdx = i + 1;
+          const t = (clampedRpm - bandLo) / (bandHi - bandLo);
+          wLow = Math.cos(t * Math.PI * 0.5);
+          wHigh = Math.sin(t * Math.PI * 0.5);
+          break;
+        }
       }
+    }
+
+    for (let i = 0; i < V8_RPM_BANDS.length; i++) {
+      const bandRpm = V8_RPM_BANDS[i];
+      const rate = Math.max(0.55, Math.min(1.85, clampedRpm / bandRpm));
+      const bandWeight =
+        lowerIdx === upperIdx
+          ? i === lowerIdx
+            ? 1.0
+            : 0.0
+          : i === lowerIdx
+            ? wLow
+            : i === upperIdx
+              ? wHigh
+              : 0.0;
+
+      const onCh = this.v8OnChannels[i];
+      if (onCh) {
+        onCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
+        onCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+      }
+
+      const offCh = this.v8OffChannels[i];
+      if (offCh) {
+        offCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
+        offCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+      }
+    }
+
+    if (this.v8OnMixGain && this.v8OffMixGain) {
+      const idleWarmth =
+        clampedRpm < 1080 ? Math.max(0, (1080 - clampedRpm) / 260) * (1 - thrLoad) : 0;
+      const effectiveLoad = Math.max(thrLoad, idleWarmth * 0.32);
+      const onMix = Math.sin(effectiveLoad * Math.PI * 0.5);
+      const offMix =
+        Math.cos(effectiveLoad * Math.PI * 0.5) *
+        (0.92 + (isEngineBraking ? 0.14 : 0) + this.overrunBurble * 0.12);
+      this.v8OnMixGain.gain.setTargetAtTime(onMix, now, 0.03);
+      this.v8OffMixGain.gain.setTargetAtTime(offMix, now, 0.03);
     }
 
     // Real-time DSP: asymmetric cylinder-pressure drive increases sharply under throttle vs engine braking
     const gearIndex = Math.max(1, Math.min(6, Math.abs(Math.round(gear || 1))));
     const gearLoadNorm = Math.min(1.25, (gearIndex - 1) / 3);
-    const driveGain = 0.62 + thrLoad * (1.42 + gearLoadNorm * 0.36) + rpmNorm * 0.18;
+    const driveGain = 0.78 + thrLoad * (1.28 + gearLoadNorm * 0.30) + rpmNorm * 0.16;
     this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
 
-    // Dynamic throttle-load lowpass filter (450 Hz off-throttle/decel up to 4800 Hz WOT)
-    const cutoff = 450 + Math.pow(thrLoad, 0.85) * (4800 - 450);
-    this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.035);
-    this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.62 : 0.82 + thrLoad * 0.24, now, 0.04);
+    // Dynamic throttle-load lowpass filter (700 Hz off-throttle/decel up to 5200 Hz WOT)
+    const cutoff = 700 + Math.pow(thrLoad, 0.85) * (5200 - 700);
+    this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
+    this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);
 
     // Camera perspective EQ sync (external chase vs interior/hood)
     if (isInteriorCamera !== undefined && isInteriorCamera !== this.isInteriorCamera) {
       this.setCameraPerspective(isInteriorCamera);
     }
 
-    const masterVol = 0.28 + thrLoad * 0.20 + rpmNorm * 0.10;
+    const masterVol = 0.34 + thrLoad * 0.24 + rpmNorm * 0.12;
     this.masterGain.gain.setTargetAtTime(masterVol, now, 0.04);
 
     // Asphalt tire rolling hum
@@ -1590,13 +1501,13 @@ export class V8SoundEngine {
 
     const safeMaxSpeed = Math.max(30, maxSpeedMs);
 
-    // Aerodynamics: filtered wind_rush noise layer rising proportionally to the cube of speed above 120 km/h
+    // Aerodynamics: wind_rush.wav rising proportionally to the cube of speed above 120 km/h
     if (this.windChannel) {
       const speedKmh = absSpeed * 3.6;
       const maxKmh = Math.max(170, safeMaxSpeed * 3.6);
       const windNorm = speedKmh > 120 ? Math.max(0, (speedKmh - 120) / (maxKmh - 120)) : 0;
       const perspectiveWindScale = this.isInteriorCamera ? 0.72 : 1.0;
-      const windVol = Math.min(0.46, Math.pow(windNorm, 3) * 0.44) * perspectiveWindScale;
+      const windVol = Math.min(0.50, Math.pow(windNorm, 3) * 0.52) * perspectiveWindScale;
       const windRate = 0.80 + Math.min(1.1, windNorm) * 0.64;
 
       this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.06);
@@ -1615,20 +1526,19 @@ export class V8SoundEngine {
       }
     }
 
-    // Surface-reactive gravel crunch & rhythmic zebra curb rumble
-    const curbActive = curbBlend > 0.1;
+    // Surface-reactive gravel crunch & rhythmic zebra curb rumble (gravel_curb.wav modulated by curbBlend)
+    const curbActive = curbBlend > 0.05;
     if (this.gravelChannel) {
       this.curbPhase += safeDt * absSpeed * 4.4;
       const curbRipple = 0.80 + 0.20 * Math.sin(this.curbPhase);
       const speedGate = Math.min(1, absSpeed / 7.5);
 
-      const curbVol = curbActive ? Math.min(1, curbBlend) * speedGate * (0.14 + speedNorm * 0.24) * curbRipple : 0;
+      const curbVol = curbActive ? Math.min(1, curbBlend) * speedGate * (0.15 + speedNorm * 0.25) * curbRipple : 0;
       const offRoadVol = offRoadBlend * 0.92 * speedGate * 0.28;
       const gravelVol = Math.min(0.38, Math.max(curbVol, offRoadVol) + Math.min(curbVol, offRoadVol) * 0.22);
 
-      // Modulate gravel_curb.wav frequency (playbackRate + lowpass tone) directly by car speed when curbBlend > 0.1
       const gravelRate = curbActive
-        ? 0.68 + speedNorm * 0.82
+        ? 0.68 + speedNorm * 0.80 + Math.min(1, curbBlend) * 0.12
         : 0.78 + speedNorm * 0.45 + offRoadBlend * 0.10;
       this.gravelChannel.source.playbackRate.setTargetAtTime(gravelRate, now, 0.035);
       this.gravelChannel.gain.gain.setTargetAtTime(gravelVol, now, 0.03);
@@ -1715,14 +1625,14 @@ export class V8SoundEngine {
       this.tireJitterOscB.frequency.setTargetAtTime(41 + phase2Rip * 26 + absLatG * 7, now, 0.04);
 
       // Phase 1 scrub band
-      this.tireScrubFilter.frequency.setTargetAtTime(470 + speedNorm * 140 + absLatG * 85, now, 0.045);
-      this.tireScrubFilter.Q.setTargetAtTime(1.55 + phase1Scrub * 1.15, now, 0.045);
-      this.tireScrubGain.gain.setTargetAtTime(phase1Scrub * 0.44, now, 0.035);
+      this.tireScrubFilter.frequency.setTargetAtTime(380 + speedNorm * 110 + absLatG * 60, now, 0.045);
+      this.tireScrubFilter.Q.setTargetAtTime(1.25 + phase1Scrub * 0.75, now, 0.045);
+      this.tireScrubGain.gain.setTargetAtTime(phase1Scrub * 0.48, now, 0.035);
 
-      // Phase 2 four narrow resonant bands (790, 1150, 1590, 2240 Hz)
-      const bandBaseWeights = [0.68, 0.96, 0.84, 0.56];
-      const pitchShift = 0.92 + speedNorm * 0.09 + Math.min(0.14, absLatG * 0.06 + phase2Rip * 0.07);
-      const resonantQ = 4.2 + phase2Rip * 4.6 + Math.min(1.8, absLatG * 0.85);
+      // Phase 2 four warm damped rubber bands (480, 740, 1060, 1480 Hz)
+      const bandBaseWeights = [0.95, 0.85, 0.55, 0.30];
+      const pitchShift = 0.90 + speedNorm * 0.08 + Math.min(0.10, absLatG * 0.04 + phase2Rip * 0.05);
+      const resonantQ = 1.65 + phase2Rip * 1.15 + Math.min(0.45, absLatG * 0.25);
 
       for (let i = 0; i < TIRE_RESONANT_BANDS_HZ.length; i++) {
         const baseHz = TIRE_RESONANT_BANDS_HZ[i];
@@ -1732,22 +1642,43 @@ export class V8SoundEngine {
         const jitB = this.tireJitterGainsB[i];
 
         // Higher frequencies bloom later as slipRatio and lateral G-force peak
-        const bandOnset = Math.max(0, Math.min(1, phase2Rip * (1.18 - i * 0.14) - i * 0.05));
+        const bandOnset = Math.max(0, Math.min(1, phase2Rip * (1.15 - i * 0.14) - i * 0.05));
         bp.frequency.setTargetAtTime(baseHz * pitchShift, now, 0.04);
-        bp.Q.setTargetAtTime(resonantQ + i * 0.45, now, 0.04);
+        bp.Q.setTargetAtTime(resonantQ + i * 0.15, now, 0.04);
         bg.gain.setTargetAtTime(bandOnset * bandBaseWeights[i], now, 0.03);
 
-        const jitterDepth = 0.018 + phase2Rip * 0.036;
+        const jitterDepth = 0.010 + phase2Rip * 0.016;
         jitA.gain.setTargetAtTime(baseHz * jitterDepth, now, 0.04);
         jitB.gain.setTargetAtTime((i % 2 === 0 ? 1 : -1) * baseHz * jitterDepth * 0.78, now, 0.04);
       }
 
       // Light tanh saturation drive + progressive master level
-      const driveLevel = 0.55 + Math.max(phase1Scrub * 0.35, phase2Rip) * 0.95;
+      const driveLevel = 0.52 + Math.max(phase1Scrub * 0.32, phase2Rip) * 0.82;
       this.tireDriveGain.gain.setTargetAtTime(driveLevel, now, 0.035);
 
       const perspectiveScale = this.isInteriorCamera ? 0.76 : 1.0;
-      const targetTireVol = Math.min(0.34, (phase1Scrub * 0.085 + phase2Rip * 0.255) * perspectiveScale);
+      if (this.tireScreechChannel) {
+        const screechPitch =
+          0.84 + Math.min(0.28, slipStress * 0.14 + absLatG * 0.08 + speedNorm * 0.08);
+        const screechVol = Math.min(
+          0.24,
+          (phase1Scrub * 0.09 + phase2Rip * 0.21) * perspectiveScale,
+        );
+        this.tireScreechChannel.source.playbackRate.setTargetAtTime(screechPitch, now, 0.04);
+        this.tireScreechChannel.gain.gain.setTargetAtTime(screechVol, now, 0.035);
+        if (this.tireScreechFilter) {
+          this.tireScreechFilter.frequency.setTargetAtTime(
+            1550 + Math.min(1, combinedStress) * 1050,
+            now,
+            0.04,
+          );
+        }
+      }
+
+      const proceduralScale = this.tireScreechChannel ? 0.38 : 1.0;
+      const targetTireVol =
+        Math.min(0.24, (phase1Scrub * 0.075 + phase2Rip * 0.185) * perspectiveScale) *
+        proceduralScale;
       this.tireMasterGain.gain.setTargetAtTime(targetTireVol, now, 0.035);
     }
 
@@ -1778,18 +1709,18 @@ export class V8SoundEngine {
   }
 
   public playImpact(impactSpeedMs: number, lateralScrape = 0) {
-    if (!this.enabled || impactSpeedMs <= 1.2) return;
+    if (!this.enabled || impactSpeedMs <= 1.15) return;
     const ctx = this.ensureContext();
-    const strength = Math.max(0.10, Math.min(1, (impactSpeedMs - 1.2) / 18.0));
+    const strength = Math.max(0.10, Math.min(1, (impactSpeedMs - 1.15) / 18.0));
 
-    // Layer 1a: Heavy sample crunch texture scaled by impact force
-    this.playBufferOneShot('impact_heavy', 0.07 + strength * 0.25, 0.90 + Math.random() * 0.14);
+    // Layer 1a: Heavy sample crunch texture scaled by deltaV
+    this.playBufferOneShot('impact_heavy', 0.08 + strength * 0.28, 0.90 + Math.random() * 0.14);
 
     if (!ctx) return;
     const t0 = ctx.currentTime;
 
     try {
-      // Layer 1b: Sub-bass impact (65 Hz with rapid downward pitch drop) proportional to hit force
+      // Layer 1b: Sub-bass impact (65 Hz with rapid downward pitch drop) proportional to deltaV
       const massOsc = ctx.createOscillator();
       massOsc.type = 'sine';
       massOsc.frequency.setValueAtTime(65, t0);
@@ -1806,33 +1737,32 @@ export class V8SoundEngine {
       massOsc.start(t0);
       massOsc.stop(t0 + 0.34);
 
-      // Layer 2: Filtered metallic scrape burst (1200-3000 Hz) if there is lateral barrier friction
-      if (lateralScrape > 0.05) {
-        const scrapeBuf = this.ensureScrapeNoiseBuffer(ctx);
-        const scrapeSrc = ctx.createBufferSource();
-        scrapeSrc.buffer = scrapeBuf;
-        scrapeSrc.playbackRate.setValueAtTime(0.92 + strength * 0.30, t0);
+      // Layer 2: Filtered metallic friction burst (1200-3000 Hz) proportional to deltaV & lateral scrape
+      const scrapeFactor = Math.max(0.28, Math.min(1, lateralScrape));
+      const scrapeBuf = this.ensureScrapeNoiseBuffer(ctx);
+      const scrapeSrc = ctx.createBufferSource();
+      scrapeSrc.buffer = scrapeBuf;
+      scrapeSrc.playbackRate.setValueAtTime(0.92 + strength * 0.30, t0);
 
-        const scrapeDur = 0.16 + strength * 0.18;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        const startHz = Math.min(3000, 1750 + strength * 1250);
-        const endHz = Math.max(1200, 1200 + strength * 380);
-        bp.frequency.setValueAtTime(startHz, t0);
-        bp.frequency.exponentialRampToValueAtTime(endHz, t0 + scrapeDur);
-        bp.Q.setValueAtTime(2.4, t0);
+      const scrapeDur = 0.14 + strength * 0.20;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      const startHz = Math.min(3000, 1750 + strength * 1250);
+      const endHz = Math.max(1200, 1200 + strength * 380);
+      bp.frequency.setValueAtTime(startHz, t0);
+      bp.frequency.exponentialRampToValueAtTime(endHz, t0 + scrapeDur);
+      bp.Q.setValueAtTime(2.4, t0);
 
-        const scrapeGain = ctx.createGain();
-        const scrapePeak = Math.min(0.46, (0.12 + strength * 0.30) * Math.min(1, lateralScrape));
-        scrapeGain.gain.setValueAtTime(0.001, t0);
-        scrapeGain.gain.linearRampToValueAtTime(scrapePeak, t0 + 0.006);
-        scrapeGain.gain.exponentialRampToValueAtTime(0.001, t0 + scrapeDur);
+      const scrapeGain = ctx.createGain();
+      const scrapePeak = Math.min(0.46, (0.12 + strength * 0.32) * scrapeFactor);
+      scrapeGain.gain.setValueAtTime(0.001, t0);
+      scrapeGain.gain.linearRampToValueAtTime(scrapePeak, t0 + 0.006);
+      scrapeGain.gain.exponentialRampToValueAtTime(0.001, t0 + scrapeDur);
 
-        scrapeSrc.connect(bp);
-        bp.connect(scrapeGain);
-        scrapeGain.connect(this.masterCompressor ?? ctx.destination);
-        scrapeSrc.start(t0, Math.random() * 0.35, scrapeDur + 0.04);
-      }
+      scrapeSrc.connect(bp);
+      bp.connect(scrapeGain);
+      scrapeGain.connect(this.masterCompressor ?? ctx.destination);
+      scrapeSrc.start(t0, Math.random() * 0.35, scrapeDur + 0.04);
     } catch {
       // ignore transient synthesis errors
     }

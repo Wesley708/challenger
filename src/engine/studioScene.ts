@@ -401,7 +401,7 @@ export class ChallengerStudioScene {
     this.camera.angularSensibilityX = 850;
     this.camera.angularSensibilityY = 850;
     this.camera.wheelPrecision = 20;
-    this.camera.setPosition(new Vector3(0, startY + 1.85, -5.4));
+    this.camera.setPosition(new Vector3(0, startY + 1.82, -5.3));
     this.camera.setTarget(new Vector3(0, startY + 1.35, 12.0));
     this.camera.attachControl(this.canvas, true);
 
@@ -894,7 +894,7 @@ export class ChallengerStudioScene {
       this.audioListenerBuf,
       this.controller.wallScrape,
     );
-    if (telemetry.impactSpeed > 1.2) {
+    if (telemetry.impactSpeed > 1.15) {
       this.soundEngine.playImpact(telemetry.impactSpeed, telemetry.impactLateralScrape);
     }
     if (this.controller.pendingCameraImpact > 0) {
@@ -1541,6 +1541,11 @@ export class ChallengerStudioScene {
 
   public setCameraPreset(preset: CameraPreset) {
     this.cameraPreset = preset;
+    if (preset === 'chase' && this.controller) {
+      this.camFollowYaw = this.controller.yaw;
+      this.cameraYawLag = 0;
+      this.camLatOffset = 0;
+    }
     this.cameraTransitionActive = true;
     this.soundEngine.setCameraPerspective(preset === 'hood');
   }
@@ -1774,20 +1779,20 @@ export class ChallengerStudioScene {
       const cosCam = Math.cos(this.camFollowYaw);
 
       const targetLatOffset =
-        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.095, -1.15, 1.15);
+        preRaceView || Math.abs(speed) < 2.0 ? 0 : clamp(-latVel * 0.10, -1.15, 1.15);
       this.camLatOffset = damp(this.camLatOffset, targetLatOffset, 6.8, dt);
 
-      const maxAccelPull = 0.45;
-      const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.036, -0.22, maxAccelPull);
+      const maxAccelPull = 0.40;
+      const targetAccelPull = preRaceView ? 0 : clamp(smoothedLongAccel * 0.032, -0.18, maxAccelPull);
       this.camAccelOffset = damp(this.camAccelOffset, targetAccelPull, 5.4, dt);
 
-      const baseDist = 5.4 + this.controller.spec.cameraBaseDistOffset;
-      const dist = baseDist + clamp(this.camAccelOffset, -0.22, maxAccelPull);
+      const baseDist = 5.3 + this.controller.spec.cameraBaseDistOffset;
+      const dist = baseDist + clamp(this.camAccelOffset, -0.18, maxAccelPull);
       const camX = pos.x - sinCam * dist + cosCam * this.camLatOffset;
       const camZ = pos.z - cosCam * dist - sinCam * this.camLatOffset;
       const behindGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
       const slopeLift = Math.sin(slopePitchRad) * dist;
-      const camHeightOffset = 1.85;
+      const camHeightOffset = 1.82;
       const desiredCamY = Math.max(
         pos.y + camHeightOffset + Math.max(-0.24, slopeLift * 0.72),
         behindGround + 1.28,
@@ -1883,7 +1888,8 @@ export class ChallengerStudioScene {
         this.controller.nitroActive ? 8.5 : 4.2,
         dt,
       );
-      const targetFov = 0.82 + (1.18 - 0.82) * speedNorm + this.camNitroFov;
+      const speedFov = 0.82 + (1.12 - 0.82) * Math.pow(speedNorm, 0.92);
+      const targetFov = clamp(speedFov + this.camNitroFov, 0.82, 1.18);
       this.camera.fov = damp(this.camera.fov, targetFov, 5.5, dt);
 
       const steerNorm = clamp(

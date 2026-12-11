@@ -22,8 +22,8 @@ export interface ExhaustVehicleSource {
   rpmNorm: number; // 0..1
   throttle: number; // 0..1
   driftFactor: number; // 0..1 (burnout / tire slip)
-  slipRatio: number; // 0..1 tire slip ratio (> 0.26 triggers tire smoke)
-  wheelspinSlip?: number; // 0..1 launch wheelspin (> 0.3 triggers tire smoke)
+  slipRatio: number; // 0..1 tire slip ratio (> 0.25 triggers tire smoke)
+  wheelspinSlip?: number; // 0..1 launch wheelspin (> 0.25 triggers tire smoke)
   heatBurst: number; // 0..1 (upshift / rev blip)
   nitroActive?: boolean;
   isPlayer: boolean;
@@ -174,19 +174,13 @@ function registerLowPolySmokeShaders() {
 
       float ageNorm = vSmokeParam.x;
       float seed = vSmokeParam.w * 6.2831853;
-      float ang = atan(vQuadUv.y, vQuadUv.x);
 
-      // Silhueta orgânica de nuvem de fumaça com bordas suaves (sem esferas poligonais opacas)
-      float lobe =
-        0.11 * sin(ang * 3.0 + seed) +
-        0.07 * cos(ang * 5.0 - seed * 1.7 + ageNorm * 2.4) +
-        0.04 * sin(ang * 7.0 + seed * 2.3);
-      float radial = clamp(dist + lobe * (0.42 + 0.58 * dist), 0.0, 1.0);
-      float softDisc = pow(1.0 - smoothstep(0.08, 0.98, radial), 1.55);
-      float wisp = 0.80 + 0.20 * sin(vQuadUv.x * 5.2 + seed) * cos(vQuadUv.y * 5.2 - seed * 1.3);
+      // Transparência radial suave tipo névoa (sem bordas rígidas nem polígonos sólidos)
+      float radialFalloff = exp(-(dist * dist) * 3.6) * (1.0 - smoothstep(0.58, 1.0, dist));
+      float wisp = 0.86 + 0.14 * sin(vQuadUv.x * 4.2 + seed + ageNorm * 2.1) * cos(vQuadUv.y * 4.2 - seed * 1.4);
 
-      float alpha = clamp(vSmokeColor.a * softDisc * wisp, 0.0, 1.0);
-      if (alpha < 0.008) {
+      float alpha = clamp(vSmokeColor.a * radialFalloff * wisp, 0.0, 1.0);
+      if (alpha < 0.004) {
         discard;
       }
 
@@ -573,7 +567,7 @@ export class VolumetricExhaustSmokeSystem {
     this.hasCamPose = true;
     this.material.setVector3('uCameraPos', camPos);
 
-    // 1. Emitir esferas facetadas low poly pelos dois escapamentos e pneus traseiros no drift
+    // 1. Emitir partículas macias nos pneus traseiros em derrapagem/largada e chamas de Nitro nos escapes
     for (let v = 0; v < vehicles.length; v++) {
       const src = vehicles[v];
       const rootPos = src.root.position;
@@ -604,11 +598,11 @@ export class VolumetricExhaustSmokeSystem {
       const tips = src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0 ? src.exhaustTipOffsets : QUAD_TIP_OFFSETS;
       const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
 
-      // Fumaça realista diretamente no contato dos pneus traseiros com o asfalto apenas quando slipRatio > 0.26 ou wheelspinSlip > 0.3
+      // Fumaça volumétrica suave diretamente no ponto de contato dos pneus traseiros quando slipRatio > 0.25 ou patinagem na largada
       const wheelspin = src.wheelspinSlip ?? 0;
-      if (src.slipRatio > 0.26 || wheelspin > 0.3) {
+      if (src.slipRatio > 0.25 || wheelspin > 0.25) {
         const rootMat = src.root.getWorldMatrix();
-        const slipMetric = Math.max(src.slipRatio - 0.26, wheelspin - 0.3, 0);
+        const slipMetric = Math.max(src.slipRatio - 0.25, wheelspin - 0.25, 0);
         const slipStrength = Math.max(0.15, Math.min(1, slipMetric / 0.62));
         const distScale = src.isPlayer
           ? 1.0
@@ -633,42 +627,45 @@ export class VolumetricExhaustSmokeSystem {
             const jitterLat = (Math.random() - 0.5) * 0.14;
             const jitterLong = (Math.random() - 0.5) * 0.16;
             // Ponto de contato dos pneus traseiros diretamente sobre o asfalto
-            const contactY = 0.02 + Math.random() * 0.025;
+            const contactY = 0.02 + Math.random() * 0.02;
             _localPt.set(tp[0] + jitterLat, contactY, tp[2] + jitterLong);
             Vector3.TransformCoordinatesToRef(_localPt, rootMat, _worldPt);
 
             slot.active = true;
             slot.age = 0;
-            slot.life = 0.55;
-            slot.startScale = 0.10;
-            slot.endScale = 0.34;
-            slot.aspectX = 0.94 + Math.random() * 0.18;
-            slot.aspectY = 0.88 + Math.random() * 0.16;
+            slot.life = 0.65;
+            slot.startScale = 0.12;
+            slot.endScale = 0.45;
+            slot.aspectX = 0.94 + Math.random() * 0.16;
+            slot.aspectY = 0.88 + Math.random() * 0.14;
             slot.aspectZ = 1.0;
             slot.rotX = 0;
             slot.rotY = 0;
             slot.rotZ = Math.random() * Math.PI * 2;
             slot.rotVelX = 0;
             slot.rotVelY = 0;
-            slot.rotVelZ = (Math.random() - 0.5) * 3.8;
+            slot.rotVelZ = (Math.random() - 0.5) * 3.4;
 
-            const tone = 0.96 + Math.random() * 0.06;
+            const tone = 0.96 + Math.random() * 0.05;
             slot.r = SMOKE_BASE_COLOR.r * tone;
             slot.g = SMOKE_BASE_COLOR.g * tone;
             slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha = 0.42;
+            slot.peakAlpha = 0.38;
             slot.heat = 0;
             slot.seed = Math.random();
-            slot.drag = 2.2 + Math.random() * 0.6;
-            slot.buoyancy = 0.32 + slipStrength * 0.24 + Math.random() * 0.14;
+            slot.drag = 2.1 + Math.random() * 0.5;
+            slot.buoyancy = 0.30 + slipStrength * 0.22 + Math.random() * 0.12;
 
             const absSpd = Math.abs(src.speed);
-            const rearInheritSpeed = absSpd * 0.35 + (absSpd < 3.0 ? 1.8 + Math.random() * 0.8 : 0.6 + Math.random() * 0.5);
-            const outwardSpeed = sideSign * (0.35 + Math.random() * 0.45) + (Math.random() - 0.5) * 0.35;
+            const rearInheritSpeed =
+              absSpd < 3.0
+                ? Math.max(absSpd * 0.35, 1.4 + Math.random() * 0.5)
+                : absSpd * 0.35 + (Math.random() - 0.5) * 0.25;
+            const outwardSpeed = sideSign * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.30;
             slot.pos.copyFrom(_worldPt);
             slot.vel.set(
               _worldBack.x * rearInheritSpeed + _worldRight.x * outwardSpeed,
-              0.12 + Math.random() * 0.14,
+              0.10 + Math.random() * 0.12,
               _worldBack.z * rearInheritSpeed + _worldRight.z * outwardSpeed,
             );
           }
@@ -777,7 +774,7 @@ export class VolumetricExhaustSmokeSystem {
       const p = this.activeScratch[i];
       const t = p.age / p.life;
 
-      // Expansão suave de scale = 0.10 até 0.34 enquanto alpha cai de 0.42 até 0.0 em 0.55 s
+      // Expansão suave de scale = 0.12 até 0.45 enquanto alpha cai de 0.38 até 0.0 em 0.65 s
       const growCurve = 1.0 - Math.pow(1.0 - t, 1.8);
       const scale = p.startScale + (p.endScale - p.startScale) * growCurve;
       const alpha = p.peakAlpha * Math.pow(1.0 - t, 1.35);
