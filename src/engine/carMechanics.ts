@@ -4,8 +4,10 @@ import {
   AssetContainer,
   Color3,
   DynamicTexture,
+  Effect,
   Engine,
   Geometry,
+  Light,
   LinesMesh,
   Material,
   Mesh,
@@ -17,7 +19,8 @@ import {
   PhysicsShapeBox,
   Quaternion,
   Scene,
-  StandardMaterial,
+  ShaderMaterial,
+  SpotLight,
   TransformNode,
   Vector3,
   VertexBuffer,
@@ -611,6 +614,8 @@ export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boole
     lower.includes('creaselines') ||
     lower.includes('blobshadow') ||
     lower.includes('headlightbeam') ||
+    lower.includes('headlightcone') ||
+    lower.includes('headlightflare') ||
     lower.includes('wiper') ||
     lower.includes('plate') ||
     lower.includes('emblem') ||
@@ -2324,109 +2329,240 @@ export function extractCarRig(
   };
 }
 
-const headlightBeamMatCache = new WeakMap<Scene, StandardMaterial>();
+interface HeadlightPodCoord {
+  x: number;
+  y: number;
+  z: number;
+  flareW: number;
+  flareH: number;
+  flareWeight: number;
+}
 
-function getHeadlightBeamMaterial(scene: Scene): StandardMaterial {
-  let mat = headlightBeamMatCache.get(scene);
-  if (mat) return mat;
+interface VehicleHeadlightProfile {
+  spotHex: string;
+  coneRgb: readonly [number, number, number];
+  pods: readonly HeadlightPodCoord[];
+}
 
-  const size = 256;
-  const tex = new DynamicTexture('headlightBeamTex', size, scene, true);
+function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile {
+  if (carId === 'i30') {
+    return {
+      spotHex: '#e8f4ff',
+      coneRgb: [0.80, 0.91, 1.0],
+      pods: [
+        { x: -0.656, y: 0.653, z: 1.925, flareW: 0.56, flareH: 0.28, flareWeight: 0.95 },
+        { x: -0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
+        { x: 0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
+        { x: 0.656, y: 0.653, z: 1.925, flareW: 0.56, flareH: 0.28, flareWeight: 0.95 },
+      ],
+    };
+  }
+  if (carId === 'baja_buggy') {
+    return {
+      spotHex: '#fff0c8',
+      coneRgb: [1.0, 0.92, 0.73],
+      pods: [
+        { x: -0.368, y: 0.750, z: 1.926, flareW: 0.72, flareH: 0.36, flareWeight: 1.0 },
+        { x: 0.368, y: 0.750, z: 1.926, flareW: 0.72, flareH: 0.36, flareWeight: 1.0 },
+        { x: -0.135, y: 0.858, z: 2.049, flareW: 0.54, flareH: 0.28, flareWeight: 0.88 },
+        { x: 0.135, y: 0.858, z: 2.049, flareW: 0.54, flareH: 0.28, flareWeight: 0.88 },
+      ],
+    };
+  }
+  // Challenger twin quad angel-eye pods
+  return {
+    spotHex: '#ffebbf',
+    coneRgb: [1.0, 0.89, 0.67],
+    pods: [
+      { x: -0.652, y: 0.568, z: 2.356, flareW: 0.68, flareH: 0.34, flareWeight: 1.0 },
+      { x: -0.490, y: 0.568, z: 2.375, flareW: 0.56, flareH: 0.28, flareWeight: 0.88 },
+      { x: 0.490, y: 0.568, z: 2.375, flareW: 0.56, flareH: 0.28, flareWeight: 0.88 },
+      { x: 0.652, y: 0.568, z: 2.356, flareW: 0.68, flareH: 0.34, flareWeight: 1.0 },
+    ],
+  };
+}
+
+const headlightFlareTexCache = new WeakMap<Scene, DynamicTexture>();
+
+function getHeadlightFlareTexture(scene: Scene): DynamicTexture {
+  let tex = headlightFlareTexCache.get(scene);
+  if (tex) return tex;
+
+  const size = 128;
+  const half = size * 0.5;
+  tex = new DynamicTexture('headlightFlareTex', size, scene, true);
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, size, size);
 
-  // Twin softly feathered elliptical headlight pools (y=256 is near front bumper, y=0 is +10.6m ahead)
-  // Using unclipped elliptical radial gradients avoids hard triangle edges on the asphalt.
-  for (const [nearX, farX] of [
-    [98, 86],
-    [158, 170],
-  ] as const) {
-    // 1. Soft far-throw elliptical wash
-    ctx.save();
-    ctx.translate(farX, 142);
-    ctx.scale(0.68, 1.38);
-    const farGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 76);
-    farGrad.addColorStop(0.0, 'rgba(255, 238, 198, 0.38)');
-    farGrad.addColorStop(0.32, 'rgba(255, 232, 184, 0.22)');
-    farGrad.addColorStop(0.68, 'rgba(255, 226, 172, 0.07)');
-    farGrad.addColorStop(1.0, 'rgba(255, 222, 165, 0.0)');
-    ctx.fillStyle = farGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, 76, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  // Soft circular radial optical halo
+  const halo = ctx.createRadialGradient(half, half, 0, half, half, half * 0.92);
+  halo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  halo.addColorStop(0.14, 'rgba(255, 255, 255, 0.88)');
+  halo.addColorStop(0.32, 'rgba(255, 255, 255, 0.34)');
+  halo.addColorStop(0.62, 'rgba(255, 255, 255, 0.08)');
+  halo.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
 
-    // 2. Warm near-bumper lamp focus pool
-    ctx.save();
-    ctx.translate(nearX, 214);
-    ctx.scale(0.52, 0.96);
-    const nearGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, 46);
-    nearGrad.addColorStop(0.0, 'rgba(255, 246, 220, 0.56)');
-    nearGrad.addColorStop(0.38, 'rgba(255, 238, 198, 0.26)');
-    nearGrad.addColorStop(0.76, 'rgba(255, 230, 180, 0.06)');
-    nearGrad.addColorStop(1.0, 'rgba(255, 226, 170, 0.0)');
-    ctx.fillStyle = nearGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, 46, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 3. Subtle central overlapping beam blend
+  // Sleek horizontal anamorphic automotive lens streak
   ctx.save();
-  ctx.translate(128, 148);
-  ctx.scale(0.84, 1.28);
-  const centerGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 78);
-  centerGrad.addColorStop(0.0, 'rgba(255, 236, 194, 0.18)');
-  centerGrad.addColorStop(0.5, 'rgba(255, 230, 180, 0.07)');
-  centerGrad.addColorStop(1.0, 'rgba(255, 224, 168, 0.0)');
-  ctx.fillStyle = centerGrad;
+  ctx.translate(half, half);
+  ctx.scale(1.0, 0.14);
+  const streak = ctx.createRadialGradient(0, 0, 1, 0, 0, half * 0.96);
+  streak.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  streak.addColorStop(0.28, 'rgba(255, 255, 255, 0.42)');
+  streak.addColorStop(0.68, 'rgba(255, 255, 255, 0.10)');
+  streak.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = streak;
   ctx.beginPath();
-  ctx.arc(0, 0, 78, 0, Math.PI * 2);
+  ctx.arc(0, 0, half * 0.96, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Smooth vertical & horizontal border feathering so all 4 quad edges stay 100% invisible
+  // Subtle vertical star ray
   ctx.save();
-  ctx.globalCompositeOperation = 'destination-in';
-  const vMask = ctx.createLinearGradient(0, 256, 0, 0);
-  vMask.addColorStop(0.0, 'rgba(0,0,0,0)');
-  vMask.addColorStop(0.08, 'rgba(0,0,0,0.85)');
-  vMask.addColorStop(0.22, 'rgba(0,0,0,1)');
-  vMask.addColorStop(0.68, 'rgba(0,0,0,0.52)');
-  vMask.addColorStop(0.92, 'rgba(0,0,0,0.10)');
-  vMask.addColorStop(1.0, 'rgba(0,0,0,0)');
-  ctx.fillStyle = vMask;
-  ctx.fillRect(0, 0, size, size);
-
-  const hMask = ctx.createLinearGradient(0, 0, size, 0);
-  hMask.addColorStop(0.0, 'rgba(0,0,0,0)');
-  hMask.addColorStop(0.14, 'rgba(0,0,0,1)');
-  hMask.addColorStop(0.86, 'rgba(0,0,0,1)');
-  hMask.addColorStop(1.0, 'rgba(0,0,0,0)');
-  ctx.fillStyle = hMask;
-  ctx.fillRect(0, 0, size, size);
+  ctx.translate(half, half);
+  ctx.scale(0.16, 0.65);
+  const vStreak = ctx.createRadialGradient(0, 0, 1, 0, 0, half * 0.85);
+  vStreak.addColorStop(0.0, 'rgba(255, 255, 255, 0.62)');
+  vStreak.addColorStop(0.45, 'rgba(255, 255, 255, 0.16)');
+  vStreak.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = vStreak;
+  ctx.beginPath();
+  ctx.arc(0, 0, half * 0.85, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 
   tex.hasAlpha = true;
   tex.update(true);
+  headlightFlareTexCache.set(scene, tex);
+  return tex;
+}
 
-  mat = new StandardMaterial('headlightBeamMat', scene);
-  mat.diffuseTexture = tex;
-  mat.emissiveTexture = tex;
-  mat.useAlphaFromDiffuseTexture = true;
-  mat.diffuseColor = Color3.Black();
-  mat.emissiveColor = Color3.FromHexString('#ffe6b3');
-  mat.specularColor = Color3.Black();
-  mat.disableLighting = true;
-  mat.alpha = 0.16;
-  mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+function registerHeadlightShaders(): void {
+  if (!Effect.ShadersStore['headlightFlareVertexShader']) {
+    Effect.ShadersStore['headlightFlareVertexShader'] = `
+      precision highp float;
+      attribute vec3 position;
+      attribute vec2 uv;
+      attribute vec4 color;
+
+      uniform mat4 world;
+      uniform mat4 view;
+      uniform mat4 viewProjection;
+      uniform vec3 uCamPos;
+
+      varying vec2 vUv;
+      varying float vCamAlign;
+
+      void main(void) {
+        vec3 centerW = (world * vec4(position, 1.0)).xyz;
+        vec3 toCam = normalize(uCamPos - centerW);
+        vec3 fwdW = normalize((world * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+        vCamAlign = smoothstep(-0.08, 0.40, dot(fwdW, toCam)) * color.a;
+
+        vec3 camRight = vec3(view[0][0], view[1][0], view[2][0]);
+        vec3 camUp = vec3(view[0][1], view[1][1], view[2][1]);
+        vec2 cOffset = (uv - 0.5) * 2.0;
+        vec3 worldPos = centerW + toCam * 0.07 + camRight * (cOffset.x * color.r) + camUp * (cOffset.y * color.g);
+
+        vUv = uv;
+        gl_Position = viewProjection * vec4(worldPos, 1.0);
+      }
+    `;
+
+    Effect.ShadersStore['headlightFlareFragmentShader'] = `
+      precision highp float;
+      uniform sampler2D uFlareTex;
+      uniform vec3 uBeamColor;
+      uniform float uIntensity;
+
+      varying vec2 vUv;
+      varying float vCamAlign;
+
+      void main(void) {
+        if (uIntensity <= 0.002 || vCamAlign <= 0.002) {
+          discard;
+        }
+        vec4 texSample = texture2D(uFlareTex, vUv);
+        float alpha = texSample.a * vCamAlign * uIntensity;
+        if (alpha < 0.004) {
+          discard;
+        }
+        vec3 flareCol = mix(uBeamColor, vec3(1.0), texSample.r * 0.45);
+        gl_FragColor = vec4(flareCol * texSample.rgb, clamp(alpha, 0.0, 1.0));
+      }
+    `;
+  }
+}
+
+function buildHeadlightFlareMesh(
+  name: string,
+  scene: Scene,
+  profile: VehicleHeadlightProfile,
+): { mesh: Mesh; mat: ShaderMaterial } {
+  registerHeadlightShaders();
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let p = 0; p < profile.pods.length; p++) {
+    const pod = profile.pods[p];
+    const baseV = p * 4;
+    for (const [u, v] of [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ] as const) {
+      positions.push(pod.x, pod.y, pod.z);
+      uvs.push(u, v);
+      colors.push(pod.flareW, pod.flareH, 0.0, pod.flareWeight);
+    }
+    indices.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+  }
+
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.uvs = uvs;
+  vd.colors = colors;
+  vd.indices = indices;
+  vd.applyToMesh(mesh, false);
+  mesh.hasVertexAlpha = false;
+  mesh.receiveShadows = false;
+  mesh.isPickable = false;
+
+  const mat = new ShaderMaterial(
+    `${name}_mat`,
+    scene,
+    { vertex: 'headlightFlare', fragment: 'headlightFlare' },
+    {
+      attributes: ['position', 'uv', 'color'],
+      uniforms: ['world', 'view', 'viewProjection', 'uCamPos', 'uBeamColor', 'uIntensity'],
+      samplers: ['uFlareTex'],
+      needAlphaBlending: true,
+    },
+  );
   mat.alphaMode = Engine.ALPHA_ADD;
   mat.disableDepthWrite = true;
   mat.backFaceCulling = false;
-  mat.zOffset = -4;
-  headlightBeamMatCache.set(scene, mat);
-  return mat;
+  mat.setTexture('uFlareTex', getHeadlightFlareTexture(scene));
+  mat.setColor3('uBeamColor', new Color3(profile.coneRgb[0], profile.coneRgb[1], profile.coneRgb[2]));
+  mat.setFloat('uIntensity', 0);
+  mat.setVector3('uCamPos', Vector3.Zero());
+  mat.onBindObservable.add(() => {
+    const camPos = scene.activeCamera?.globalPosition;
+    if (camPos) {
+      mat.setVector3('uCamPos', camPos);
+    }
+  });
+
+  mesh.material = mat;
+  mesh.isVisible = false;
+  return { mesh, mat };
 }
 
 export class ChallengerMechanicsController {
@@ -2479,7 +2615,14 @@ export class ChallengerMechanicsController {
   private elapsed = 0;
   private suspOffsets: [number, number, number, number] = [0, 0, 0, 0];
 
-  private headlightBeamMesh: Mesh | null = null;
+  private readonly isPlayerHeadlights: boolean;
+  private readonly headlightProfile: VehicleHeadlightProfile;
+  private nightFactor = 0;
+  private forwardObstacleDist = 132;
+  private leftSpotLight: SpotLight | null = null;
+  private rightSpotLight: SpotLight | null = null;
+  private headlightFlareMesh: Mesh | null = null;
+  private headlightFlareMat: ShaderMaterial | null = null;
   private readonly initialX: number;
   private readonly initialZ: number;
   private impactCooldown = 0;
@@ -2594,34 +2737,70 @@ export class ChallengerMechanicsController {
     this.physBody.setAngularDamping(2.0);
     this.physBody.disablePreStep = true;
 
-    if (enableHeadlightSpots && !isSoftwareGl) {
-      const mat = getHeadlightBeamMaterial(scene);
-      const beamLen = 10.6;
-      const beamMesh = MeshBuilder.CreateGround(
-        `${physPrefix}headlightBeam`,
-        { width: 4.35, height: beamLen, subdivisions: 6 },
+    this.isPlayerHeadlights = enableHeadlightSpots;
+    this.headlightProfile = getHeadlightProfile(spec.id);
+
+    if (!isSoftwareGl) {
+      // 1. Optical starburst lens flares anchored to exact pods
+      const lightParent = rig.bodyShell ?? rig.root;
+      const flare = buildHeadlightFlareMesh(
+        `${physPrefix}headlightFlare`,
         scene,
+        this.headlightProfile,
       );
-      const bPos = beamMesh.getVerticesData(VertexBuffer.PositionKind);
-      if (bPos) {
-        for (let i = 0; i < bPos.length; i += 3) {
-          const zNorm = Math.max(0, Math.min(1, (bPos[i + 2] + beamLen * 0.5) / beamLen));
-          bPos[i + 1] += 0.02 + zNorm * zNorm * 0.06;
-        }
-        beamMesh.updateVerticesData(VertexBuffer.PositionKind, bPos);
+      flare.mesh.parent = lightParent;
+      flare.mesh.position.set(0, 0, 0);
+      flare.mesh.rotationQuaternion = Quaternion.Identity();
+      this.headlightFlareMesh = flare.mesh;
+      this.headlightFlareMat = flare.mat;
+
+      // 2. Real dynamic dual SpotLights illuminating road, guardrails, terrain, props & NPCs straight ahead
+      if (enableHeadlightSpots) {
+        const spotCol = Color3.FromHexString(this.headlightProfile.spotHex);
+        const [hx, hy, hz] = spec.headlightPos;
+        const spotY = hy + 0.36;
+        const spotZ = hz + 0.44;
+        const makeSpot = (sideName: string, sideSign: number) => {
+          const spot = new SpotLight(
+            `${physPrefix}headlightSpot_${sideName}`,
+            new Vector3(sideSign * hx, spotY, spotZ),
+            new Vector3(sideSign * 0.018, -0.0168, 1.0).normalize(),
+            1.24,
+            5.5,
+            scene,
+          );
+          spot.parent = lightParent;
+          spot.falloffType = Light.FALLOFF_STANDARD;
+          spot.range = 132;
+          spot.diffuse = spotCol.clone();
+          spot.specular = spotCol.clone();
+          spot.intensity = 1.0;
+          spot.setEnabled(false);
+          return spot;
+        };
+        this.leftSpotLight = makeSpot('L', -1);
+        this.rightSpotLight = makeSpot('R', 1);
       }
-      beamMesh.parent = rig.root;
-      beamMesh.position.set(0, 0.032, spec.headlightPos[2] + 0.34 + beamLen * 0.5);
-      beamMesh.rotationQuaternion = Quaternion.Identity();
-      beamMesh.material = mat;
-      beamMesh.receiveShadows = false;
-      beamMesh.isPickable = false;
-      this.headlightBeamMesh = beamMesh;
     }
   }
 
+  public setNightFactor(nightFactor: number) {
+    this.nightFactor = clamp(nightFactor, 0, 1);
+  }
+
+  public setForwardObstacleDistance(dist: number) {
+    this.forwardObstacleDist = Math.max(2.5, dist);
+  }
+
   public dispose() {
-    this.headlightBeamMesh?.dispose();
+    this.leftSpotLight?.dispose();
+    this.leftSpotLight = null;
+    this.rightSpotLight?.dispose();
+    this.rightSpotLight = null;
+    this.headlightFlareMesh?.dispose();
+    this.headlightFlareMesh = null;
+    this.headlightFlareMat?.dispose();
+    this.headlightFlareMat = null;
     this.physBody.shape?.dispose();
     this.physBody.dispose();
     this.physNode.dispose();
@@ -4099,11 +4278,42 @@ export class ChallengerMechanicsController {
 
     // 9. Headlights, Taillights, Brake Lights & Hazard Blinkers
     const isBraking = input.brake > 0.05 || (input.handbrake && absSpeed > 0.45);
+    const hlOn = flags.headlightsOn;
+    const nf = this.nightFactor;
+
     if (this.rig.headlightMat) {
-      this.rig.headlightMat.emissiveIntensity = flags.headlightsOn ? 1.55 : 0.22;
+      this.rig.headlightMat.emissiveIntensity = hlOn
+        ? (this.isPlayerHeadlights
+            ? 2.1 + nf * 1.7
+            : 1.75 + nf * 1.45) * 0.63
+        : 0.18;
     }
-    if (this.headlightBeamMesh) {
-      this.headlightBeamMesh.isVisible = flags.headlightsOn && !isSoftwareGl;
+    if (this.headlightFlareMesh && this.headlightFlareMat) {
+      const showFlares = hlOn && !isSoftwareGl;
+      this.headlightFlareMesh.isVisible = showFlares;
+      if (showFlares) {
+        const flareInt = (this.isPlayerHeadlights ? 1.0 : 0.85) * (0.14 + nf * 0.80) * 0.63;
+        this.headlightFlareMat.setFloat('uIntensity', flareInt);
+      }
+    }
+    if (this.leftSpotLight && this.rightSpotLight) {
+      const spotOn = hlOn && !isSoftwareGl && nf > 0.05;
+      this.leftSpotLight.setEnabled(spotOn);
+      this.rightSpotLight.setEnabled(spotOn);
+      if (spotOn) {
+        const spotIntensity = (0.95 + nf * 4.45) * 0.63;
+        this.leftSpotLight.intensity = spotIntensity;
+        this.rightSpotLight.intensity = spotIntensity;
+        // Adaptive range stops the headlight beam cleanly at the surface of obstacles ahead (rival cars, barriers, walls)
+        // so light physically stops and never penetrates through objects
+        const targetRange = clamp(this.forwardObstacleDist + 0.4, 3.2, 132);
+        this.leftSpotLight.range = targetRange;
+        this.rightSpotLight.range = targetRange;
+        // Adaptive cornering aim subtly sweeps the beams straight down the lane into turns
+        const cornerYaw = clamp(this.steer, -1, 1) * 0.14;
+        this.leftSpotLight.direction.set(-0.018 + cornerYaw, -0.0168, 1.0).normalize();
+        this.rightSpotLight.direction.set(0.018 + cornerYaw, -0.0168, 1.0).normalize();
+      }
     }
     if (this.rig.taillightMat) {
       this.rig.taillightMat.emissiveColor.copyFrom(

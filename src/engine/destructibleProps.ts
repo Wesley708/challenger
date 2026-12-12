@@ -206,7 +206,7 @@ export class DestructibleWorldManager {
     this.stumpMetalMat.albedoColor = Color3.FromHexString('#374151');
     this.stumpMetalMat.roughness = 0.52;
     this.stumpMetalMat.metallic = 0.65;
-    this.stumpMetalMat.maxSimultaneousLights = 2;
+    this.stumpMetalMat.maxSimultaneousLights = 4;
 
     this.burntBulbMat = new PBRMaterial('destructBurntBulbMat', scene);
     this.burntBulbMat.albedoColor = Color3.FromHexString('#524830');
@@ -214,7 +214,7 @@ export class DestructibleWorldManager {
     this.burntBulbMat.emissiveIntensity = 0.15;
     this.burntBulbMat.roughness = 0.4;
     this.burntBulbMat.metallic = 0.1;
-    this.burntBulbMat.maxSimultaneousLights = 2;
+    this.burntBulbMat.maxSimultaneousLights = 4;
 
     // Initialize spark/fragment thin-instance box mesh
     this.sparkMesh = MeshBuilder.CreateBox('destructSparks', { width: 0.12, height: 0.06, depth: 0.18 }, scene);
@@ -226,7 +226,7 @@ export class DestructibleWorldManager {
     sparkMat.emissiveIntensity = 1.65;
     sparkMat.roughness = 0.35;
     sparkMat.metallic = 0.2;
-    sparkMat.maxSimultaneousLights = 2;
+    sparkMat.maxSimultaneousLights = 4;
     this.sparkMesh.material = sparkMat;
 
     for (let i = 0; i < MAX_SPARKS; i++) {
@@ -564,7 +564,7 @@ export class DestructibleWorldManager {
       m.albedoColor = Color3.FromHexString(hex);
       m.roughness = 0.55;
       m.metallic = 0.02;
-      m.maxSimultaneousLights = 2;
+      m.maxSimultaneousLights = 4;
       const tpl = MeshBuilder.CreateBox(`${key}_tpl`, { width: 0.04, height: 2.5, depth: 0.78 }, this.scene);
       tpl.material = m;
       tpl.parent = this.root;

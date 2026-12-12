@@ -503,21 +503,22 @@ export class ChallengerStudioScene {
       this.keyLight.intensity = 3.146;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
-      this.keyLight.shadowMinZ = 25;
-      this.keyLight.shadowMaxZ = 155;
-      this.keyLight.orthoLeft = -42;
-      this.keyLight.orthoRight = 42;
-      this.keyLight.orthoTop = 42;
-      this.keyLight.orthoBottom = -42;
+      this.keyLight.shadowMinZ = 35;
+      this.keyLight.shadowMaxZ = 165;
+      const shadowHalfSpan = 14;
+      this.keyLight.orthoLeft = -shadowHalfSpan;
+      this.keyLight.orthoRight = shadowHalfSpan;
+      this.keyLight.orthoTop = shadowHalfSpan;
+      this.keyLight.orthoBottom = -shadowHalfSpan;
 
       if (!this.isSoftwareGl) {
-        const shadowMapSize = this.isMobile ? 512 : 1024;
-        const shadowTexelSize = 84 / shadowMapSize;
+        const shadowMapSize = 512;
+        const shadowTexelSize = (shadowHalfSpan * 2) / shadowMapSize;
         this.shadowGenerator = new ShadowGenerator(shadowMapSize, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
         this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.0016;
-        this.shadowGenerator.normalBias = 0.075;
+        this.shadowGenerator.bias = 0.0012;
+        this.shadowGenerator.normalBias = 0.048;
         this.shadowGenerator.setDarkness(0.0);
 
         const shadowMap = this.shadowGenerator.getShadowMap();
@@ -525,10 +526,14 @@ export class ChallengerStudioScene {
           shadowMap.refreshRate = 1;
           shadowMap.onBeforeBindObservable.add(() => {
             if (this.disposed || !this.controller) return;
-            const { pos } = this.controller;
-            const u = Math.round(Vector3.Dot(pos, this.lightRight) / shadowTexelSize) * shadowTexelSize;
-            const v = Math.round(Vector3.Dot(pos, this.lightUp) / shadowTexelSize) * shadowTexelSize;
-            const w = Math.round(Vector3.Dot(pos, this.lightDir) / shadowTexelSize) * shadowTexelSize;
+            const leader =
+              this.raceFinished && !this.isVictory ? this.npcManager?.getLeaderPose() : null;
+            const focusPos = leader
+              ? _camSetTarget.set(leader.x, leader.y, leader.z)
+              : this.controller.pos;
+            const u = Math.round(Vector3.Dot(focusPos, this.lightRight) / shadowTexelSize) * shadowTexelSize;
+            const v = Math.round(Vector3.Dot(focusPos, this.lightUp) / shadowTexelSize) * shadowTexelSize;
+            const w = Math.round(Vector3.Dot(focusPos, this.lightDir) / shadowTexelSize) * shadowTexelSize;
             const snapX = this.lightRight.x * u + this.lightUp.x * v + this.lightDir.x * w;
             const snapY = this.lightRight.y * u + this.lightUp.y * v + this.lightDir.y * w;
             const snapZ = this.lightRight.z * u + this.lightUp.z * v + this.lightDir.z * w;
@@ -593,8 +598,8 @@ export class ChallengerStudioScene {
           m.dispose();
           return;
         }
-        if (this.glowLayer && this.shouldExcludeFromGlowLayer(m)) {
-          this.glowLayer.addExcludedMesh(m);
+        if (this.glowLayer && m instanceof Mesh && this.shouldGlowMesh(m)) {
+          this.glowLayer.addIncludedOnlyMesh(m);
         }
       });
 
@@ -628,18 +633,18 @@ export class ChallengerStudioScene {
       // 3. Peripheral high-speed wind streaks (> 115 km/h)
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
-      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (16-bit half-float + MSAA anti-flicker para luzes pequenas) ---
+      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (Otimizado: apenas malhas emissivas, 256x256, 1 amostra) ---
       if (this.useFxaaPipeline) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
-        const glowSamples = Math.min(4, Math.max(1, this.engine.getCaps().maxMSAASamples || 1));
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureFixedSize: 512,
-          blurKernelSize: 14,
-          mainTextureSamples: glowSamples,
+          mainTextureFixedSize: 256,
+          blurKernelSize: 10,
+          mainTextureSamples: 1,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
+        this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.intensity = 0.6;
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (
@@ -763,7 +768,7 @@ export class ChallengerStudioScene {
       !throttleAct &&
       !brakeAct &&
       !telemetry.nitroActive;
-    const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 40;
+    const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 50;
     const willEmitTelemetry =
       phaseChanged || controlsChanged || now - this.lastTelemetryEmit >= emitIntervalMs;
 
@@ -1202,7 +1207,9 @@ export class ChallengerStudioScene {
         pos.z + this.lightOffset.z,
       );
     }
-    this.worldProximityCull?.(pos.x, pos.z);
+    const cullTarget =
+      this.raceFinished && !this.isVictory ? this.npcManager?.getLeaderPose() : null;
+    this.worldProximityCull?.(cullTarget ? cullTarget.x : pos.x, cullTarget ? cullTarget.z : pos.z);
 
     this.updateCamera(this.raceFinished ? this.latestRealDt : dt, telemetry);
     this.skyAtmosphere?.updateCelestialPositions(this.dayNightState, this.camera.position);
@@ -1451,7 +1458,30 @@ export class ChallengerStudioScene {
       preserveEmissive: true,
     });
 
+    if (carId === 'baja_buggy') {
+      const BAJA_BRIGHTNESS_BOOST = 1.3;
+      const seenMats = new Set<PBRMaterial>();
+      for (const mesh of playerRoot.getChildMeshes(false)) {
+        const mat = mesh.material;
+        if (!(mat instanceof PBRMaterial) || seenMats.has(mat)) continue;
+        seenMats.add(mat);
+        const matName = (mat.name || '').toLowerCase();
+        if (matName.includes('glass') || matName.includes('windshield')) continue;
+        mat.environmentIntensity *= BAJA_BRIGHTNESS_BOOST;
+        mat.directIntensity *= BAJA_BRIGHTNESS_BOOST;
+        mat.specularIntensity *= BAJA_BRIGHTNESS_BOOST;
+      }
+    }
+
     for (const mesh of playerRoot.getChildMeshes(false)) {
+      const mLower = mesh.name.toLowerCase();
+      if (
+        mLower.includes('headlightbeam') ||
+        mLower.includes('headlightcone') ||
+        mLower.includes('headlightflare')
+      ) {
+        continue;
+      }
       if (typeof mesh.disableEdgesRendering === 'function') {
         mesh.disableEdgesRendering();
       }
@@ -1470,7 +1500,14 @@ export class ChallengerStudioScene {
     this.playerCastMeshes = [];
     this.playerGlowExcludedMeshes = [];
     for (const mesh of playerRoot.getChildMeshes(false)) {
-      if (mesh.name.toLowerCase().includes('headlightbeam')) continue;
+      const mLower = mesh.name.toLowerCase();
+      if (
+        mLower.includes('headlightbeam') ||
+        mLower.includes('headlightcone') ||
+        mLower.includes('headlightflare')
+      ) {
+        continue;
+      }
       if (this.shadowGenerator && isCarShadowCasterMesh(mesh, prefix)) {
         this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
@@ -1479,6 +1516,7 @@ export class ChallengerStudioScene {
         this.playerGlowExcludedMeshes.push(mesh);
       }
     }
+    ctrl.setNightFactor(this.dayNightState.nightFactor);
 
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
@@ -1687,13 +1725,36 @@ export class ChallengerStudioScene {
   private shouldGlowMesh(mesh: AbstractMesh): boolean {
     if (!(mesh instanceof Mesh)) return false;
     const lower = (mesh.name || '').toLowerCase();
-    if (lower.includes('creaselines')) return false;
+    if (
+      lower.includes('creaselines') ||
+      lower.includes('road') ||
+      lower.includes('terrain') ||
+      lower.includes('ground') ||
+      lower.includes('asphalt') ||
+      lower.includes('gravel') ||
+      lower.includes('verge') ||
+      lower.includes('mountain') ||
+      lower.includes('tree') ||
+      lower.includes('palm') ||
+      lower.includes('guardrail') ||
+      lower.includes('barrier') ||
+      lower.includes('bridge') ||
+      lower.includes('building') ||
+      lower.includes('carbody') ||
+      lower.includes('wheel') ||
+      lower.includes('tire') ||
+      lower.includes('chassis') ||
+      lower.includes('interior') ||
+      lower.includes('door')
+    ) {
+      return false;
+    }
 
     const mat = mesh.material;
     if (mat instanceof PBRMaterial) {
       if (mat.emissiveTexture) return true;
       const ec = mat.emissiveColor;
-      if (ec && (ec.r > 0.01 || ec.g > 0.01 || ec.b > 0.01)) {
+      if (ec && (ec.r > 0.05 || ec.g > 0.05 || ec.b > 0.05)) {
         return true;
       }
     }
@@ -1743,6 +1804,8 @@ export class ChallengerStudioScene {
       lower.includes('outline') ||
       lower.includes('blobshadow') ||
       lower.includes('headlightbeam') ||
+      lower.includes('headlightcone') ||
+      lower.includes('headlightflare') ||
       lower.includes('glass') ||
       lower.includes('window') ||
       lower.includes('windshield') ||
@@ -1777,8 +1840,8 @@ export class ChallengerStudioScene {
   private syncGlowLayerMeshes(): void {
     if (!this.glowLayer) return;
     for (const mesh of this.scene.meshes) {
-      if (this.shouldExcludeFromGlowLayer(mesh)) {
-        this.glowLayer.addExcludedMesh(mesh);
+      if (mesh instanceof Mesh && this.shouldGlowMesh(mesh)) {
+        this.glowLayer.addIncludedOnlyMesh(mesh);
       }
     }
   }
@@ -2006,6 +2069,7 @@ export class ChallengerStudioScene {
 
     const nightFactor = state.nightFactor;
     this.flags.headlightsOn = nightFactor > 0.2 || this.manualHeadlightsOn;
+    this.controller?.setNightFactor(nightFactor);
     this.npcManager?.setNightFactor(nightFactor);
 
     if (this.hemiLight) {
@@ -2263,31 +2327,62 @@ export class ChallengerStudioScene {
       const winX = leaderPose ? leaderPose.x : pos.x;
       const winY = leaderPose ? leaderPose.y : pos.y;
       const winZ = leaderPose ? leaderPose.z : pos.z;
+      const winYaw = leaderPose ? leaderPose.yaw : yaw;
+
+      let winDx = 0;
+      let winDy = 0;
+      let winDz = 0;
+      let canShiftWithWin = false;
+      const jumpSq =
+        (_camCurTarget.x - winX) * (_camCurTarget.x - winX) +
+        (_camCurTarget.z - winZ) * (_camCurTarget.z - winZ);
+      const horizToCamSq =
+        (_camCurPos.x - winX) * (_camCurPos.x - winX) +
+        (_camCurPos.z - winZ) * (_camCurPos.z - winZ);
+
+      if (this.hasPrevCamCarPos) {
+        winDx = winX - this.prevCamCarPos.x;
+        winDy = winY - this.prevCamCarPos.y;
+        winDz = winZ - this.prevCamCarPos.z;
+        canShiftWithWin =
+          winDx * winDx + winDy * winDy + winDz * winDz < 100 &&
+          (this.finishOrbitInitialized || (jumpSq <= 144 && horizToCamSq >= 1.2));
+      }
 
       if (!this.finishOrbitInitialized) {
-        this.finishOrbitAngle = Math.atan2(_camCurPos.x - winX, _camCurPos.z - winZ);
+        if (!canShiftWithWin || horizToCamSq < 1.2) {
+          this.finishOrbitAngle = winYaw + 0.52;
+        } else {
+          this.finishOrbitAngle = Math.atan2(_camCurPos.x - winX, _camCurPos.z - winZ);
+        }
         this.finishOrbitInitialized = true;
       }
-      this.finishOrbitAngle += dt * 0.21;
+      this.finishOrbitAngle += dt * 0.24;
 
-      const orbitRadius = (isPortrait ? 6.6 : 5.4) + Math.sin(this.finishElapsed * 0.65) * 0.35;
+      const orbitRadius = (isPortrait ? 6.8 : 5.8) + Math.sin(this.finishElapsed * 0.65) * 0.35;
       const camX = winX + Math.sin(this.finishOrbitAngle) * orbitRadius;
       const camZ = winZ + Math.cos(this.finishOrbitAngle) * orbitRadius;
       const orbitGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
       const desiredCamY = Math.max(
-        winY + 1.52 + Math.sin(this.finishElapsed * 0.5) * 0.24,
+        winY + 1.56 + Math.sin(this.finishElapsed * 0.5) * 0.22,
         orbitGround + 0.95,
       );
 
       _camTargetPos.set(camX, desiredCamY, camZ);
       _camLookAt.set(winX, winY + 0.72, winZ);
 
-      const nx = damp(_camCurPos.x, _camTargetPos.x, 4.8, dt);
-      const ny = damp(_camCurPos.y, _camTargetPos.y, 4.8, dt);
-      const nz = damp(_camCurPos.z, _camTargetPos.z, 4.8, dt);
-      const tx = damp(_camCurTarget.x, _camLookAt.x, 5.5, dt);
-      const ty = damp(_camCurTarget.y, _camLookAt.y, 5.5, dt);
-      const tz = damp(_camCurTarget.z, _camLookAt.z, 5.5, dt);
+      if (canShiftWithWin) {
+        _camCurPos.addInPlaceFromFloats(winDx, winDy, winDz);
+        _camCurTarget.addInPlaceFromFloats(winDx, winDy, winDz);
+      }
+
+      const winSnap = !canShiftWithWin;
+      const nx = winSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 8.5, dt);
+      const ny = winSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 8.5, dt);
+      const nz = winSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 8.5, dt);
+      const tx = winSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, 14.0, dt);
+      const ty = winSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
+      const tz = winSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
 
       const finalGround = Math.max(groundHeightAt(nx, nz), terrainBedHeightAt(nx, nz));
       this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);

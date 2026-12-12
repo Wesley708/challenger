@@ -1018,6 +1018,7 @@ export class NpcRacerManager {
 
   private readonly racingNodes: RacingNode[];
   private readonly totalLineLen: number;
+  private nightFactor = 0;
   private raceElapsed = 0;
   private playerWpHint = 0;
   private playerTotalProgress = 0;
@@ -1189,7 +1190,7 @@ export class NpcRacerManager {
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
     mat.zOffset = -4;
-    mat.maxSimultaneousLights = 2;
+    mat.maxSimultaneousLights = 4;
 
     lineMesh.material = mat;
     this.racingLineMesh = lineMesh;
@@ -1209,7 +1210,11 @@ export class NpcRacerManager {
   }
 
   public setNightFactor(nightFactor: number) {
+    this.nightFactor = nightFactor;
     this.npcFlags.headlightsOn = nightFactor > 0.2 || this.tuning.headlightsOn;
+    for (let i = 0; i < this.npcs.length; i++) {
+      this.npcs[i].controller.setNightFactor(nightFactor);
+    }
   }
 
   public getNpcTuning(): NpcTuningConfig {
@@ -1472,13 +1477,14 @@ export class NpcRacerManager {
         nitro: false,
         slipstreamDraft: 0,
       };
+      controller.setNightFactor(this.nightFactor);
       controller.postPhysicsSync(1 / 60, idleInput, this.npcFlags, this.isSoftwareGl, true);
 
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
         Boolean(shadowGenerator) &&
-        Math.abs(spec.startX) <= 54 &&
-        Math.abs(spec.startZ) <= 54;
+        Math.abs(spec.startX) <= 34 &&
+        Math.abs(spec.startZ) <= 34;
       for (const mesh of root.getChildMeshes(false)) {
         if (isCarShadowCasterMesh(mesh, prefix)) {
           npcShadowCasters.push(mesh);
@@ -1540,7 +1546,7 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       const dx = Math.abs(npc.controller.pos.x - playerX);
       const dz = Math.abs(npc.controller.pos.z - playerZ);
-      const inRange = npc.runtimeEnabled && dx <= 54 && dz <= 54;
+      const inRange = npc.runtimeEnabled && dx <= 34 && dz <= 34;
       if (inRange !== npc.inShadowRange) {
         npc.inShadowRange = inRange;
         for (let m = 0; m < npc.shadowCasters.length; m++) {

@@ -186,6 +186,15 @@ export function aplicarEstiloLowPoly(
     }
     const mesh = raw;
     const meshLower = (mesh.name || '').toLowerCase();
+    if (
+      meshLower.includes('headlightbeam') ||
+      meshLower.includes('headlightcone') ||
+      meshLower.includes('headlightflare')
+    ) {
+      mesh.receiveShadows = false;
+      mesh.isPickable = false;
+      return;
+    }
 
     // Força convertToFlatShadedMesh() para que o sombreamento seja puramente facetado pelas faces dos polígonos
     const geom = mesh.geometry;
@@ -401,7 +410,7 @@ export function aplicarEstiloLowPoly(
             !meshLower.includes('pitgarage') &&
             !meshLower.includes('gantrystart')
           ) {
-            mat.maxSimultaneousLights = 2;
+            mat.maxSimultaneousLights = 4;
           }
         }
       } else if (!isCarro && mat instanceof StandardMaterial) {
@@ -412,7 +421,7 @@ export function aplicarEstiloLowPoly(
           !meshLower.includes('pitgarage') &&
           !meshLower.includes('gantrystart')
         ) {
-          mat.maxSimultaneousLights = 2;
+          mat.maxSimultaneousLights = 4;
         }
       }
 
@@ -472,26 +481,26 @@ interface DayNightKeyframeData {
 function makeDayNightNightKeyframe(hour: number): DayNightKeyframeData {
   return {
     hour,
-    clearColor: Color3.FromHexString('#101b36'),
-    fogColor: Color3.FromHexString('#101b36'),
-    fogDensity: 0.00125,
-    envIntensity: 0.19,
-    hemiDiffuse: Color3.FromHexString('#4865a3'),
-    hemiGround: Color3.FromHexString('#182338'),
-    hemiIntensity: 0.58,
-    keyDiffuse: Color3.FromHexString('#6d8ec9'),
-    keySpecular: Color3.FromHexString('#9dbbeb'),
-    keyIntensity: 1.18,
-    skyTop: Color3.FromHexString('#050a18'),
-    skyUpper: Color3.FromHexString('#071026'),
-    skyMid: Color3.FromHexString('#0d1a38'),
-    skyHorizon: Color3.FromHexString('#182c54'),
-    skyBelow: Color3.FromHexString('#0e1930'),
-    cloudDiffuse: Color3.FromHexString('#2e4268'),
-    cloudEmissive: Color3.FromHexString('#121c33'),
-    mistBase: Color3.FromHexString('#12203f'),
-    mistSun: Color3.FromHexString('#2a426e'),
-    mistAlphaScale: 0.65,
+    clearColor: Color3.FromHexString('#080d1b'),
+    fogColor: Color3.FromHexString('#080d1b'),
+    fogDensity: 0.00135,
+    envIntensity: 0.098,
+    hemiDiffuse: Color3.FromHexString('#263556'),
+    hemiGround: Color3.FromHexString('#0c121e'),
+    hemiIntensity: 0.297,
+    keyDiffuse: Color3.FromHexString('#394a6a'),
+    keySpecular: Color3.FromHexString('#53647e'),
+    keyIntensity: 0.604,
+    skyTop: Color3.FromHexString('#02050d'),
+    skyUpper: Color3.FromHexString('#040814'),
+    skyMid: Color3.FromHexString('#060e1e'),
+    skyHorizon: Color3.FromHexString('#0c162c'),
+    skyBelow: Color3.FromHexString('#070d18'),
+    cloudDiffuse: Color3.FromHexString('#182235'),
+    cloudEmissive: Color3.FromHexString('#090e1a'),
+    mistBase: Color3.FromHexString('#091120'),
+    mistSun: Color3.FromHexString('#162238'),
+    mistAlphaScale: 0.45,
   };
 }
 
@@ -499,23 +508,47 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
   makeDayNightNightKeyframe(0.0),
   makeDayNightNightKeyframe(4.0),
   {
-    // Amanhecer (05:30)
-    hour: 5.5,
+    // Início do Crepúsculo Matinal (05:15)
+    hour: 5.25,
+    clearColor: Color3.FromHexString('#b37673'),
+    fogColor: Color3.FromHexString('#b37673'),
+    fogDensity: 0.0014,
+    envIntensity: 0.29,
+    hemiDiffuse: Color3.FromHexString('#6c78b3'),
+    hemiGround: Color3.FromHexString('#2b2436'),
+    hemiIntensity: 0.68,
+    keyDiffuse: Color3.FromHexString('#f59467'),
+    keySpecular: Color3.FromHexString('#ffc29e'),
+    keyIntensity: 1.55,
+    skyTop: Color3.FromHexString('#141a3d'),
+    skyUpper: Color3.FromHexString('#212752'),
+    skyMid: Color3.FromHexString('#7a4866'),
+    skyHorizon: Color3.FromHexString('#f09d71'),
+    skyBelow: Color3.FromHexString('#a36764'),
+    cloudDiffuse: Color3.FromHexString('#f5c5b3'),
+    cloudEmissive: Color3.FromHexString('#4a3142'),
+    mistBase: Color3.FromHexString('#735878'),
+    mistSun: Color3.FromHexString('#e09377'),
+    mistAlphaScale: 0.95,
+  },
+  {
+    // Crepúsculo Matinal Estendido (06:30 — +1h de crepúsculo pela manhã)
+    hour: 6.5,
     clearColor: Color3.FromHexString('#cf8c7e'),
     fogColor: Color3.FromHexString('#cf8c7e'),
     fogDensity: 0.00135,
-    envIntensity: 0.32,
+    envIntensity: 0.34,
     hemiDiffuse: Color3.FromHexString('#7d8ac4'),
     hemiGround: Color3.FromHexString('#342c3e'),
-    hemiIntensity: 0.74,
+    hemiIntensity: 0.78,
     keyDiffuse: Color3.FromHexString('#ffa26e'),
     keySpecular: Color3.FromHexString('#ffd2b2'),
-    keyIntensity: 1.95,
-    skyTop: Color3.FromHexString('#1d244c'),
-    skyUpper: Color3.FromHexString('#2a315e'),
-    skyMid: Color3.FromHexString('#915872'),
-    skyHorizon: Color3.FromHexString('#ffb07a'),
-    skyBelow: Color3.FromHexString('#bf7e70'),
+    keyIntensity: 2.1,
+    skyTop: Color3.FromHexString('#212b58'),
+    skyUpper: Color3.FromHexString('#313b6e'),
+    skyMid: Color3.FromHexString('#9c627b'),
+    skyHorizon: Color3.FromHexString('#ffb882'),
+    skyBelow: Color3.FromHexString('#c98574'),
     cloudDiffuse: Color3.FromHexString('#ffd8c4'),
     cloudEmissive: Color3.FromHexString('#593d4c'),
     mistBase: Color3.FromHexString('#8b6c88'),
@@ -523,76 +556,100 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     mistAlphaScale: 0.95,
   },
   {
-    // Dia (12:00)
+    // Dia (12:00 — luz solar natural sem ofuscamento, 10% mais escuro)
     hour: 12.0,
-    clearColor: Color3.FromHexString('#9dcaf5'),
-    fogColor: Color3.FromHexString('#9dcaf5'),
+    clearColor: Color3.FromHexString('#7aa6d1'),
+    fogColor: Color3.FromHexString('#80a9d1'),
     fogDensity: 0.00085,
-    envIntensity: 0.52,
-    hemiDiffuse: Color3.FromHexString('#b8dcff'),
-    hemiGround: Color3.FromHexString('#5c594f'),
-    hemiIntensity: 1.05,
-    keyDiffuse: Color3.FromHexString('#fff6e3'),
-    keySpecular: Color3.FromHexString('#ffffff'),
-    keyIntensity: 3.65,
-    skyTop: Color3.FromHexString('#1a4ea6'),
-    skyUpper: Color3.FromHexString('#2768c7'),
-    skyMid: Color3.FromHexString('#4a91e8'),
-    skyHorizon: Color3.FromHexString('#a4d2fa'),
-    skyBelow: Color3.FromHexString('#7ca8cf'),
-    cloudDiffuse: Color3.FromHexString('#ffffff'),
-    cloudEmissive: Color3.FromHexString('#9cb6d4'),
-    mistBase: Color3.FromHexString('#8fb8e6'),
-    mistSun: Color3.FromHexString('#dceeff'),
-    mistAlphaScale: 0.72,
+    envIntensity: 0.342,
+    hemiDiffuse: Color3.FromHexString('#8badcb'),
+    hemiGround: Color3.FromHexString('#424039'),
+    hemiIntensity: 0.648,
+    keyDiffuse: Color3.FromHexString('#ebd8c2'),
+    keySpecular: Color3.FromHexString('#ebd8c2'),
+    keyIntensity: 1.935,
+    skyTop: Color3.FromHexString('#174695'),
+    skyUpper: Color3.FromHexString('#235eb3'),
+    skyMid: Color3.FromHexString('#4383d1'),
+    skyHorizon: Color3.FromHexString('#8ab3da'),
+    skyBelow: Color3.FromHexString('#688eb0'),
+    cloudDiffuse: Color3.FromHexString('#cfd5dd'),
+    cloudEmissive: Color3.FromHexString('#607793'),
+    mistBase: Color3.FromHexString('#759bc5'),
+    mistSun: Color3.FromHexString('#b1c8de'),
+    mistAlphaScale: 0.55,
   },
   {
-    // Golden Hour (17:30 — abertura padrão)
+    // Golden Hour (17:30 — abertura padrão, 10% mais escuro)
     hour: 17.5,
-    clearColor: new Color3(0.91, 0.61, 0.42),
-    fogColor: Color3.FromHexString('#e89b6b'),
+    clearColor: new Color3(0.819, 0.549, 0.378),
+    fogColor: Color3.FromHexString('#d18c60'),
     fogDensity: 0.0014,
-    envIntensity: 0.342,
-    hemiDiffuse: Color3.FromHexString('#8c6bb1'),
-    hemiGround: Color3.FromHexString('#352538'),
-    hemiIntensity: 0.7695,
-    keyDiffuse: Color3.FromHexString('#ffaa55'),
-    keySpecular: Color3.FromHexString('#ffcc88'),
-    keyIntensity: 3.146,
-    skyTop: Color3.FromHexString('#2b1d42'),
-    skyUpper: Color3.FromHexString('#2b1d42'),
-    skyMid: Color3.FromHexString('#d96b43'),
-    skyHorizon: Color3.FromHexString('#ffbe76'),
-    skyBelow: Color3.FromHexString('#e89b6b'),
-    cloudDiffuse: Color3.FromHexString('#ffd6b3'),
-    cloudEmissive: Color3.FromHexString('#6b4735'),
-    mistBase: Color3.FromHexString('#d6805c'),
-    mistSun: Color3.FromHexString('#fabd7a'),
+    envIntensity: 0.308,
+    hemiDiffuse: Color3.FromHexString('#7e609f'),
+    hemiGround: Color3.FromHexString('#302132'),
+    hemiIntensity: 0.693,
+    keyDiffuse: Color3.FromHexString('#e6994d'),
+    keySpecular: Color3.FromHexString('#e6b87a'),
+    keyIntensity: 2.831,
+    skyTop: Color3.FromHexString('#271a3b'),
+    skyUpper: Color3.FromHexString('#271a3b'),
+    skyMid: Color3.FromHexString('#c3603c'),
+    skyHorizon: Color3.FromHexString('#e6ab6a'),
+    skyBelow: Color3.FromHexString('#d18c60'),
+    cloudDiffuse: Color3.FromHexString('#e6c1a1'),
+    cloudEmissive: Color3.FromHexString('#603f2f'),
+    mistBase: Color3.FromHexString('#c17353'),
+    mistSun: Color3.FromHexString('#e1aa6e'),
     mistAlphaScale: 1.0,
   },
   {
-    // Crepúsculo (19:00)
-    hour: 19.0,
-    clearColor: Color3.FromHexString('#2d3559'),
-    fogColor: Color3.FromHexString('#2d3559'),
-    fogDensity: 0.0015,
-    envIntensity: 0.23,
-    hemiDiffuse: Color3.FromHexString('#526099'),
-    hemiGround: Color3.FromHexString('#1e2236'),
-    hemiIntensity: 0.60,
-    keyDiffuse: Color3.FromHexString('#778dc9'),
-    keySpecular: Color3.FromHexString('#a8bced'),
-    keyIntensity: 0.98,
-    skyTop: Color3.FromHexString('#0b1128'),
-    skyUpper: Color3.FromHexString('#121838'),
-    skyMid: Color3.FromHexString('#282552'),
-    skyHorizon: Color3.FromHexString('#6b476e'),
-    skyBelow: Color3.FromHexString('#2a3152'),
-    cloudDiffuse: Color3.FromHexString('#5a628a'),
-    cloudEmissive: Color3.FromHexString('#242645'),
-    mistBase: Color3.FromHexString('#293357'),
-    mistSun: Color3.FromHexString('#5c496e'),
-    mistAlphaScale: 0.80,
+    // Crepúsculo Vespertino Estendido (18:45 — 10% mais escuro)
+    hour: 18.75,
+    clearColor: Color3.FromHexString('#8c5250'),
+    fogColor: Color3.FromHexString('#955850'),
+    fogDensity: 0.00145,
+    envIntensity: 0.261,
+    hemiDiffuse: Color3.FromHexString('#68518c'),
+    hemiGround: Color3.FromHexString('#251d31'),
+    hemiIntensity: 0.621,
+    keyDiffuse: Color3.FromHexString('#e1854e'),
+    keySpecular: Color3.FromHexString('#e6ae7c'),
+    keyIntensity: 1.845,
+    skyTop: Color3.FromHexString('#1b1434'),
+    skyUpper: Color3.FromHexString('#221a40'),
+    skyMid: Color3.FromHexString('#9a464a'),
+    skyHorizon: Color3.FromHexString('#d5835c'),
+    skyBelow: Color3.FromHexString('#955850'),
+    cloudDiffuse: Color3.FromHexString('#cfa08b'),
+    cloudEmissive: Color3.FromHexString('#452e32'),
+    mistBase: Color3.FromHexString('#814c53'),
+    mistSun: Color3.FromHexString('#cc8862'),
+    mistAlphaScale: 0.92,
+  },
+  {
+    // Crepúsculo Profundo (20:00 — transição tardia para a noite, 20% mais escuro)
+    hour: 20.0,
+    clearColor: Color3.FromHexString('#171b2d'),
+    fogColor: Color3.FromHexString('#171b2d'),
+    fogDensity: 0.00155,
+    envIntensity: 0.118,
+    hemiDiffuse: Color3.FromHexString('#2c3452'),
+    hemiGround: Color3.FromHexString('#0f121b'),
+    hemiIntensity: 0.307,
+    keyDiffuse: Color3.FromHexString('#3f4b6b'),
+    keySpecular: Color3.FromHexString('#5a6580'),
+    keyIntensity: 0.502,
+    skyTop: Color3.FromHexString('#060915'),
+    skyUpper: Color3.FromHexString('#090c1d'),
+    skyMid: Color3.FromHexString('#14132a'),
+    skyHorizon: Color3.FromHexString('#382539'),
+    skyBelow: Color3.FromHexString('#161a2a'),
+    cloudDiffuse: Color3.FromHexString('#2e3248'),
+    cloudEmissive: Color3.FromHexString('#121424'),
+    mistBase: Color3.FromHexString('#151a2d'),
+    mistSun: Color3.FromHexString('#2f2539'),
+    mistAlphaScale: 0.56,
   },
   makeDayNightNightKeyframe(22.0),
   makeDayNightNightKeyframe(24.0),
@@ -618,12 +675,12 @@ function lerpColor3ToRef(a: Color3, b: Color3, t: number, out: Color3): void {
 
 export function computeNightFactor(timeOfDay: number): number {
   const h = ((timeOfDay % 24) + 24) % 24;
-  if (h >= 18.25 || h <= 5.75) return 1.0;
-  if (h >= 6.25 && h <= 17.75) return 0.0;
-  if (h > 17.75 && h < 18.25) {
-    return smoothstep01((h - 17.75) / 0.5);
+  if (h >= 19.25 || h <= 5.5) return 1.0;
+  if (h >= 6.75 && h <= 17.85) return 0.0;
+  if (h > 17.85 && h < 19.25) {
+    return smoothstep01((h - 17.85) / 1.4);
   }
-  return 1.0 - smoothstep01((h - 5.75) / 0.5);
+  return 1.0 - smoothstep01((h - 5.5) / 1.25);
 }
 
 export function createEmptyDayNightState(): DayNightState {
@@ -688,12 +745,10 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
   }
   const span = Math.max(1e-4, k1.hour - k0.hour);
   const rawT = Math.max(0, Math.min(1, (h - k0.hour) / span));
-  let blend = rawT * rawT * (3 - 2 * rawT);
-  if (k0.hour === 5.5 && k1.hour === 12.0) {
-    blend = 1 - Math.pow(1 - rawT, 2.2);
-  } else if (k0.hour === 12.0 && k1.hour === 17.5) {
-    blend = Math.pow(rawT, 2.2);
-  }
+  const blend =
+    k0.hour === 12.0 && k1.hour === 17.5
+      ? Math.pow(rawT, 1.55)
+      : rawT * rawT * (3 - 2 * rawT);
 
   lerpColor3ToRef(k0.clearColor, k1.clearColor, blend, out.clearColor);
   lerpColor3ToRef(k0.fogColor, k1.fogColor, blend, out.fogColor);
@@ -732,9 +787,16 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
   const horizonFade = Math.min(1.0, Math.max(0.28, Math.abs(sunElev) / 0.055));
   out.keyIntensity *= horizonFade;
 
-  const starRise = smoothstep01((out.nightFactor - 0.15) / 0.85);
-  out.starAlpha = starRise * 0.88;
-  out.sunGlowIntensity = sunElev >= -0.08 ? 1.45 + Math.max(0, 1 - sunElev * 1.4) * 0.45 : 0.0;
+  let starRise = 0;
+  if (h >= 20.1 || h <= 5.1) {
+    starRise = 1.0;
+  } else if (h > 18.6 && h < 20.1) {
+    starRise = smoothstep01((h - 18.6) / 1.5);
+  } else if (h > 5.1 && h < 6.25) {
+    starRise = 1.0 - smoothstep01((h - 5.1) / 1.15);
+  }
+  out.starAlpha = starRise;
+  out.sunGlowIntensity = sunElev >= -0.08 ? 1.05 + Math.max(0, 1 - sunElev * 1.15) * 0.72 : 0.0;
   out.moonGlowIntensity = out.moonDir.y >= -0.08 ? 0.45 + out.nightFactor * 1.05 : 0.0;
 }
 
@@ -790,42 +852,169 @@ export function criarCeuPorDoSol(scene: Scene): {
 }
 
 function criarEstrelasCeu(scene: Scene): { mesh: Mesh; mat: StandardMaterial } {
-  const starParts: Mesh[] = [];
-  const radius = 2600;
-  for (let i = 0; i < 150; i++) {
-    const u = ((Math.sin(i * 12.9898 + 1.23) * 43758.5453) % 1 + 1) % 1;
-    const v = ((Math.sin(i * 78.233 + 4.56) * 23421.6312) % 1 + 1) % 1;
-    const theta = u * Math.PI * 2;
-    // Upper sky band (8° to 76° elevation)
-    const sinPhi = 0.14 + v * 0.83;
-    const cosPhi = Math.sqrt(Math.max(0, 1 - sinPhi * sinPhi));
-    const sx = Math.cos(theta) * cosPhi * radius;
-    const sy = sinPhi * radius;
-    const sz = Math.sin(theta) * cosPhi * radius;
+  const starTexSize = 128;
+  const half = starTexSize * 0.5;
+  const starTex = new DynamicTexture('skyStarSpriteTex', starTexSize, scene, true);
+  const ctx = starTex.getContext() as unknown as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, starTexSize, starTexSize);
 
-    const starSize = i % 5 === 0 ? 11.5 : i % 2 === 0 ? 7.8 : 5.6;
-    const starQuad = MeshBuilder.CreatePlane(
-      `skyStar_${i}`,
-      { size: starSize, sideOrientation: Mesh.DOUBLESIDE },
-      scene,
-    );
-    starQuad.position.set(sx, sy, sz);
-    starQuad.lookAt(Vector3.Zero());
-    starQuad.rotation.z = u * Math.PI;
-    starParts.push(starQuad);
+  // Soft celestial halo + bright crisp core
+  const halo = ctx.createRadialGradient(half, half, 0, half, half, half * 0.92);
+  halo.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  halo.addColorStop(0.14, 'rgba(255, 255, 255, 0.96)');
+  halo.addColorStop(0.32, 'rgba(225, 240, 255, 0.42)');
+  halo.addColorStop(0.62, 'rgba(190, 220, 255, 0.10)');
+  halo.addColorStop(1.0, 'rgba(190, 220, 255, 0.0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, starTexSize, starTexSize);
+
+  // Subtle 4-point diffraction sparkle
+  const hFlare = ctx.createLinearGradient(0, half, starTexSize, half);
+  hFlare.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  hFlare.addColorStop(0.35, 'rgba(255, 255, 255, 0.16)');
+  hFlare.addColorStop(0.5, 'rgba(255, 255, 255, 0.52)');
+  hFlare.addColorStop(0.65, 'rgba(255, 255, 255, 0.16)');
+  hFlare.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = hFlare;
+  ctx.fillRect(4, half - 2.2, starTexSize - 8, 4.4);
+
+  const vFlare = ctx.createLinearGradient(half, 0, half, starTexSize);
+  vFlare.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  vFlare.addColorStop(0.35, 'rgba(255, 255, 255, 0.16)');
+  vFlare.addColorStop(0.5, 'rgba(255, 255, 255, 0.52)');
+  vFlare.addColorStop(0.65, 'rgba(255, 255, 255, 0.16)');
+  vFlare.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = vFlare;
+  ctx.fillRect(half - 2.2, 4, 4.4, starTexSize - 8);
+
+  starTex.hasAlpha = true;
+  starTex.update(true);
+
+  const starCount = 720;
+  const radius = 2500;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const hash = (n: number, seed: number) => ((Math.sin(n * 12.9898 + seed) * 43758.5453) % 1 + 1) % 1;
+
+  for (let i = 0; i < starCount; i++) {
+    const u = hash(i + 1, 1.23);
+    const v = hash(i + 1, 4.56);
+    const w = hash(i + 1, 7.89);
+    const cHash = hash(i + 1, 9.41);
+
+    let theta = u * Math.PI * 2;
+    let sinPhi = 0.045 + Math.pow(v, 1.22) * 0.94;
+    // Concentrate ~25% of stars into a subtle Milky Way diagonal band across the night dome
+    if (i >= 540) {
+      const bandT = (i - 540) / 180;
+      const spread = (v - 0.5) * 0.24;
+      theta = bandT * Math.PI * 2 + (w - 0.5) * 0.18;
+      const bandBase = 0.36 + 0.32 * Math.sin(theta * 1.0 + 0.65);
+      sinPhi = Math.max(0.05, Math.min(0.985, bandBase + spread));
+    }
+    const cosPhi = Math.sqrt(Math.max(0, 1 - sinPhi * sinPhi));
+
+    const nx = -Math.cos(theta) * cosPhi;
+    const ny = -sinPhi;
+    const nz = -Math.sin(theta) * cosPhi;
+    const cx = -nx * radius;
+    const cy = -ny * radius;
+    const cz = -nz * radius;
+
+    // Tangent basis facing origin
+    let rx = -nz;
+    let rz = nx;
+    const rLen = Math.hypot(rx, rz) || 1;
+    rx /= rLen;
+    rz /= rLen;
+    const ux = ny * rz;
+    const uy = nz * rx - nx * rz;
+    const uz = -ny * rx;
+
+    const rot = w * Math.PI * 2;
+    const cr = Math.cos(rot);
+    const sr = Math.sin(rot);
+    const tx = rx * cr + ux * sr;
+    const ty = uy * sr;
+    const tz = rz * cr + uz * sr;
+    const bx = ux * cr - rx * sr;
+    const by = uy * cr;
+    const bz = uz * cr - rz * sr;
+
+    const halfSize =
+      i % 11 === 0
+        ? 14.5 + w * 4.5
+        : i % 3 === 0
+          ? 9.2 + w * 3.5
+          : 5.8 + w * 2.8;
+
+    let crCol = 1.0;
+    let cgCol = 1.0;
+    let cbCol = 1.0;
+    if (cHash < 0.28) {
+      // Cool blue-white star
+      crCol = 0.80;
+      cgCol = 0.90;
+      cbCol = 1.0;
+    } else if (cHash < 0.48) {
+      // Warm golden-white star
+      crCol = 1.0;
+      cgCol = 0.91;
+      cbCol = 0.75;
+    }
+    const lum = i % 11 === 0 ? 1.0 : i % 3 === 0 ? 0.78 + w * 0.2 : 0.56 + w * 0.26;
+    crCol *= lum;
+    cgCol *= lum;
+    cbCol *= lum;
+
+    const baseV = i * 4;
+    for (const [sx, sy, uCoord, vCoord] of [
+      [-1, -1, 0, 0],
+      [1, -1, 1, 0],
+      [1, 1, 1, 1],
+      [-1, 1, 0, 1],
+    ] as const) {
+      positions.push(
+        cx + (tx * sx + bx * sy) * halfSize,
+        cy + (ty * sx + by * sy) * halfSize,
+        cz + (tz * sx + bz * sy) * halfSize,
+      );
+      normals.push(nx, ny, nz);
+      uvs.push(uCoord, vCoord);
+      colors.push(crCol, cgCol, cbCol, 1.0);
+    }
+    indices.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
   }
 
-  const starsMesh = Mesh.MergeMeshes(starParts, true, true, undefined, false, false)!;
-  starsMesh.name = 'skyNightStars';
+  const starsMesh = new Mesh('skyNightStars', scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.normals = normals;
+  vd.uvs = uvs;
+  vd.colors = colors;
+  vd.indices = indices;
+  vd.applyToMesh(starsMesh, false);
+  starsMesh.hasVertexAlpha = false;
+
   const mat = new StandardMaterial('skyNightStarsMat', scene);
-  mat.emissiveColor = Color3.FromHexString('#dcebff');
+  mat.diffuseTexture = starTex;
+  mat.emissiveTexture = starTex;
+  mat.useAlphaFromDiffuseTexture = true;
   mat.diffuseColor = Color3.Black();
+  mat.emissiveColor = Color3.White();
   mat.specularColor = Color3.Black();
   mat.disableLighting = true;
   mat.fogEnabled = false;
   mat.disableDepthWrite = true;
+  mat.backFaceCulling = false;
   mat.alpha = 0;
   mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+  mat.alphaMode = Engine.ALPHA_ADD;
+
   starsMesh.material = mat;
   starsMesh.parent = null;
   starsMesh.infiniteDistance = true;
@@ -898,14 +1087,15 @@ const blobShadowMatCache = new WeakMap<Scene, StandardMaterial>();
 export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5.6): Mesh {
   let mat = blobShadowMatCache.get(scene);
   if (!mat) {
-    const size = 256;
+    const size = 512;
     const half = size * 0.5;
     const tex = new DynamicTexture('blobShadowTex', size, scene, true);
+    tex.anisotropicFilteringLevel = 4;
     const ctx = tex.getContext();
     ctx.clearRect(0, 0, size, size);
 
     // 1. Soft under-chassis radial footprint envelope (transparent at outer perimeter)
-    const outerGrad = ctx.createRadialGradient(half, half, 14, half, half, half);
+    const outerGrad = ctx.createRadialGradient(half, half, 28, half, half, half);
     outerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
     outerGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.94)');
     outerGrad.addColorStop(0.70, 'rgba(0, 0, 0, 0.58)');
@@ -918,7 +1108,7 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     ctx.save();
     ctx.translate(half, half);
     ctx.scale(0.76, 0.92);
-    const coreGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, half * 0.84);
+    const coreGrad = ctx.createRadialGradient(0, 0, 20, 0, 0, half * 0.84);
     coreGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
     coreGrad.addColorStop(0.56, 'rgba(0, 0, 0, 0.92)');
     coreGrad.addColorStop(0.84, 'rgba(0, 0, 0, 0.38)');
@@ -933,13 +1123,14 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
       [size * 0.22, size * 0.74],
       [size * 0.78, size * 0.74],
     ];
+    const wheelRadius = 84;
     for (const [wx, wy] of wheelCoords) {
-      const wGrad = ctx.createRadialGradient(wx, wy, 3, wx, wy, 42);
+      const wGrad = ctx.createRadialGradient(wx, wy, 6, wx, wy, wheelRadius);
       wGrad.addColorStop(0.0, 'rgba(0, 0, 0, 1.0)');
       wGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.58)');
       wGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
       ctx.fillStyle = wGrad;
-      ctx.fillRect(wx - 42, wy - 42, 84, 84);
+      ctx.fillRect(wx - wheelRadius, wy - wheelRadius, wheelRadius * 2, wheelRadius * 2);
     }
 
     tex.hasAlpha = true;
@@ -2549,7 +2740,7 @@ function freezeStaticSubtree(
           (node.material instanceof PBRMaterial || node.material instanceof StandardMaterial) &&
           !node.material.isFrozen
         ) {
-          node.material.maxSimultaneousLights = 2;
+          node.material.maxSimultaneousLights = 4;
         }
         node.material.freeze();
       }
@@ -2905,7 +3096,7 @@ export function buildDrivingWorld(
   terrainMat.roughness = 0.95;
   terrainMat.metallic = 0.0;
   terrainMat.environmentIntensity = 0.4;
-  terrainMat.maxSimultaneousLights = 2;
+  terrainMat.maxSimultaneousLights = 4;
   terrainMesh.material = terrainMat;
   terrainMesh.receiveShadows = true;
 
@@ -3217,7 +3408,7 @@ export function buildDrivingWorld(
     mat.roughness = 0.94;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.24;
-    mat.maxSimultaneousLights = 2;
+    mat.maxSimultaneousLights = 4;
     mat.fogEnabled = false;
     mat.backFaceCulling = true;
     mesh.material = mat;
@@ -3396,7 +3587,7 @@ export function buildDrivingWorld(
   plazaMat.metallic = 0.0;
   plazaMat.specularIntensity = 0.25;
   plazaMat.environmentIntensity = 0.62;
-  plazaMat.maxSimultaneousLights = 2;
+  plazaMat.maxSimultaneousLights = 4;
   plazaMat.zOffset = -1;
   plaza.material = plazaMat;
   plaza.receiveShadows = true;
@@ -3584,13 +3775,13 @@ export function buildDrivingWorld(
   roadMat.wireframe = false;
   roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
   roadMat.albedoColor = Color3.White();
-  roadMat.roughness = 0.765;
+  roadMat.roughness = 0.72;
   roadMat.metallic = 0.0;
-  roadMat.environmentIntensity = 0.46;
-  roadMat.specularIntensity = 0.24;
+  roadMat.environmentIntensity = 0.45;
+  roadMat.specularIntensity = 0.40;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
-  roadMat.maxSimultaneousLights = 3;
+  roadMat.maxSimultaneousLights = 4;
   roadMat.backFaceCulling = false;
   roadMat.zOffset = -2;
   roadMesh.material = roadMat;
@@ -3979,7 +4170,7 @@ export function buildDrivingWorld(
   gravelMat.environmentIntensity = 0.4;
   gravelMat.backFaceCulling = true;
   gravelMat.zOffset = -1;
-  gravelMat.maxSimultaneousLights = 2;
+  gravelMat.maxSimultaneousLights = 4;
   gravelMesh.material = gravelMat;
   gravelMesh.receiveShadows = true;
 
@@ -4004,7 +4195,7 @@ export function buildDrivingWorld(
   vergeMat.environmentIntensity = 0.4;
   vergeMat.backFaceCulling = true;
   vergeMat.zOffset = -1;
-  vergeMat.maxSimultaneousLights = 2;
+  vergeMat.maxSimultaneousLights = 4;
   vergeMesh.material = vergeMat;
   vergeMesh.receiveShadows = true;
 
@@ -4250,12 +4441,12 @@ export function buildDrivingWorld(
     const deckBarLMesh = buildTube('deckBarL', deckBarL, 0.28, concreteMat);
     const deckBarRMesh = buildTube('deckBarR', deckBarR, 0.28, concreteMat);
     const archMerged = mergeStaticGroup('bridgeArches', [archLMesh, archRMesh], worldRoot, {
-      receiveShadows: false,
-      castShadows: false,
+      receiveShadows: true,
+      castShadows: true,
     });
     const deckMerged = mergeStaticGroup('bridgeDeckBars', [deckBarLMesh, deckBarRMesh], worldRoot, {
-      receiveShadows: false,
-      castShadows: false,
+      receiveShadows: true,
+      castShadows: true,
     });
     const bridgeMid = spine[Math.floor(spine.length / 2)] ?? spine[0];
     if (bridgeMid) {
@@ -4573,7 +4764,7 @@ export function buildDrivingWorld(
             }
             m.receiveShadows = true;
             if (m.material && 'maxSimultaneousLights' in m.material) {
-              (m.material as any).maxSimultaneousLights = isStartFinish ? 4 : 2;
+              (m.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
             }
             if (m.material instanceof PBRMaterial) {
               if (m.name.includes('SigRed')) {
@@ -4599,19 +4790,19 @@ export function buildDrivingWorld(
           }
           aplicarEstiloLowPoly(gantryMeshes, {
             isCarro: false,
-            gerarSombra: false,
+            gerarSombra: true,
             receberSombra: true,
             shadowGenerator: null,
             preserveEmissive: true,
           });
           for (const gm of gantryMeshes) {
             if (gm.material && 'maxSimultaneousLights' in gm.material) {
-              (gm.material as any).maxSimultaneousLights = isStartFinish ? 4 : 2;
+              (gm.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
             }
           }
           const gantryCasters = consolidateGlbMeshesByMaterial(`${name}_glb`, gantryMeshes, worldRoot, {
             receiveShadows: true,
-            castShadows: false,
+            castShadows: true,
           });
           registerShadowZone(x, z, 90, gantryCasters, false);
           if (isStartFinish) {
@@ -4920,12 +5111,12 @@ export function buildDrivingWorld(
 
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 2;
+            (m.material as any).maxSimultaneousLights = 4;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: false,
+          gerarSombra: true,
           receberSombra: true,
           shadowGenerator: options.shadowGen ?? null,
         });
@@ -4935,7 +5126,7 @@ export function buildDrivingWorld(
         holder.computeWorldMatrix(true);
         const consolidated = consolidateGlbMeshesByMaterial(prefix, result.meshes, worldRoot, {
           receiveShadows: true,
-          castShadows: false,
+          castShadows: true,
           shadowGenerator: options.shadowGen ?? null,
         });
 
@@ -5142,7 +5333,7 @@ export function buildDrivingWorld(
   pitWall.parent = worldRoot;
   pitWall.position.set(9.4, pitWallY + 0.58, 12);
   pitWall.material = concreteMat;
-  pitWall.receiveShadows = false;
+  pitWall.receiveShadows = true;
   addBoxCol('pitWallCol', 9.4, pitWallY + 2, 12, 0.9, 6, 62);
 
   // Red safety wall top cap + continuous trackside sponsor fascia panels
@@ -5155,7 +5346,7 @@ export function buildDrivingWorld(
   pitWallSponsorMat.albedoTexture = createCircuitSponsorStripTexture(scene, 'pitWallSponsorTex', maxAniso, 4);
   pitWallSponsorMat.roughness = 0.44;
   pitWallSponsorMat.metallic = 0.08;
-  pitWallSponsorMat.maxSimultaneousLights = 2;
+  pitWallSponsorMat.maxSimultaneousLights = 4;
 
   const pitWallFaceUV = [
     new Vector4(0, 0, 1, 1),
@@ -5190,18 +5381,18 @@ export function buildDrivingWorld(
         rootMesh.position.set(0, 0, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
-            (m.material as any).maxSimultaneousLights = 2;
+            (m.material as any).maxSimultaneousLights = 4;
           }
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: false,
+          gerarSombra: true,
           receberSombra: true,
           shadowGenerator,
         });
         consolidateGlbMeshesByMaterial('pitWallFence', result.meshes, worldRoot, {
           receiveShadows: true,
-          castShadows: false,
+          castShadows: true,
           shadowGenerator,
         });
         freezeStaticSubtree(pitWall, { freezeMaterials: false, freezeBounds: true });
@@ -5263,7 +5454,7 @@ export function buildDrivingWorld(
           rootMesh.position.set(0, 0, 0);
           for (const m of result.meshes) {
             if (m.material && 'maxSimultaneousLights' in m.material) {
-              (m.material as any).maxSimultaneousLights = 2;
+              (m.material as any).maxSimultaneousLights = 4;
             }
           }
           aplicarEstiloLowPoly(result.meshes, {
@@ -5469,9 +5660,9 @@ export function buildDrivingWorld(
       if (poleMesh) {
         aplicarEstiloLowPoly([poleMesh], {
           isCarro: false,
-          gerarSombra: true,
-          receberSombra: true,
-          shadowGenerator,
+          gerarSombra: false,
+          receberSombra: false,
+          shadowGenerator: null,
         });
       }
       if (bulbMesh) {
@@ -5621,9 +5812,9 @@ export function buildDrivingWorld(
       return null;
     },
     {
-      shadowGenerator,
-      castShadows: true,
-      receiveShadows: true,
+      shadowGenerator: null,
+      castShadows: false,
+      receiveShadows: false,
     },
   );
   loadThinInstancedGlb(
@@ -5636,9 +5827,9 @@ export function buildDrivingWorld(
       return null;
     },
     {
-      shadowGenerator,
-      castShadows: true,
-      receiveShadows: true,
+      shadowGenerator: null,
+      castShadows: false,
+      receiveShadows: false,
     },
   );
 
@@ -5722,12 +5913,11 @@ export function buildDrivingWorld(
     addCylCol(`palmCol_${pAttempt}`, px, py + 3, pz, 0.34 * psc, 6);
   }
   palmTrunkMesh.parent = worldRoot;
-  palmTrunkMesh.receiveShadows = true;
+  palmTrunkMesh.receiveShadows = false;
   applyThinInstances(palmTrunkMesh, palmTrunkInst, true);
   palmCrownMesh.parent = worldRoot;
-  palmCrownMesh.receiveShadows = true;
+  palmCrownMesh.receiveShadows = false;
   applyThinInstances(palmCrownMesh, palmCrownInst, true);
-  shadowCasters.push(palmTrunkMesh, palmCrownMesh);
 
   // 13. Full-Circuit Formula 1 Perimeter Containment Barriers, Catch-Fencing & Corner Chevrons
   // Placed outside the gravel + grass runoff (~6.5m beyond asphalt edge) on BOTH sides of the entire circuit
@@ -5960,9 +6150,9 @@ export function buildDrivingWorld(
       if (templates.length > 0) {
         aplicarEstiloLowPoly(templates, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
-          shadowGenerator,
+          shadowGenerator: null,
         });
         if (bodyMesh && bodyMesh.material instanceof PBRMaterial) {
           bodyMesh.material.albedoColor = Color3.FromHexString('#c7beb4');
@@ -6004,9 +6194,9 @@ export function buildDrivingWorld(
       if (templates.length > 0) {
         aplicarEstiloLowPoly(templates, {
           isCarro: false,
-          gerarSombra: true,
+          gerarSombra: false,
           receberSombra: true,
-          shadowGenerator,
+          shadowGenerator: null,
         });
         for (const tm of templates) {
           applyThinInstances(tm, wBeamInstances, true);
