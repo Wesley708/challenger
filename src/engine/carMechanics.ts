@@ -358,8 +358,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -1.97,
     taillightY: 0.86,
     exhaustTips: [
-      [-0.50, 0.262, -1.925],
-      [0.50, 0.262, -1.925],
+      [-0.485, 0.260, -1.925],
+      [0.485, 0.260, -1.925],
     ],
     rearTireSmokeOffsets: [
       [-0.816, 0.06, -1.33],
@@ -1528,6 +1528,7 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.72;
       mat.directIntensity = 1.28;
       mat.specularIntensity = 1.32;
+      mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = false;
     } else if (
       mat.name.includes('CarPaint_Crimson') ||
@@ -1581,6 +1582,7 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.95;
       mat.specularIntensity = 1.35;
       mat.directIntensity = 1.28;
+      mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = true;
       mat.clearCoat.intensity = 0.85;
       mat.clearCoat.roughness = 0.08;
@@ -1595,7 +1597,10 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.28;
       mat.specularIntensity = 0.28;
       mat.directIntensity = 0.95;
+      mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = false;
+    } else if (mat.name.includes('Interior_Vinyl') || mat.name.includes('Chassis_Steel')) {
+      mat.backFaceCulling = false;
     } else if (mat.name.includes('Engine_CastAluminum')) {
       mat.albedoColor = Color3.FromHexString('#9aa3b2');
       mat.metallic = 0.78;
@@ -1611,12 +1616,12 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.directIntensity = 0.95;
       mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Cabin_Glass_Smoked')) {
-      mat.albedoColor = Color3.FromHexString('#0b0e14');
+      mat.albedoColor = Color3.FromHexString('#0a0d12');
       mat.metallic = 0.08;
-      mat.roughness = 0.12;
-      mat.alpha = 0.76;
+      mat.roughness = 0.10;
+      mat.alpha = 0.84;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-      mat.backFaceCulling = true;
+      mat.backFaceCulling = false;
       mat.needDepthPrePass = false;
       mat.environmentIntensity = 2.05;
       mat.directIntensity = 1.52;
@@ -2007,6 +2012,98 @@ function buildCarUnderbodyFloorpan(
   return merged;
 }
 
+function buildI30InteriorCockpitShell(
+  bodyShell: TransformNode,
+  scene: Scene,
+  prefix: string,
+): Mesh | null {
+  const mat = new PBRMaterial(`${prefix}Interior_CockpitLiner_Mat`, scene);
+  mat.albedoColor = new Color3(0.032, 0.035, 0.042);
+  mat.metallic = 0.0;
+  mat.roughness = 0.86;
+  mat.environmentIntensity = 0.22;
+  mat.specularIntensity = 0.18;
+  mat.directIntensity = 0.85;
+  mat.clearCoat.isEnabled = false;
+  mat.backFaceCulling = false;
+
+  const parts: Mesh[] = [];
+  const addBox = (
+    name: string,
+    width: number,
+    height: number,
+    depth: number,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const box = MeshBuilder.CreateBox(`${prefix}${name}`, { width, height, depth }, scene);
+    box.position.set(x, y, z);
+    parts.push(box);
+  };
+
+  // Front firewall bulkhead sealing engine bay / front wheel wells from cabin
+  addBox('Cabin_Firewall', 1.38, 0.64, 0.03, 0, 0.55, 0.80);
+
+  // Rocker sill inner ledges under front doors (preserves door opening swing)
+  for (const sign of [1, -1]) {
+    addBox(`Cabin_SillLedge_${sign}`, 0.03, 0.08, 1.12, sign * 0.71, 0.265, 0.26);
+    // Rear door inner trim wall (B-pillar z=-0.30 back to rear wheelhouse z=-0.94)
+    addBox(`Cabin_RearDoorWall_${sign}`, 0.03, 0.69, 0.64, sign * 0.695, 0.575, -0.62);
+    // Upper rear quarter trim wall above rear wheelhouse & below vigia/beltline
+    addBox(`Cabin_QuarterWallFwd_${sign}`, 0.03, 0.26, 0.42, sign * 0.67, 0.79, -1.15);
+    addBox(`Cabin_QuarterWallAft_${sign}`, 0.03, 0.24, 0.36, sign * 0.60, 0.78, -1.54);
+    // Inner rear wheelhouse vertical side walls facing cargo bay
+    addBox(`Cabin_WheelhouseWall_${sign}`, 0.03, 0.45, 0.78, sign * 0.415, 0.455, -1.33);
+  }
+
+  // Rear cargo floor pan, parcel shelf behind rear bench, and tailgate inner bulkhead
+  addBox('Cabin_CargoFloor', 0.84, 0.03, 0.86, 0, 0.235, -1.39);
+  addBox('Cabin_RearParcelShelf', 1.18, 0.026, 0.74, 0, 0.65, -1.43);
+  addBox('Cabin_TailgateBulkhead', 1.04, 0.52, 0.03, 0, 0.64, -1.78);
+
+  // Curved dark matte roof headliner tucked 2.6-3.9 cm below Roof_And_Pillars
+  const headlinerStations: [number, number, number, number][] = [
+    [0.20, 0.50, 1.346, 1.324],
+    [-0.34, 0.51, 1.374, 1.344],
+    [-0.96, 0.49, 1.340, 1.310],
+    [-1.42, 0.45, 1.274, 1.246],
+  ];
+  const hlPos: number[] = [];
+  const hlUvs: number[] = [];
+  const hlIdx: number[] = [];
+  for (let i = 0; i < headlinerStations.length; i++) {
+    const [z, hw, yCenter, yEdge] = headlinerStations[i];
+    const vCoord = i / Math.max(1, headlinerStations.length - 1);
+    hlPos.push(-hw, yEdge, z, 0, yCenter, z, hw, yEdge, z);
+    hlUvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
+  }
+  for (let i = 0; i < headlinerStations.length - 1; i++) {
+    const r0 = i * 3;
+    const r1 = (i + 1) * 3;
+    hlIdx.push(r0, r0 + 1, r1 + 1, r0, r1 + 1, r1);
+    hlIdx.push(r0 + 1, r0 + 2, r1 + 2, r0 + 1, r1 + 2, r1 + 1);
+  }
+  const hlNorm: number[] = [];
+  VertexData.ComputeNormals(hlPos, hlIdx, hlNorm, { useRightHandedSystem: true });
+  const headliner = new Mesh(`${prefix}Cabin_Headliner`, scene);
+  const hlVd = new VertexData();
+  hlVd.positions = hlPos;
+  hlVd.normals = hlNorm;
+  hlVd.uvs = hlUvs;
+  hlVd.indices = hlIdx;
+  hlVd.applyToMesh(headliner, false);
+  parts.push(headliner);
+
+  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
+  if (!merged) return null;
+  merged.name = `${prefix}Cabin_InteriorShell`;
+  merged.parent = bodyShell;
+  merged.material = mat;
+  merged.receiveShadows = false;
+  return merged;
+}
+
 export function extractCarRig(
   rootNode: TransformNode,
   prefix = 'player_',
@@ -2097,6 +2194,16 @@ export function extractCarRig(
       meshMap.set('Underbody_Floorpan', floorpan);
     }
   }
+  if (bodyShell && isI30 && !meshByName('Cabin_InteriorShell')) {
+    const cockpitShell = buildI30InteriorCockpitShell(
+      bodyShell,
+      rootNode.getScene(),
+      prefix,
+    );
+    if (cockpitShell) {
+      meshMap.set('Cabin_InteriorShell', cockpitShell);
+    }
+  }
 
   upgradeChallengerPaintAndGlass(rootNode);
   upgradeChallengerGeometryAndOutlines(
@@ -2130,7 +2237,8 @@ export function extractCarRig(
       !mat.name.includes('Trim_GlossBlack') &&
       !mat.name.includes('Trim_DarkAnodized') &&
       !mat.name.includes('Tire_Rubber') &&
-      !mat.name.includes('Underbody_InteriorFloorMat')
+      !mat.name.includes('Underbody_InteriorFloorMat') &&
+      !mat.name.includes('Interior_CockpitLiner')
     ) {
       mat.environmentIntensity = 0.504;
       mat.directIntensity = 1.26;

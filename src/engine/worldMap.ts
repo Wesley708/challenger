@@ -240,12 +240,12 @@ export function aplicarEstiloLowPoly(
 
           if (isGlass) {
             if (nome.includes('cabin_glass_smoked')) {
-              mat.albedoColor = Color3.FromHexString('#0b0e14');
-              mat.roughness = 0.12;
+              mat.albedoColor = Color3.FromHexString('#0a0d12');
+              mat.roughness = 0.10;
               mat.metallic = 0.08;
-              mat.alpha = 0.76;
+              mat.alpha = 0.84;
               mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-              mat.backFaceCulling = true;
+              mat.backFaceCulling = false;
               mat.needDepthPrePass = false;
               mat.environmentIntensity = 2.05;
               mat.directIntensity = 1.52;
@@ -275,6 +275,7 @@ export function aplicarEstiloLowPoly(
             mat.environmentIntensity = 0.95;
             mat.specularIntensity = 1.35;
             mat.directIntensity = 1.28;
+            mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = true;
             mat.clearCoat.intensity = 0.85;
             mat.clearCoat.roughness = 0.08;
@@ -285,6 +286,7 @@ export function aplicarEstiloLowPoly(
             mat.environmentIntensity = 0.28;
             mat.specularIntensity = 0.28;
             mat.directIntensity = 0.95;
+            mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = false;
           } else if (isPaint) {
             if (
@@ -300,6 +302,7 @@ export function aplicarEstiloLowPoly(
               mat.environmentIntensity = 0.72;
               mat.directIntensity = 1.28;
               mat.specularIntensity = 1.32;
+              mat.backFaceCulling = false;
               mat.clearCoat.isEnabled = false;
             } else {
               mat.roughness = 0.266;
@@ -330,6 +333,7 @@ export function aplicarEstiloLowPoly(
             mat.metallic = 0.0;
             mat.environmentIntensity = 0.378;
             mat.directIntensity = 1.26;
+            mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = false;
           } else if (!isLamp && !isMetalHardware) {
             mat.roughness = 0.266;
@@ -3109,10 +3113,10 @@ export function buildDrivingWorld(
   roadMat.wireframe = false;
   roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
   roadMat.albedoColor = Color3.White();
-  roadMat.roughness = 0.9;
+  roadMat.roughness = 0.765;
   roadMat.metallic = 0.0;
-  roadMat.environmentIntensity = 0.4;
-  roadMat.specularIntensity = 0.16;
+  roadMat.environmentIntensity = 0.46;
+  roadMat.specularIntensity = 0.24;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
   roadMat.maxSimultaneousLights = 3;
