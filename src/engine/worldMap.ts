@@ -25,6 +25,7 @@ import {
   Texture,
   TransformNode,
   Vector3,
+  Vector4,
   VertexBuffer,
   VertexData,
 } from '@babylonjs/core';
@@ -76,11 +77,49 @@ export interface StartGantryLightsController {
   setChronoTimeMs: (elapsedMs: number) => void;
 }
 
+export interface DayNightState {
+  timeOfDay: number;
+  nightFactor: number;
+  sunDir: Vector3;
+  moonDir: Vector3;
+  lightDir: Vector3;
+  lightOffset: Vector3;
+  clearColor: Color3;
+  fogColor: Color3;
+  fogDensity: number;
+  envIntensity: number;
+  hemiDiffuse: Color3;
+  hemiGround: Color3;
+  hemiIntensity: number;
+  keyDiffuse: Color3;
+  keySpecular: Color3;
+  keyIntensity: number;
+  skyTop: Color3;
+  skyUpper: Color3;
+  skyMid: Color3;
+  skyHorizon: Color3;
+  skyBelow: Color3;
+  cloudDiffuse: Color3;
+  cloudEmissive: Color3;
+  mistBase: Color3;
+  mistSun: Color3;
+  mistAlphaScale: number;
+  starAlpha: number;
+  sunGlowIntensity: number;
+  moonGlowIntensity: number;
+}
+
+export interface SkyAtmosphereController {
+  update: (state: DayNightState, camPos: Vector3, forceSkyRedraw?: boolean) => void;
+  updateCelestialPositions: (state: DayNightState, camPos: Vector3) => void;
+}
+
 export interface WorldBuildResult {
   waterTex: DynamicTexture;
   waterBumpTex: DynamicTexture;
   skyMat: ShaderMaterial | null;
   hazeMats: ShaderMaterial[];
+  skyAtmosphere: SkyAtmosphereController;
   shadowCasters: Mesh[];
   colliderCount: number;
   destructibleWorld: DestructibleWorldManager;
@@ -406,23 +445,332 @@ export function aplicarEstiloLowPoly(
   });
 }
 
-export function criarCeuPorDoSol(scene: Scene): Mesh {
-  const skyTexture = new DynamicTexture('skyGrad', { width: 1, height: 256 }, scene, false);
+interface DayNightKeyframeData {
+  hour: number;
+  clearColor: Color3;
+  fogColor: Color3;
+  fogDensity: number;
+  envIntensity: number;
+  hemiDiffuse: Color3;
+  hemiGround: Color3;
+  hemiIntensity: number;
+  keyDiffuse: Color3;
+  keySpecular: Color3;
+  keyIntensity: number;
+  skyTop: Color3;
+  skyUpper: Color3;
+  skyMid: Color3;
+  skyHorizon: Color3;
+  skyBelow: Color3;
+  cloudDiffuse: Color3;
+  cloudEmissive: Color3;
+  mistBase: Color3;
+  mistSun: Color3;
+  mistAlphaScale: number;
+}
+
+function makeDayNightNightKeyframe(hour: number): DayNightKeyframeData {
+  return {
+    hour,
+    clearColor: Color3.FromHexString('#101b36'),
+    fogColor: Color3.FromHexString('#101b36'),
+    fogDensity: 0.00125,
+    envIntensity: 0.19,
+    hemiDiffuse: Color3.FromHexString('#4865a3'),
+    hemiGround: Color3.FromHexString('#182338'),
+    hemiIntensity: 0.58,
+    keyDiffuse: Color3.FromHexString('#6d8ec9'),
+    keySpecular: Color3.FromHexString('#9dbbeb'),
+    keyIntensity: 1.18,
+    skyTop: Color3.FromHexString('#050a18'),
+    skyUpper: Color3.FromHexString('#071026'),
+    skyMid: Color3.FromHexString('#0d1a38'),
+    skyHorizon: Color3.FromHexString('#182c54'),
+    skyBelow: Color3.FromHexString('#0e1930'),
+    cloudDiffuse: Color3.FromHexString('#2e4268'),
+    cloudEmissive: Color3.FromHexString('#121c33'),
+    mistBase: Color3.FromHexString('#12203f'),
+    mistSun: Color3.FromHexString('#2a426e'),
+    mistAlphaScale: 0.65,
+  };
+}
+
+const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
+  makeDayNightNightKeyframe(0.0),
+  makeDayNightNightKeyframe(4.0),
+  {
+    // Amanhecer (05:30)
+    hour: 5.5,
+    clearColor: Color3.FromHexString('#cf8c7e'),
+    fogColor: Color3.FromHexString('#cf8c7e'),
+    fogDensity: 0.00135,
+    envIntensity: 0.32,
+    hemiDiffuse: Color3.FromHexString('#7d8ac4'),
+    hemiGround: Color3.FromHexString('#342c3e'),
+    hemiIntensity: 0.74,
+    keyDiffuse: Color3.FromHexString('#ffa26e'),
+    keySpecular: Color3.FromHexString('#ffd2b2'),
+    keyIntensity: 1.95,
+    skyTop: Color3.FromHexString('#1d244c'),
+    skyUpper: Color3.FromHexString('#2a315e'),
+    skyMid: Color3.FromHexString('#915872'),
+    skyHorizon: Color3.FromHexString('#ffb07a'),
+    skyBelow: Color3.FromHexString('#bf7e70'),
+    cloudDiffuse: Color3.FromHexString('#ffd8c4'),
+    cloudEmissive: Color3.FromHexString('#593d4c'),
+    mistBase: Color3.FromHexString('#8b6c88'),
+    mistSun: Color3.FromHexString('#f0a886'),
+    mistAlphaScale: 0.95,
+  },
+  {
+    // Dia (12:00)
+    hour: 12.0,
+    clearColor: Color3.FromHexString('#9dcaf5'),
+    fogColor: Color3.FromHexString('#9dcaf5'),
+    fogDensity: 0.00085,
+    envIntensity: 0.52,
+    hemiDiffuse: Color3.FromHexString('#b8dcff'),
+    hemiGround: Color3.FromHexString('#5c594f'),
+    hemiIntensity: 1.05,
+    keyDiffuse: Color3.FromHexString('#fff6e3'),
+    keySpecular: Color3.FromHexString('#ffffff'),
+    keyIntensity: 3.65,
+    skyTop: Color3.FromHexString('#1a4ea6'),
+    skyUpper: Color3.FromHexString('#2768c7'),
+    skyMid: Color3.FromHexString('#4a91e8'),
+    skyHorizon: Color3.FromHexString('#a4d2fa'),
+    skyBelow: Color3.FromHexString('#7ca8cf'),
+    cloudDiffuse: Color3.FromHexString('#ffffff'),
+    cloudEmissive: Color3.FromHexString('#9cb6d4'),
+    mistBase: Color3.FromHexString('#8fb8e6'),
+    mistSun: Color3.FromHexString('#dceeff'),
+    mistAlphaScale: 0.72,
+  },
+  {
+    // Golden Hour (17:30 — abertura padrão)
+    hour: 17.5,
+    clearColor: new Color3(0.91, 0.61, 0.42),
+    fogColor: Color3.FromHexString('#e89b6b'),
+    fogDensity: 0.0014,
+    envIntensity: 0.342,
+    hemiDiffuse: Color3.FromHexString('#8c6bb1'),
+    hemiGround: Color3.FromHexString('#352538'),
+    hemiIntensity: 0.7695,
+    keyDiffuse: Color3.FromHexString('#ffaa55'),
+    keySpecular: Color3.FromHexString('#ffcc88'),
+    keyIntensity: 3.146,
+    skyTop: Color3.FromHexString('#2b1d42'),
+    skyUpper: Color3.FromHexString('#2b1d42'),
+    skyMid: Color3.FromHexString('#d96b43'),
+    skyHorizon: Color3.FromHexString('#ffbe76'),
+    skyBelow: Color3.FromHexString('#e89b6b'),
+    cloudDiffuse: Color3.FromHexString('#ffd6b3'),
+    cloudEmissive: Color3.FromHexString('#6b4735'),
+    mistBase: Color3.FromHexString('#d6805c'),
+    mistSun: Color3.FromHexString('#fabd7a'),
+    mistAlphaScale: 1.0,
+  },
+  {
+    // Crepúsculo (19:00)
+    hour: 19.0,
+    clearColor: Color3.FromHexString('#2d3559'),
+    fogColor: Color3.FromHexString('#2d3559'),
+    fogDensity: 0.0015,
+    envIntensity: 0.23,
+    hemiDiffuse: Color3.FromHexString('#526099'),
+    hemiGround: Color3.FromHexString('#1e2236'),
+    hemiIntensity: 0.60,
+    keyDiffuse: Color3.FromHexString('#778dc9'),
+    keySpecular: Color3.FromHexString('#a8bced'),
+    keyIntensity: 0.98,
+    skyTop: Color3.FromHexString('#0b1128'),
+    skyUpper: Color3.FromHexString('#121838'),
+    skyMid: Color3.FromHexString('#282552'),
+    skyHorizon: Color3.FromHexString('#6b476e'),
+    skyBelow: Color3.FromHexString('#2a3152'),
+    cloudDiffuse: Color3.FromHexString('#5a628a'),
+    cloudEmissive: Color3.FromHexString('#242645'),
+    mistBase: Color3.FromHexString('#293357'),
+    mistSun: Color3.FromHexString('#5c496e'),
+    mistAlphaScale: 0.80,
+  },
+  makeDayNightNightKeyframe(22.0),
+  makeDayNightNightKeyframe(24.0),
+];
+
+const ORBIT_EAST = new Vector3(-0.72, 0, 0.694).normalize();
+const ORBIT_ZENITH = (() => {
+  const raw = new Vector3(0.22, 0.94, 0.25);
+  const dot = Vector3.Dot(raw, ORBIT_EAST);
+  return raw.subtract(ORBIT_EAST.scale(dot)).normalize();
+})();
+
+function smoothstep01(t: number): number {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+function lerpColor3ToRef(a: Color3, b: Color3, t: number, out: Color3): void {
+  out.r = a.r + (b.r - a.r) * t;
+  out.g = a.g + (b.g - a.g) * t;
+  out.b = a.b + (b.b - a.b) * t;
+}
+
+export function computeNightFactor(timeOfDay: number): number {
+  const h = ((timeOfDay % 24) + 24) % 24;
+  if (h >= 18.25 || h <= 5.75) return 1.0;
+  if (h >= 6.25 && h <= 17.75) return 0.0;
+  if (h > 17.75 && h < 18.25) {
+    return smoothstep01((h - 17.75) / 0.5);
+  }
+  return 1.0 - smoothstep01((h - 5.75) / 0.5);
+}
+
+export function createEmptyDayNightState(): DayNightState {
+  return {
+    timeOfDay: 17.5,
+    nightFactor: 0,
+    sunDir: new Vector3(0.7, 0.13, -0.7),
+    moonDir: new Vector3(-0.7, -0.13, 0.7),
+    lightDir: new Vector3(-0.7, -0.2, 0.7),
+    lightOffset: new Vector3(70, 21, -70),
+    clearColor: new Color3(0.91, 0.61, 0.42),
+    fogColor: Color3.FromHexString('#e89b6b'),
+    fogDensity: 0.0014,
+    envIntensity: 0.342,
+    hemiDiffuse: Color3.FromHexString('#8c6bb1'),
+    hemiGround: Color3.FromHexString('#352538'),
+    hemiIntensity: 0.7695,
+    keyDiffuse: Color3.FromHexString('#ffaa55'),
+    keySpecular: Color3.FromHexString('#ffcc88'),
+    keyIntensity: 3.146,
+    skyTop: Color3.FromHexString('#2b1d42'),
+    skyUpper: Color3.FromHexString('#2b1d42'),
+    skyMid: Color3.FromHexString('#d96b43'),
+    skyHorizon: Color3.FromHexString('#ffbe76'),
+    skyBelow: Color3.FromHexString('#e89b6b'),
+    cloudDiffuse: Color3.FromHexString('#ffd6b3'),
+    cloudEmissive: Color3.FromHexString('#6b4735'),
+    mistBase: Color3.FromHexString('#d6805c'),
+    mistSun: Color3.FromHexString('#fabd7a'),
+    mistAlphaScale: 1.0,
+    starAlpha: 0,
+    sunGlowIntensity: 1.65,
+    moonGlowIntensity: 0.25,
+  };
+}
+
+export function evaluateDayNightState(rawHour: number, out: DayNightState): void {
+  const h = ((rawHour % 24) + 24) % 24;
+  out.timeOfDay = h;
+  out.nightFactor = computeNightFactor(h);
+
+  // Orbital elevation: 06:00 sunrise (0), 12:00 zenith (+1), 18:00 sunset (0), 00:00 moon zenith
+  const orbitAngle = ((h - 6.0) / 24.0) * Math.PI * 2.0;
+  const cosA = Math.cos(orbitAngle);
+  const sinA = Math.sin(orbitAngle);
+  out.sunDir.set(
+    ORBIT_EAST.x * cosA + ORBIT_ZENITH.x * sinA,
+    ORBIT_EAST.y * cosA + ORBIT_ZENITH.y * sinA,
+    ORBIT_EAST.z * cosA + ORBIT_ZENITH.z * sinA,
+  );
+  out.sunDir.normalize();
+  out.moonDir.set(-out.sunDir.x, -out.sunDir.y, -out.sunDir.z);
+
+  let k0 = DAY_NIGHT_KEYFRAMES[0];
+  let k1 = DAY_NIGHT_KEYFRAMES[DAY_NIGHT_KEYFRAMES.length - 1];
+  for (let i = 0; i < DAY_NIGHT_KEYFRAMES.length - 1; i++) {
+    if (h >= DAY_NIGHT_KEYFRAMES[i].hour && h <= DAY_NIGHT_KEYFRAMES[i + 1].hour) {
+      k0 = DAY_NIGHT_KEYFRAMES[i];
+      k1 = DAY_NIGHT_KEYFRAMES[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(1e-4, k1.hour - k0.hour);
+  const rawT = Math.max(0, Math.min(1, (h - k0.hour) / span));
+  let blend = rawT * rawT * (3 - 2 * rawT);
+  if (k0.hour === 5.5 && k1.hour === 12.0) {
+    blend = 1 - Math.pow(1 - rawT, 2.2);
+  } else if (k0.hour === 12.0 && k1.hour === 17.5) {
+    blend = Math.pow(rawT, 2.2);
+  }
+
+  lerpColor3ToRef(k0.clearColor, k1.clearColor, blend, out.clearColor);
+  lerpColor3ToRef(k0.fogColor, k1.fogColor, blend, out.fogColor);
+  out.fogDensity = k0.fogDensity + (k1.fogDensity - k0.fogDensity) * blend;
+  out.envIntensity = k0.envIntensity + (k1.envIntensity - k0.envIntensity) * blend;
+  lerpColor3ToRef(k0.hemiDiffuse, k1.hemiDiffuse, blend, out.hemiDiffuse);
+  lerpColor3ToRef(k0.hemiGround, k1.hemiGround, blend, out.hemiGround);
+  out.hemiIntensity = k0.hemiIntensity + (k1.hemiIntensity - k0.hemiIntensity) * blend;
+  lerpColor3ToRef(k0.keyDiffuse, k1.keyDiffuse, blend, out.keyDiffuse);
+  lerpColor3ToRef(k0.keySpecular, k1.keySpecular, blend, out.keySpecular);
+  out.keyIntensity = k0.keyIntensity + (k1.keyIntensity - k0.keyIntensity) * blend;
+  lerpColor3ToRef(k0.skyTop, k1.skyTop, blend, out.skyTop);
+  lerpColor3ToRef(k0.skyUpper, k1.skyUpper, blend, out.skyUpper);
+  lerpColor3ToRef(k0.skyMid, k1.skyMid, blend, out.skyMid);
+  lerpColor3ToRef(k0.skyHorizon, k1.skyHorizon, blend, out.skyHorizon);
+  lerpColor3ToRef(k0.skyBelow, k1.skyBelow, blend, out.skyBelow);
+  lerpColor3ToRef(k0.cloudDiffuse, k1.cloudDiffuse, blend, out.cloudDiffuse);
+  lerpColor3ToRef(k0.cloudEmissive, k1.cloudEmissive, blend, out.cloudEmissive);
+  lerpColor3ToRef(k0.mistBase, k1.mistBase, blend, out.mistBase);
+  lerpColor3ToRef(k0.mistSun, k1.mistSun, blend, out.mistSun);
+  out.mistAlphaScale = k0.mistAlphaScale + (k1.mistAlphaScale - k0.mistAlphaScale) * blend;
+
+  // DirectionalLight follows Sun by day and soft cool Moonlight by night, keeping relief shadows clean
+  const sunElev = out.sunDir.y;
+  const activeVec = sunElev >= 0 ? out.sunDir : out.moonDir;
+  const minElev = sunElev >= 0 ? 0.125 : 0.17;
+  const srcY = Math.max(minElev, activeVec.y);
+  const len = Math.hypot(activeVec.x, srcY, activeVec.z) || 1;
+  const srcX = activeVec.x / len;
+  const srcNormY = srcY / len;
+  const srcZ = activeVec.z / len;
+  out.lightDir.set(-srcX, -srcNormY, -srcZ);
+  out.lightOffset.set(srcX * 105.0, srcNormY * 105.0, srcZ * 105.0);
+
+  // Subtle intensity dip at exact horizon crossover so shadow handoff is seamless
+  const horizonFade = Math.min(1.0, Math.max(0.28, Math.abs(sunElev) / 0.055));
+  out.keyIntensity *= horizonFade;
+
+  const starRise = smoothstep01((out.nightFactor - 0.15) / 0.85);
+  out.starAlpha = starRise * 0.88;
+  out.sunGlowIntensity = sunElev >= -0.08 ? 1.45 + Math.max(0, 1 - sunElev * 1.4) * 0.45 : 0.0;
+  out.moonGlowIntensity = out.moonDir.y >= -0.08 ? 0.45 + out.nightFactor * 1.05 : 0.0;
+}
+
+function color3ToCssRgb(c: Color3): string {
+  const r = Math.max(0, Math.min(255, Math.round(c.r * 255)));
+  const g = Math.max(0, Math.min(255, Math.round(c.g * 255)));
+  const b = Math.max(0, Math.min(255, Math.round(c.b * 255)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+export function criarCeuPorDoSol(scene: Scene): {
+  mesh: Mesh;
+  updateGradient: (state: DayNightState) => void;
+} {
+  const skyTexture = new DynamicTexture('skyGrad', { width: 1, height: 128 }, scene, false);
   skyTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
   skyTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
   const ctx = skyTexture.getContext();
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  // CreateSphere (useOpenGLOrientationForUV = false) mapeia v=0 no topo (+Y), v=0.5 no horizonte e v=1.0 na base (-Y).
-  // Com update(false), y=0 da canvas vai direto para o topo (v=0) e y=256 para a base (v=1).
-  grad.addColorStop(0.0, '#2b1d42'); // Topo: roxo escuro
-  grad.addColorStop(0.38, '#2b1d42'); // Alto (~21° acima do horizonte): roxo escuro visível no enquadramento
-  grad.addColorStop(0.445, '#d96b43'); // Meio (~10° acima do horizonte): coral
-  grad.addColorStop(0.50, '#ffbe76'); // Horizonte (0°): dourado
-  grad.addColorStop(0.58, '#e89b6b'); // Base abaixo do horizonte
-  grad.addColorStop(1.0, '#e89b6b');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1, 256);
-  skyTexture.update(false);
+
+  const updateGradient = (state: DayNightState) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    // CreateSphere (useOpenGLOrientationForUV = false) mapeia v=0 no topo (+Y), v=0.5 no horizonte e v=1.0 na base (-Y).
+    grad.addColorStop(0.0, color3ToCssRgb(state.skyTop));
+    grad.addColorStop(0.38, color3ToCssRgb(state.skyUpper));
+    grad.addColorStop(0.445, color3ToCssRgb(state.skyMid));
+    grad.addColorStop(0.50, color3ToCssRgb(state.skyHorizon));
+    grad.addColorStop(0.58, color3ToCssRgb(state.skyBelow));
+    grad.addColorStop(1.0, color3ToCssRgb(state.skyBelow));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1, 128);
+    skyTexture.update(false);
+  };
+
+  const initialState = createEmptyDayNightState();
+  evaluateDayNightState(17.5, initialState);
+  updateGradient(initialState);
 
   const skyMat = new StandardMaterial('skyMat', scene);
   skyMat.emissiveTexture = skyTexture;
@@ -431,14 +779,118 @@ export function criarCeuPorDoSol(scene: Scene): Mesh {
   skyMat.backFaceCulling = false;
   skyMat.disableDepthWrite = true;
 
-  const skyDome = MeshBuilder.CreateSphere('skyDome', { diameter: 800, segments: 16 }, scene);
+  const skyDome = MeshBuilder.CreateSphere('skyDome', { diameter: 5600, segments: 16 }, scene);
   skyDome.material = skyMat;
   skyDome.parent = null; // CRÍTICO: parent DEVE ser null para que infiniteDistance funcione no Babylon.js!
   skyDome.infiniteDistance = true;
   skyDome.alwaysSelectAsActiveMesh = true;
   skyDome.applyFog = false;
   skyDome.isPickable = false;
-  return skyDome;
+  return { mesh: skyDome, updateGradient };
+}
+
+function criarEstrelasCeu(scene: Scene): { mesh: Mesh; mat: StandardMaterial } {
+  const starParts: Mesh[] = [];
+  const radius = 2600;
+  for (let i = 0; i < 150; i++) {
+    const u = ((Math.sin(i * 12.9898 + 1.23) * 43758.5453) % 1 + 1) % 1;
+    const v = ((Math.sin(i * 78.233 + 4.56) * 23421.6312) % 1 + 1) % 1;
+    const theta = u * Math.PI * 2;
+    // Upper sky band (8° to 76° elevation)
+    const sinPhi = 0.14 + v * 0.83;
+    const cosPhi = Math.sqrt(Math.max(0, 1 - sinPhi * sinPhi));
+    const sx = Math.cos(theta) * cosPhi * radius;
+    const sy = sinPhi * radius;
+    const sz = Math.sin(theta) * cosPhi * radius;
+
+    const starSize = i % 5 === 0 ? 11.5 : i % 2 === 0 ? 7.8 : 5.6;
+    const starQuad = MeshBuilder.CreatePlane(
+      `skyStar_${i}`,
+      { size: starSize, sideOrientation: Mesh.DOUBLESIDE },
+      scene,
+    );
+    starQuad.position.set(sx, sy, sz);
+    starQuad.lookAt(Vector3.Zero());
+    starQuad.rotation.z = u * Math.PI;
+    starParts.push(starQuad);
+  }
+
+  const starsMesh = Mesh.MergeMeshes(starParts, true, true, undefined, false, false)!;
+  starsMesh.name = 'skyNightStars';
+  const mat = new StandardMaterial('skyNightStarsMat', scene);
+  mat.emissiveColor = Color3.FromHexString('#dcebff');
+  mat.diffuseColor = Color3.Black();
+  mat.specularColor = Color3.Black();
+  mat.disableLighting = true;
+  mat.fogEnabled = false;
+  mat.disableDepthWrite = true;
+  mat.alpha = 0;
+  mat.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
+  starsMesh.material = mat;
+  starsMesh.parent = null;
+  starsMesh.infiniteDistance = true;
+  starsMesh.alwaysSelectAsActiveMesh = true;
+  starsMesh.applyFog = false;
+  starsMesh.isPickable = false;
+  starsMesh.receiveShadows = false;
+  starsMesh.alphaIndex = -10;
+  starsMesh.isVisible = false;
+  return { mesh: starsMesh, mat };
+}
+
+function criarSolELua(scene: Scene): {
+  sunMesh: Mesh;
+  sunMat: PBRMaterial;
+  moonMesh: Mesh;
+  moonMat: PBRMaterial;
+} {
+  const sunMat = new PBRMaterial('celestialSunMat', scene);
+  sunMat.unlit = true;
+  sunMat.albedoColor = Color3.FromHexString('#ffcf6e');
+  sunMat.emissiveColor = Color3.FromHexString('#ffcf6e');
+  sunMat.emissiveIntensity = 1.65;
+  sunMat.fogEnabled = false;
+  sunMat.backFaceCulling = true;
+
+  const sunMesh = MeshBuilder.CreateIcoSphere(
+    'celestialSun',
+    { radius: 82, subdivisions: 2 },
+    scene,
+  );
+  sunMesh.convertToFlatShadedMesh();
+  sunMesh.disableEdgesRendering();
+  sunMesh.material = sunMat;
+  sunMesh.parent = null;
+  sunMesh.infiniteDistance = false;
+  sunMesh.alwaysSelectAsActiveMesh = true;
+  sunMesh.applyFog = false;
+  sunMesh.isPickable = false;
+  sunMesh.receiveShadows = false;
+
+  const moonMat = new PBRMaterial('celestialMoonMat', scene);
+  moonMat.unlit = true;
+  moonMat.albedoColor = Color3.FromHexString('#cfe4ff');
+  moonMat.emissiveColor = Color3.FromHexString('#cfe4ff');
+  moonMat.emissiveIntensity = 1.35;
+  moonMat.fogEnabled = false;
+  moonMat.backFaceCulling = true;
+
+  const moonMesh = MeshBuilder.CreateIcoSphere(
+    'celestialMoon',
+    { radius: 62, subdivisions: 2 },
+    scene,
+  );
+  moonMesh.convertToFlatShadedMesh();
+  moonMesh.disableEdgesRendering();
+  moonMesh.material = moonMat;
+  moonMesh.parent = null;
+  moonMesh.infiniteDistance = false;
+  moonMesh.alwaysSelectAsActiveMesh = true;
+  moonMesh.applyFog = false;
+  moonMesh.isPickable = false;
+  moonMesh.receiveShadows = false;
+
+  return { sunMesh, sunMat, moonMesh, moonMat };
 }
 
 const blobShadowMatCache = new WeakMap<Scene, StandardMaterial>();
@@ -516,7 +968,7 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
   return plane;
 }
 
-function criarNuvensLowPoly(scene: Scene): Mesh | null {
+function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMaterial } | null {
   const cloudMat = new StandardMaterial('lowPolyCloudMat', scene);
   cloudMat.diffuseColor = Color3.FromHexString('#ffd6b3');
   cloudMat.emissiveColor = Color3.FromHexString('#6b4735');
@@ -581,8 +1033,10 @@ function criarNuvensLowPoly(scene: Scene): Mesh | null {
     mergedClouds.applyFog = false;
     mergedClouds.isPickable = false;
     mergedClouds.receiveShadows = false;
+    mergedClouds.alphaIndex = 0;
+    return { mesh: mergedClouds, mat: cloudMat };
   }
-  return mergedClouds;
+  return null;
 }
 
 const SKY_NOISE_MASK = 4095;
@@ -816,6 +1270,9 @@ function registerValleyHazeShaders() {
     varying vec2 vUv;
     uniform vec3 uSunDir;
     uniform vec3 uCamPos;
+    uniform vec3 uMistBaseColor;
+    uniform vec3 uMistSunColor;
+    uniform float uAlphaScale;
     uniform float uTime;
     uniform float uLayerAlpha;
     uniform float uWarmBias;
@@ -865,17 +1322,12 @@ function registerValleyHazeShaders() {
       float wisp = fbmHaze(ringCoord * 1.45);
       float softBand = mix(0.62, 1.15, wisp);
 
-      // Warm sunset golden-coral valley mist
-      vec3 coolValleyBlue = vec3(0.84, 0.50, 0.36);
-      vec3 sunlitMist = vec3(0.98, 0.74, 0.48);
+      // Dynamic day/night valley mist driven by atmospheric keyframes
       float sunScatter = clamp(pow(sunDot, 2.2) * 0.75 + uWarmBias * 0.18, 0.0, 1.0);
-      vec3 mistCol = mix(coolValleyBlue, sunlitMist, sunScatter);
-      mistCol += vec3(0.24, 0.16, 0.08) * pow(sunDot, 6.0);
+      vec3 mistCol = mix(uMistBaseColor, uMistSunColor, sunScatter);
+      mistCol += uMistSunColor * (0.24 * pow(sunDot, 6.0) + 0.14 * smoothstep(0.25, 0.72, v));
 
-      // Soft top sheen so upper mist strata catch bright golden horizon haze
-      mistCol += vec3(0.14, 0.10, 0.06) * smoothstep(0.25, 0.72, v);
-
-      float alpha = clamp(heightProfile * softBand * uLayerAlpha, 0.0, 0.52);
+      float alpha = clamp(heightProfile * softBand * uLayerAlpha * uAlphaScale, 0.0, 0.52);
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mistCol, alpha);
     }
@@ -896,12 +1348,27 @@ function createValleyHazeMaterial(
     { vertex: 'valleyHaze', fragment: 'valleyHaze' },
     {
       attributes: ['position', 'uv'],
-      uniforms: ['world', 'worldViewProjection', 'uSunDir', 'uCamPos', 'uTime', 'uLayerAlpha', 'uWarmBias', 'uPhaseOffset'],
+      uniforms: [
+        'world',
+        'worldViewProjection',
+        'uSunDir',
+        'uCamPos',
+        'uMistBaseColor',
+        'uMistSunColor',
+        'uAlphaScale',
+        'uTime',
+        'uLayerAlpha',
+        'uWarmBias',
+        'uPhaseOffset',
+      ],
       needAlphaBlending: true,
     },
   );
   mat.setVector3('uSunDir', SUN_DIR);
   mat.setVector3('uCamPos', new Vector3(0, 2, -5));
+  mat.setColor3('uMistBaseColor', Color3.FromHexString('#d6805c'));
+  mat.setColor3('uMistSunColor', Color3.FromHexString('#fabd7a'));
+  mat.setFloat('uAlphaScale', 1.0);
   mat.setFloat('uTime', 0);
   mat.setFloat('uLayerAlpha', layerAlpha);
   mat.setFloat('uWarmBias', warmBias);
@@ -1435,7 +1902,7 @@ function createCircuitSponsorStripTexture(
   tex.wrapV = Texture.CLAMP_ADDRESSMODE;
   tex.uScale = uScale;
   tex.anisotropicFilteringLevel = maxAniso;
-  tex.update(true);
+  tex.update(false);
   return tex;
 }
 
@@ -2290,18 +2757,22 @@ export function buildDrivingWorld(
     colliderCount++;
   };
 
-  // 1. Céu gradiente Low Poly Pôr-do-Sol + nuvens 3D facetadas
-  // skyDome e nuvens NÃO devem ter parent (parent = null) para que infiniteDistance funcione
-  // perfeitamente no Babylon.js e acompanhe a câmera em qualquer setor do circuito (~3.7 km).
-  const skyDome = criarCeuPorDoSol(scene);
+  // 1. Céu gradiente dinâmico Dia/Noite + estrelas noturnas + nuvens 3D facetadas + Sol e Lua low-poly
+  // skyDome, nuvens e estrelas NÃO devem ter parent (parent = null) para infiniteDistance funcionar no Babylon.js.
+  const skyResult = criarCeuPorDoSol(scene);
+  const skyDome = skyResult.mesh;
   skyDome.parent = null;
-  freezeStaticSubtree(skyDome, { freezeMaterials: true, freezeBounds: true });
+  freezeStaticSubtree(skyDome, { freezeMaterials: false, freezeBounds: true });
   const skyMat: ShaderMaterial | null = null;
-  const cloudsMesh = criarNuvensLowPoly(scene);
-  if (cloudsMesh) {
-    cloudsMesh.parent = null;
-    freezeStaticSubtree(cloudsMesh, { freezeMaterials: true, freezeBounds: true });
+  const cloudsResult = criarNuvensLowPoly(scene);
+  if (cloudsResult) {
+    cloudsResult.mesh.parent = null;
+    freezeStaticSubtree(cloudsResult.mesh, { freezeMaterials: false, freezeBounds: true });
   }
+  const starsResult = criarEstrelasCeu(scene);
+  starsResult.mesh.parent = null;
+  freezeStaticSubtree(starsResult.mesh, { freezeMaterials: false, freezeBounds: true });
+  const celestialBodies = criarSolELua(scene);
 
   // Dense road centerline lookup for terrain recessing & off-road placement
   const roadSamples = getSpacedCurvePoints(700);
@@ -4512,7 +4983,7 @@ export function buildDrivingWorld(
   // Low-poly faceted 30m Jersey concrete safety barrier generated via Blender CLI
   loadGrandstandThinPart('gsBarrier', 'grandstand_jersey_barrier.glb', {
     localPos: new Vector3(0, 0.02, -5.7),
-    localYaw: -Math.PI / 2,
+    localYaw: Math.PI / 2,
     onMeshesReady: (meshes) => {
       for (const m of meshes) {
         if (m.name.includes('Body') && m.material instanceof PBRMaterial) {
@@ -4527,7 +4998,7 @@ export function buildDrivingWorld(
   // Low-poly 3D diamond-lattice debris catch-fence generated via Blender CLI
   loadGrandstandThinPart('gsFence', 'grandstand_fence.glb', {
     localPos: new Vector3(0, 1.07, -5.7),
-    localYaw: -Math.PI / 2,
+    localYaw: Math.PI / 2,
     shadowGen: shadowGenerator,
   });
 
@@ -4686,20 +5157,37 @@ export function buildDrivingWorld(
   pitWallSponsorMat.metallic = 0.08;
   pitWallSponsorMat.maxSimultaneousLights = 2;
 
-  const pitSponsorFascia = MeshBuilder.CreateBox('pitSponsorFascia', { width: 0.86, height: 0.98, depth: 61.6 }, scene);
+  const pitWallFaceUV = [
+    new Vector4(0, 0, 1, 1),
+    new Vector4(1, 1, 0, 0),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+  ];
+  const pitSponsorFascia = MeshBuilder.CreateBox(
+    'pitSponsorFascia',
+    { width: 61.6, height: 0.98, depth: 0.86, faceUV: pitWallFaceUV },
+    scene,
+  );
   pitSponsorFascia.parent = pitWall;
   pitSponsorFascia.position.set(0, 0.02, 0);
+  pitSponsorFascia.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
   pitSponsorFascia.material = pitWallSponsorMat;
   pitSponsorFascia.receiveShadows = true;
   registerShadowZone(9.4, 12, 92, [pitWall], true);
 
-  // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall
+  // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall (leaning toward track -X)
   SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
     .then((result) => {
       const rootMesh = result.meshes[0];
       if (rootMesh) {
-        rootMesh.parent = pitWall;
-        rootMesh.position.set(0, 0.67, 0);
+        const pitFenceHolder = new TransformNode('pitWall_fenceHolder', scene);
+        pitFenceHolder.parent = pitWall;
+        pitFenceHolder.position.set(0, 0.67, 0);
+        pitFenceHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+        rootMesh.parent = pitFenceHolder;
+        rootMesh.position.set(0, 0, 0);
         for (const m of result.meshes) {
           if (m.material && 'maxSimultaneousLights' in m.material) {
             (m.material as any).maxSimultaneousLights = 2;
@@ -4736,9 +5224,23 @@ export function buildDrivingWorld(
     wWallAnchor.parent = worldRoot;
     wWallAnchor.position.set(-10.8, wy + 0.55, seg.zCenter);
 
-    const wWall = MeshBuilder.CreateBox(`${seg.name}_body`, { width: 0.68, height: 1.1, depth: seg.depth }, scene);
+    const wWallU = seg.uScale / 4;
+    const wWallFaceUV = [
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(wWallU, 1, 0, 0),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+    ];
+    const wWall = MeshBuilder.CreateBox(
+      `${seg.name}_body`,
+      { width: seg.depth, height: 1.1, depth: 0.68, faceUV: wWallFaceUV },
+      scene,
+    );
     wWall.parent = wWallAnchor;
     wWall.position.set(0, 0, 0);
+    wWall.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
     wWall.material = pitWallSponsorMat;
     wWall.receiveShadows = true;
     pitSponsorMeshes.push(wWall);
@@ -4757,7 +5259,6 @@ export function buildDrivingWorld(
           const wFenceHolder = new TransformNode(`${seg.name}_fenceHolder`, scene);
           wFenceHolder.parent = wWallAnchor;
           wFenceHolder.position.set(0, 0.65, 0);
-          wFenceHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
           rootMesh.parent = wFenceHolder;
           rootMesh.position.set(0, 0, 0);
           for (const m of result.meshes) {
@@ -5415,7 +5916,8 @@ export function buildDrivingWorld(
       const dz = b.z - a.z;
       const segLen = Math.max(1.0, Math.hypot(dx, dz));
       const railYaw = Math.atan2(dx, dz);
-      const barrierYaw = side > 0 ? railYaw + Math.PI : railYaw;
+      // Local +X (Jersey sponsor fascia, catch-fence overhang, W-beam face) maps to -(rxDir, rzDir) at railYaw
+      const barrierYaw = side > 0 ? railYaw : railYaw + Math.PI;
       const curv = (a.curv + b.curv) * 0.5;
       const isPit = a.isPit || b.isPit;
 
@@ -6420,11 +6922,72 @@ export function buildDrivingWorld(
   freezeStaticSubtree(worldRoot, { freezeMaterials: true, freezeBounds: true });
   freezeStaticSubtree(colliderRoot, { freezeMaterials: false, freezeBounds: true });
 
+  const CELESTIAL_DIST = 2350;
+  let lastSkyGradientHour = -999;
+  const updateCelestialPositions = (state: DayNightState, camPos: Vector3) => {
+    const sunVis = state.sunDir.y > -0.14;
+    celestialBodies.sunMesh.isVisible = sunVis;
+    if (sunVis) {
+      celestialBodies.sunMesh.position.set(
+        camPos.x + state.sunDir.x * CELESTIAL_DIST,
+        camPos.y + state.sunDir.y * CELESTIAL_DIST,
+        camPos.z + state.sunDir.z * CELESTIAL_DIST,
+      );
+    }
+    const moonVis = state.moonDir.y > -0.14;
+    celestialBodies.moonMesh.isVisible = moonVis;
+    if (moonVis) {
+      celestialBodies.moonMesh.position.set(
+        camPos.x + state.moonDir.x * CELESTIAL_DIST,
+        camPos.y + state.moonDir.y * CELESTIAL_DIST,
+        camPos.z + state.moonDir.z * CELESTIAL_DIST,
+      );
+    }
+  };
+
+  const skyAtmosphere: SkyAtmosphereController = {
+    update: (state: DayNightState, camPos: Vector3, forceSkyRedraw = false) => {
+      const hourDiff = Math.abs(state.timeOfDay - lastSkyGradientHour);
+      const wrapDiff = Math.min(hourDiff, 24 - hourDiff);
+      if (forceSkyRedraw || lastSkyGradientHour < 0 || wrapDiff >= 0.015) {
+        skyResult.updateGradient(state);
+        lastSkyGradientHour = state.timeOfDay;
+      }
+
+      if (cloudsResult) {
+        cloudsResult.mat.diffuseColor.copyFrom(state.cloudDiffuse);
+        cloudsResult.mat.emissiveColor.copyFrom(state.cloudEmissive);
+      }
+
+      starsResult.mat.alpha = state.starAlpha;
+      starsResult.mesh.isVisible = state.starAlpha > 0.01;
+
+      celestialBodies.sunMat.emissiveIntensity = state.sunGlowIntensity;
+      celestialBodies.moonMat.emissiveIntensity = state.moonGlowIntensity;
+      bridgeAmberMat.emissiveIntensity = 0.5 + state.nightFactor * 2.5;
+
+      for (let i = 0; i < hazeMats.length; i++) {
+        hazeMats[i].setVector3('uSunDir', state.sunDir);
+        hazeMats[i].setColor3('uMistBaseColor', state.mistBase);
+        hazeMats[i].setColor3('uMistSunColor', state.mistSun);
+        hazeMats[i].setFloat('uAlphaScale', state.mistAlphaScale);
+      }
+
+      updateCelestialPositions(state, camPos);
+    },
+    updateCelestialPositions,
+  };
+
+  const initialSkyState = createEmptyDayNightState();
+  evaluateDayNightState(17.5, initialSkyState);
+  skyAtmosphere.update(initialSkyState, new Vector3(0, 2, -5), true);
+
   return {
     waterTex,
     waterBumpTex,
     skyMat,
     hazeMats,
+    skyAtmosphere,
     shadowCasters,
     colliderCount,
     destructibleWorld,

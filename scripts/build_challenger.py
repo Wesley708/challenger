@@ -196,13 +196,12 @@ def create_materials():
         emission=(0.88, 0.90, 0.94),
         emission_strength=0.65,
     )
-    # Rich fiery orange-red halo LED matching VISÃO TRASEIRA
     mats["taillight_lamp"] = make_material(
         "Lamp_Taillight",
-        base_color=(0.52, 0.030, 0.005),
+        base_color=(0.45, 0.012, 0.005),
         metallic=0.04,
-        roughness=0.18,
-        emission=(1.0, 0.12, 0.015),
+        roughness=0.16,
+        emission=(0.95, 0.035, 0.008),
         emission_strength=1.55,
     )
     mats["tail_matte_black"] = make_material(
@@ -429,7 +428,7 @@ def build_body_and_panels(mats, root):
             for j in range(len(grid[i]) - 1):
                 v1, v2 = grid[i][j], grid[i][j + 1]
                 v3, v4 = grid[i + 1][j + 1], grid[i + 1][j]
-                bm.faces.new((v1, v2, v3, v4) if sign > 0 else (v4, v3, v2, v1))
+                bm.faces.new((v4, v3, v2, v1) if sign > 0 else (v1, v2, v3, v4))
 
     for sign in (1.0, -1.0):
         build_side_section(front_stations, sign, rocker_only=False)
@@ -446,7 +445,7 @@ def build_body_and_panels(mats, root):
             grid.append(vrow)
         for i in range(len(grid) - 1):
             for j in range(len(CENTER_DECK_X) - 1):
-                f = bm.faces.new((grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]))
+                f = bm.faces.new((grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]))
                 f.material_index = 1 if j in (1, 3) else 0
 
     # Front nose header (follows V-nose sweep cleanly from swept edge back to hood seam y=-2.26)
@@ -510,7 +509,7 @@ def build_body_and_panels(mats, root):
             bm.verts.new(Vector((sign * 0.780, nose_sweep_y(0.780) + 0.032, 0.662))),
             bm.verts.new(Vector((sign * p_n["hw_shoulder"], y_sh + 0.032, p_n["z_shoulder"] - 0.118))),
         ]
-        f_cu = bm.faces.new(ch_up if sign > 0 else list(reversed(ch_up)))
+        f_cu = bm.faces.new(list(reversed(ch_up)) if sign > 0 else ch_up)
         f_cu.material_index = 0
 
         ch_lo = [
@@ -541,21 +540,21 @@ def build_body_and_panels(mats, root):
         trunk_rows.append(row)
     build_center_deck(trunk_rows)
 
-    # Rear tail fascia: crimson upper trunk lip (z=0.818..0.90), recessed matte-black tail pocket (0.618..0.818), sleek bumper & diffuser
-    tail_top_x = [-p_tail["hw_crown"], -0.74, 0.74, p_tail["hw_crown"]]
-    tail_mid_x = [-p_tail["hw_mid"], -0.74, 0.74, p_tail["hw_mid"]]
-    tail_bot_x = [-p_tail["hw_sill"], -0.73, 0.73, p_tail["hw_sill"]]
+    # Rear tail fascia: curved crimson upper trunk lip (z=0.818..0.90), recessed matte-black tail pocket (0.618..0.818), open lower diffuser pocket
+    tail_top_x = [-p_tail["hw_crown"], -0.74, -0.715, -0.50, -0.25, 0.0, 0.25, 0.50, 0.715, 0.74, p_tail["hw_crown"]]
+    tail_mid_x = [-p_tail["hw_mid"], -0.74, -0.715, -0.50, -0.25, 0.0, 0.25, 0.50, 0.715, 0.74, p_tail["hw_mid"]]
+    tail_bot_x = [-p_tail["hw_sill"], -0.74, -0.715, -0.50, -0.25, 0.0, 0.25, 0.50, 0.715, 0.74, p_tail["hw_sill"]]
 
     tail_v_top = [
         bm.verts.new(Vector((x, tail_sweep_y(x), p_tail["z_crown_edge"] - (0.015 if abs(x) <= 0.67 else 0.0))))
         for x in tail_top_x
     ]
     tail_v_lip = [
-        bm.verts.new(Vector((x, tail_sweep_y(x), 0.818)))
+        bm.verts.new(Vector((x, tail_sweep_y(x) - (0.022 if abs(x) <= 0.72 else 0.0), 0.818)))
         for x in tail_mid_x
     ]
     tail_v_hi = [
-        bm.verts.new(Vector((x, tail_sweep_y(x), 0.618)))
+        bm.verts.new(Vector((x, tail_sweep_y(x) - (0.022 if abs(x) <= 0.72 else 0.0), 0.618)))
         for x in tail_mid_x
     ]
     tail_v_mid = [
@@ -566,20 +565,36 @@ def build_body_and_panels(mats, root):
         bm.verts.new(Vector((x, tail_sweep_y(x) - 0.050, p_tail["z_sill"] - 0.03)))
         for x in tail_bot_x
     ]
+    tail_v_bk_top = [
+        bm.verts.new(Vector((x, tail_sweep_y(x) - 0.220, 0.435)))
+        for x in tail_mid_x
+    ]
+    tail_v_bk_bot = [
+        bm.verts.new(Vector((x, tail_sweep_y(x) - 0.220, 0.220)))
+        for x in tail_mid_x
+    ]
 
-    for j in range(len(tail_top_x) - 1):
+    n_tail = len(tail_top_x)
+    for j in range(n_tail - 1):
+        in_pocket = 1 <= j <= n_tail - 3
         # Upper crimson trunk lip across full width under ducktail spoiler
-        f0 = bm.faces.new((tail_v_top[j], tail_v_lip[j], tail_v_lip[j + 1], tail_v_top[j + 1]))
+        f0 = bm.faces.new((tail_v_top[j], tail_v_top[j + 1], tail_v_lip[j + 1], tail_v_lip[j]))
         f0.material_index = 0
-        # Recessed tail pocket (center matte black; outer corners crimson)
-        f1 = bm.faces.new((tail_v_lip[j], tail_v_hi[j], tail_v_hi[j + 1], tail_v_lip[j + 1]))
-        f1.material_index = 2 if j == 1 else 0
+        # Recessed tail pocket (center matte black cavity; outer corners crimson)
+        f1 = bm.faces.new((tail_v_lip[j], tail_v_lip[j + 1], tail_v_hi[j + 1], tail_v_hi[j]))
+        f1.material_index = 2 if in_pocket else 0
         # Lower crimson bumper band
-        f2 = bm.faces.new((tail_v_hi[j], tail_v_mid[j], tail_v_mid[j + 1], tail_v_hi[j + 1]))
+        f2 = bm.faces.new((tail_v_hi[j], tail_v_hi[j + 1], tail_v_mid[j + 1], tail_v_mid[j]))
         f2.material_index = 0
-        # Diffuser pocket cutout
-        f3 = bm.faces.new((tail_v_mid[j], tail_v_bot[j], tail_v_bot[j + 1], tail_v_mid[j + 1]))
-        f3.material_index = 2 if j == 1 else 0
+        # Outer painted rear bumper corner cheeks OR recessed dark bulkhead well behind diffuser/exhausts
+        if j == 0 or j == n_tail - 2:
+            f3 = bm.faces.new((tail_v_mid[j], tail_v_mid[j + 1], tail_v_bot[j + 1], tail_v_bot[j]))
+            f3.material_index = 0
+        else:
+            f3_ceil = bm.faces.new((tail_v_mid[j], tail_v_mid[j + 1], tail_v_bk_top[j + 1], tail_v_bk_top[j]))
+            f3_ceil.material_index = 2
+            f3_back = bm.faces.new((tail_v_bk_top[j], tail_v_bk_top[j + 1], tail_v_bk_bot[j + 1], tail_v_bk_bot[j]))
+            f3_back.material_index = 2
 
     for sign in (1.0, -1.0):
         yc_cr = tail_sweep_y(p_tail["hw_crown"])
@@ -657,10 +672,10 @@ def build_body_and_panels(mats, root):
             for j in range(len(dgrid[i]) - 1):
                 v1, v2 = dgrid[i][j], dgrid[i][j + 1]
                 v3, v4 = dgrid[i + 1][j + 1], dgrid[i + 1][j]
-                f = dbm.faces.new((v1, v2, v3, v4) if sign > 0 else (v4, v3, v2, v1))
+                f = dbm.faces.new((v4, v3, v2, v1) if sign > 0 else (v1, v2, v3, v4))
                 f.material_index = 1 if j >= 4 else 0
 
-        for end_idx, flip in [(0, sign < 0), (-1, sign > 0)]:
+        for end_idx, flip in [(0, sign > 0), (-1, sign < 0)]:
             row = dgrid[end_idx]
             f = dbm.faces.new(row if flip else list(reversed(row)))
             f.material_index = 1
@@ -721,7 +736,7 @@ def build_body_and_panels(mats, root):
 
     for i in range(len(hgrid) - 1):
         for j in range(len(hood_x) - 1):
-            f = hbm.faces.new((hgrid[i][j], hgrid[i + 1][j], hgrid[i + 1][j + 1], hgrid[i][j + 1]))
+            f = hbm.faces.new((hgrid[i][j], hgrid[i][j + 1], hgrid[i + 1][j + 1], hgrid[i + 1][j]))
             f.material_index = 1 if j in (2, 4) else 0
 
     bmesh.ops.recalc_face_normals(hbm, faces=hbm.faces)
@@ -787,7 +802,7 @@ def build_body_and_panels(mats, root):
             is_rear_glass = (i >= 2) and (2 <= j <= 6)
             if is_rear_glass:
                 continue
-            f = rbm.faces.new((rgrid[i][j], rgrid[i + 1][j], rgrid[i + 1][j + 1], rgrid[i][j + 1]))
+            f = rbm.faces.new((rgrid[i][j], rgrid[i][j + 1], rgrid[i + 1][j + 1], rgrid[i + 1][j]))
             f.material_index = 1 if (i < 2 and j in (3, 5)) else 0
 
     # A-pillars connecting front roof corners down to cowl corners cleanly
@@ -799,7 +814,7 @@ def build_body_and_panels(mats, root):
         v_cowl = rbm.verts.new(p_cowl)
         v_cowl_in = rbm.verts.new(p_cowl_in)
         f = rbm.faces.new(
-            (v_cowl, v_cowl_in, v_top_in, v_top) if sign > 0 else (v_top, v_top_in, v_cowl_in, v_cowl)
+            (v_top, v_top_in, v_cowl_in, v_cowl) if sign > 0 else (v_cowl, v_cowl_in, v_top_in, v_top)
         )
         f.material_index = 0
 
@@ -808,7 +823,7 @@ def build_body_and_panels(mats, root):
         v_q_bot = rbm.verts.new(Vector((sign * p092["hw_crown"], 0.88, p092["z_crown_edge"])))
         v_112_out = rgrid[4][0] if sign < 0 else rgrid[4][-1]
         f_sail = rbm.faces.new(
-            (v_q_mid, v_q_bot, v_112_out) if sign > 0 else (v_112_out, v_q_bot, v_q_mid)
+            (v_112_out, v_q_bot, v_q_mid) if sign > 0 else (v_q_mid, v_q_bot, v_112_out)
         )
         f_sail.material_index = 0
 
@@ -1007,71 +1022,198 @@ def build_body_and_panels(mats, root):
     # Painted Bumper Bar w/ Stripes, Lower Intake & Chin Splitter
     # -----------------------------------------------------------------------
     gr_bm = bmesh.new()
-    # Curved/swept dark backing following nose sweep
-    gb_xs = [-0.78, -0.38, 0.0, 0.38, 0.78]
+    # Solid closed recessed dark backing slab behind twin headlight bays & center grille
+    gb_xs = [-0.785, -0.38, 0.0, 0.38, 0.785]
     for j in range(len(gb_xs) - 1):
         x0, x1 = gb_xs[j], gb_xs[j + 1]
-        y0, y1 = nose_sweep_y(x0) + 0.068, nose_sweep_y(x1) + 0.068
-        v0 = gr_bm.verts.new(Vector((x0, y0, 0.468)))
-        v1 = gr_bm.verts.new(Vector((x1, y1, 0.468)))
-        v2 = gr_bm.verts.new(Vector((x1, y1, 0.662)))
-        v3 = gr_bm.verts.new(Vector((x0, y0, 0.662)))
-        gr_bm.faces.new((v0, v3, v2, v1))
+        yf0, yf1 = nose_sweep_y(x0) + 0.056, nose_sweep_y(x1) + 0.056
+        yb0, yb1 = yf0 + 0.020, yf1 + 0.020
+        f0 = gr_bm.verts.new(Vector((x0, yf0, 0.468)))
+        f1 = gr_bm.verts.new(Vector((x1, yf1, 0.468)))
+        f2 = gr_bm.verts.new(Vector((x1, yf1, 0.662)))
+        f3 = gr_bm.verts.new(Vector((x0, yf0, 0.662)))
+        b0 = gr_bm.verts.new(Vector((x0, yb0, 0.468)))
+        b1 = gr_bm.verts.new(Vector((x1, yb1, 0.468)))
+        b2 = gr_bm.verts.new(Vector((x1, yb1, 0.662)))
+        b3 = gr_bm.verts.new(Vector((x0, yb0, 0.662)))
+        gr_bm.faces.new((f0, f1, f2, f3))
+        gr_bm.faces.new((b0, b3, b2, b1))
+        gr_bm.faces.new((f3, f2, b2, b3))
+        gr_bm.faces.new((b0, b1, f1, f0))
+        if j == 0:
+            gr_bm.faces.new((b0, f0, f3, b3))
+        if j == len(gb_xs) - 2:
+            gr_bm.faces.new((f1, b1, b2, f2))
     bmesh.ops.recalc_face_normals(gr_bm, faces=gr_bm.faces)
     link_mesh("FrontGrille_Backing", gr_bm, mats["trim_dark"], parent=body_group)
 
-    # Horizontal dark grille slats inside center grille opening
+    # Swept 3D split-grille horizontal slats following nose_sweep_y(x) + mesh pocket dividers
     sl_bm = bmesh.new()
-    for sz in (0.495, 0.528, 0.562, 0.596, 0.630):
+    slat_xs = [-0.365, -0.18, 0.0, 0.18, 0.365]
+    for sz in (0.492, 0.526, 0.562, 0.598, 0.634):
+        s_grid = []
+        s_prof = [(0.052, -0.0045), (0.032, -0.0025), (0.032, 0.0045), (0.052, 0.0035)]
+        for sx in slat_xs:
+            sy = nose_sweep_y(sx)
+            s_grid.append([sl_bm.verts.new(Vector((sx, sy + dy, sz + dz))) for dy, dz in s_prof])
+        for i in range(len(s_grid) - 1):
+            for j in range(4):
+                jn = (j + 1) % 4
+                sl_bm.faces.new((s_grid[i][j], s_grid[i][jn], s_grid[i + 1][jn], s_grid[i + 1][j]))
+    for vx, vw in [(-0.372, 0.022), (-0.185, 0.010), (0.0, 0.024), (0.185, 0.010), (0.372, 0.022)]:
         res = bmesh.ops.create_cube(sl_bm, size=1.0)
-        bmesh.ops.scale(sl_bm, vec=(0.74, 0.028, 0.010), verts=res["verts"])
-        bmesh.ops.translate(sl_bm, vec=(0.0, nose_sweep_y(0.0) + 0.048, sz), verts=res["verts"])
-    # Subtle vertical center divider & outer bucket frames
-    for vx in (-0.37, 0.0, 0.37):
-        res = bmesh.ops.create_cube(sl_bm, size=1.0)
-        bmesh.ops.scale(sl_bm, vec=(0.022, 0.036, 0.185), verts=res["verts"])
-        bmesh.ops.translate(sl_bm, vec=(vx, nose_sweep_y(vx) + 0.048, 0.564), verts=res["verts"])
-    link_mesh("FrontGrille_Slats", sl_bm, mats["trim_dark"], parent=body_group)
+        bmesh.ops.scale(sl_bm, vec=(vw, 0.032, 0.184), verts=res["verts"])
+        bmesh.ops.translate(sl_bm, vec=(vx, nose_sweep_y(vx) + 0.044, 0.564), verts=res["verts"])
+    bmesh.ops.recalc_face_normals(sl_bm, faces=sl_bm.faces)
+    link_mesh("FrontGrille_Slats", sl_bm, mats["chassis"], parent=body_group)
 
-    # Dark anodized grille perimeter surround (NO bright silver rectangle!)
+    # Dark anodized grille perimeter surround + brushed-aluminum split-grille trim & R/T badge
     add_trim_tube(
         "Trim_GrilleBezel",
         [
-            (-0.785, nose_sweep_y(0.785) + 0.035, 0.468),
-            (0.0, nose_sweep_y(0.0) + 0.035, 0.468),
-            (0.785, nose_sweep_y(0.785) + 0.035, 0.468),
-            (0.780, nose_sweep_y(0.780) + 0.035, 0.662),
-            (0.0, nose_sweep_y(0.0) + 0.035, 0.662),
-            (-0.780, nose_sweep_y(0.780) + 0.035, 0.662),
-            (-0.785, nose_sweep_y(0.785) + 0.035, 0.468),
+            (-0.785, nose_sweep_y(0.785) + 0.032, 0.468),
+            (0.0, nose_sweep_y(0.0) + 0.032, 0.468),
+            (0.785, nose_sweep_y(0.785) + 0.032, 0.468),
+            (0.780, nose_sweep_y(0.780) + 0.032, 0.662),
+            (0.0, nose_sweep_y(0.0) + 0.032, 0.662),
+            (-0.780, nose_sweep_y(0.780) + 0.032, 0.662),
+            (-0.785, nose_sweep_y(0.785) + 0.032, 0.468),
         ],
         radius=0.013,
         mat=mats["trim_dark"],
     )
 
-    # Quad 14-sided (crisp round low-poly) Headlights tucked tightly under front brow
+    badge_bm = bmesh.new()
+    for vx in (-0.372, 0.372):
+        res = bmesh.ops.create_cube(badge_bm, size=1.0)
+        bmesh.ops.scale(badge_bm, vec=(0.006, 0.014, 0.168), verts=res["verts"])
+        bmesh.ops.translate(badge_bm, vec=(vx, nose_sweep_y(vx) + 0.030, 0.564), verts=res["verts"])
+    c_bar = bmesh.ops.create_cube(badge_bm, size=1.0)
+    bmesh.ops.scale(c_bar, vec=(0.105, 0.014, 0.014), verts=c_bar["verts"])
+    bmesh.ops.translate(c_bar, vec=(0.0, nose_sweep_y(0.0) + 0.028, 0.564), verts=c_bar["verts"])
+    for f in badge_bm.faces:
+        f.material_index = 0
+    rt_badge = bmesh.ops.create_cube(badge_bm, size=1.0)
+    bmesh.ops.scale(rt_badge, vec=(0.048, 0.014, 0.014), verts=rt_badge["verts"])
+    bmesh.ops.translate(rt_badge, vec=(0.245, nose_sweep_y(0.245) + 0.028, 0.564), verts=rt_badge["verts"])
+    for v in rt_badge["verts"]:
+        for f in badge_bm.faces:
+            if v in f.verts:
+                f.material_index = 1
+    bmesh.ops.recalc_face_normals(badge_bm, faces=badge_bm.faces)
+    link_mesh("FrontGrille_Badge", badge_bm, [mats["chrome"], mats["caliper_red"]], parent=body_group)
+
+    # Quad Angel-Eye LED Halo Headlights (24-seg smooth rings, chrome reflector bowls & L-hook DRL blades)
     hl_lamp_bm = bmesh.new()
     hl_bezel_bm = bmesh.new()
-    for hx in (-0.645, -0.495, 0.495, 0.645):
-        hy = nose_sweep_y(hx) + 0.044
-        hz = 0.564
+
+    def add_oriented_halo_ring(bm_target, cx, cy, cz, yaw_tilt, r_out, r_in, depth, segs=24, mat_idx=0):
+        vy_f = -depth * 0.5
+        vy_b = depth * 0.5
+        vo_f, vo_b, vi_f, vi_b = [], [], [], []
+        ct, st = math.cos(yaw_tilt), math.sin(yaw_tilt)
+        for k in range(segs):
+            a = 2.0 * math.pi * k / segs
+            px = math.cos(a)
+            pz = math.sin(a)
+            for rx, ry_l, rz, lst in [
+                (r_out * px, vy_f, r_out * pz, vo_f),
+                (r_out * px, vy_b, r_out * pz, vo_b),
+                (r_in * px, vy_f, r_in * pz, vi_f),
+                (r_in * px, vy_b, r_in * pz, vi_b),
+            ]:
+                wx = cx + rx * ct - ry_l * st
+                wy = cy + rx * st + ry_l * ct
+                wz = cz + rz
+                lst.append(bm_target.verts.new(Vector((wx, wy, wz))))
+        for k in range(segs):
+            kn = (k + 1) % segs
+            faces = [
+                bm_target.faces.new((vo_f[k], vo_f[kn], vi_f[kn], vi_f[k])),
+                bm_target.faces.new((vo_b[k], vi_b[k], vi_b[kn], vo_b[kn])),
+                bm_target.faces.new((vo_f[k], vo_b[k], vo_b[kn], vo_f[kn])),
+                bm_target.faces.new((vi_f[k], vi_f[kn], vi_b[kn], vi_b[k])),
+            ]
+            for face in faces:
+                face.material_index = mat_idx
+
+    pod_specs = [
+        (-0.652, 0.068, 0.058, 0.047, 0.036, 0.025),
+        (-0.490, 0.062, 0.052, 0.041, 0.033, 0.022),
+        (0.490, 0.062, 0.052, 0.041, 0.033, 0.022),
+        (0.652, 0.068, 0.058, 0.047, 0.036, 0.025),
+    ]
+    for hx, r_cup, r_ho, r_hi, r_sh, r_pr in pod_specs:
+        hy = nose_sweep_y(hx) + 0.040
+        hz = 0.568
         yaw_tilt = -math.atan(2.0 * 0.088 * hx / (0.92 * 0.92))
 
-        res = bmesh.ops.create_cone(
-            hl_bezel_bm, cap_ends=False, segments=14, radius1=0.060, radius2=0.064, depth=0.036
+        # 1. Dark recessed outer barrel housing cup + smoked backing disc (mat_idx = 0)
+        add_oriented_halo_ring(hl_bezel_bm, hx, hy + 0.005, hz, yaw_tilt, r_cup, r_ho + 0.001, 0.036, segs=24, mat_idx=0)
+        bowl = bmesh.ops.create_cone(
+            hl_bezel_bm, cap_ends=True, segments=24, radius1=r_ho + 0.004, radius2=r_ho, depth=0.012
         )
-        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=res["verts"])
-        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_tilt, 3, "Z"), verts=res["verts"])
-        bmesh.ops.translate(hl_bezel_bm, vec=(hx, hy, hz), verts=res["verts"])
+        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=bowl["verts"])
+        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_tilt, 3, "Z"), verts=bowl["verts"])
+        bmesh.ops.translate(hl_bezel_bm, vec=(hx, hy + 0.019, hz), verts=bowl["verts"])
 
-        res2 = bmesh.ops.create_cone(
-            hl_lamp_bm, cap_ends=True, segments=14, radius1=0.052, radius2=0.049, depth=0.020
+        # 2. Stepped polished chrome reflector cone bowl inside halo (mat_idx = 2)
+        add_oriented_halo_ring(hl_bezel_bm, hx, hy + 0.011, hz, yaw_tilt, r_hi + 0.001, r_sh - 0.001, 0.012, segs=24, mat_idx=2)
+
+        # 3. Machined aluminum projector shroud collar around center lens (mat_idx = 1)
+        add_oriented_halo_ring(hl_bezel_bm, hx, hy + 0.005, hz, yaw_tilt, r_sh, r_pr + 0.001, 0.016, segs=24, mat_idx=1)
+
+        # 4. Sculpted dark-matte aggressive angry-eyelid upper brow cap (mat_idx = 0)
+        brow_cap = bmesh.ops.create_cube(hl_bezel_bm, size=1.0)
+        bmesh.ops.scale(hl_bezel_bm, vec=(r_cup * 1.95, 0.026, 0.016), verts=brow_cap["verts"])
+        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-6.0 if hx > 0 else 6.0), 3, "Y"), verts=brow_cap["verts"])
+        bmesh.ops.rotate(hl_bezel_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_tilt, 3, "Z"), verts=brow_cap["verts"])
+        bmesh.ops.translate(hl_bezel_bm, vec=(hx, hy - 0.004, hz + r_cup * 0.90), verts=brow_cap["verts"])
+
+        # 5. Crisp 24-segment glowing Angel-Eye LED Halo Ring (HeadlightLamps)
+        add_oriented_halo_ring(hl_lamp_bm, hx, hy - 0.003, hz, yaw_tilt, r_ho, r_hi, 0.014, segs=24, mat_idx=0)
+
+        # 6. Convex faceted LED projector jewel lens dome inside the shroud collar
+        proj = bmesh.ops.create_cone(
+            hl_lamp_bm, cap_ends=True, segments=18, radius1=r_pr, radius2=r_pr * 0.72, depth=0.016
         )
-        bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=res2["verts"])
-        bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_tilt, 3, "Z"), verts=res2["verts"])
-        bmesh.ops.translate(hl_lamp_bm, vec=(hx, hy + 0.008, hz), verts=res2["verts"])
+        bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=proj["verts"])
+        bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_tilt, 3, "Z"), verts=proj["verts"])
+        bmesh.ops.translate(hl_lamp_bm, vec=(hx, hy + 0.001, hz), verts=proj["verts"])
 
-    link_mesh("Headlight_Bezels", hl_bezel_bm, mats["cast_alu"], parent=body_group, smooth_angle_deg=42)
+    # Continuous wrap-around L-hook LED DRL light-blade under each twin-halo housing
+    for sign in (1.0, -1.0):
+        drl_pts = [
+            Vector((sign * 0.422, nose_sweep_y(0.422) + 0.034, 0.486)),
+            Vector((sign * 0.568, nose_sweep_y(0.568) + 0.034, 0.486)),
+            Vector((sign * 0.720, nose_sweep_y(0.720) + 0.034, 0.488)),
+            Vector((sign * 0.742, nose_sweep_y(0.742) + 0.034, 0.514)),
+        ]
+        if sign < 0:
+            drl_pts = list(reversed(drl_pts))
+        vf_b, vf_t, vb_b, vb_t = [], [], [], []
+        for p in drl_pts:
+            vf_b.append(hl_lamp_bm.verts.new(p + Vector((0, 0, -0.0042))))
+            vf_t.append(hl_lamp_bm.verts.new(p + Vector((0, 0, 0.0042))))
+            vb_b.append(hl_lamp_bm.verts.new(p + Vector((0, 0.012, -0.0042))))
+            vb_t.append(hl_lamp_bm.verts.new(p + Vector((0, 0.012, 0.0042))))
+        for i in range(len(drl_pts) - 1):
+            hl_lamp_bm.faces.new((vf_b[i], vf_b[i + 1], vf_t[i + 1], vf_t[i]))
+            hl_lamp_bm.faces.new((vf_t[i], vf_t[i + 1], vb_t[i + 1], vb_t[i]))
+            hl_lamp_bm.faces.new((vb_b[i], vb_b[i + 1], vf_b[i + 1], vf_b[i]))
+            hl_lamp_bm.faces.new((vb_t[i], vb_t[i + 1], vb_b[i + 1], vb_b[i]))
+        hl_lamp_bm.faces.new((vf_b[0], vf_t[0], vb_t[0], vb_b[0]))
+        hl_lamp_bm.faces.new((vf_t[-1], vf_b[-1], vb_b[-1], vb_t[-1]))
+
+    bmesh.ops.recalc_face_normals(hl_bezel_bm, faces=hl_bezel_bm.faces)
+    bmesh.ops.recalc_face_normals(hl_lamp_bm, faces=hl_lamp_bm.faces)
+    link_mesh(
+        "Headlight_Bezels",
+        hl_bezel_bm,
+        [mats["trim_dark"], mats["cast_alu"], mats["chrome"]],
+        parent=body_group,
+        smooth_angle_deg=42,
+    )
     link_mesh("HeadlightLamps", hl_lamp_bm, mats["headlight_lamp"], parent=body_group, smooth_angle_deg=42)
 
     # Painted Front Bumper Bar + Twin Center Stripes (z = 0.378..0.468)
@@ -1080,7 +1222,7 @@ def build_body_and_panels(mats, root):
     pts_prof = [
         (0.065, -0.044),
         (0.014, -0.044),
-        (-0.004, 0.000),
+        (-0.006, 0.000),
         (0.014, 0.044),
         (0.065, 0.044),
     ]
@@ -1101,7 +1243,7 @@ def build_body_and_panels(mats, root):
     bmesh.ops.recalc_face_normals(bm_b, faces=bm_b.faces)
     link_mesh("FrontBumper_Fascia", bm_b, [mats["paint"], mats["stripe"]], parent=body_group, smooth_angle_deg=34)
 
-    # Clean Wide Trapezoidal Lower Air Intake + Flanking Crimson Corners + Sculpted Chin Splitter
+    # Clean Wide Trapezoidal Lower Air Intake + Brake-Cooling Corner Ducts + Sculpted Chin Splitter w/ Winglets
     sp_lip_bm = bmesh.new()
     for sign in (1.0, -1.0):
         v_t_in = sp_lip_bm.verts.new(Vector((sign * 0.54, nose_sweep_y(0.54) + 0.032, 0.378)))
@@ -1111,6 +1253,13 @@ def build_body_and_panels(mats, root):
         f_lv = sp_lip_bm.faces.new((v_t_in, v_b_in, v_b_out, v_t_out) if sign > 0 else (v_t_out, v_b_out, v_b_in, v_t_in))
         f_lv.material_index = 1
 
+        d_in_t = sp_lip_bm.verts.new(Vector((sign * 0.60, nose_sweep_y(0.60) + 0.038, 0.354)))
+        d_out_t = sp_lip_bm.verts.new(Vector((sign * 0.79, nose_sweep_y(0.79) + 0.038, 0.354)))
+        d_out_b = sp_lip_bm.verts.new(Vector((sign * 0.80, nose_sweep_y(0.80) + 0.044, 0.270)))
+        d_in_b = sp_lip_bm.verts.new(Vector((sign * 0.64, nose_sweep_y(0.64) + 0.044, 0.270)))
+        f_duct = sp_lip_bm.faces.new((d_in_t, d_in_b, d_out_b, d_out_t) if sign > 0 else (d_out_t, d_out_b, d_in_b, d_in_t))
+        f_duct.material_index = 0
+
     v_il_t = sp_lip_bm.verts.new(Vector((-0.54, nose_sweep_y(0.54) + 0.062, 0.380)))
     v_ir_t = sp_lip_bm.verts.new(Vector((0.54, nose_sweep_y(0.54) + 0.062, 0.380)))
     v_ir_b = sp_lip_bm.verts.new(Vector((0.62, nose_sweep_y(0.62) + 0.068, 0.248)))
@@ -1118,16 +1267,16 @@ def build_body_and_panels(mats, root):
     f_in = sp_lip_bm.faces.new((v_il_t, v_il_b, v_ir_b, v_ir_t))
     f_in.material_index = 0
     for lz in (0.290, 0.335):
-        sl_l = sp_lip_bm.verts.new(Vector((-0.57, nose_sweep_y(0.57) + 0.046, lz)))
-        sl_r = sp_lip_bm.verts.new(Vector((0.57, nose_sweep_y(0.57) + 0.046, lz)))
-        sl_r2 = sp_lip_bm.verts.new(Vector((0.57, nose_sweep_y(0.57) + 0.062, lz - 0.010)))
-        sl_l2 = sp_lip_bm.verts.new(Vector((-0.57, nose_sweep_y(0.57) + 0.062, lz - 0.010)))
+        sl_l = sp_lip_bm.verts.new(Vector((-0.57, nose_sweep_y(0.57) + 0.042, lz)))
+        sl_r = sp_lip_bm.verts.new(Vector((0.57, nose_sweep_y(0.57) + 0.042, lz)))
+        sl_r2 = sp_lip_bm.verts.new(Vector((0.57, nose_sweep_y(0.57) + 0.060, lz - 0.010)))
+        sl_l2 = sp_lip_bm.verts.new(Vector((-0.57, nose_sweep_y(0.57) + 0.060, lz - 0.010)))
         f_slat = sp_lip_bm.faces.new((sl_l, sl_l2, sl_r2, sl_r))
         f_slat.material_index = 0
 
-    # Sleek satin-black chin splitter wrapping cleanly around the front lower lip
-    spl_xs = [-0.90, -0.70, -0.36, 0.0, 0.36, 0.70, 0.90]
-    spl_prof = [(0.095, 0.214), (-0.028, 0.216), (-0.034, 0.244), (0.095, 0.252)]
+    # Sleek satin-black chin splitter wrapping cleanly around the front lower lip + corner winglets
+    spl_xs = [-0.905, -0.70, -0.36, 0.0, 0.36, 0.70, 0.905]
+    spl_prof = [(0.095, 0.214), (-0.036, 0.216), (-0.042, 0.244), (0.095, 0.252)]
     spl_grid = []
     for x in spl_xs:
         yc = nose_sweep_y(x) + 0.008
@@ -1141,6 +1290,10 @@ def build_body_and_panels(mats, root):
     f_sl.material_index = 0
     f_sr = sp_lip_bm.faces.new(spl_grid[-1])
     f_sr.material_index = 0
+    for sign in (1.0, -1.0):
+        wg = bmesh.ops.create_cube(sp_lip_bm, size=1.0)
+        bmesh.ops.scale(sp_lip_bm, vec=(0.018, 0.125, 0.068), verts=wg["verts"])
+        bmesh.ops.translate(sp_lip_bm, vec=(sign * 0.902, nose_sweep_y(0.902) + 0.034, 0.260), verts=wg["verts"])
 
     bmesh.ops.recalc_face_normals(sp_lip_bm, faces=sp_lip_bm.faces)
     link_mesh("FrontSplitter_Lip", sp_lip_bm, [mats["trim_dark"], mats["paint"]], parent=body_group, smooth_angle_deg=34)
@@ -1148,34 +1301,64 @@ def build_body_and_panels(mats, root):
     # -----------------------------------------------------------------------
     # Wide Trapezoidal Matte-Black Rear Diffuser Valance + Dual Wide Chrome Exhausts
     # -----------------------------------------------------------------------
+    # Matte-Black Lower Rear Diffuser with Open Exhaust Pockets & Vertical Strakes
+    # -----------------------------------------------------------------------
     diff_bm = bmesh.new()
-    d_xs = [-0.76, -0.64, 0.64, 0.76]
-    d_prof = [(-0.24, 0.218), (-0.018, 0.218), (0.015, 0.375), (-0.012, 0.435), (-0.24, 0.435)]
-    dgrid = []
-    for idx_dx, x in enumerate(d_xs):
-        yc = tail_sweep_y(x) - 0.030
-        row = []
-        for dy, dz in d_prof:
-            px = x * 0.87 if (idx_dx in (0, 3) and dz > 0.35) else x
-            row.append(diff_bm.verts.new(Vector((px, yc + dy, dz))))
-        dgrid.append(row)
-    for i in range(len(dgrid) - 1):
-        for j in range(len(d_prof)):
-            jn = (j + 1) % len(d_prof)
-            diff_bm.faces.new((dgrid[i][j], dgrid[i][jn], dgrid[i + 1][jn], dgrid[i + 1][j]))
-    diff_bm.faces.new(list(reversed(dgrid[0])))
-    diff_bm.faces.new(dgrid[-1])
+
+    def build_diff_strip(xs_strip, prof):
+        dgrid = []
+        for idx_dx, x in enumerate(xs_strip):
+            yc = tail_sweep_y(x) - 0.024
+            row = []
+            for dy, dz in prof:
+                px = x * 0.90 if (abs(x) > 0.72 and dz > 0.35 and dy > -0.05) else x
+                row.append(diff_bm.verts.new(Vector((px, yc + dy, dz))))
+            dgrid.append(row)
+        for i in range(len(dgrid) - 1):
+            for j in range(len(prof)):
+                jn = (j + 1) % len(prof)
+                diff_bm.faces.new((dgrid[i][j], dgrid[i][jn], dgrid[i + 1][jn], dgrid[i + 1][j]))
+        diff_bm.faces.new(list(reversed(dgrid[0])))
+        diff_bm.faces.new(dgrid[-1])
+
+    # 1. Full-width upper diffuser brow above exhaust openings (z = 0.354..0.436)
+    brow_xs = [-0.75, -0.648, -0.360, 0.0, 0.360, 0.648, 0.75]
+    brow_prof = [(-0.20, 0.354), (-0.008, 0.354), (0.010, 0.388), (-0.004, 0.436), (-0.20, 0.436)]
+    build_diff_strip(brow_xs, brow_prof)
+
+    # 2. Center lower diffuser tray (|x| <= 0.360, z = 0.205..0.354)
+    center_xs = [-0.360, -0.180, 0.0, 0.180, 0.360]
+    center_prof = [(-0.20, 0.205), (-0.014, 0.205), (0.004, 0.354), (-0.20, 0.354)]
+    build_diff_strip(center_xs, center_prof)
+
+    # 3. Left & right outer corner spats (|x| in [0.648, 0.77], tucked seamlessly inside painted rear corner)
+    for spat_xs in ([-0.77, -0.648], [0.648, 0.77]):
+        spat_prof = [(-0.18, 0.212), (-0.016, 0.212), (0.002, 0.354), (-0.18, 0.354)]
+        build_diff_strip(spat_xs, spat_prof)
+
+    # 4. Recessed pocket backing behind exhaust tips (y = tail_sweep_y - 0.19, strictly clear of tips)
+    for pkt_xs in ([-0.648, -0.360], [0.360, 0.648]):
+        pkt_prof = [(-0.21, 0.210), (-0.165, 0.210), (-0.165, 0.356), (-0.21, 0.356)]
+        build_diff_strip(pkt_xs, pkt_prof)
+
+    # 5. Four sharp aero diffuser strake fins flush with lower tray edge (no dangling stubs below tray)
+    for fx in (-0.26, -0.09, 0.09, 0.26):
+        yc = tail_sweep_y(fx) - 0.024
+        fin = bmesh.ops.create_cube(diff_bm, size=1.0)
+        bmesh.ops.scale(diff_bm, vec=(0.018, 0.175, 0.146), verts=fin["verts"])
+        bmesh.ops.translate(diff_bm, vec=(fx, yc - 0.094, 0.278), verts=fin["verts"])
+
     bmesh.ops.recalc_face_normals(diff_bm, faces=diff_bm.faces)
     link_mesh("RearDiffuser_MatteBlack", diff_bm, mats["tail_matte_black"], parent=body_group, smooth_angle_deg=34)
 
-    # Twin Wide Chamfered Rectangular Chrome Exhaust Tips (1 per side, matching reference!)
+    # Twin Wide Chamfered Rectangular Chrome Exhaust Tips (centered cleanly in open diffuser pockets)
     rtip_bm = bmesh.new()
     rbore_bm = bmesh.new()
     for sign in (1.0, -1.0):
         cx = sign * 0.505
         cy = tail_sweep_y(cx) - 0.006
         cz = 0.285
-        w_out, h_out = 0.220, 0.086
+        w_out, h_out = 0.214, 0.084
         c_out = 0.018
         outer_loop = [
             (-w_out * 0.5 + c_out, -h_out * 0.5),
@@ -1187,12 +1370,12 @@ def build_body_and_panels(mats, root):
             (-w_out * 0.5, h_out * 0.5 - c_out),
             (-w_out * 0.5, -h_out * 0.5 + c_out),
         ]
-        wall = 0.013
+        wall = 0.012
         inner_loop = [
             (px - math.copysign(wall, px), pz - math.copysign(wall, pz)) for px, pz in outer_loop
         ]
-        y_back = cy - 0.14
-        y_front = cy + 0.015
+        y_back = cy - 0.145
+        y_front = cy + 0.036
 
         ring_of = [rtip_bm.verts.new(Vector((cx + px, y_front, cz + pz))) for px, pz in outer_loop]
         ring_ob = [rtip_bm.verts.new(Vector((cx + px, y_back, cz + pz))) for px, pz in outer_loop]
@@ -1207,44 +1390,82 @@ def build_body_and_panels(mats, root):
             rtip_bm.faces.new((ring_if[k], ring_ib[k], ring_ib[kn], ring_if[kn]))
 
         bore_box = bmesh.ops.create_cube(rbore_bm, size=1.0)
-        bmesh.ops.scale(rbore_bm, vec=(w_out - wall * 2.2, 0.10, h_out - wall * 2.2), verts=bore_box["verts"])
-        bmesh.ops.translate(rbore_bm, vec=(cx, cy - 0.05, cz), verts=bore_box["verts"])
+        bmesh.ops.scale(rbore_bm, vec=(w_out - wall * 2.2, 0.11, h_out - wall * 2.2), verts=bore_box["verts"])
+        bmesh.ops.translate(rbore_bm, vec=(cx, cy - 0.065, cz), verts=bore_box["verts"])
 
     bmesh.ops.recalc_face_normals(rtip_bm, faces=rtip_bm.faces)
     link_mesh("Exhaust_RearDualTips", rtip_bm, mats["chrome"], parent=body_group, smooth_angle_deg=40)
     link_mesh("Exhaust_RearDualBores", rbore_bm, mats["tail_matte_black"], parent=body_group)
 
     # -----------------------------------------------------------------------
-    # Recessed Matte-Black Rear Fascia Panel + Crisp Halo-Style Orange-Red Taillights
+    # Curved Recessed Rear Fascia Panel + Split Quad-Halo Challenger LED Taillights
     # -----------------------------------------------------------------------
     tail_pivot = create_empty("TailPanel_Root", (0.0, 2.415, 0.718), body_group)
     tail_pivot.rotation_euler = Euler((math.radians(2.0), 0.0, 0.0), "XYZ")
 
+    def tail_dy(x):
+        return tail_sweep_y(x) - 2.415
+
+    def add_curved_slab(bm_target, xs, y0_off, y1_off, z0, z1, bevel_z=0.0):
+        grid_f = []
+        grid_b = []
+        for idx_s, x in enumerate(xs):
+            ym = tail_dy(x)
+            zb0, zb1 = z0, z1
+            if bevel_z > 0.0 and (idx_s == 0 or idx_s == len(xs) - 1):
+                zb0 += bevel_z
+                zb1 -= bevel_z
+            f_bot = bm_target.verts.new(Vector((x, ym + y1_off, zb0)))
+            f_top = bm_target.verts.new(Vector((x, ym + y1_off, zb1)))
+            b_bot = bm_target.verts.new(Vector((x, ym + y0_off, zb0)))
+            b_top = bm_target.verts.new(Vector((x, ym + y0_off, zb1)))
+            grid_f.append((f_bot, f_top))
+            grid_b.append((b_bot, b_top))
+        for i in range(len(xs) - 1):
+            fb0, ft0 = grid_f[i]
+            fb1, ft1 = grid_f[i + 1]
+            bb0, bt0 = grid_b[i]
+            bb1, bt1 = grid_b[i + 1]
+            bm_target.faces.new((fb0, fb1, ft1, ft0))  # Rear facing (+Y)
+            bm_target.faces.new((bb1, bb0, bt0, bt1))  # Front facing (-Y)
+            bm_target.faces.new((ft0, ft1, bt1, bt0))  # Top
+            bm_target.faces.new((bb0, bb1, fb1, fb0))  # Bottom
+        bm_target.faces.new((grid_b[0][0], grid_b[0][1], grid_f[0][1], grid_f[0][0]))
+        bm_target.faces.new((grid_f[-1][0], grid_f[-1][1], grid_b[-1][1], grid_b[-1][0]))
+
     tp_bm = bmesh.new()
-    for sx, sy, sz, lx, ly, lz in [
-        (1.52, 0.022, 0.204, 0.0, -0.010, 0.0),
-        (1.56, 0.032, 0.020, 0.0, -0.002, 0.096),
-        (1.56, 0.032, 0.020, 0.0, -0.002, -0.096),
-        (0.024, 0.032, 0.212, -0.768, -0.002, 0.0),
-        (0.024, 0.032, 0.212, 0.768, -0.002, 0.0),
-        (0.24, 0.026, 0.188, 0.0, -0.002, 0.0),
-    ]:
-        res = bmesh.ops.create_cube(tp_bm, size=1.0)
-        bmesh.ops.scale(tp_bm, vec=(sx, sy, sz), verts=res["verts"])
-        bmesh.ops.translate(tp_bm, vec=(lx, ly, lz), verts=res["verts"])
-    link_mesh("TailPanel_MatteBlack", tp_bm, mats["tail_matte_black"], parent=tail_pivot)
+    full_xs = [-0.736, -0.52, -0.26, 0.0, 0.26, 0.52, 0.736]
+    # Recessed matte-black backing plate seated cleanly inside the -0.022 body cavity
+    add_curved_slab(tp_bm, full_xs, -0.020, -0.010, -0.098, 0.098)
+    # Sculpted top & bottom outer surround bezel frame
+    add_curved_slab(tp_bm, full_xs, -0.012, 0.004, 0.078, 0.098)
+    add_curved_slab(tp_bm, full_xs, -0.012, 0.004, -0.098, -0.078)
+    # Outer left & right end bezels
+    add_curved_slab(tp_bm, [-0.738, -0.712], -0.012, 0.004, -0.098, 0.098)
+    add_curved_slab(tp_bm, [0.712, 0.738], -0.012, 0.004, -0.098, 0.098)
+    # Center bridge + vertical split struts between inner and outer racetrack pods
+    add_curved_slab(tp_bm, [-0.118, 0.0, 0.118], -0.012, 0.003, -0.094, 0.094)
+    add_curved_slab(tp_bm, [-0.432, -0.408], -0.012, 0.003, -0.080, 0.080)
+    add_curved_slab(tp_bm, [0.408, 0.432], -0.012, 0.003, -0.080, 0.080)
+    bmesh.ops.recalc_face_normals(tp_bm, faces=tp_bm.faces)
+    link_mesh("TailPanel_MatteBlack", tp_bm, mats["tail_matte_black"], parent=tail_pivot, smooth_angle_deg=32)
 
     sc_bm = bmesh.new()
-    for cx in (-0.430, 0.430):
-        res = bmesh.ops.create_cube(sc_bm, size=1.0)
-        bmesh.ops.scale(sc_bm, vec=(0.535, 0.012, 0.140), verts=res["verts"])
-        bmesh.ops.translate(sc_bm, vec=(cx, 0.002, 0.0), verts=res["verts"])
-    link_mesh("TailLens_DarkCore", sc_bm, mats["tail_smoked_lens"], parent=tail_pivot)
+    # Curved smoked polycarbonate lens beds for inner + outer bays on each side
+    for bay_xs in (
+        [-0.712, -0.57, -0.432],
+        [-0.408, -0.26, -0.118],
+        [0.118, 0.26, 0.408],
+        [0.432, 0.57, 0.712],
+    ):
+        add_curved_slab(sc_bm, bay_xs, -0.010, -0.001, -0.078, 0.078)
+    bmesh.ops.recalc_face_normals(sc_bm, faces=sc_bm.faces)
+    link_mesh("TailLens_DarkCore", sc_bm, mats["tail_smoked_lens"], parent=tail_pivot, smooth_angle_deg=32)
 
-    def add_chamfered_rect_ring(bm_target, cx, y_pos, width, height, bar_t, depth, chamfer=0.018):
+    def add_curved_racetrack_ring(bm_target, cx, width, height, bar_t, y_back_off, y_front_off, chamfer=0.016):
         hw = width * 0.5
         hh = height * 0.5
-        c = min(chamfer, hw * 0.25, hh * 0.35)
+        c = min(chamfer, hw * 0.28, hh * 0.36)
         outer_pts = [
             (-hw + c, -hh),
             (hw - c, -hh),
@@ -1266,13 +1487,11 @@ def build_body_and_panels(mats, root):
             (-hw + bar_t, hh - bar_t - ci),
             (-hw + bar_t, -hh + bar_t + ci),
         ]
-        y_f = y_pos + depth * 0.5
-        y_b = y_pos - depth * 0.5
 
-        vo_f = [bm_target.verts.new(Vector((cx + px, y_f, pz))) for px, pz in outer_pts]
-        vo_b = [bm_target.verts.new(Vector((cx + px, y_b, pz))) for px, pz in outer_pts]
-        vi_f = [bm_target.verts.new(Vector((cx + px, y_f, pz))) for px, pz in inner_pts]
-        vi_b = [bm_target.verts.new(Vector((cx + px, y_b, pz))) for px, pz in inner_pts]
+        vo_f = [bm_target.verts.new(Vector((cx + px, tail_dy(cx + px) + y_front_off, pz))) for px, pz in outer_pts]
+        vo_b = [bm_target.verts.new(Vector((cx + px, tail_dy(cx + px) + y_back_off, pz))) for px, pz in outer_pts]
+        vi_f = [bm_target.verts.new(Vector((cx + px, tail_dy(cx + px) + y_front_off, pz))) for px, pz in inner_pts]
+        vi_b = [bm_target.verts.new(Vector((cx + px, tail_dy(cx + px) + y_back_off, pz))) for px, pz in inner_pts]
 
         n = len(outer_pts)
         for k in range(n):
@@ -1282,11 +1501,11 @@ def build_body_and_panels(mats, root):
             bm_target.faces.new((vi_f[k], vi_b[k], vi_b[kn], vi_f[kn]))
 
     tl_bm = bmesh.new()
-    for cx in (-0.430, 0.430):
-        add_chamfered_rect_ring(tl_bm, cx, 0.012, 0.535, 0.140, 0.024, 0.018, chamfer=0.020)
-        add_chamfered_rect_ring(tl_bm, cx, 0.010, 0.305, 0.054, 0.012, 0.014, chamfer=0.008)
+    # Quad split racetrack LED halo loops (2 per side) curved flush inside recessed rear panel
+    for pod_cx in (-0.568, -0.268, 0.268, 0.568):
+        add_curved_racetrack_ring(tl_bm, pod_cx, 0.252, 0.124, 0.020, -0.002, 0.008, chamfer=0.017)
     bmesh.ops.recalc_face_normals(tl_bm, faces=tl_bm.faces)
-    link_mesh("TaillightLamps", tl_bm, mats["taillight_lamp"], parent=tail_pivot)
+    link_mesh("TaillightLamps", tl_bm, mats["taillight_lamp"], parent=tail_pivot, smooth_angle_deg=35)
 
     # Flush, subtle front & rear side markers
     mk_bm = bmesh.new()
@@ -1366,7 +1585,7 @@ def build_body_and_panels(mats, root):
                 for j in range(len(wgrid[i]) - 1):
                     v1, v2 = wgrid[i][j], wgrid[i][j + 1]
                     v3, v4 = wgrid[i + 1][j + 1], wgrid[i + 1][j]
-                    f = wb_bm.faces.new((v1, v2, v3, v4) if sign > 0 else (v4, v3, v2, v1))
+                    f = wb_bm.faces.new((v4, v3, v2, v1) if sign > 0 else (v1, v2, v3, v4))
                     f.material_index = 1 if j == 0 else 0
 
     # Side rocker skirts bridging smoothly between front and rear flares
@@ -1390,7 +1609,7 @@ def build_body_and_panels(mats, root):
             for j in range(len(sgrid[i]) - 1):
                 v1, v2 = sgrid[i][j], sgrid[i][j + 1]
                 v3, v4 = sgrid[i + 1][j + 1], sgrid[i + 1][j]
-                f = wb_bm.faces.new((v1, v2, v3, v4) if sign > 0 else (v4, v3, v2, v1))
+                f = wb_bm.faces.new((v4, v3, v2, v1) if sign > 0 else (v1, v2, v3, v4))
                 f.material_index = 0
 
     bmesh.ops.recalc_face_normals(wb_bm, faces=wb_bm.faces)
@@ -1612,7 +1831,7 @@ def build_chassis_engine_drivetrain(mats, root):
                 Vector((sign * 0.32, 1.38, 0.41)),
                 Vector((sign * 0.40, 1.68, 0.28)),
                 Vector((sign * 0.48, 1.88, 0.270)),
-                Vector((sign * 0.54, 2.30, 0.278)),
+                Vector((sign * 0.505, 2.28, 0.285)),
             ],
             radius=0.026,
             segs=6,

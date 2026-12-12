@@ -1892,64 +1892,92 @@ def build_body_and_panels(mats, root):
             kn = (k + 1) % len(vr)
             add_clean_quad(hl_bez_bm, vr[k], vb[k], vb[kn], vr[kn], 0, flip=flip)
 
-        # Internal blacked-out optical divider fin separating inner & outer LED projectors
-        div_fin = bmesh.ops.create_cube(hl_bez_bm, size=1.0)
-        bmesh.ops.scale(hl_bez_bm, vec=(0.012, 0.024, 0.056), verts=div_fin["verts"])
-        bmesh.ops.rotate(hl_bez_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(sign * -18), 3, "Z"), verts=div_fin["verts"])
-        bmesh.ops.translate(hl_bez_bm, vec=(sign * 0.568, nose_sweep_y(0.568) + 0.028, 0.634), verts=div_fin["verts"])
+        # Internal blacked-out optical divider fins & metallic chrome projector shrouds (mat_idx=2)
+        for fx, fz in [(0.518, 0.630), (0.610, 0.644)]:
+            div_fin = bmesh.ops.create_cube(hl_bez_bm, size=1.0)
+            bmesh.ops.scale(hl_bez_bm, vec=(0.010, 0.022, 0.054), verts=div_fin["verts"])
+            bmesh.ops.rotate(hl_bez_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(sign * -16), 3, "Z"), verts=div_fin["verts"])
+            bmesh.ops.translate(hl_bez_bm, vec=(sign * fx, nose_sweep_y(fx) + 0.028, fz), verts=div_fin["verts"])
 
-        # 2. Sleek Hockey-Stick White LED DRL Signature + Upper Glint + Crisp Recessed Projectors
-        def add_led_blade(p_a, p_b, width_z=0.0075, depth_y=0.010):
-            va0 = hl_lamp_bm.verts.new(p_a + Vector((0, 0, -width_z * 0.5)))
-            va1 = hl_lamp_bm.verts.new(p_a + Vector((0, 0, width_z * 0.5)))
-            vb0 = hl_lamp_bm.verts.new(p_b + Vector((0, 0, -width_z * 0.5)))
-            vb1 = hl_lamp_bm.verts.new(p_b + Vector((0, 0, width_z * 0.5)))
-            va0_r = hl_lamp_bm.verts.new(p_a + Vector((-sign * 0.006, depth_y, -width_z * 0.5)))
-            va1_r = hl_lamp_bm.verts.new(p_a + Vector((-sign * 0.006, depth_y, width_z * 0.5)))
-            vb0_r = hl_lamp_bm.verts.new(p_b + Vector((-sign * 0.006, depth_y, -width_z * 0.5)))
-            vb1_r = hl_lamp_bm.verts.new(p_b + Vector((-sign * 0.006, depth_y, width_z * 0.5)))
-            add_clean_quad(hl_lamp_bm, va0, vb0, vb1, va1, 0, flip=flip)
-            add_clean_quad(hl_lamp_bm, va1, vb1, vb1_r, va1_r, 0, flip=flip)
-            add_clean_quad(hl_lamp_bm, vb0, va0, va0_r, vb0_r, 0, flip=flip)
-            add_clean_quad(hl_lamp_bm, va0_r, va1_r, vb1_r, vb0_r, 0, flip=flip)
-            add_clean_quad(hl_lamp_bm, va0, va1, va1_r, va0_r, 0, flip=flip)
-            add_clean_quad(hl_lamp_bm, vb1, vb0, vb0_r, vb1_r, 0, flip=flip)
+        # 2. Continuous Welded Hockey-Stick White LED DRL + Sleek Upper Eyebrow + Faceted Shrouded Projectors
+        def add_welded_drl_ribbon(pts_list, half_zs, depth_in=0.010, side_in=0.006):
+            vf_b, vf_t, vb_b, vb_t = [], [], [], []
+            for p, hz in zip(pts_list, half_zs):
+                vf_b.append(hl_lamp_bm.verts.new(p + Vector((0, 0, -hz))))
+                vf_t.append(hl_lamp_bm.verts.new(p + Vector((0, 0, hz))))
+                vb_b.append(hl_lamp_bm.verts.new(p + Vector((-sign * side_in, depth_in, -hz))))
+                vb_t.append(hl_lamp_bm.verts.new(p + Vector((-sign * side_in, depth_in, hz))))
+            for i in range(len(pts_list) - 1):
+                add_clean_quad(hl_lamp_bm, vf_b[i], vf_b[i + 1], vf_t[i + 1], vf_t[i], 0, flip=flip)
+                add_clean_quad(hl_lamp_bm, vf_t[i], vf_t[i + 1], vb_t[i + 1], vb_t[i], 0, flip=flip)
+                add_clean_quad(hl_lamp_bm, vb_b[i], vb_b[i + 1], vf_b[i + 1], vf_b[i], 0, flip=flip)
+                add_clean_quad(hl_lamp_bm, vb_t[i], vb_t[i + 1], vb_b[i + 1], vb_b[i], 0, flip=flip)
+            add_clean_quad(hl_lamp_bm, vf_b[0], vf_t[0], vb_t[0], vb_b[0], 0, flip=flip)
+            add_clean_quad(hl_lamp_bm, vf_t[-1], vf_b[-1], vb_b[-1], vb_t[-1], 0, flip=flip)
 
-        v_apex = Vector((sign * 0.420, nose_sweep_y(0.420) + 0.019, 0.585))
-        v_elbow_bot = Vector((sign * 0.565, nose_sweep_y(0.565) + 0.021, 0.598))
-        v_tip_bot = Vector((sign * 0.722, nose_sweep_y(0.722) + 0.021, 0.636))
-        v_tip_mid = Vector((sign * 0.785, -1.905, 0.670))
-        v_tip_up = Vector((sign * 0.812, -1.815, 0.710))
+        drl_main_pts = [
+            Vector((sign * 0.422, nose_sweep_y(0.422) + 0.015, 0.584)),
+            Vector((sign * 0.565, nose_sweep_y(0.565) + 0.017, 0.598)),
+            Vector((sign * 0.722, nose_sweep_y(0.722) + 0.018, 0.636)),
+            Vector((sign * 0.785, -1.905, 0.668)),
+            Vector((sign * 0.810, -1.815, 0.708)),
+        ]
+        add_welded_drl_ribbon(drl_main_pts, [0.0046, 0.0048, 0.0048, 0.0042, 0.0032], depth_in=0.010, side_in=0.006)
 
-        add_led_blade(v_apex, v_elbow_bot, width_z=0.0070, depth_y=0.010)
-        add_led_blade(v_elbow_bot, v_tip_bot, width_z=0.0070, depth_y=0.010)
-        add_led_blade(v_tip_bot, v_tip_mid, width_z=0.0062, depth_y=0.009)
-        add_led_blade(v_tip_mid, v_tip_up, width_z=0.0048, depth_y=0.007)
+        # Continuous sleek upper eyelid DRL accent safely inside top black bezel
+        drl_brow_pts = [
+            Vector((sign * 0.395, nose_sweep_y(0.395) + 0.016, 0.638)),
+            Vector((sign * 0.560, nose_sweep_y(0.560) + 0.022, 0.670)),
+            Vector((sign * 0.698, nose_sweep_y(0.698) + 0.028, 0.696)),
+            Vector((sign * 0.798, -1.825, 0.710)),
+        ]
+        add_welded_drl_ribbon(drl_brow_pts, [0.0034, 0.0036, 0.0036, 0.0026], depth_in=0.009, side_in=0.005)
 
-        # Crisp tucked upper dual-eyelid DRL accent safely inside black bezel
-        add_led_blade(
-            Vector((sign * 0.405, nose_sweep_y(0.405) + 0.021, 0.638)),
-            Vector((sign * 0.560, nose_sweep_y(0.560) + 0.027, 0.668)),
-            width_z=0.0040,
-            depth_y=0.008,
-        )
-        add_led_blade(
-            Vector((sign * 0.560, nose_sweep_y(0.560) + 0.027, 0.668)),
-            Vector((sign * 0.698, nose_sweep_y(0.698) + 0.033, 0.692)),
-            width_z=0.0040,
-            depth_y=0.008,
-        )
-
-        # Triple crisp recessed LED projector cube optics inside smoked optical housing
-        for px, py_val, pz, w_x, h_z in [
-            (0.478, nose_sweep_y(0.478) + 0.028, 0.622, 0.030, 0.022),
-            (0.565, nose_sweep_y(0.565) + 0.031, 0.636, 0.030, 0.022),
-            (0.652, nose_sweep_y(0.652) + 0.035, 0.652, 0.032, 0.024),
+        # Triple sculpted circular LED projector optics w/ 18-seg chrome outer shroud rings + inner chrome optical rail
+        rp0 = Vector((sign * 0.458, nose_sweep_y(0.458) + 0.025, 0.600))
+        rp1 = Vector((sign * 0.674, nose_sweep_y(0.674) + 0.025, 0.635))
+        if sign < 0:
+            rp0, rp1 = rp1, rp0
+        rf_b = hl_bez_bm.verts.new(rp0 + Vector((0, 0, -0.0022)))
+        rf_t = hl_bez_bm.verts.new(rp0 + Vector((0, 0, 0.0022)))
+        rt_b = hl_bez_bm.verts.new(rp1 + Vector((0, 0, -0.0022)))
+        rt_t = hl_bez_bm.verts.new(rp1 + Vector((0, 0, 0.0022)))
+        rb_b = hl_bez_bm.verts.new(rp0 + Vector((0, 0.010, -0.0022)))
+        rb_t = hl_bez_bm.verts.new(rp0 + Vector((0, 0.010, 0.0022)))
+        rk_b = hl_bez_bm.verts.new(rp1 + Vector((0, 0.010, -0.0022)))
+        rk_t = hl_bez_bm.verts.new(rp1 + Vector((0, 0.010, 0.0022)))
+        for qa, qb, qc, qd in [
+            (rf_b, rt_b, rt_t, rf_t),
+            (rf_t, rt_t, rk_t, rb_t),
+            (rb_b, rk_b, rt_b, rf_b),
+            (rk_b, rb_b, rb_t, rk_t),
         ]:
-            pr = bmesh.ops.create_cube(hl_lamp_bm, size=1.0)
-            bmesh.ops.scale(hl_lamp_bm, vec=(w_x, 0.015, h_z), verts=pr["verts"])
-            bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(sign * -18), 3, "Z"), verts=pr["verts"])
-            bmesh.ops.translate(hl_lamp_bm, vec=(sign * px, py_val, pz), verts=pr["verts"])
+            add_clean_quad(hl_bez_bm, qa, qb, qc, qd, 2)
+
+        for px, pz, r_shroud, r_lens in [
+            (0.474, 0.620, 0.022, 0.015),
+            (0.564, 0.636, 0.023, 0.016),
+            (0.656, 0.653, 0.024, 0.017),
+        ]:
+            py_val = nose_sweep_y(px) + 0.024
+            yaw_h = -math.atan(2.0 * 0.092 * (sign * px) / (0.86 * 0.86))
+            shroud = bmesh.ops.create_cone(
+                hl_bez_bm, cap_ends=False, segments=18, radius1=r_shroud, radius2=r_shroud * 0.88, depth=0.018
+            )
+            bmesh.ops.rotate(hl_bez_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=shroud["verts"])
+            bmesh.ops.rotate(hl_bez_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_h, 3, "Z"), verts=shroud["verts"])
+            bmesh.ops.translate(hl_bez_bm, vec=(sign * px, py_val, pz), verts=shroud["verts"])
+            for v in shroud["verts"]:
+                for f in hl_bez_bm.faces:
+                    if v in f.verts:
+                        f.material_index = 2
+
+            lens = bmesh.ops.create_cone(
+                hl_lamp_bm, cap_ends=True, segments=18, radius1=r_lens, radius2=r_lens * 0.74, depth=0.015
+            )
+            bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=lens["verts"])
+            bmesh.ops.rotate(hl_lamp_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw_h, 3, "Z"), verts=lens["verts"])
+            bmesh.ops.translate(hl_lamp_bm, vec=(sign * px, py_val + 0.001, pz), verts=lens["verts"])
 
         # 3. Recessed Side Air Curtains w/ Matte-Black Backing (mat_idx=1) + Gloss-Black C-Frame Surround (mat_idx=0)
         ac_front = [
@@ -2024,8 +2052,8 @@ def build_body_and_panels(mats, root):
 
     bmesh.ops.recalc_face_normals(hl_bez_bm, faces=hl_bez_bm.faces)
     bmesh.ops.recalc_face_normals(hl_lamp_bm, faces=hl_lamp_bm.faces)
-    link_mesh("Headlight_Bezels", hl_bez_bm, [mats["gloss_black"], mats["tail_matte_black"]], parent=body_group)
-    link_mesh("HeadlightLamps", hl_lamp_bm, mats["headlight_lamp"], parent=body_group)
+    link_mesh("Headlight_Bezels", hl_bez_bm, [mats["gloss_black"], mats["tail_matte_black"], mats["chrome"]], parent=body_group)
+    link_mesh("HeadlightLamps", hl_lamp_bm, mats["headlight_lamp"], parent=body_group, smooth_angle_deg=36)
 
     # Lower central intake + Curved Front Bumper Backing Bulkhead (strictly behind nose_sweep_y) + Red-Lip Splitter
     fb_bm = bmesh.new()
@@ -2069,37 +2097,87 @@ def build_body_and_panels(mats, root):
     link_mesh("FrontSplitter_Lip", sp_lip_bm, [mats["gloss_black"], mats["accent_red"]], parent=body_group, smooth_angle_deg=30)
 
     # -----------------------------------------------------------------------
-    # Rear Diffuser Valance (|x| <= 0.62) Framed by Painted Bumper Wings,
-    # Outer Reflector Pods, Non-Intersecting Red Pinstripe Over Dual Exhausts,
-    # Flush Sloped Chrome Emblem & Wrap-Around i30 N Taillights
+    # Rear Diffuser Valance w/ Open Exhaust Arches (|x| ~ 0.485),
+    # Non-Intersecting Red Pinstripe, Proud Chrome Tips & Crisp Wrap-Around LED Taillights
     # -----------------------------------------------------------------------
     diff_bm = bmesh.new()
-    d_xs = [-0.625, -0.575, -0.485, -0.385, -0.22, 0.22, 0.385, 0.485, 0.575, 0.625]
-    dgrid = []
-    for x in d_xs:
-        ax = abs(x)
-        yc = tail_sweep_y(x) - 0.012
-        outer_w = smoothstep(0.52, 0.625, ax)
-        z_bot = 0.170 + 0.038 * smoothstep(0.55, 0.625, ax)
-        z_top = 0.404 + 0.014 * outer_w
-        z_mid = 0.342 + 0.012 * outer_w
-        dy_top = 0.008 + 0.008 * outer_w
-        dy_mid = 0.020 + 0.004 * outer_w
-        d_prof = [
-            (-0.18, z_bot),
-            (-0.004, z_bot),
-            (dy_mid, z_mid),
-            (dy_top, z_top),
-            (-0.18, z_top),
+
+    def build_diffuser_strip(xs_list, z_bot_fn, z_top_fn, z_mid_fn, y_front_bias=0.0):
+        grid = []
+        for x in xs_list:
+            ax = abs(x)
+            yc = tail_sweep_y(x) - 0.012 + y_front_bias
+            outer_w = smoothstep(0.54, 0.625, ax)
+            zb = z_bot_fn(ax)
+            zt = z_top_fn(ax, outer_w)
+            zm = z_mid_fn(ax, outer_w)
+            dy_top = 0.008 + 0.008 * outer_w
+            dy_mid = 0.020 + 0.004 * outer_w
+            prof = [
+                (-0.18, zb),
+                (-0.004, zb),
+                (dy_mid, zm),
+                (dy_top, zt),
+                (-0.18, zt),
+            ]
+            grid.append([diff_bm.verts.new(Vector((x, yc + dy, dz))) for dy, dz in prof])
+        p_cnt = 5
+        for i in range(len(grid) - 1):
+            for j in range(p_cnt):
+                jn = (j + 1) % p_cnt
+                add_clean_quad(diff_bm, grid[i][j], grid[i][jn], grid[i + 1][jn], grid[i + 1][j], 0)
+        diff_bm.faces.new(list(reversed(grid[0])))
+        diff_bm.faces.new(grid[-1])
+
+    # Center lower diffuser bay (|x| <= 0.405, completely clear of exhaust circle |x-0.485| <= 0.056)
+    build_diffuser_strip(
+        [-0.405, -0.360, -0.220, 0.0, 0.220, 0.360, 0.405],
+        lambda _ax: 0.170,
+        lambda _ax, ow: 0.404 + 0.014 * ow,
+        lambda _ax, ow: 0.342 + 0.012 * ow,
+    )
+
+    # Left & Right Exhaust Arch Valance Bridging Over Each Tip (|x| in [0.405, 0.568])
+    def arch_z_bot(ax):
+        dx = abs(ax - 0.485)
+        r_clear = 0.068  # > tip outer radius 0.051 (+17 mm clearance)
+        if dx >= r_clear:
+            return 0.178
+        dz = math.sqrt(max(0.0, r_clear * r_clear - dx * dx))
+        return min(0.336, 0.260 + dz)
+
+    for sign in (-1.0, 1.0):
+        arch_xs = sorted([sign * v for v in (0.405, 0.422, 0.448, 0.485, 0.522, 0.548, 0.568)])
+        build_diffuser_strip(
+            arch_xs,
+            arch_z_bot,
+            lambda _ax, ow: 0.404 + 0.014 * ow,
+            lambda ax, ow: max(arch_z_bot(ax) + 0.018, 0.344 + 0.012 * ow),
+        )
+        # Outer painted-cheek diffuser wing (|x| in [0.568, 0.625])
+        wing_xs = sorted([sign * v for v in (0.568, 0.595, 0.625)])
+        build_diffuser_strip(
+            wing_xs,
+            lambda ax: 0.174 + 0.034 * smoothstep(0.568, 0.625, ax),
+            lambda _ax, ow: 0.404 + 0.014 * ow,
+            lambda _ax, ow: 0.342 + 0.012 * ow,
+        )
+
+    # Recessed dark matte-black inner exhaust pocket walls behind both circular cutouts
+    for sign in (-1.0, 1.0):
+        flip_p = sign < 0
+        px0, px1 = sign * 0.398, sign * 0.576
+        py_b = tail_sweep_y(0.485) - 0.165
+        py_f = tail_sweep_y(0.485) - 0.132
+        p_pts = [
+            (px0, py_f, 0.172), (px1, py_f, 0.176), (px1, py_f, 0.352), (px0, py_f, 0.352),
+            (px0, py_b, 0.172), (px1, py_b, 0.176), (px1, py_b, 0.352), (px0, py_b, 0.352),
         ]
-        dgrid.append([diff_bm.verts.new(Vector((x, yc + dy, dz))) for dy, dz in d_prof])
-    p_d_cnt = 5
-    for i in range(len(dgrid) - 1):
-        for j in range(p_d_cnt):
-            jn = (j + 1) % p_d_cnt
-            add_clean_quad(diff_bm, dgrid[i][j], dgrid[i][jn], dgrid[i + 1][jn], dgrid[i + 1][j], 0)
-    diff_bm.faces.new(list(reversed(dgrid[0])))
-    diff_bm.faces.new(dgrid[-1])
+        pv = [diff_bm.verts.new(Vector(pt)) for pt in p_pts]
+        add_clean_quad(diff_bm, pv[0], pv[1], pv[2], pv[3], 0, flip=flip_p)
+        add_clean_quad(diff_bm, pv[7], pv[6], pv[5], pv[4], 0, flip=flip_p)
+        add_clean_quad(diff_bm, pv[3], pv[2], pv[6], pv[7], 0, flip=flip_p)
+        add_clean_quad(diff_bm, pv[4], pv[5], pv[1], pv[0], 0, flip=flip_p)
 
     for sx in (-0.215, -0.072, 0.072, 0.215):
         fin = bmesh.ops.create_cube(diff_bm, size=1.0)
@@ -2126,25 +2204,23 @@ def build_body_and_panels(mats, root):
     bmesh.ops.recalc_face_normals(diff_bm, faces=diff_bm.faces)
     link_mesh("RearDiffuser_MatteBlack", diff_bm, mats["gloss_black"], parent=body_group, smooth_angle_deg=30)
 
-    # Red N diffuser accent pinstripe arching smoothly OVER both exhaust tips without intersecting
+    # Clean continuous Red N diffuser brow pinstripe running smoothly above exhaust cutouts
     add_trim_tube(
         "RearDiffuser_RedStripe",
         [
-            (-0.578, tail_sweep_y(0.578) - 0.008, 0.232),
-            (-0.562, tail_sweep_y(0.562) + 0.008, 0.312),
-            (-0.525, tail_sweep_y(0.525) + 0.012, 0.336),
-            (-0.485, tail_sweep_y(0.485) + 0.014, 0.344),
-            (-0.435, tail_sweep_y(0.435) + 0.012, 0.336),
-            (-0.388, tail_sweep_y(0.388) + 0.010, 0.338),
-            (0.0, tail_sweep_y(0.0) + 0.011, 0.342),
-            (0.388, tail_sweep_y(0.388) + 0.010, 0.338),
-            (0.435, tail_sweep_y(0.435) + 0.012, 0.336),
-            (0.485, tail_sweep_y(0.485) + 0.014, 0.344),
-            (0.525, tail_sweep_y(0.525) + 0.012, 0.336),
-            (0.562, tail_sweep_y(0.562) + 0.008, 0.312),
-            (0.578, tail_sweep_y(0.578) - 0.008, 0.232),
+            (-0.562, tail_sweep_y(0.562) + 0.012, 0.348),
+            (-0.528, tail_sweep_y(0.528) + 0.014, 0.356),
+            (-0.485, tail_sweep_y(0.485) + 0.015, 0.360),
+            (-0.435, tail_sweep_y(0.435) + 0.014, 0.356),
+            (-0.392, tail_sweep_y(0.392) + 0.012, 0.350),
+            (0.0, tail_sweep_y(0.0) + 0.013, 0.350),
+            (0.392, tail_sweep_y(0.392) + 0.012, 0.350),
+            (0.435, tail_sweep_y(0.435) + 0.014, 0.356),
+            (0.485, tail_sweep_y(0.485) + 0.015, 0.360),
+            (0.528, tail_sweep_y(0.528) + 0.014, 0.356),
+            (0.562, tail_sweep_y(0.562) + 0.012, 0.348),
         ],
-        radius=0.0072,
+        radius=0.0068,
         mat=mats["accent_red"],
     )
 
@@ -2154,9 +2230,9 @@ def build_body_and_panels(mats, root):
         cx = sign * 0.485
         cy = tail_sweep_y(cx) - 0.004
         cz = 0.260
-        segs_e = 14
-        r_out, r_in = 0.051, 0.041
-        y_back, y_front = cy - 0.14, cy + 0.016
+        segs_e = 16
+        r_out, r_in = 0.052, 0.042
+        y_back, y_front = cy - 0.115, cy + 0.036
         v_of, v_ob, v_if, v_ib = [], [], [], []
         for k in range(segs_e):
             ang = 2 * math.pi * k / segs_e
@@ -2171,9 +2247,9 @@ def build_body_and_panels(mats, root):
             rtip_bm.faces.new((v_of[k], v_if[k], v_if[kn], v_of[kn]))
             rtip_bm.faces.new((v_if[k], v_ib[k], v_ib[kn], v_if[kn]))
 
-        bore = bmesh.ops.create_cone(rbore_bm, cap_ends=True, segments=12, radius1=r_in * 0.96, radius2=r_in * 0.96, depth=0.10)
+        bore = bmesh.ops.create_cone(rbore_bm, cap_ends=True, segments=14, radius1=r_in * 0.94, radius2=r_in * 0.94, depth=0.10)
         bmesh.ops.rotate(rbore_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "X"), verts=bore["verts"])
-        bmesh.ops.translate(rbore_bm, vec=(cx, cy - 0.036, cz), verts=bore["verts"])
+        bmesh.ops.translate(rbore_bm, vec=(cx, cy - 0.045, cz), verts=bore["verts"])
 
     bmesh.ops.recalc_face_normals(rtip_bm, faces=rtip_bm.faces)
     link_mesh("Exhaust_RearDualTips", rtip_bm, mats["chrome"], parent=body_group, smooth_angle_deg=42)
@@ -2227,13 +2303,21 @@ def build_body_and_panels(mats, root):
     link_mesh("RearHatch_Emblem", rem_bm, [mats["chrome"], mats["gloss_black"]], parent=body_group)
 
     # -----------------------------------------------------------------------
-    # Sculpted Wrap-Around i30 N Horizontal LED Taillights w/ Rear Quarter Return
+    # Sculpted Wrap-Around i30 N Horizontal LED Taillights w/ Framed Gloss-Black Bezel
+    # (zero tailgate clipping, zero bezel Z-fighting, clean LED blade + reverse bar)
     # -----------------------------------------------------------------------
     tl_bez_bm = bmesh.new()
     tl_bm = bmesh.new()
     rev_bm = bmesh.new()
     p_171 = body_profile_at_y(1.71)
     p_179 = body_profile_at_y(1.79)
+
+    def tg_dy_at_z(z_val):
+        if z_val >= 0.868:
+            t = max(0.0, min(1.0, (z_val - 0.868) / (0.922 - 0.868)))
+            return 0.012 * (1.0 - t) - 0.022 * t
+        t = max(0.0, min(1.0, (z_val - 0.772) / (0.868 - 0.772)))
+        return -0.008 * (1.0 - t) + 0.012 * t
 
     def make_bezel_strip(bm_target, outer_t, outer_b, inner_t, inner_b, flip_s):
         vot = [bm_target.verts.new(p) for p in outer_t]
@@ -2249,79 +2333,144 @@ def build_body_and_panels(mats, root):
         add_clean_quad(bm_target, vit[0], vot[0], vob[0], vib[0], 0, flip=flip_s)
         add_clean_quad(bm_target, vot[-1], vit[-1], vib[-1], vob[-1], 0, flip=flip_s)
 
+    def make_3row_shell(bm_target, f_top, f_mid, f_bot, b_top, b_mid, b_bot, flip_s):
+        vft = [bm_target.verts.new(p) for p in f_top]
+        vfm = [bm_target.verts.new(p) for p in f_mid]
+        vfb = [bm_target.verts.new(p) for p in f_bot]
+        vbt = [bm_target.verts.new(p) for p in b_top]
+        vbm = [bm_target.verts.new(p) for p in b_mid]
+        vbb = [bm_target.verts.new(p) for p in b_bot]
+        n = len(f_top)
+        for k in range(n - 1):
+            add_clean_quad(bm_target, vft[k], vft[k + 1], vfm[k + 1], vfm[k], 0, flip=flip_s)
+            add_clean_quad(bm_target, vfm[k], vfm[k + 1], vfb[k + 1], vfb[k], 0, flip=flip_s)
+            add_clean_quad(bm_target, vbt[k], vbm[k], vbm[k + 1], vbt[k + 1], 0, flip=flip_s)
+            add_clean_quad(bm_target, vbm[k], vbb[k], vbb[k + 1], vbm[k + 1], 0, flip=flip_s)
+            add_clean_quad(bm_target, vbt[k], vbt[k + 1], vft[k + 1], vft[k], 0, flip=flip_s)
+            add_clean_quad(bm_target, vfb[k], vfb[k + 1], vbb[k + 1], vbb[k], 0, flip=flip_s)
+        add_clean_quad(bm_target, vbt[0], vft[0], vfm[0], vbm[0], 0, flip=flip_s)
+        add_clean_quad(bm_target, vbm[0], vfm[0], vfb[0], vbb[0], 0, flip=flip_s)
+        add_clean_quad(bm_target, vft[-1], vbt[-1], vbm[-1], vfm[-1], 0, flip=flip_s)
+        add_clean_quad(bm_target, vfm[-1], vbm[-1], vbb[-1], vfb[-1], 0, flip=flip_s)
+
     for sign in (1.0, -1.0):
         flip = sign < 0
-        # 1. Gloss-Black Wrap-Around Optical Housing Frame (tailgate -> outer corner -> rear quarter flank)
+        # 1. Gloss-Black Wrap-Around Housing Backing (conforms cleanly +12..15mm proud of tailgate & quarter)
         tl_rim_top = [
-            Vector((sign * 0.222, tail_sweep_y(0.222) - 0.008, 0.902)),
-            Vector((sign * 0.340, tail_sweep_y(0.340) - 0.005, 0.916)),
-            Vector((sign * 0.560, tail_sweep_y(0.560) - 0.008, 0.926)),
-            Vector((sign * 0.725, tail_sweep_y(0.725) - 0.002, 0.926)),
-            Vector((sign * (p_tail["hw_crease"] - 0.002), 1.858, 0.926)),
-            Vector((sign * (p_179["hw_crease"] + 0.002), 1.790, 0.934)),
-            Vector((sign * (p_171["hw_crease"] + 0.002), 1.715, 0.926)),
+            Vector((sign * 0.215, tail_sweep_y(0.215) + tg_dy_at_z(0.896) + 0.012, 0.896)),
+            Vector((sign * 0.340, tail_sweep_y(0.340) + tg_dy_at_z(0.908) + 0.012, 0.908)),
+            Vector((sign * 0.560, tail_sweep_y(0.560) + tg_dy_at_z(0.916) + 0.012, 0.916)),
+            Vector((sign * 0.720, tail_sweep_y(0.720) + tg_dy_at_z(0.918) + 0.016, 0.918)),
+            Vector((sign * (p_tail["hw_crease"] + 0.010), 1.858, 0.918)),
+            Vector((sign * (p_179["hw_crease"] + 0.013), 1.790, 0.928)),
+            Vector((sign * (p_171["hw_crease"] + 0.010), 1.710, 0.922)),
+        ]
+        tl_rim_mid = [
+            Vector((sign * 0.228, tail_sweep_y(0.228) + tg_dy_at_z(0.870) + 0.012, 0.870)),
+            Vector((sign * 0.350, tail_sweep_y(0.350) + tg_dy_at_z(0.870) + 0.012, 0.870)),
+            Vector((sign * 0.568, tail_sweep_y(0.568) + tg_dy_at_z(0.872) + 0.012, 0.872)),
+            Vector((sign * 0.728, tail_sweep_y(0.728) + tg_dy_at_z(0.882) + 0.016, 0.882)),
+            Vector((sign * (p_tail["hw_crease"] + 0.013), 1.856, 0.892)),
+            Vector((sign * (p_179["hw_crease"] + 0.015), 1.790, 0.906)),
+            Vector((sign * (p_171["hw_crease"] + 0.011), 1.710, 0.914)),
         ]
         tl_rim_bot = [
-            Vector((sign * 0.246, tail_sweep_y(0.246) + 0.015, 0.870)),
-            Vector((sign * 0.365, tail_sweep_y(0.365) + 0.019, 0.860)),
-            Vector((sign * 0.575, tail_sweep_y(0.575) + 0.017, 0.862)),
-            Vector((sign * 0.738, tail_sweep_y(0.738) + 0.012, 0.874)),
-            Vector((sign * (p_tail["hw_crease"] + 0.006), 1.855, 0.886)),
-            Vector((sign * (p_179["hw_crease"] + 0.009), 1.790, 0.900)),
-            Vector((sign * (p_171["hw_crease"] + 0.006), 1.715, 0.914)),
+            Vector((sign * 0.242, tail_sweep_y(0.242) + tg_dy_at_z(0.848) + 0.012, 0.848)),
+            Vector((sign * 0.360, tail_sweep_y(0.360) + tg_dy_at_z(0.838) + 0.012, 0.838)),
+            Vector((sign * 0.575, tail_sweep_y(0.575) + tg_dy_at_z(0.838) + 0.012, 0.838)),
+            Vector((sign * 0.735, tail_sweep_y(0.735) + tg_dy_at_z(0.854) + 0.016, 0.854)),
+            Vector((sign * (p_tail["hw_crease"] + 0.015), 1.855, 0.870)),
+            Vector((sign * (p_179["hw_crease"] + 0.016), 1.790, 0.888)),
+            Vector((sign * (p_171["hw_crease"] + 0.012), 1.710, 0.906)),
         ]
-        tl_back_top = [
-            Vector((p.x - sign * (0.020 if k >= 4 else 0.0), p.y - (0.022 if k < 4 else 0.0), p.z))
-            for k, p in enumerate(tl_rim_top)
-        ]
-        tl_back_bot = [
-            Vector((p.x - sign * (0.020 if k >= 4 else 0.0), p.y - (0.022 if k < 4 else 0.0), p.z))
-            for k, p in enumerate(tl_rim_bot)
-        ]
-        make_bezel_strip(tl_bez_bm, tl_rim_top, tl_rim_bot, tl_back_top, tl_back_bot, flip)
+        tl_back_top = [Vector((p.x - sign * (0.024 if k >= 4 else 0.0), p.y - (0.026 if k < 4 else 0.0), p.z)) for k, p in enumerate(tl_rim_top)]
+        tl_back_mid = [Vector((p.x - sign * (0.024 if k >= 4 else 0.0), p.y - (0.026 if k < 4 else 0.0), p.z)) for k, p in enumerate(tl_rim_mid)]
+        tl_back_bot = [Vector((p.x - sign * (0.024 if k >= 4 else 0.0), p.y - (0.026 if k < 4 else 0.0), p.z)) for k, p in enumerate(tl_rim_bot)]
+        make_3row_shell(tl_bez_bm, tl_rim_top, tl_rim_mid, tl_rim_bot, tl_back_top, tl_back_mid, tl_back_bot, flip)
 
-        # 2. Ruby-Red Wrap-Around Taillight Body Inset Cleanly Inside Gloss-Black Bezel
-        lens_top = [
-            Vector((sign * 0.236, tail_sweep_y(0.236) - 0.004, 0.899)),
-            Vector((sign * 0.350, tail_sweep_y(0.350) - 0.001, 0.911)),
-            Vector((sign * 0.560, tail_sweep_y(0.560) - 0.004, 0.921)),
-            Vector((sign * 0.720, tail_sweep_y(0.720) + 0.002, 0.922)),
-            Vector((sign * (p_tail["hw_crease"] + 0.000), 1.860, 0.922)),
-            Vector((sign * (p_179["hw_crease"] + 0.005), 1.790, 0.929)),
-            Vector((sign * (p_171["hw_crease"] + 0.004), 1.724, 0.924)),
-        ]
-        lens_bot = [
-            Vector((sign * 0.256, tail_sweep_y(0.256) + 0.016, 0.875)),
-            Vector((sign * 0.370, tail_sweep_y(0.370) + 0.020, 0.866)),
-            Vector((sign * 0.575, tail_sweep_y(0.575) + 0.019, 0.868)),
-            Vector((sign * 0.732, tail_sweep_y(0.732) + 0.014, 0.879)),
-            Vector((sign * (p_tail["hw_crease"] + 0.008), 1.857, 0.891)),
-            Vector((sign * (p_179["hw_crease"] + 0.011), 1.790, 0.905)),
-            Vector((sign * (p_171["hw_crease"] + 0.007), 1.724, 0.917)),
-        ]
-        lens_bt = [
-            Vector((p.x - sign * (0.018 if k >= 4 else 0.0), p.y - (0.014 if k < 4 else 0.0), p.z))
-            for k, p in enumerate(lens_top)
-        ]
-        lens_bb = [
-            Vector((p.x - sign * (0.018 if k >= 4 else 0.0), p.y - (0.014 if k < 4 else 0.0), p.z))
-            for k, p in enumerate(lens_bot)
-        ]
-        make_bezel_strip(tl_bm, lens_top, lens_bot, lens_bt, lens_bb, flip)
+        # Raised top & bottom gloss-black eyelid frame rails (+8mm proud of housing backing)
+        top_rail_front = [Vector((p.x + (sign * 0.0085 if k >= 4 else 0.0), p.y + (0.0085 if k < 4 else 0.0), p.z)) for k, p in enumerate(tl_rim_top)]
+        top_rail_low = [Vector((p.x, p.y, p.z - 0.0085)) for p in top_rail_front]
+        make_bezel_strip(tl_bez_bm, top_rail_front, top_rail_low, tl_rim_top, [Vector((p.x, p.y, p.z - 0.0085)) for p in tl_rim_top], flip)
 
-        # 3. Flush Contoured White Reverse / Turn Notch Conforming to Tailgate Curve
+        bot_rail_front = [Vector((p.x + (sign * 0.0085 if k >= 4 else 0.0), p.y + (0.0085 if k < 4 else 0.0), p.z)) for k, p in enumerate(tl_rim_bot)]
+        bot_rail_up = [Vector((p.x, p.y, p.z + 0.0085)) for p in bot_rail_front]
+        make_bezel_strip(tl_bez_bm, bot_rail_up, bot_rail_front, [Vector((p.x, p.y, p.z + 0.0085)) for p in tl_rim_bot], tl_rim_bot, flip)
+
+        # 2. Dual-Blade Sculpted Ruby LED Signature inset inside the dark gloss-black housing
+        # Upper sweeping LED light-guide blade
+        up_top = [
+            Vector((sign * 0.228, tl_rim_top[0].y + 0.0055, 0.888)),
+            Vector((sign * 0.345, tl_rim_top[1].y + 0.0055, 0.899)),
+            Vector((sign * 0.560, tl_rim_top[2].y + 0.0055, 0.907)),
+            Vector((sign * 0.715, tl_rim_top[3].y + 0.0055, 0.909)),
+            Vector((tl_rim_top[4].x + sign * 0.005, 1.858, 0.910)),
+            Vector((tl_rim_top[5].x + sign * 0.005, 1.790, 0.920)),
+            Vector((tl_rim_top[6].x + sign * 0.005, 1.716, 0.917)),
+        ]
+        up_mid = [
+            Vector((sign * 0.233, tl_rim_mid[0].y + 0.0055, 0.880)),
+            Vector((sign * 0.350, tl_rim_mid[1].y + 0.0055, 0.889)),
+            Vector((sign * 0.563, tl_rim_mid[2].y + 0.0055, 0.894)),
+            Vector((sign * 0.719, tl_rim_mid[3].y + 0.0055, 0.898)),
+            Vector((tl_rim_mid[4].x + sign * 0.005, 1.857, 0.902)),
+            Vector((tl_rim_mid[5].x + sign * 0.005, 1.790, 0.914)),
+            Vector((tl_rim_mid[6].x + sign * 0.005, 1.716, 0.914)),
+        ]
+        up_bot = [
+            Vector((sign * 0.238, tl_rim_mid[0].y + 0.0055, 0.873)),
+            Vector((sign * 0.354, tl_rim_mid[1].y + 0.0055, 0.880)),
+            Vector((sign * 0.566, tl_rim_mid[2].y + 0.0055, 0.882)),
+            Vector((sign * 0.722, tl_rim_mid[3].y + 0.0055, 0.888)),
+            Vector((tl_rim_mid[4].x + sign * 0.005, 1.856, 0.895)),
+            Vector((tl_rim_mid[5].x + sign * 0.005, 1.790, 0.908)),
+            Vector((tl_rim_mid[6].x + sign * 0.005, 1.716, 0.912)),
+        ]
+        up_bt = [Vector((p.x - sign * (0.012 if k >= 4 else 0.0), p.y - (0.012 if k < 4 else 0.0), p.z)) for k, p in enumerate(up_top)]
+        up_bm = [Vector((p.x - sign * (0.012 if k >= 4 else 0.0), p.y - (0.012 if k < 4 else 0.0), p.z)) for k, p in enumerate(up_mid)]
+        up_bb = [Vector((p.x - sign * (0.012 if k >= 4 else 0.0), p.y - (0.012 if k < 4 else 0.0), p.z)) for k, p in enumerate(up_bot)]
+        make_3row_shell(tl_bm, up_top, up_mid, up_bot, up_bt, up_bm, up_bb, flip)
+
+        # Lower outer C-blade LED bar (leaves crisp dark smoked inner separator & frames reverse lamp)
+        lo_top = [
+            Vector((sign * 0.455, tl_rim_mid[2].y + 0.0055, 0.869)),
+            Vector((sign * 0.568, tl_rim_mid[2].y + 0.0055, 0.869)),
+            Vector((sign * 0.724, tl_rim_mid[3].y + 0.0055, 0.878)),
+            Vector((tl_rim_mid[4].x + sign * 0.005, 1.856, 0.887)),
+            Vector((tl_rim_mid[5].x + sign * 0.005, 1.790, 0.901)),
+        ]
+        lo_mid = [
+            Vector((sign * 0.458, tl_rim_mid[2].y + 0.0055, 0.860)),
+            Vector((sign * 0.570, tl_rim_mid[2].y + 0.0055, 0.858)),
+            Vector((sign * 0.726, tl_rim_mid[3].y + 0.0055, 0.870)),
+            Vector((tl_rim_bot[4].x + sign * 0.005, 1.855, 0.882)),
+            Vector((tl_rim_bot[5].x + sign * 0.005, 1.790, 0.897)),
+        ]
+        lo_bot = [
+            Vector((sign * 0.460, tl_rim_bot[2].y + 0.0055, 0.850)),
+            Vector((sign * 0.572, tl_rim_bot[2].y + 0.0055, 0.848)),
+            Vector((sign * 0.728, tl_rim_bot[3].y + 0.0055, 0.862)),
+            Vector((tl_rim_bot[4].x + sign * 0.005, 1.855, 0.877)),
+            Vector((tl_rim_bot[5].x + sign * 0.005, 1.790, 0.893)),
+        ]
+        lo_bt = [Vector((p.x - sign * (0.012 if k >= 3 else 0.0), p.y - (0.012 if k < 3 else 0.0), p.z)) for k, p in enumerate(lo_top)]
+        lo_bm = [Vector((p.x - sign * (0.012 if k >= 3 else 0.0), p.y - (0.012 if k < 3 else 0.0), p.z)) for k, p in enumerate(lo_mid)]
+        lo_bb = [Vector((p.x - sign * (0.012 if k >= 3 else 0.0), p.y - (0.012 if k < 3 else 0.0), p.z)) for k, p in enumerate(lo_bot)]
+        make_3row_shell(tl_bm, lo_top, lo_mid, lo_bot, lo_bt, lo_bm, lo_bb, flip)
+
+        # 3. Clean Crystal-White Reverse / Turn Strip tucked neatly under the inner red LED blade
         rv_top = [
-            Vector((sign * 0.280, tail_sweep_y(0.280) + 0.014, 0.882)),
-            Vector((sign * 0.365, tail_sweep_y(0.365) + 0.016, 0.883)),
-            Vector((sign * 0.445, tail_sweep_y(0.445) + 0.015, 0.882)),
+            Vector((sign * 0.254, tail_sweep_y(0.254) + tg_dy_at_z(0.859) + 0.017, 0.859)),
+            Vector((sign * 0.350, tail_sweep_y(0.350) + tg_dy_at_z(0.856) + 0.017, 0.856)),
+            Vector((sign * 0.440, tail_sweep_y(0.440) + tg_dy_at_z(0.856) + 0.017, 0.856)),
         ]
         rv_bot = [
-            Vector((sign * 0.292, tail_sweep_y(0.292) + 0.021, 0.871)),
-            Vector((sign * 0.370, tail_sweep_y(0.370) + 0.022, 0.870)),
-            Vector((sign * 0.445, tail_sweep_y(0.445) + 0.021, 0.871)),
+            Vector((sign * 0.262, tail_sweep_y(0.262) + tg_dy_at_z(0.849) + 0.017, 0.849)),
+            Vector((sign * 0.355, tail_sweep_y(0.355) + tg_dy_at_z(0.846) + 0.017, 0.846)),
+            Vector((sign * 0.442, tail_sweep_y(0.442) + tg_dy_at_z(0.846) + 0.017, 0.846)),
         ]
-        rv_bt = [Vector((p.x, p.y - 0.010, p.z)) for p in rv_top]
-        rv_bb = [Vector((p.x, p.y - 0.010, p.z)) for p in rv_bot]
+        rv_bt = [Vector((p.x, p.y - 0.012, p.z)) for p in rv_top]
+        rv_bb = [Vector((p.x, p.y - 0.012, p.z)) for p in rv_bot]
         make_bezel_strip(rev_bm, rv_top, rv_bot, rv_bt, rv_bb, flip)
 
     bmesh.ops.recalc_face_normals(tl_bez_bm, faces=tl_bez_bm.faces)

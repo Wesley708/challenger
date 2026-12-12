@@ -1030,6 +1030,16 @@ export class NpcRacerManager {
   private racingLineMesh: Mesh | null = null;
   private racingLineMat: PBRMaterial | null = null;
   private racingLineTex: DynamicTexture | null = null;
+  private playerAutopilotNodeIdx = 0;
+  private playerAutopilotElapsed = 0;
+  private playerAutopilotPassOffset: number | null = null;
+  private playerAutopilotPassLock = 0;
+  private playerAutopilotTacticalOffset = 0;
+  private playerAutopilotStuckTimer = 0;
+  private playerAutopilotRecoveryTimer = 0;
+  private playerAutopilotPostRecoveryTimer = 0;
+  private playerAutopilotSteer = 0;
+  private playerAutopilotBrake = 0;
 
   constructor(
     scene: Scene,
@@ -1196,6 +1206,10 @@ export class NpcRacerManager {
         : this.tuning.perNpc,
     });
     this.applyTuningSideEffects();
+  }
+
+  public setNightFactor(nightFactor: number) {
+    this.npcFlags.headlightsOn = nightFactor > 0.2 || this.tuning.headlightsOn;
   }
 
   public getNpcTuning(): NpcTuningConfig {
@@ -1544,6 +1558,16 @@ export class NpcRacerManager {
     this.raceElapsed = 0;
     this.playerWpHint = 0;
     this.playerTotalProgress = 0;
+    this.playerAutopilotNodeIdx = 0;
+    this.playerAutopilotElapsed = 0;
+    this.playerAutopilotPassOffset = null;
+    this.playerAutopilotPassLock = 0;
+    this.playerAutopilotTacticalOffset = 0;
+    this.playerAutopilotStuckTimer = 0;
+    this.playerAutopilotRecoveryTimer = 0;
+    this.playerAutopilotPostRecoveryTimer = 0;
+    this.playerAutopilotSteer = 0;
+    this.playerAutopilotBrake = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       if (this.isNpcActive(i, npc)) {
@@ -2235,6 +2259,444 @@ export class NpcRacerManager {
       npc.lastInput.slipstreamDraft = hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0;
       ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
     }
+  }
+
+  public computePlayerAutopilotInput(
+    dt: number,
+    playerCtrl: ChallengerMechanicsController,
+    outInput: CarInputState,
+    flags: CarControlFlags,
+    initialSteer?: number,
+  ): void {
+    const safeDt = Math.min(Math.max(dt, 1 / 240), 0.05);
+    const nodes = this.racingNodes;
+    const nodeCount = nodes.length;
+    if (nodeCount === 0) {
+      outInput.throttle = 0;
+      outInput.brake = 0.5;
+      outInput.steerInput = 0;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    if (this.playerAutopilotElapsed === 0) {
+      this.playerAutopilotSteer = clamp(initialSteer ?? outInput.steerInput, -1, 1);
+      this.playerAutopilotBrake = clamp(outInput.brake, 0, 1);
+      this.playerAutopilotNodeIdx = findNearestRacingNodeIdx(
+        nodes,
+        playerCtrl.pos.x,
+        playerCtrl.pos.z,
+        this.playerAutopilotNodeIdx,
+      );
+      const initNode = nodes[this.playerAutopilotNodeIdx];
+      const initAlong =
+        (playerCtrl.pos.x - initNode.x) * initNode.tanX +
+        (playerCtrl.pos.z - initNode.z) * initNode.tanZ;
+      const initS =
+        (((initNode.s + initAlong) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
+      sampleRacingLineAtS(nodes, this.totalLineLen, initS, this.currSampleBuf);
+      this.playerAutopilotTacticalOffset = clamp(
+        (playerCtrl.pos.x - this.currSampleBuf.x) * this.currSampleBuf.rightX +
+          (playerCtrl.pos.z - this.currSampleBuf.z) * this.currSampleBuf.rightZ,
+        -6.0,
+        6.0,
+      );
+    }
+    this.playerAutopilotElapsed += safeDt;
+
+    this.playerAutopilotNodeIdx = findNearestRacingNodeIdx(
+      nodes,
+      playerCtrl.pos.x,
+      playerCtrl.pos.z,
+      this.playerAutopilotNodeIdx,
+    );
+    const nearestNode = nodes[this.playerAutopilotNodeIdx];
+    const alongNode =
+      (playerCtrl.pos.x - nearestNode.x) * nearestNode.tanX +
+      (playerCtrl.pos.z - nearestNode.z) * nearestNode.tanZ;
+    const currS =
+      (((nearestNode.s + alongNode) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS, this.currSampleBuf);
+    const curr = this.currSampleBuf;
+
+    const cteLine = (playerCtrl.pos.x - curr.x) * curr.rightX + (playerCtrl.pos.z - curr.z) * curr.rightZ;
+    const roadLat = curr.laneOffset + cteLine;
+    const onBridge = isBridgeCorridor(playerCtrl.pos.x, playerCtrl.pos.z);
+
+    const inPitZone = Math.abs(playerCtrl.pos.x) < 35 && playerCtrl.pos.z > -62 && playerCtrl.pos.z < 68;
+    const maxBarrierLat = inPitZone ? 38.0 : onBridge ? 11.0 : 16.8;
+    if (Math.abs(roadLat) > maxBarrierLat) {
+      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+      const yDiff = wrapAngle(lineYaw - playerCtrl.yaw);
+      playerCtrl.syncExternalPose(curr.x, curr.z, playerCtrl.yaw + yDiff * 0.75, 0.8);
+    }
+
+    let peakUpcomingCurv = curr.curvature;
+    let peakUpcomingSignedCurv = curr.signedCurvature;
+    let scanDist = 0;
+    for (let step = 1; step < 32 && scanDist < 38.0; step++) {
+      const nAhead = nodes[(this.playerAutopilotNodeIdx + step) % nodeCount];
+      scanDist += nAhead.ds;
+      if (nAhead.curvature > peakUpcomingCurv) {
+        peakUpcomingCurv = nAhead.curvature;
+      }
+      if (Math.abs(nAhead.signedCurvature) > Math.abs(peakUpcomingSignedCurv)) {
+        peakUpcomingSignedCurv = nAhead.signedCurvature;
+      }
+    }
+    const cornerTightness = clamp((peakUpcomingCurv - 0.002) / 0.0085, 0, 1);
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + 38.0, this.ahead38SampleBuf);
+
+    // Stuck & Off-Road Recovery
+    const absSpeed = Math.abs(playerCtrl.speed);
+    const isOffAsphaltStalled = Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
+    if (
+      this.playerAutopilotElapsed > 0.6 &&
+      this.playerAutopilotRecoveryTimer <= 0 &&
+      this.playerAutopilotPostRecoveryTimer <= 0 &&
+      (absSpeed < 2.2 || isOffAsphaltStalled)
+    ) {
+      this.playerAutopilotStuckTimer += safeDt * (isOffAsphaltStalled ? 1.5 : 1.0);
+      if (this.playerAutopilotStuckTimer >= 1.1) {
+        const fwdX = Math.sin(playerCtrl.yaw);
+        const fwdZ = Math.cos(playerCtrl.yaw);
+        const carRightX = -fwdZ;
+        const carRightZ = fwdX;
+        let blockedAhead = false;
+        let blockedBehind = false;
+
+        for (let j = 0; j < this.npcs.length; j++) {
+          if (!this.npcs[j].runtimeEnabled) continue;
+          const ox = this.npcs[j].controller.pos.x;
+          const oz = this.npcs[j].controller.pos.z;
+          const dx = ox - playerCtrl.pos.x;
+          const dz = oz - playerCtrl.pos.z;
+          const carAhead = dx * fwdX + dz * fwdZ;
+          const carLat = dx * carRightX + dz * carRightZ;
+          if (Math.abs(carLat) < 2.6) {
+            if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
+            if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
+          }
+        }
+        if (Math.abs(roadLat) > 6.4) {
+          const fwdRightProj = (fwdX * curr.rightX + fwdZ * curr.rightZ) * 3.5;
+          const fwdLat = roadLat + fwdRightProj;
+          const revLat = roadLat - fwdRightProj;
+          if (Math.abs(fwdLat) > Math.abs(roadLat) + 0.25) blockedAhead = true;
+          if (Math.abs(revLat) > Math.abs(roadLat) + 0.25) blockedBehind = true;
+        }
+
+        this.playerAutopilotStuckTimer = 0;
+        this.playerAutopilotPassOffset = null;
+        this.playerAutopilotPassLock = 0;
+        if (blockedBehind && !blockedAhead) {
+          this.playerAutopilotPostRecoveryTimer = 0.75;
+        } else {
+          this.playerAutopilotRecoveryTimer = 0.85;
+        }
+      }
+    } else {
+      this.playerAutopilotStuckTimer = Math.max(0, this.playerAutopilotStuckTimer - safeDt * 2.0);
+    }
+
+    if (this.playerAutopilotRecoveryTimer > 0) {
+      this.playerAutopilotRecoveryTimer = Math.max(0, this.playerAutopilotRecoveryTimer - safeDt);
+      if (this.playerAutopilotRecoveryTimer === 0) {
+        this.playerAutopilotPostRecoveryTimer = 0.75;
+      }
+      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+      const offSide = Math.abs(cteLine) > 0.6 ? Math.sign(cteLine) : 0;
+      const targetReverseYaw = lineYaw - offSide * 0.45;
+      const revErr = wrapAngle(targetReverseYaw - playerCtrl.yaw);
+      const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
+      this.playerAutopilotSteer = reverseSteer;
+      this.playerAutopilotBrake = 0.9;
+      outInput.throttle = 0;
+      outInput.brake = 0.9;
+      outInput.steerInput = reverseSteer;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    if (this.playerAutopilotPostRecoveryTimer > 0) {
+      this.playerAutopilotPostRecoveryTimer = Math.max(
+        0,
+        this.playerAutopilotPostRecoveryTimer - safeDt,
+      );
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 8.5, this.aimSampleBuf);
+      const rejoinYaw = Math.atan2(
+        this.aimSampleBuf.x - playerCtrl.pos.x,
+        this.aimSampleBuf.z - playerCtrl.pos.z,
+      );
+      const yawErr = wrapAngle(rejoinYaw - playerCtrl.yaw);
+      const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
+      this.playerAutopilotSteer = rejoinSteer;
+      this.playerAutopilotBrake = 0;
+      outInput.throttle = 0.68;
+      outInput.brake = 0;
+      outInput.steerInput = rejoinSteer;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    // Collect NPC traffic for clean avoidance & passing
+    this.playerAutopilotPassLock = Math.max(0, this.playerAutopilotPassLock - safeDt);
+    let nearbyCount = 0;
+    let hasSideOverlap = false;
+    for (let j = 0; j < this.npcs.length; j++) {
+      if (!this.npcs[j].runtimeEnabled) continue;
+      const oc = this.npcs[j].controller;
+      const dx = oc.pos.x - playerCtrl.pos.x;
+      const dz = oc.pos.z - playerCtrl.pos.z;
+      const ahead = dx * curr.tanX + dz * curr.tanZ;
+      const relLat = dx * curr.rightX + dz * curr.rightZ;
+      const obsOffsetFromLine = (oc.pos.x - curr.x) * curr.rightX + (oc.pos.z - curr.z) * curr.rightZ;
+      if (ahead >= -26.0 && ahead <= 34.0 && nearbyCount < this.nearbyCarsBuf.length) {
+        const slot = this.nearbyCarsBuf[nearbyCount++];
+        slot.ahead = ahead;
+        slot.relLat = relLat;
+        slot.obsOffsetFromLine = obsOffsetFromLine;
+        slot.speed = oc.speed;
+        slot.isPlayer = false;
+      }
+      if (ahead >= -3.8 && ahead <= 4.0 && Math.abs(relLat) < 2.45) {
+        hasSideOverlap = true;
+      }
+    }
+
+    const minOffsetFromLine = -curr.maxSafeLane - curr.laneOffset;
+    const maxOffsetFromLine = curr.maxSafeLane - curr.laneOffset;
+    const cornerMargin = onBridge ? 1.0 : cornerTightness * 1.5;
+    const safeMinOffset = Math.min(0, -curr.maxSafeLane + cornerMargin - curr.laneOffset);
+    const safeMaxOffset = Math.max(0, curr.maxSafeLane - cornerMargin - curr.laneOffset);
+    const passClearance = 2.45;
+
+    const activeLineBias = this.playerAutopilotPassOffset ?? 0;
+    let blockerIdx = -1;
+    let closestBlockerAhead = 999;
+    for (let k = 0; k < nearbyCount; k++) {
+      const obs = this.nearbyCarsBuf[k];
+      if (
+        obs.ahead > 2.2 &&
+        obs.ahead <= 21.0 &&
+        Math.abs(obs.obsOffsetFromLine - activeLineBias) < 2.0 &&
+        playerCtrl.speed >= obs.speed + 0.5
+      ) {
+        if (obs.ahead < closestBlockerAhead) {
+          closestBlockerAhead = obs.ahead;
+          blockerIdx = k;
+        }
+      }
+    }
+    if (this.playerAutopilotPassLock <= 0 && blockerIdx < 0 && !hasSideOverlap) {
+      this.playerAutopilotPassOffset = null;
+    }
+
+    const isCorridorFree = (candOffset: number, minAhead: number, maxAhead: number, ignoreIdx: number): boolean => {
+      if (candOffset < safeMinOffset || candOffset > safeMaxOffset) return false;
+      for (let k = 0; k < nearbyCount; k++) {
+        if (k === ignoreIdx) continue;
+        const other = this.nearbyCarsBuf[k];
+        if (other.ahead < minAhead || other.ahead > maxAhead) continue;
+        if (Math.abs(other.obsOffsetFromLine - candOffset) < 2.3) return false;
+      }
+      return true;
+    };
+
+    if (
+      !onBridge &&
+      blockerIdx >= 0 &&
+      this.playerAutopilotPassLock <= 0 &&
+      !hasSideOverlap &&
+      peakUpcomingCurv < 0.0055
+    ) {
+      const blocker = this.nearbyCarsBuf[blockerIdx];
+      const leftCand = blocker.obsOffsetFromLine - passClearance;
+      const rightCand = blocker.obsOffsetFromLine + passClearance;
+      const leftOk = isCorridorFree(leftCand, -3.5, 20.0, blockerIdx);
+      const rightOk = isCorridorFree(rightCand, -3.5, 20.0, blockerIdx);
+      if (leftOk || rightOk) {
+        const chosenCand =
+          leftOk && !rightOk
+            ? leftCand
+            : rightOk && !leftOk
+              ? rightCand
+              : Math.abs(leftCand) <= Math.abs(rightCand)
+                ? leftCand
+                : rightCand;
+        this.playerAutopilotPassOffset = clamp(chosenCand, safeMinOffset, safeMaxOffset);
+        this.playerAutopilotPassLock = 1.25;
+      }
+    }
+
+    const tacticalTarget =
+      this.playerAutopilotPassOffset !== null
+        ? clamp(this.playerAutopilotPassOffset, safeMinOffset, safeMaxOffset)
+        : 0;
+    const dampRate = tacticalTarget === 0 ? 5.8 : 7.0;
+    this.playerAutopilotTacticalOffset = clamp(
+      damp(this.playerAutopilotTacticalOffset, tacticalTarget, dampRate, safeDt),
+      minOffsetFromLine,
+      maxOffsetFromLine,
+    );
+    const desiredLatOffset = this.playerAutopilotTacticalOffset;
+    const effCte = cteLine - desiredLatOffset;
+
+    // Lateral Steering: Path-Following PD + Curvature Feedforward
+    const ffLead = clamp(1.0 + absSpeed * 0.045, 1.0, 4.5);
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead - 3.0, this.ffPrevSampleBuf);
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead + 3.0, this.ffNextSampleBuf);
+    const pathYawPrev = Math.atan2(this.ffPrevSampleBuf.tanX, this.ffPrevSampleBuf.tanZ);
+    const pathYawNext = Math.atan2(this.ffNextSampleBuf.tanX, this.ffNextSampleBuf.tanZ);
+    const dYawDs = wrapAngle(pathYawNext - pathYawPrev) / 6.0;
+
+    sampleRacingLineAtS(
+      nodes,
+      this.totalLineLen,
+      currS + clamp(absSpeed * 0.015, 0, 1.5),
+      this.aimSampleBuf,
+    );
+    const pathYaw = Math.atan2(this.aimSampleBuf.tanX, this.aimSampleBuf.tanZ);
+    const cteApproachAngle = clamp(Math.atan2(2.4 * effCte, Math.max(8.0, absSpeed)), -0.45, 0.45);
+    const desiredHeading = wrapAngle(pathYaw + cteApproachAngle);
+
+    const cmdVel = playerCtrl.getCommandedVelocity();
+    const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
+    const travelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : playerCtrl.yaw;
+    const absSlipRad = Math.abs(playerCtrl.slipAngleRad);
+    const slipBlend = clamp((absSlipRad - 0.03) / 0.14, 0, 0.72);
+    const blendYaw = playerCtrl.yaw + wrapAngle(travelYaw - playerCtrl.yaw) * slipBlend;
+    const headingErr = wrapAngle(desiredHeading - blendYaw);
+
+    const tune = playerCtrl.getHandlingTuning();
+    const isDriftMode = flags.driveMode === 'drift';
+    const isSportMode = flags.driveMode === 'sport';
+    const kYaw = clamp(4.2 + 28.0 / Math.max(12.0, absSpeed), 4.2, 6.0);
+    const modePeakLat = isDriftMode
+      ? playerCtrl.spec.peakLatAccel.drift
+      : isSportMode
+        ? playerCtrl.spec.peakLatAccel.sport
+        : playerCtrl.spec.peakLatAccel.normal;
+    const safeMaxYaw = (modePeakLat * tune.lateralGripScale * 0.90) / Math.max(5.0, absSpeed);
+    const desYawRate = clamp(absSpeed * dYawDs + kYaw * headingErr, -safeMaxYaw, safeMaxYaw);
+    const desiredSteerRad = Math.atan((desYawRate * playerCtrl.spec.wheelbase) / Math.max(4.5, absSpeed));
+
+    const baseMaxSteerDeg = (isDriftMode ? 55.4 : playerCtrl.spec.maxSteerDeg) * tune.steerAngleScale;
+    const maxSteerRad = baseMaxSteerDeg * DEG2RAD;
+    const rawBaseSteerFactor =
+      (isDriftMode ? 0.8 : isSportMode ? 0.6 : 0.55) +
+      (isDriftMode ? 0.2 : isSportMode ? 0.4 : 0.45) *
+        Math.exp(-absSpeed / (isDriftMode ? 40.0 : isSportMode ? 35.5 : 32.0));
+    const baseSteerFactor = clamp(
+      1.0 - (1.0 - rawBaseSteerFactor) / clamp(tune.highSpeedSteerAuthority, 0.4, 1.5),
+      0.22,
+      1.0,
+    );
+    const brakeT = clamp((this.playerAutopilotBrake - 0.08) / 0.57, 0, 1);
+    const brakeTurnAuthority =
+      this.playerAutopilotBrake > 0.08 && playerCtrl.speed > 2.0
+        ? (0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))) * (isDriftMode ? 1.15 : 0.75)
+        : 0;
+    const steerSpeedFactor = Math.max(baseSteerFactor, brakeTurnAuthority);
+    const shapedTarget = clamp(desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor), -1, 1);
+    const lin = clamp(tune.steerLinearity, 0.15, 0.95);
+    const quad = 1.0 - lin;
+    const invQuadMag =
+      quad > 0.001
+        ? (Math.sqrt(lin * lin + 4 * quad * Math.abs(shapedTarget)) - lin) / (2 * quad)
+        : Math.abs(shapedTarget);
+    const targetSteerInput = Math.sign(shapedTarget) * clamp(invQuadMag, 0, 1);
+    const steerInput = damp(
+      this.playerAutopilotSteer,
+      targetSteerInput,
+      20.0 * clamp(tune.steerSpeedScale, 0.5, 1.8),
+      safeDt,
+    );
+    this.playerAutopilotSteer = steerInput;
+
+    // Longitudinal Speed Control (145m Braking Lookahead)
+    const specTopSpeed =
+      playerCtrl.spec.gearMaxSpeeds[playerCtrl.spec.gearMaxSpeeds.length - 1] ?? 64.5;
+    const effectiveTopSpeed = clamp(specTopSpeed * tune.topSpeedScale * 0.92, 24, 140);
+    const cornerGripScale = clamp(Math.sqrt(tune.lateralGripScale) * 0.9, 0.64, 0.98);
+    const brLead = clamp(2.8 + absSpeed * 0.11, 1.6, 18.0);
+    const effDecel = clamp(10.0 * tune.brakeForceScale * (onBridge ? 0.91 : 1.0), 5.3, 14.5);
+
+    let plannedSpeed = curr.targetSpeed * cornerGripScale;
+    for (let look = brLead; look <= 145.0; look += 5.0) {
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + look, this.brakeSampleBuf);
+      const vFut = this.brakeSampleBuf.targetSpeed * cornerGripScale;
+      const distAvail = Math.max(0, look - brLead);
+      const vAllowed = Math.sqrt(vFut * vFut + 2.0 * effDecel * distAvail);
+      if (vAllowed < plannedSpeed) {
+        plannedSpeed = vAllowed;
+      }
+    }
+
+    let nearestTrafficAhead = 999;
+    let blockingCarSpeed = effectiveTopSpeed;
+    for (let k = 0; k < nearbyCount; k++) {
+      const obs = this.nearbyCarsBuf[k];
+      if (
+        obs.ahead > 1.8 &&
+        obs.ahead < 15.0 &&
+        Math.abs(obs.obsOffsetFromLine - desiredLatOffset) < 2.2 &&
+        obs.ahead < nearestTrafficAhead
+      ) {
+        nearestTrafficAhead = obs.ahead;
+        blockingCarSpeed = obs.speed;
+      }
+    }
+
+    let goalSpeed = clamp(Math.min(effectiveTopSpeed, plannedSpeed), 6.5, effectiveTopSpeed);
+    if (nearestTrafficAhead < 15.0 && playerCtrl.speed > blockingCarSpeed + 0.3) {
+      const gapRatio = clamp((nearestTrafficAhead - 5.5) / 9.5, 0, 1);
+      const trafficCap = Math.max(7.0, blockingCarSpeed * (0.78 + 0.22 * gapRatio));
+      goalSpeed = Math.min(goalSpeed, trafficCap);
+    }
+    if (Math.abs(desiredLatOffset) > 0.35 && cornerTightness > 0.15) {
+      goalSpeed *= clamp(1.0 - Math.abs(desiredLatOffset) * cornerTightness * 0.08, 0.78, 1.0);
+    }
+    if (Math.abs(effCte) > 1.8 && cornerTightness > 0.25) {
+      goalSpeed *= clamp(1.0 - (Math.abs(effCte) - 1.8) * 0.06, 0.8, 1.0);
+    }
+    const roadEdgeCap = onBridge ? 4.85 : 6.6;
+    if (Math.abs(roadLat) > roadEdgeCap) {
+      goalSpeed *= clamp(1.0 - (Math.abs(roadLat) - roadEdgeCap) * 0.1, 0.72, 0.96);
+    }
+
+    let throttle = 0;
+    let brake = 0;
+    const speedErr = goalSpeed - playerCtrl.speed;
+    if (speedErr >= 0.35) {
+      throttle = 0.92;
+      brake = 0;
+    } else if (speedErr >= -0.35) {
+      throttle = clamp(0.55 + (speedErr + 0.35) * 0.52, 0.2, 0.92);
+      brake = 0;
+    } else {
+      const rawBrake = clamp((-speedErr - 0.35) / 2.2, 0.12, 1.0);
+      brake = damp(this.playerAutopilotBrake, rawBrake, 16.0, safeDt);
+      throttle = 0;
+    }
+
+    this.playerAutopilotBrake = brake;
+    outInput.throttle = throttle;
+    outInput.brake = brake;
+    outInput.steerInput = steerInput;
+    outInput.handbrake = false;
+    outInput.revBlip = false;
+    outInput.nitro = false;
+    outInput.slipstreamDraft = 0;
   }
 
   public postPhysicsSync(dt: number) {

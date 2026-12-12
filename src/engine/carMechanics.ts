@@ -307,10 +307,10 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.65,
     taillightY: 0.58,
     exhaustTips: [
-      [-0.618, 0.235, -2.51],
-      [-0.502, 0.235, -2.51],
-      [0.502, 0.235, -2.51],
-      [0.618, 0.235, -2.51],
+      [-0.545, 0.239, -2.455],
+      [-0.465, 0.239, -2.455],
+      [0.465, 0.239, -2.455],
+      [0.545, 0.239, -2.455],
     ],
     rearTireSmokeOffsets: [
       [-0.92, 0.06, -1.38],
@@ -1988,19 +1988,19 @@ function buildCarUnderbodyFloorpan(
   };
 
   if (isI30) {
-    // Hot Hatch i30 N: fitted inside rocker sills (|x|>=0.711), wheel wells (|x|>=0.420), and under console/seats (y>=0.270)
+    // Hot Hatch i30 N: fitted inside rocker sills (|x|>=0.711), wheel wells (|x|>=0.420), and strictly clear of rear exhaust bays (|x|~0.485, z=-1.95..-1.75)
     addPan('Underbody_CabinPan', 1.48, 0.030, 1.98, 0.215, 0.0);
     addPan('Underbody_FrontTunnelPan', 0.82, 0.030, 0.78, 0.222, 1.33);
     addPan('Underbody_FrontApronPan', 1.28, 0.028, 0.38, 0.234, 1.86);
-    addPan('Underbody_RearAxlePan', 0.82, 0.030, 0.80, 0.222, -1.33);
-    addPan('Underbody_RearTrunkPan', 1.32, 0.028, 0.44, 0.236, -1.90);
+    addPan('Underbody_RearAxlePan', 0.80, 0.030, 0.78, 0.222, -1.32);
+    addPan('Underbody_RearTrunkPan', 0.72, 0.028, 0.34, 0.242, -1.70);
   } else {
-    // Dodge Challenger R/T: fitted inside rocker sills (|x|>=0.713), wheel wells (|x|>=0.440), and under console/seats (y>=0.250)
+    // Dodge Challenger R/T: fitted inside rocker sills (|x|>=0.713), wheel wells (|x|>=0.440), and strictly clear of rear exhaust bays (|x|~0.505, z=-2.44..-1.85)
     addPan('Underbody_CabinPan', 1.50, 0.030, 2.12, 0.224, 0.04);
     addPan('Underbody_FrontTunnelPan', 0.86, 0.032, 0.80, 0.236, 1.45);
     addPan('Underbody_FrontApronPan', 1.48, 0.030, 0.56, 0.246, 2.07);
-    addPan('Underbody_RearAxlePan', 0.86, 0.032, 0.86, 0.236, -1.39);
-    addPan('Underbody_RearTrunkPan', 1.46, 0.030, 0.58, 0.242, -2.07);
+    addPan('Underbody_RearAxlePan', 0.82, 0.032, 0.84, 0.236, -1.38);
+    addPan('Underbody_RearTrunkPan', 0.68, 0.028, 0.46, 0.252, -2.02);
   }
 
   const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);

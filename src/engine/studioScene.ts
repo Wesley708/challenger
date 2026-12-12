@@ -72,8 +72,12 @@ import { createProceduralBajaBuggyRoot } from './bajaBuggyProcedural';
 import {
   aplicarEstiloLowPoly,
   buildDrivingWorld,
+  createEmptyDayNightState,
   createSunsetEnvironmentCube,
   criarSombraContato,
+  type DayNightState,
+  evaluateDayNightState,
+  type SkyAtmosphereController,
   type StartGantryLightsController,
 } from './worldMap';
 
@@ -96,12 +100,7 @@ const _camSetTarget = new Vector3();
 const _camForwardSpark = new Vector3();
 const _camRollMatrix = new Matrix();
 const _groundSample: DriveSurfaceSample = { y: 0, curbFactor: 0 };
-const SUN_DIR = new Vector3(-0.65, -0.26, 0.71).normalize();
-const SUN_LIGHT_RIGHT = Vector3.Cross(Vector3.Up(), SUN_DIR).normalize();
-const SUN_LIGHT_UP = Vector3.Cross(SUN_DIR, SUN_LIGHT_RIGHT).normalize();
-const SUN_KEY_OFFSET_X = 68.45;
-const SUN_KEY_OFFSET_Y = 27.38;
-const SUN_KEY_OFFSET_Z = -74.77;
+const INITIAL_SUN_DIR = new Vector3(-0.65, -0.26, 0.71).normalize();
 const TAILLIGHT_IDLE_RUBY = Color3.FromHexString('#b80a00');
 const TAILLIGHT_BRAKE_RUBY = Color3.FromHexString('#ff1100');
 
@@ -142,13 +141,21 @@ export class ChallengerStudioScene {
   private pipeline: DefaultRenderingPipeline | null = null;
   private glowLayer: GlowLayer | null = null;
   private shadowGenerator: ShadowGenerator | null = null;
+  private hemiLight!: HemisphericLight;
   private keyLight!: DirectionalLight;
+  private lightDir = INITIAL_SUN_DIR.clone();
+  private lightRight = Vector3.Cross(Vector3.Up(), INITIAL_SUN_DIR).normalize();
+  private lightUp = Vector3.Cross(INITIAL_SUN_DIR, Vector3.Cross(Vector3.Up(), INITIAL_SUN_DIR).normalize()).normalize();
+  private lightOffset = new Vector3(68.45, 27.38, -74.77);
   private contactShadow!: Mesh;
   private contactShadowOffsetZ = 0;
   private waterTex: DynamicTexture | null = null;
   private waterBumpTex: DynamicTexture | null = null;
   private skyMat: ShaderMaterial | null = null;
   private hazeMats: ShaderMaterial[] = [];
+  private skyAtmosphere: SkyAtmosphereController | null = null;
+  private timeOfDay = 17.5;
+  private readonly dayNightState: DayNightState = createEmptyDayNightState();
   private elapsedSec = 0;
 
   private smokeSystem: VolumetricExhaustSmokeSystem | null = null;
@@ -201,6 +208,7 @@ export class ChallengerStudioScene {
     transmissionMode: 'auto',
     driveMode: 'normal',
   };
+  private manualHeadlightsOn = true;
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
   private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
@@ -276,6 +284,13 @@ export class ChallengerStudioScene {
     revBlip: false,
     nitro: false,
     slipstreamDraft: 0,
+  };
+  private readonly autopilotFlagsBuf: CarControlFlags = {
+    doorsOpen: false,
+    headlightsOn: true,
+    hazardsOn: false,
+    transmissionMode: 'auto',
+    driveMode: 'sport',
   };
   private readonly npcPlayerCtxBuf = { x: 0, z: 0, speed: 0 };
   private readonly gantryTelemetryBuf: {
@@ -474,15 +489,15 @@ export class ChallengerStudioScene {
         physicsEngine.setTimeStep(1 / 60);
       }
 
-      // --- 3. ILUMINAÇÃO DE PÔR DO SOL ---
+      // --- 3. ILUMINAÇÃO DINÂMICA (PÔR DO SOL NA ABERTURA 17:30) ---
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
       hemi.diffuse = Color3.FromHexString('#8c6bb1');
       hemi.groundColor = Color3.FromHexString('#352538');
       hemi.intensity = 0.7695;
+      this.hemiLight = hemi;
 
-      const sunDir = SUN_DIR;
-      this.keyLight = new DirectionalLight('sunLight', sunDir, this.scene);
-      this.keyLight.position = new Vector3(SUN_KEY_OFFSET_X, SUN_KEY_OFFSET_Y, SUN_KEY_OFFSET_Z);
+      this.keyLight = new DirectionalLight('sunLight', this.lightDir.clone(), this.scene);
+      this.keyLight.position = this.lightOffset.clone();
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 3.146;
@@ -511,16 +526,16 @@ export class ChallengerStudioScene {
           shadowMap.onBeforeBindObservable.add(() => {
             if (this.disposed || !this.controller) return;
             const { pos } = this.controller;
-            const u = Math.round(Vector3.Dot(pos, SUN_LIGHT_RIGHT) / shadowTexelSize) * shadowTexelSize;
-            const v = Math.round(Vector3.Dot(pos, SUN_LIGHT_UP) / shadowTexelSize) * shadowTexelSize;
-            const w = Math.round(Vector3.Dot(pos, SUN_DIR) / shadowTexelSize) * shadowTexelSize;
-            const snapX = SUN_LIGHT_RIGHT.x * u + SUN_LIGHT_UP.x * v + SUN_DIR.x * w;
-            const snapY = SUN_LIGHT_RIGHT.y * u + SUN_LIGHT_UP.y * v + SUN_DIR.y * w;
-            const snapZ = SUN_LIGHT_RIGHT.z * u + SUN_LIGHT_UP.z * v + SUN_DIR.z * w;
+            const u = Math.round(Vector3.Dot(pos, this.lightRight) / shadowTexelSize) * shadowTexelSize;
+            const v = Math.round(Vector3.Dot(pos, this.lightUp) / shadowTexelSize) * shadowTexelSize;
+            const w = Math.round(Vector3.Dot(pos, this.lightDir) / shadowTexelSize) * shadowTexelSize;
+            const snapX = this.lightRight.x * u + this.lightUp.x * v + this.lightDir.x * w;
+            const snapY = this.lightRight.y * u + this.lightUp.y * v + this.lightDir.y * w;
+            const snapZ = this.lightRight.z * u + this.lightUp.z * v + this.lightDir.z * w;
             this.keyLight.position.set(
-              snapX + SUN_KEY_OFFSET_X,
-              snapY + SUN_KEY_OFFSET_Y,
-              snapZ + SUN_KEY_OFFSET_Z,
+              snapX + this.lightOffset.x,
+              snapY + this.lightOffset.y,
+              snapZ + this.lightOffset.z,
             );
           });
         }
@@ -553,6 +568,8 @@ export class ChallengerStudioScene {
       this.waterBumpTex = world.waterBumpTex;
       this.skyMat = world.skyMat;
       this.hazeMats = world.hazeMats;
+      this.skyAtmosphere = world.skyAtmosphere;
+      this.applyDayNightCycle(true);
       if (this.shadowGenerator) {
         for (const caster of world.shadowCasters) {
           this.shadowGenerator.addShadowCaster(caster, false);
@@ -719,7 +736,8 @@ export class ChallengerStudioScene {
     const input = this.latestInput;
     const now = performance.now();
 
-    const telemetry = this.controller.postPhysicsSync(dt, input, this.flags, this.isSoftwareGl, false, true);
+    const effectiveFlags = this.raceFinished ? this.autopilotFlagsBuf : this.flags;
+    const telemetry = this.controller.postPhysicsSync(dt, input, effectiveFlags, this.isSoftwareGl, false, true);
     const tailMat = this.controller.rig.taillightMat;
     if (tailMat) {
       const braking = telemetry.isBraking || input.brake > 0.05;
@@ -1178,11 +1196,16 @@ export class ChallengerStudioScene {
       this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), this.contactShadowOffsetZ);
     }
     if (!this.shadowGenerator?.getShadowMap()) {
-      this.keyLight.position.set(pos.x + SUN_KEY_OFFSET_X, pos.y + SUN_KEY_OFFSET_Y, pos.z + SUN_KEY_OFFSET_Z);
+      this.keyLight.position.set(
+        pos.x + this.lightOffset.x,
+        pos.y + this.lightOffset.y,
+        pos.z + this.lightOffset.z,
+      );
     }
     this.worldProximityCull?.(pos.x, pos.z);
 
     this.updateCamera(this.raceFinished ? this.latestRealDt : dt, telemetry);
+    this.skyAtmosphere?.updateCelestialPositions(this.dayNightState, this.camera.position);
 
     this.updateWheelMotionBlur(dt, input);
 
@@ -1703,7 +1726,9 @@ export class ChallengerStudioScene {
       lower.includes('_signf') ||
       lower.includes('_signb') ||
       lower.includes('towersign') ||
-      lower.includes('chevpanel')
+      lower.includes('chevpanel') ||
+      lower.includes('celestialsun') ||
+      lower.includes('celestialmoon')
     );
   }
 
@@ -1950,6 +1975,66 @@ export class ChallengerStudioScene {
     this.soundEngine.setCameraPerspective(preset === 'hood');
   }
 
+  public getTimeOfDay(): number {
+    return this.timeOfDay;
+  }
+
+  public setTimeOfDay(hour: number): void {
+    this.timeOfDay = ((hour % 24) + 24) % 24;
+    this.applyDayNightCycle(true);
+  }
+
+  public adjustTimeOfDay(delta: number): void {
+    this.setTimeOfDay(this.timeOfDay + delta);
+  }
+
+  public getNightFactor(): number {
+    return this.dayNightState.nightFactor;
+  }
+
+  private applyDayNightCycle(forceSkyRedraw = false): void {
+    const state = this.dayNightState;
+    evaluateDayNightState(this.timeOfDay, state);
+
+    this.scene.clearColor.r = state.clearColor.r;
+    this.scene.clearColor.g = state.clearColor.g;
+    this.scene.clearColor.b = state.clearColor.b;
+    this.scene.clearColor.a = 1;
+    this.scene.fogColor.copyFrom(state.fogColor);
+    this.scene.fogDensity = state.fogDensity;
+    this.scene.environmentIntensity = state.envIntensity;
+
+    const nightFactor = state.nightFactor;
+    this.flags.headlightsOn = nightFactor > 0.2 || this.manualHeadlightsOn;
+    this.npcManager?.setNightFactor(nightFactor);
+
+    if (this.hemiLight) {
+      this.hemiLight.diffuse.copyFrom(state.hemiDiffuse);
+      this.hemiLight.groundColor.copyFrom(state.hemiGround);
+      this.hemiLight.intensity = state.hemiIntensity;
+    }
+
+    this.lightDir.copyFrom(state.lightDir);
+    this.lightOffset.copyFrom(state.lightOffset);
+    Vector3.CrossToRef(Vector3.Up(), this.lightDir, this.lightRight);
+    if (this.lightRight.lengthSquared() < 1e-6) {
+      this.lightRight.set(1, 0, 0);
+    } else {
+      this.lightRight.normalize();
+    }
+    Vector3.CrossToRef(this.lightDir, this.lightRight, this.lightUp);
+    this.lightUp.normalize();
+
+    if (this.keyLight) {
+      this.keyLight.direction.copyFrom(this.lightDir);
+      this.keyLight.diffuse.copyFrom(state.keyDiffuse);
+      this.keyLight.specular.copyFrom(state.keySpecular);
+      this.keyLight.intensity = state.keyIntensity;
+    }
+
+    this.skyAtmosphere?.update(state, this.camera.position, forceSkyRedraw);
+  }
+
   public getFps(): number {
     return Math.round(this.engine.getFps());
   }
@@ -2100,7 +2185,11 @@ export class ChallengerStudioScene {
     this.finishOrbitInitialized = false;
     this.cameraTransitionActive = true;
     const startY = groundHeightAt(0, 0);
-    this.keyLight?.position.set(68.45, startY + 27.38, -74.77);
+    this.keyLight?.position.set(
+      this.lightOffset.x,
+      startY + this.lightOffset.y,
+      this.lightOffset.z,
+    );
     this.shadowGenerator?.getShadowMap()?.resetRefreshCounter();
   }
 
@@ -2179,7 +2268,7 @@ export class ChallengerStudioScene {
         this.finishOrbitAngle = Math.atan2(_camCurPos.x - winX, _camCurPos.z - winZ);
         this.finishOrbitInitialized = true;
       }
-      this.finishOrbitAngle += dt * 0.42;
+      this.finishOrbitAngle += dt * 0.21;
 
       const orbitRadius = (isPortrait ? 6.6 : 5.4) + Math.sin(this.finishElapsed * 0.65) * 0.35;
       const camX = winX + Math.sin(this.finishOrbitAngle) * orbitRadius;
@@ -2652,15 +2741,16 @@ export class ChallengerStudioScene {
     this.updateDynamicResolution(rawDt);
     const rawClampedDt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
     this.latestRealDt = rawClampedDt;
+    // Relógio do jogo: 1 hora = 60 segundos reais (pausa apenas quando o jogo está pausado)
+    this.timeOfDay = (this.timeOfDay + rawClampedDt / 60) % 24;
+    this.applyDayNightCycle(false);
     if (this.raceFinished) {
-      this.finishTimeScale = damp(this.finishTimeScale, 0.28, 3.6, rawClampedDt);
+      this.finishTimeScale = 1.0;
       this.finishElapsed += rawClampedDt;
     } else {
       this.finishTimeScale = 1.0;
     }
-    const dt = this.raceFinished
-      ? Math.max(1 / 240, rawClampedDt * this.finishTimeScale)
-      : rawClampedDt;
+    const dt = rawClampedDt;
     this.latestDt = dt;
 
     if (this.controller) {
@@ -2721,6 +2811,7 @@ export class ChallengerStudioScene {
 
       // Hold the car on the starting grid until green light, while allowing V8 revving with throttle or R and reactive brake lights
       let effectiveInput: CarInputState;
+      let effectiveFlags: CarControlFlags = this.flags;
       if (this.racePhase !== 'racing') {
         this.effectiveInputBuf.throttle = 0;
         this.effectiveInputBuf.brake = rawInput.brake;
@@ -2731,13 +2822,31 @@ export class ChallengerStudioScene {
         this.effectiveInputBuf.slipstreamDraft = 0;
         effectiveInput = this.effectiveInputBuf;
       } else if (this.raceFinished) {
-        this.effectiveInputBuf.throttle = 0.18;
-        this.effectiveInputBuf.brake = 0;
-        this.effectiveInputBuf.steerInput = 0;
-        this.effectiveInputBuf.handbrake = false;
-        this.effectiveInputBuf.revBlip = false;
-        this.effectiveInputBuf.nitro = false;
-        this.effectiveInputBuf.slipstreamDraft = 0;
+        this.autopilotFlagsBuf.doorsOpen = this.flags.doorsOpen;
+        this.autopilotFlagsBuf.headlightsOn = this.flags.headlightsOn;
+        this.autopilotFlagsBuf.hazardsOn = this.flags.hazardsOn;
+        this.autopilotFlagsBuf.transmissionMode = 'auto';
+        this.autopilotFlagsBuf.driveMode = this.flags.driveMode;
+        effectiveFlags = this.autopilotFlagsBuf;
+
+        if (this.npcManager) {
+          this.effectiveInputBuf.brake = this.latestInput.brake;
+          this.npcManager.computePlayerAutopilotInput(
+            dt,
+            this.controller,
+            this.effectiveInputBuf,
+            this.autopilotFlagsBuf,
+            this.latestInput.steerInput,
+          );
+        } else {
+          this.effectiveInputBuf.throttle = 0;
+          this.effectiveInputBuf.brake = 0.35;
+          this.effectiveInputBuf.steerInput = 0;
+          this.effectiveInputBuf.handbrake = false;
+          this.effectiveInputBuf.revBlip = false;
+          this.effectiveInputBuf.nitro = false;
+          this.effectiveInputBuf.slipstreamDraft = 0;
+        }
         effectiveInput = this.effectiveInputBuf;
       } else {
         effectiveInput = rawInput;
@@ -2750,7 +2859,7 @@ export class ChallengerStudioScene {
           : this.playerPrevProgress;
       const playerTotalProg = this.playerCompletedLaps + signedPlayerU;
 
-      this.controller.prePhysicsStep(dt, effectiveInput, this.flags);
+      this.controller.prePhysicsStep(dt, effectiveInput, effectiveFlags);
       this.npcPlayerCtxBuf.x = this.controller.pos.x;
       this.npcPlayerCtxBuf.z = this.controller.pos.z;
       this.npcPlayerCtxBuf.speed = this.controller.speed;

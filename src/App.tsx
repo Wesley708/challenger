@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Car,
+  ChevronLeft,
+  ChevronRight,
   Maximize,
   Minimize,
+  Moon,
   Pause,
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Sun,
   Users,
   Video,
   Volume1,
@@ -59,6 +63,16 @@ const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
 const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
+
+function formatTimeOfDay(hour: number): { timeStr: string; isNight: boolean } {
+  const h = ((hour % 24) + 24) % 24;
+  const hr = Math.floor(h);
+  const min = Math.round((h - hr) * 60);
+  const hrStr = String(hr).padStart(2, '0');
+  const minStr = String(min === 60 ? 0 : min).padStart(2, '0');
+  const isNight = h < 6.0 || h >= 19.0;
+  return { timeStr: `${hrStr}:${minStr}`, isNight };
+}
 
 const INITIAL_TELEMETRY: CarTelemetry = {
   speedKmh: 0,
@@ -204,6 +218,17 @@ export default function App() {
   );
   const [tuningOpen, setTuningOpen] = useState(false);
   const [npcOpen, setNpcOpen] = useState(false);
+  const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const [currentTime, setCurrentTime] = useState(17.5);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (sceneRef.current) {
+        setCurrentTime(sceneRef.current.getTimeOfDay());
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, []);
   const [handlingTuning, setHandlingTuning] = useState<CarHandlingTuning>(() => {
     try {
       const saved =
@@ -666,10 +691,12 @@ export default function App() {
 
       if (e.code === 'KeyE' && loaded) {
         e.preventDefault();
-        setTuningOpen((prev) => !prev);
+        sceneRef.current?.adjustTimeOfDay(1);
+        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
       } else if (e.code === 'KeyQ' && loaded) {
         e.preventDefault();
-        setNpcOpen((prev) => !prev);
+        sceneRef.current?.adjustTimeOfDay(-1);
+        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
       } else if (e.code === 'Escape' && loaded) {
         if ((tuningOpen || npcOpen) && !paused) {
           setTuningOpen(false);
@@ -778,6 +805,106 @@ export default function App() {
           }`}
         >
           <div className={`flex items-center ${compactHud ? 'gap-1.5' : 'gap-2.5 sm:gap-3'}`}>
+            {(() => {
+              const { timeStr, isNight } = formatTimeOfDay(currentTime);
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setTimePickerOpen((prev) => !prev)}
+                    aria-label="Ajustar horário do dia"
+                    title="Horário do dia (Q / E)"
+                    className={`h-11 sm:h-12 px-3.5 rounded-2xl border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center gap-2 text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
+                  >
+                    {isNight ? (
+                      <Moon className="w-4 h-4 text-sky-300" strokeWidth={2.2} />
+                    ) : (
+                      <Sun className="w-4 h-4 text-amber-400" strokeWidth={2.2} />
+                    )}
+                    <span className="font-display text-xs sm:text-sm font-bold tracking-wider">{timeStr}</span>
+                  </button>
+
+                  {timePickerOpen && (
+                    <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-white/25 bg-[#0b0f17]/95 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl z-30 space-y-3.5 text-left">
+                      <div className="flex items-center justify-between">
+                        <span className="font-display text-xs font-bold uppercase tracking-wider text-white/80">Ciclo Dia / Noite</span>
+                        <span className="font-display text-xs font-bold text-amber-300">{timeStr}</span>
+                      </div>
+
+                      {/* Slider 00:00 - 23:59 */}
+                      <div className="space-y-1">
+                        <input
+                          type="range"
+                          min={0}
+                          max={24}
+                          step={0.05}
+                          value={currentTime}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            setCurrentTime(val);
+                            sceneRef.current?.setTimeOfDay(val);
+                          }}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                        <div className="flex justify-between text-[10px] text-white/50 font-display">
+                          <span>00:00</span>
+                          <span>06:00</span>
+                          <span>12:00</span>
+                          <span>18:00</span>
+                          <span>24:00</span>
+                        </div>
+                      </div>
+
+                      {/* Quick Shortcut Buttons */}
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[
+                          { hour: 6, label: '06:00 Amanhecer' },
+                          { hour: 12, label: '12:00 Meio-Dia' },
+                          { hour: 17.5, label: '17:30 Pôr do Sol' },
+                          { hour: 22, label: '22:00 Noite' },
+                        ].map((item) => (
+                          <button
+                            key={item.hour}
+                            type="button"
+                            onClick={() => {
+                              setCurrentTime(item.hour);
+                              sceneRef.current?.setTimeOfDay(item.hour);
+                            }}
+                            className="rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 py-1.5 px-1 font-display text-[10px] font-bold text-white/90 text-center transition-colors cursor-pointer"
+                          >
+                            {item.label.split(' ')[0]}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Tactile -1h [Q] and +1h [E] buttons */}
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sceneRef.current?.adjustTimeOfDay(-1);
+                            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+                          }}
+                          className="rounded-xl border border-white/20 bg-black/40 hover:bg-black/60 py-2 font-display text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" /> -1h [Q]
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sceneRef.current?.adjustTimeOfDay(1);
+                            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+                          }}
+                          className="rounded-xl border border-white/20 bg-black/40 hover:bg-black/60 py-2 font-display text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          +1h [E] <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <div className="relative">
               <button
                 type="button"

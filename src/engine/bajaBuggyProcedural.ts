@@ -89,7 +89,7 @@ function mergeInto(
 ): Mesh | null {
   if (parts.length === 0) return null;
   for (let i = 0; i < parts.length; i++) {
-    parts[i].name = `${name}_part_${i}`;
+    parts[i].name = i === 0 ? name : `${name}_part_${i}`;
     finalizePart(parts[i], mat, parent);
   }
   return parts[0];
@@ -963,16 +963,36 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
     trimParts.push(createBoxPart(`${prefix}TailHousing_${sign}`, scene, [sign * 0.578, 0.815, -1.956], [0.078, 0.148, 0.024]));
     const bez = MeshBuilder.CreateCylinder(
       `${prefix}HLBezel_${sign}`,
-      { diameterTop: 0.14, diameterBottom: 0.144, height: 0.036, tessellation: 14 },
+      { diameterTop: 0.14, diameterBottom: 0.144, height: 0.036, tessellation: 22 },
       scene,
     );
     bez.rotation.x = Math.PI * 0.5 - 0.153;
     bez.position.set(sign * 0.368, 0.750, 1.904);
     trimParts.push(bez);
+
+    // Smoked optical backing disc inside the chrome headlight bezel
+    const bowl = MeshBuilder.CreateCylinder(
+      `${prefix}HLBowl_${sign}`,
+      { diameterTop: 0.106, diameterBottom: 0.108, height: 0.012, tessellation: 22 },
+      scene,
+    );
+    bowl.rotation.x = Math.PI * 0.5 - 0.153;
+    bowl.position.set(sign * 0.368, 0.750, 1.918);
+    trimParts.push(bowl);
+
+    // Auxiliary rally spotlight dark bucket mounted on the front bullbar stinger crossbar
+    const rallyPod = MeshBuilder.CreateCylinder(
+      `${prefix}RallyPod_${sign}`,
+      { diameterTop: 0.096, diameterBottom: 0.072, height: 0.056, tessellation: 18 },
+      scene,
+    );
+    rallyPod.rotation.x = Math.PI * 0.5;
+    rallyPod.position.set(sign * 0.135, 0.858, 2.025);
+    trimParts.push(rallyPod);
   }
   mergeInto(`${prefix}FrontGrille_And_Housings`, trimParts, mats.trimDark, bodyGroup, scene);
 
-  // Chrome Outer Round Headlight Ring Bezels
+  // Chrome Outer Round Headlight Ring Bezels + Auxiliary Rally Pod Chrome Rings
   for (const sign of [1, -1] as const) {
     const ringPivot = new TransformNode(`${prefix}HLChromeRing_${sign}`, scene);
     ringPivot.parent = bodyGroup;
@@ -987,25 +1007,86 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
         [0.052, -0.006],
         [0.069, -0.006],
       ],
-      14,
+      22,
       mats.chrome,
       ringPivot,
     );
     // Revolved mesh axis is local +X; rotate -90deg around Y so +X aligns with +Z forward
     chromeRing.rotation.y = -Math.PI * 0.5;
+
+    const rallyChromePivot = new TransformNode(`${prefix}RallyChromePivot_${sign}`, scene);
+    rallyChromePivot.parent = bodyGroup;
+    rallyChromePivot.position.set(sign * 0.135, 0.858, 2.046);
+    const rallyChrome = buildRevolvedClosedMesh(
+      `${prefix}RallyChromeRing_${sign}`,
+      scene,
+      [
+        [0.050, 0.010],
+        [0.039, 0.010],
+        [0.039, -0.004],
+        [0.050, -0.004],
+      ],
+      18,
+      mats.chrome,
+      rallyChromePivot,
+    );
+    rallyChrome.rotation.y = -Math.PI * 0.5;
   }
 
-  // Embedded Round Front HeadlightLamps (Warm White Emissive Lens)
+  // Embedded Round Front HeadlightLamps (Glowing LED Halo Ring + Central Projector Lens) + Bullbar Rally Lamps
   const hlParts: Mesh[] = [];
   for (const sign of [1, -1] as const) {
+    const haloPivot = new TransformNode(`${prefix}HLHaloPivot_${sign}`, scene);
+    haloPivot.parent = bodyGroup;
+    haloPivot.position.set(sign * 0.368, 0.750, 1.925);
+    haloPivot.rotation.x = -0.153;
+    const haloRing = buildRevolvedClosedMesh(
+      `${prefix}HLHaloRing_${sign}`,
+      scene,
+      [
+        [0.050, 0.007],
+        [0.038, 0.007],
+        [0.038, -0.005],
+        [0.050, -0.005],
+      ],
+      22,
+      mats.headlightLamp,
+      haloPivot,
+    );
+    haloRing.rotation.y = -Math.PI * 0.5;
+
+    const shroudCollar = buildRevolvedClosedMesh(
+      `${prefix}HLShroudCollar_${sign}`,
+      scene,
+      [
+        [0.031, 0.008],
+        [0.025, 0.008],
+        [0.025, -0.004],
+        [0.031, -0.004],
+      ],
+      22,
+      mats.castAlu,
+      haloPivot,
+    );
+    shroudCollar.rotation.y = -Math.PI * 0.5;
+
     const lens = MeshBuilder.CreateCylinder(
       `${prefix}HLLens_${sign}`,
-      { diameterTop: 0.098, diameterBottom: 0.104, height: 0.018, tessellation: 14 },
+      { diameterTop: 0.044, diameterBottom: 0.052, height: 0.016, tessellation: 22 },
       scene,
     );
     lens.rotation.x = Math.PI * 0.5 - 0.153;
-    lens.position.set(sign * 0.368, 0.750, 1.924);
+    lens.position.set(sign * 0.368, 0.750, 1.926);
     hlParts.push(lens);
+
+    const rallyLens = MeshBuilder.CreateCylinder(
+      `${prefix}RallyLens_${sign}`,
+      { diameterTop: 0.068, diameterBottom: 0.078, height: 0.012, tessellation: 18 },
+      scene,
+    );
+    rallyLens.rotation.x = Math.PI * 0.5;
+    rallyLens.position.set(sign * 0.135, 0.858, 2.049);
+    hlParts.push(rallyLens);
   }
   mergeInto(`${prefix}HeadlightLamps`, hlParts, mats.headlightLamp, bodyGroup, scene);
 
@@ -1315,8 +1396,8 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
       scene,
       [
         [sign * 0.42, 0.64, -1.46],
-        [sign * 0.54, 0.65, -1.62],
-        [sign * 0.56, 0.64, -2.02],
+        [sign * 0.54, 0.655, -1.62],
+        [sign * 0.56, 0.655, -2.02],
       ],
       0.03,
       8,
@@ -1327,7 +1408,7 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
       scene,
     );
     muffler.rotation.x = Math.PI * 0.5;
-    muffler.position.set(sign * 0.55, 0.65, -1.76);
+    muffler.position.set(sign * 0.55, 0.655, -1.76);
     exParts.push(muffler);
 
     const tipSleeve = MeshBuilder.CreateCylinder(
@@ -1336,7 +1417,7 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
       scene,
     );
     tipSleeve.rotation.x = Math.PI * 0.5;
-    tipSleeve.position.set(sign * 0.56, 0.64, -2.00);
+    tipSleeve.position.set(sign * 0.56, 0.655, -2.00);
     exParts.push(tipSleeve);
   }
   mergeInto(`${prefix}Exhaust_Headers_And_DualPipes`, exParts, mats.exhaustSteel, mechGroup, scene);
@@ -1349,7 +1430,7 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
       scene,
     );
     bore.rotation.x = Math.PI * 0.5;
-    bore.position.set(sign * 0.56, 0.64, -2.038);
+    bore.position.set(sign * 0.56, 0.655, -2.022);
     boreParts.push(bore);
   }
   mergeInto(`${prefix}Exhaust_TipBores`, boreParts, mats.trimDark, mechGroup, scene);
