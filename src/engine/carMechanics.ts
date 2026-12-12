@@ -310,10 +310,10 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.65,
     taillightY: 0.58,
     exhaustTips: [
-      [-0.545, 0.239, -2.455],
-      [-0.465, 0.239, -2.455],
-      [0.465, 0.239, -2.455],
-      [0.545, 0.239, -2.455],
+      [-0.562, 0.250, -2.438],
+      [-0.458, 0.250, -2.454],
+      [0.458, 0.250, -2.454],
+      [0.562, 0.250, -2.438],
     ],
     rearTireSmokeOffsets: [
       [-0.92, 0.06, -1.38],
@@ -2457,14 +2457,23 @@ function registerHeadlightShaders(): void {
 
       void main(void) {
         vec3 centerW = (world * vec4(position, 1.0)).xyz;
-        vec3 toCam = normalize(uCamPos - centerW);
+        vec3 toCam = uCamPos - centerW;
+        float distToCam = length(toCam);
+        vec3 dirToCam = distToCam > 0.001 ? toCam / distToCam : vec3(0.0, 0.0, 1.0);
         vec3 fwdW = normalize((world * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
-        vCamAlign = smoothstep(-0.08, 0.40, dot(fwdW, toCam)) * color.a;
+        
+        // Headlights shine forward (+Z in car local space).
+        // Flares should only appear when the camera is actually in front of the headlights looking back at them.
+        // Behind or perpendicular to the headlight plane (dot(fwdW, dirToCam) <= 0.12), flare is completely hidden.
+        float facingDot = dot(fwdW, dirToCam);
+        float frontFactor = smoothstep(0.12, 0.45, facingDot);
+        vCamAlign = frontFactor * color.a;
 
         vec3 camRight = vec3(view[0][0], view[1][0], view[2][0]);
         vec3 camUp = vec3(view[0][1], view[1][1], view[2][1]);
         vec2 cOffset = (uv - 0.5) * 2.0;
-        vec3 worldPos = centerW + toCam * 0.07 + camRight * (cOffset.x * color.r) + camUp * (cOffset.y * color.g);
+        // Position flare precisely at the pod without pushing through objects
+        vec3 worldPos = centerW + camRight * (cOffset.x * color.r) + camUp * (cOffset.y * color.g);
 
         vUv = uv;
         gl_Position = viewProjection * vec4(worldPos, 1.0);
@@ -2548,12 +2557,13 @@ function buildHeadlightFlareMesh(
   );
   mat.alphaMode = Engine.ALPHA_ADD;
   mat.disableDepthWrite = true;
+  mat.depthFunction = Engine.LEQUAL;
   mat.backFaceCulling = false;
   mat.setTexture('uFlareTex', getHeadlightFlareTexture(scene));
   mat.setColor3('uBeamColor', new Color3(profile.coneRgb[0], profile.coneRgb[1], profile.coneRgb[2]));
   mat.setFloat('uIntensity', 0);
   mat.setVector3('uCamPos', Vector3.Zero());
-  mat.onBindObservable.add(() => {
+  mesh.onBeforeRenderObservable.add(() => {
     const camPos = scene.activeCamera?.globalPosition;
     if (camPos) {
       mat.setVector3('uCamPos', camPos);
@@ -2758,15 +2768,15 @@ export class ChallengerMechanicsController {
       if (enableHeadlightSpots) {
         const spotCol = Color3.FromHexString(this.headlightProfile.spotHex);
         const [hx, hy, hz] = spec.headlightPos;
-        const spotY = hy + 0.36;
-        const spotZ = hz + 0.44;
+        const spotY = hy + 0.14;
+        const spotZ = hz + 0.28;
         const makeSpot = (sideName: string, sideSign: number) => {
           const spot = new SpotLight(
             `${physPrefix}headlightSpot_${sideName}`,
             new Vector3(sideSign * hx, spotY, spotZ),
-            new Vector3(sideSign * 0.018, -0.0168, 1.0).normalize(),
-            1.24,
-            5.5,
+            new Vector3(sideSign * 0.018, -0.383, 1.0).normalize(),
+            1.15,
+            4.2,
             scene,
           );
           spot.parent = lightParent;
@@ -4309,10 +4319,10 @@ export class ChallengerMechanicsController {
         const targetRange = clamp(this.forwardObstacleDist + 0.4, 3.2, 132);
         this.leftSpotLight.range = targetRange;
         this.rightSpotLight.range = targetRange;
-        // Adaptive cornering aim subtly sweeps the beams straight down the lane into turns
+        // Adaptive cornering aim subtly sweeps the beams down the lane (~21° downward pitch)
         const cornerYaw = clamp(this.steer, -1, 1) * 0.14;
-        this.leftSpotLight.direction.set(-0.018 + cornerYaw, -0.0168, 1.0).normalize();
-        this.rightSpotLight.direction.set(0.018 + cornerYaw, -0.0168, 1.0).normalize();
+        this.leftSpotLight.direction.set(-0.018 + cornerYaw, -0.383, 1.0).normalize();
+        this.rightSpotLight.direction.set(0.018 + cornerYaw, -0.383, 1.0).normalize();
       }
     }
     if (this.rig.taillightMat) {

@@ -323,11 +323,6 @@ export class ChallengerStudioScene {
     nitro: false,
   };
   private latestDt = 1 / 60;
-  private latestRealDt = 1 / 60;
-  private finishTimeScale = 1.0;
-  private finishElapsed = 0;
-  private finishOrbitAngle = 0;
-  private finishOrbitInitialized = false;
   private latestTelemetry: CarTelemetry | null = null;
 
   private readonly totalLaps = 3;
@@ -526,11 +521,7 @@ export class ChallengerStudioScene {
           shadowMap.refreshRate = 1;
           shadowMap.onBeforeBindObservable.add(() => {
             if (this.disposed || !this.controller) return;
-            const leader =
-              this.raceFinished && !this.isVictory ? this.npcManager?.getLeaderPose() : null;
-            const focusPos = leader
-              ? _camSetTarget.set(leader.x, leader.y, leader.z)
-              : this.controller.pos;
+            const focusPos = this.controller.pos;
             const u = Math.round(Vector3.Dot(focusPos, this.lightRight) / shadowTexelSize) * shadowTexelSize;
             const v = Math.round(Vector3.Dot(focusPos, this.lightUp) / shadowTexelSize) * shadowTexelSize;
             const w = Math.round(Vector3.Dot(focusPos, this.lightDir) / shadowTexelSize) * shadowTexelSize;
@@ -598,8 +589,8 @@ export class ChallengerStudioScene {
           m.dispose();
           return;
         }
-        if (this.glowLayer && m instanceof Mesh && this.shouldGlowMesh(m)) {
-          this.glowLayer.addIncludedOnlyMesh(m);
+        if (this.glowLayer && this.shouldExcludeFromGlowLayer(m)) {
+          this.glowLayer.addExcludedMesh(m);
         }
       });
 
@@ -633,18 +624,18 @@ export class ChallengerStudioScene {
       // 3. Peripheral high-speed wind streaks (> 115 km/h)
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
-      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO (Otimizado: apenas malhas emissivas, 256x256, 1 amostra) ---
+      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO ---
       if (this.useFxaaPipeline) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
+        const maxSamples = this.engine.getCaps().maxMSAASamples ?? 1;
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureFixedSize: 256,
-          blurKernelSize: 10,
-          mainTextureSamples: 1,
+          mainTextureRatio: this.isMobile ? 0.35 : 0.5,
+          blurKernelSize: this.isMobile ? 10 : 14,
+          mainTextureSamples: !this.isMobile && maxSamples >= 2 ? 2 : 1,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.setExcludedByDefault(true);
         this.glowLayer.intensity = 0.6;
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (
@@ -742,6 +733,7 @@ export class ChallengerStudioScene {
     const now = performance.now();
 
     const effectiveFlags = this.raceFinished ? this.autopilotFlagsBuf : this.flags;
+    this.controller.setForwardObstacleDistance(132);
     const telemetry = this.controller.postPhysicsSync(dt, input, effectiveFlags, this.isSoftwareGl, false, true);
     const tailMat = this.controller.rig.taillightMat;
     if (tailMat) {
@@ -912,7 +904,7 @@ export class ChallengerStudioScene {
     const fdy = camTarget.y - camPos.y;
     const fdz = camTarget.z - camPos.z;
     const fLen = Math.hypot(fdx, fdy, fdz) || 1;
-    const safeDtCam = Math.max(0.004, Math.min(0.05, this.raceFinished ? this.latestRealDt : dt));
+    const safeDtCam = Math.max(0.004, Math.min(0.05, dt));
     let camVx = 0;
     let camVy = 0;
     let camVz = 0;
@@ -1207,11 +1199,9 @@ export class ChallengerStudioScene {
         pos.z + this.lightOffset.z,
       );
     }
-    const cullTarget =
-      this.raceFinished && !this.isVictory ? this.npcManager?.getLeaderPose() : null;
-    this.worldProximityCull?.(cullTarget ? cullTarget.x : pos.x, cullTarget ? cullTarget.z : pos.z);
+    this.worldProximityCull?.(pos.x, pos.z);
 
-    this.updateCamera(this.raceFinished ? this.latestRealDt : dt, telemetry);
+    this.updateCamera(dt, telemetry);
     this.skyAtmosphere?.updateCelestialPositions(this.dayNightState, this.camera.position);
 
     this.updateWheelMotionBlur(dt, input);
@@ -1221,8 +1211,7 @@ export class ChallengerStudioScene {
       const rh = Math.max(1, this.engine.getRenderHeight());
       const showWindLines =
         (this.cameraPreset === 'chase' || this.cameraPreset === 'hood') &&
-        this.racePhase === 'racing' &&
-        !this.raceFinished;
+        this.racePhase === 'racing';
       this.speedLinesSystem.update(
         dt,
         this.camera,
@@ -1305,7 +1294,7 @@ export class ChallengerStudioScene {
   }
 
   private onCanvasPointerDown = (e: PointerEvent) => {
-    if (this.disposed || this.paused || this.raceFinished || this.cameraPreset !== 'chase') {
+    if (this.disposed || this.paused || this.cameraPreset !== 'chase') {
       return;
     }
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) {
@@ -1325,7 +1314,7 @@ export class ChallengerStudioScene {
 
   private onCanvasPointerMove = (e: PointerEvent) => {
     if (this.chaseOrbitPointerId !== e.pointerId) return;
-    if (this.disposed || this.paused || this.raceFinished || this.cameraPreset !== 'chase') {
+    if (this.disposed || this.paused || this.cameraPreset !== 'chase') {
       this.releaseChaseOrbitPointer();
       return;
     }
@@ -1345,13 +1334,13 @@ export class ChallengerStudioScene {
   };
 
   private onCanvasDoubleClick = () => {
-    if (this.cameraPreset === 'chase' && !this.paused && !this.raceFinished) {
+    if (this.cameraPreset === 'chase' && !this.paused) {
       this.resetChaseOrbit(false);
     }
   };
 
   private onCanvasWheel = (e: WheelEvent) => {
-    if (this.cameraPreset !== 'chase' || this.paused || this.raceFinished || e.deltaY === 0) {
+    if (this.cameraPreset !== 'chase' || this.paused || e.deltaY === 0) {
       return;
     }
     e.preventDefault();
@@ -1513,6 +1502,7 @@ export class ChallengerStudioScene {
         this.playerCastMeshes.push(mesh);
       }
       if (this.shouldExcludeFromGlowLayer(mesh)) {
+        this.glowLayer?.addExcludedMesh(mesh);
         this.playerGlowExcludedMeshes.push(mesh);
       }
     }
@@ -1678,6 +1668,7 @@ export class ChallengerStudioScene {
       disc.isVisible = false;
 
       this.wheelMotionBlurDiscs.push({ mesh: disc, isFront: w.isFront, sideSign: sign });
+      this.glowLayer?.addExcludedMesh(disc);
       this.playerGlowExcludedMeshes.push(disc);
     }
   }
@@ -1814,6 +1805,8 @@ export class ChallengerStudioScene {
       matLower.includes('window') ||
       matLower.includes('vidro') ||
       lower.includes('skydome') ||
+      lower.includes('skynightstars') ||
+      lower.includes('haze') ||
       lower.includes('cloud') ||
       lower.includes('smoke') ||
       lower.includes('speedline') ||
@@ -1840,8 +1833,8 @@ export class ChallengerStudioScene {
   private syncGlowLayerMeshes(): void {
     if (!this.glowLayer) return;
     for (const mesh of this.scene.meshes) {
-      if (mesh instanceof Mesh && this.shouldGlowMesh(mesh)) {
-        this.glowLayer.addIncludedOnlyMesh(mesh);
+      if (this.shouldExcludeFromGlowLayer(mesh)) {
+        this.glowLayer.addExcludedMesh(mesh);
       }
     }
   }
@@ -1955,10 +1948,6 @@ export class ChallengerStudioScene {
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.resetChaseOrbit(true);
-    this.finishTimeScale = 1.0;
-    this.finishElapsed = 0;
-    this.finishOrbitAngle = 0;
-    this.finishOrbitInitialized = false;
     this.cameraTransitionActive = true;
   }
 
@@ -2243,10 +2232,6 @@ export class ChallengerStudioScene {
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.resetChaseOrbit(true);
-    this.finishTimeScale = 1.0;
-    this.finishElapsed = 0;
-    this.finishOrbitAngle = 0;
-    this.finishOrbitInitialized = false;
     this.cameraTransitionActive = true;
     const startY = groundHeightAt(0, 0);
     this.keyLight?.position.set(
@@ -2319,82 +2304,6 @@ export class ChallengerStudioScene {
       carDy = pos.y - this.prevCamCarPos.y;
       carDz = pos.z - this.prevCamCarPos.z;
       canShiftWithCar = carDx * carDx + carDy * carDy + carDz * carDz < 100;
-    }
-
-    if (this.raceFinished) {
-      this.releaseChaseOrbitPointer();
-      const leaderPose = !this.isVictory ? this.npcManager?.getLeaderPose() : null;
-      const winX = leaderPose ? leaderPose.x : pos.x;
-      const winY = leaderPose ? leaderPose.y : pos.y;
-      const winZ = leaderPose ? leaderPose.z : pos.z;
-      const winYaw = leaderPose ? leaderPose.yaw : yaw;
-
-      let winDx = 0;
-      let winDy = 0;
-      let winDz = 0;
-      let canShiftWithWin = false;
-      const jumpSq =
-        (_camCurTarget.x - winX) * (_camCurTarget.x - winX) +
-        (_camCurTarget.z - winZ) * (_camCurTarget.z - winZ);
-      const horizToCamSq =
-        (_camCurPos.x - winX) * (_camCurPos.x - winX) +
-        (_camCurPos.z - winZ) * (_camCurPos.z - winZ);
-
-      if (this.hasPrevCamCarPos) {
-        winDx = winX - this.prevCamCarPos.x;
-        winDy = winY - this.prevCamCarPos.y;
-        winDz = winZ - this.prevCamCarPos.z;
-        canShiftWithWin =
-          winDx * winDx + winDy * winDy + winDz * winDz < 100 &&
-          (this.finishOrbitInitialized || (jumpSq <= 144 && horizToCamSq >= 1.2));
-      }
-
-      if (!this.finishOrbitInitialized) {
-        if (!canShiftWithWin || horizToCamSq < 1.2) {
-          this.finishOrbitAngle = winYaw + 0.52;
-        } else {
-          this.finishOrbitAngle = Math.atan2(_camCurPos.x - winX, _camCurPos.z - winZ);
-        }
-        this.finishOrbitInitialized = true;
-      }
-      this.finishOrbitAngle += dt * 0.24;
-
-      const orbitRadius = (isPortrait ? 6.8 : 5.8) + Math.sin(this.finishElapsed * 0.65) * 0.35;
-      const camX = winX + Math.sin(this.finishOrbitAngle) * orbitRadius;
-      const camZ = winZ + Math.cos(this.finishOrbitAngle) * orbitRadius;
-      const orbitGround = Math.max(groundHeightAt(camX, camZ), terrainBedHeightAt(camX, camZ));
-      const desiredCamY = Math.max(
-        winY + 1.56 + Math.sin(this.finishElapsed * 0.5) * 0.22,
-        orbitGround + 0.95,
-      );
-
-      _camTargetPos.set(camX, desiredCamY, camZ);
-      _camLookAt.set(winX, winY + 0.72, winZ);
-
-      if (canShiftWithWin) {
-        _camCurPos.addInPlaceFromFloats(winDx, winDy, winDz);
-        _camCurTarget.addInPlaceFromFloats(winDx, winDy, winDz);
-      }
-
-      const winSnap = !canShiftWithWin;
-      const nx = winSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 8.5, dt);
-      const ny = winSnap ? _camTargetPos.y : damp(_camCurPos.y, _camTargetPos.y, 8.5, dt);
-      const nz = winSnap ? _camTargetPos.z : damp(_camCurPos.z, _camTargetPos.z, 8.5, dt);
-      const tx = winSnap ? _camLookAt.x : damp(_camCurTarget.x, _camLookAt.x, 14.0, dt);
-      const ty = winSnap ? _camLookAt.y : damp(_camCurTarget.y, _camLookAt.y, 14.0, dt);
-      const tz = winSnap ? _camLookAt.z : damp(_camCurTarget.z, _camLookAt.z, 14.0, dt);
-
-      const finalGround = Math.max(groundHeightAt(nx, nz), terrainBedHeightAt(nx, nz));
-      this.camera.setTarget(_camSetTarget.set(tx, ty, tz), false, true);
-      this.camera.setPosition(_camSetPos.set(nx, Math.max(ny, finalGround + 0.95), nz));
-      this.camera.inertialAlphaOffset = 0;
-      this.camera.inertialBetaOffset = 0;
-      this.camera.inertialRadiusOffset = 0;
-      this.camera.fov = damp(this.camera.fov, (isPortrait ? 52 : 45) * DEG2RAD, 4.2, dt);
-      this.camera.rotation.z = damp(this.camera.rotation.z, 0, 6.0, dt);
-      this.prevCamCarPos.set(winX, winY, winZ);
-      this.hasPrevCamCarPos = true;
-      return;
     }
 
     if (this.cameraPreset === 'chase') {
@@ -2835,16 +2744,9 @@ export class ChallengerStudioScene {
     this.lastTickMs = now;
     this.updateDynamicResolution(rawDt);
     const rawClampedDt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
-    this.latestRealDt = rawClampedDt;
     // Relógio do jogo: 1 hora = 60 segundos reais (pausa apenas quando o jogo está pausado)
     this.timeOfDay = (this.timeOfDay + rawClampedDt / 60) % 24;
     this.applyDayNightCycle(false);
-    if (this.raceFinished) {
-      this.finishTimeScale = 1.0;
-      this.finishElapsed += rawClampedDt;
-    } else {
-      this.finishTimeScale = 1.0;
-    }
     const dt = rawClampedDt;
     this.latestDt = dt;
 
@@ -2921,10 +2823,12 @@ export class ChallengerStudioScene {
         this.autopilotFlagsBuf.headlightsOn = this.flags.headlightsOn;
         this.autopilotFlagsBuf.hazardsOn = this.flags.hazardsOn;
         this.autopilotFlagsBuf.transmissionMode = 'auto';
-        this.autopilotFlagsBuf.driveMode = this.flags.driveMode;
+        this.autopilotFlagsBuf.driveMode =
+          this.npcManager?.getAiDriveMode() ?? this.npcTuning.driveMode;
         effectiveFlags = this.autopilotFlagsBuf;
 
         if (this.npcManager) {
+          this.effectiveInputBuf.throttle = this.latestInput.throttle;
           this.effectiveInputBuf.brake = this.latestInput.brake;
           this.npcManager.computePlayerAutopilotInput(
             dt,

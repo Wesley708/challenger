@@ -955,18 +955,8 @@ interface NearbyCarSample {
 
 type NpcDriveState = 'GRID_HOLD' | 'LAUNCH' | 'RACING' | 'OVERTAKE' | 'RECOVERY';
 
-interface NpcCarInstance {
-  spec: NpcSpec;
-  controller: ChallengerMechanicsController;
-  paintMat: PBRMaterial | null;
-  blobShadow: Mesh;
-  shadowCasters: AbstractMesh[];
-  inShadowRange: boolean;
-  runtimeEnabled: boolean;
+interface AiDriverState {
   driveState: NpcDriveState;
-  prevX: number;
-  prevZ: number;
-  trackIdx: number;
   nodeIdx: number;
   tacticalLaneOffset: number;
   passOffset: number | null;
@@ -978,12 +968,32 @@ interface NpcCarInstance {
   stuckTimer: number;
   recoveryTimer: number;
   postRecoveryTimer: number;
+  lastInput: CarInputState;
+}
+
+interface AiTrafficVehicle {
+  x: number;
+  z: number;
+  speed: number;
+  isPrimaryRival: boolean;
+}
+
+interface NpcCarInstance extends AiDriverState {
+  spec: NpcSpec;
+  controller: ChallengerMechanicsController;
+  paintMat: PBRMaterial | null;
+  blobShadow: Mesh;
+  shadowCasters: AbstractMesh[];
+  inShadowRange: boolean;
+  runtimeEnabled: boolean;
+  prevX: number;
+  prevZ: number;
+  trackIdx: number;
   nemesisBoost: number;
   completedLaps: number;
   lapProgress: number;
   prevLapProgress: number;
   checkpointMask: number;
-  lastInput: CarInputState;
   lastRpm: number;
   lastGear: number;
   prevThrottle: number;
@@ -1031,16 +1041,36 @@ export class NpcRacerManager {
   private racingLineMesh: Mesh | null = null;
   private racingLineMat: PBRMaterial | null = null;
   private racingLineTex: DynamicTexture | null = null;
-  private playerAutopilotNodeIdx = 0;
-  private playerAutopilotElapsed = 0;
-  private playerAutopilotPassOffset: number | null = null;
-  private playerAutopilotPassLock = 0;
-  private playerAutopilotTacticalOffset = 0;
-  private playerAutopilotStuckTimer = 0;
-  private playerAutopilotRecoveryTimer = 0;
-  private playerAutopilotPostRecoveryTimer = 0;
-  private playerAutopilotSteer = 0;
-  private playerAutopilotBrake = 0;
+  private aiTrafficBuf: AiTrafficVehicle[] = Array.from({ length: 6 }, () => ({
+    x: 0,
+    z: 0,
+    speed: 0,
+    isPrimaryRival: false,
+  }));
+  private playerAiElapsed = 0;
+  private playerAiState: AiDriverState = {
+    driveState: 'RACING',
+    nodeIdx: 0,
+    tacticalLaneOffset: 0,
+    passOffset: null,
+    passLockTimer: 0,
+    defendOffset: 0,
+    defendLockTimer: 0,
+    slipstreamTimer: 0,
+    inPlayerSlipstreamTimer: 0,
+    stuckTimer: 0,
+    recoveryTimer: 0,
+    postRecoveryTimer: 0,
+    lastInput: {
+      throttle: 0,
+      brake: 0,
+      steerInput: 0,
+      handbrake: false,
+      revBlip: false,
+      nitro: false,
+      slipstreamDraft: 0,
+    },
+  };
 
   constructor(
     scene: Scene,
@@ -1219,6 +1249,10 @@ export class NpcRacerManager {
 
   public getNpcTuning(): NpcTuningConfig {
     return normalizeNpcTuning(this.tuning);
+  }
+
+  public getAiDriveMode(): DriveMode {
+    return this.tuning.driveMode;
   }
 
   private isNpcActive(index: number, npc: NpcCarInstance): boolean {
@@ -1564,16 +1598,26 @@ export class NpcRacerManager {
     this.raceElapsed = 0;
     this.playerWpHint = 0;
     this.playerTotalProgress = 0;
-    this.playerAutopilotNodeIdx = 0;
-    this.playerAutopilotElapsed = 0;
-    this.playerAutopilotPassOffset = null;
-    this.playerAutopilotPassLock = 0;
-    this.playerAutopilotTacticalOffset = 0;
-    this.playerAutopilotStuckTimer = 0;
-    this.playerAutopilotRecoveryTimer = 0;
-    this.playerAutopilotPostRecoveryTimer = 0;
-    this.playerAutopilotSteer = 0;
-    this.playerAutopilotBrake = 0;
+    this.playerAiElapsed = 0;
+    this.playerAiState.driveState = 'RACING';
+    this.playerAiState.nodeIdx = 0;
+    this.playerAiState.tacticalLaneOffset = 0;
+    this.playerAiState.passOffset = null;
+    this.playerAiState.passLockTimer = 0;
+    this.playerAiState.defendOffset = 0;
+    this.playerAiState.defendLockTimer = 0;
+    this.playerAiState.slipstreamTimer = 0;
+    this.playerAiState.inPlayerSlipstreamTimer = 0;
+    this.playerAiState.stuckTimer = 0;
+    this.playerAiState.recoveryTimer = 0;
+    this.playerAiState.postRecoveryTimer = 0;
+    this.playerAiState.lastInput.throttle = 0;
+    this.playerAiState.lastInput.brake = 0;
+    this.playerAiState.lastInput.steerInput = 0;
+    this.playerAiState.lastInput.handbrake = false;
+    this.playerAiState.lastInput.revBlip = false;
+    this.playerAiState.lastInput.nitro = false;
+    this.playerAiState.lastInput.slipstreamDraft = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       if (this.isNpcActive(i, npc)) {
@@ -1588,6 +1632,636 @@ export class NpcRacerManager {
         npc.controller.syncExternalPose(9000 + i * 60, 9000 + i * 60, 0, 0);
       }
     }
+  }
+
+  private computeCompetitiveAiInput(
+    safeDt: number,
+    ctrl: ChallengerMechanicsController,
+    state: AiDriverState,
+    outInput: CarInputState,
+    opts: {
+      driveMode: DriveMode;
+      isLaunchPhase: boolean;
+      isLaunchInstant: boolean;
+      allowStuckRecovery: boolean;
+      stuckTriggerSec: number;
+      preferredLane: number;
+      launchMergeWeight: number;
+      aggression: number;
+      defensiveness: number;
+      brakingBias: number;
+      baseTopSpeedMs: number;
+      topSpeedScale: number;
+      nemesisTopScale: number;
+      cornerGripScale: number;
+      effDecelBase: number;
+      trafficCount: number;
+    },
+  ): void {
+    const nodes = this.racingNodes;
+    const nodeCount = nodes.length;
+    if (nodeCount === 0) {
+      outInput.throttle = 0;
+      outInput.brake = 0.5;
+      outInput.steerInput = 0;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    const isDriftMode = opts.driveMode === 'drift';
+    const isSportMode = opts.driveMode === 'sport';
+    const tune = ctrl.getHandlingTuning();
+
+    // 1. Project car continuously onto the global RacingNode[] curve
+    state.nodeIdx = findNearestRacingNodeIdx(nodes, ctrl.pos.x, ctrl.pos.z, state.nodeIdx);
+    const nearestNode = nodes[state.nodeIdx];
+    const alongNode =
+      (ctrl.pos.x - nearestNode.x) * nearestNode.tanX +
+      (ctrl.pos.z - nearestNode.z) * nearestNode.tanZ;
+    const currS =
+      (((nearestNode.s + alongNode) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS, this.currSampleBuf);
+    const curr = this.currSampleBuf;
+
+    // Signed cross-track error relative to the drawn line & road centerline
+    const cteLine = (ctrl.pos.x - curr.x) * curr.rightX + (ctrl.pos.z - curr.z) * curr.rightZ;
+    const roadLat = curr.laneOffset + cteLine;
+    const onBridge = isBridgeCorridor(ctrl.pos.x, ctrl.pos.z);
+
+    // Rare physics-tunneling failsafe: only if clipped beyond the 3D outer perimeter barriers
+    const inPitZone = Math.abs(ctrl.pos.x) < 35 && ctrl.pos.z > -62 && ctrl.pos.z < 68;
+    const maxBarrierLat = inPitZone ? 38.0 : onBridge ? 11.0 : 16.8;
+    if (Math.abs(roadLat) > maxBarrierLat) {
+      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+      const yDiff = wrapAngle(lineYaw - ctrl.yaw);
+      ctrl.syncExternalPose(curr.x, curr.z, ctrl.yaw + yDiff * 0.75, 0.80);
+    }
+
+    // Measure upcoming curvature & signed turn direction over ~38m along the racing line
+    let peakUpcomingCurv = curr.curvature;
+    let peakUpcomingSignedCurv = curr.signedCurvature;
+    let scanDist = 0;
+    for (let step = 1; step < 32 && scanDist < 38.0; step++) {
+      const nAhead = nodes[(state.nodeIdx + step) % nodeCount];
+      scanDist += nAhead.ds;
+      if (nAhead.curvature > peakUpcomingCurv) {
+        peakUpcomingCurv = nAhead.curvature;
+      }
+      if (Math.abs(nAhead.signedCurvature) > Math.abs(peakUpcomingSignedCurv)) {
+        peakUpcomingSignedCurv = nAhead.signedCurvature;
+      }
+    }
+    const cornerTightness = clamp((peakUpcomingCurv - 0.0020) / 0.0085, 0, 1);
+
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + 38.0, this.ahead38SampleBuf);
+
+    // 2. Stuck & Incident Detection -> Explicit RECOVERY State
+    const absSpeed = Math.abs(ctrl.speed);
+    const isOffAsphaltStalled =
+      Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
+    if (
+      opts.allowStuckRecovery &&
+      state.recoveryTimer <= 0 &&
+      state.postRecoveryTimer <= 0 &&
+      (absSpeed < 2.2 || isOffAsphaltStalled)
+    ) {
+      state.stuckTimer += safeDt * (isOffAsphaltStalled ? 1.5 : 1.0);
+      if (state.stuckTimer >= opts.stuckTriggerSec) {
+        const fwdX = Math.sin(ctrl.yaw);
+        const fwdZ = Math.cos(ctrl.yaw);
+        const carRightX = -fwdZ;
+        const carRightZ = fwdX;
+        let blockedAhead = false;
+        let blockedBehind = false;
+
+        for (let tIdx = 0; tIdx < opts.trafficCount; tIdx++) {
+          const other = this.aiTrafficBuf[tIdx];
+          const dx = other.x - ctrl.pos.x;
+          const dz = other.z - ctrl.pos.z;
+          const carAhead = dx * fwdX + dz * fwdZ;
+          const carLat = dx * carRightX + dz * carRightZ;
+          if (Math.abs(carLat) < 2.6) {
+            if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
+            if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
+          }
+        }
+
+        if (Math.abs(roadLat) > 6.4) {
+          const fwdRightProj = (fwdX * curr.rightX + fwdZ * curr.rightZ) * 3.5;
+          const fwdLat = roadLat + fwdRightProj;
+          const revLat = roadLat - fwdRightProj;
+          if (Math.abs(fwdLat) > Math.abs(roadLat) + 0.25) blockedAhead = true;
+          if (Math.abs(revLat) > Math.abs(roadLat) + 0.25) blockedBehind = true;
+        }
+
+        state.stuckTimer = 0;
+        state.passOffset = null;
+        state.passLockTimer = 0;
+        state.defendOffset = 0;
+        state.defendLockTimer = 0;
+        if (blockedBehind && !blockedAhead) {
+          state.postRecoveryTimer = 0.75;
+        } else {
+          state.recoveryTimer = 0.85;
+        }
+      }
+    } else {
+      state.stuckTimer = Math.max(0, state.stuckTimer - safeDt * 2.0);
+    }
+
+    if (state.recoveryTimer > 0) {
+      state.driveState = 'RECOVERY';
+      state.recoveryTimer = Math.max(0, state.recoveryTimer - safeDt);
+      if (state.recoveryTimer === 0) {
+        state.postRecoveryTimer = 0.75;
+      }
+      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
+      const offSide = Math.abs(cteLine) > 0.6 ? Math.sign(cteLine) : 0;
+      const targetReverseYaw = lineYaw - offSide * 0.45;
+      const revErr = wrapAngle(targetReverseYaw - ctrl.yaw);
+      const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
+      outInput.throttle = 0;
+      outInput.brake = 0.9;
+      outInput.steerInput = reverseSteer;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    if (state.postRecoveryTimer > 0) {
+      state.driveState = 'RECOVERY';
+      state.postRecoveryTimer = Math.max(0, state.postRecoveryTimer - safeDt);
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 8.5, this.aimSampleBuf);
+      const rejoinYaw = Math.atan2(
+        this.aimSampleBuf.x - ctrl.pos.x,
+        this.aimSampleBuf.z - ctrl.pos.z,
+      );
+      const yawErr = wrapAngle(rejoinYaw - ctrl.yaw);
+      const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
+      outInput.throttle = 0.68;
+      outInput.brake = 0;
+      outInput.steerInput = rejoinSteer;
+      outInput.handbrake = false;
+      outInput.revBlip = false;
+      outInput.nitro = false;
+      outInput.slipstreamDraft = 0;
+      return;
+    }
+
+    // 3. Tactical Multi-Car Racecraft Layer (smooth laneOffset returning to 0.0m when clear)
+    state.passLockTimer = Math.max(0, state.passLockTimer - safeDt);
+    state.defendLockTimer = Math.max(0, state.defendLockTimer - safeDt);
+
+    let nearbyCount = 0;
+    let inSlipstreamNow = false;
+    let inPrimarySlipstreamNow = false;
+    let primaryRivalSample: NearbyCarSample | null = null;
+    let closestRivalAhead: NearbyCarSample | null = null;
+    let closestRivalAheadDist = Infinity;
+    let closestFastRivalBehind: NearbyCarSample | null = null;
+    let closestRivalBehindDist = Infinity;
+    let hasSideOverlap = false;
+
+    for (let tIdx = 0; tIdx < opts.trafficCount; tIdx++) {
+      const other = this.aiTrafficBuf[tIdx];
+      const dx = other.x - ctrl.pos.x;
+      const dz = other.z - ctrl.pos.z;
+      const ahead = dx * curr.tanX + dz * curr.tanZ;
+      const relLat = dx * curr.rightX + dz * curr.rightZ;
+      const obsOffsetFromLine = (other.x - curr.x) * curr.rightX + (other.z - curr.z) * curr.rightZ;
+
+      if (ahead >= -26.0 && ahead <= 34.0 && nearbyCount < this.nearbyCarsBuf.length) {
+        const slot = this.nearbyCarsBuf[nearbyCount++];
+        slot.ahead = ahead;
+        slot.relLat = relLat;
+        slot.obsOffsetFromLine = obsOffsetFromLine;
+        slot.speed = other.speed;
+        slot.isPlayer = other.isPrimaryRival;
+        if (other.isPrimaryRival) {
+          primaryRivalSample = slot;
+        }
+        if (ahead > 0 && ahead < closestRivalAheadDist) {
+          closestRivalAheadDist = ahead;
+          closestRivalAhead = slot;
+        }
+        if (ahead < 0 && -ahead < closestRivalBehindDist) {
+          closestRivalBehindDist = -ahead;
+          closestFastRivalBehind = slot;
+        }
+      }
+
+      if (ahead >= -3.8 && ahead <= 4.0 && Math.abs(relLat) < 2.45) {
+        hasSideOverlap = true;
+      }
+
+      if (
+        !opts.isLaunchPhase &&
+        ahead >= 3.5 &&
+        ahead <= 30.0 &&
+        Math.abs(relLat) < 2.25 &&
+        ctrl.speed > 15.0
+      ) {
+        inSlipstreamNow = true;
+        if (other.isPrimaryRival) inPrimarySlipstreamNow = true;
+      }
+    }
+
+    if (inSlipstreamNow && this.tuning.slipstreamBoostScale > 0.01) {
+      state.slipstreamTimer = 0.45;
+    } else {
+      state.slipstreamTimer = Math.max(0, state.slipstreamTimer - safeDt);
+    }
+    if (inPrimarySlipstreamNow && this.tuning.slipstreamBoostScale > 0.01) {
+      state.inPlayerSlipstreamTimer = 0.55;
+    } else {
+      state.inPlayerSlipstreamTimer = Math.max(0, state.inPlayerSlipstreamTimer - safeDt);
+    }
+    const hasSlipstream = state.slipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
+    const hasPrimarySlipstream =
+      state.inPlayerSlipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
+    const effectiveSlipstreamScale = hasPrimarySlipstream
+      ? Math.max(this.tuning.slipstreamBoostScale, 1.45)
+      : this.tuning.slipstreamBoostScale;
+
+    const minOffsetFromLine = -curr.maxSafeLane - curr.laneOffset;
+    const maxOffsetFromLine = curr.maxSafeLane - curr.laneOffset;
+    const cornerMargin = onBridge ? 1.0 : cornerTightness * 1.5;
+    const safeMinOffset = Math.min(0, -curr.maxSafeLane + cornerMargin - curr.laneOffset);
+    const safeMaxOffset = Math.max(0, curr.maxSafeLane - cornerMargin - curr.laneOffset);
+    const effAggression = clamp(opts.aggression * this.tuning.aggressionScale, 0.05, 1.6);
+    const effDefensiveness = clamp(opts.defensiveness * this.tuning.defensivenessScale, 0.0, 1.5);
+    const passClearance = clamp(2.15 + 0.35 * this.tuning.overtakeGapMinScale, 2.25, 2.95);
+    const passLookDist = 16.0 + clamp(effAggression, 0.3, 1.3) * 6.5;
+
+    const isCorridorFree = (
+      candOffset: number,
+      minAhead: number,
+      maxAhead: number,
+      ignoreIdx = -1,
+    ): boolean => {
+      if (candOffset < safeMinOffset || candOffset > safeMaxOffset) return false;
+      for (let k = 0; k < nearbyCount; k++) {
+        if (k === ignoreIdx) continue;
+        const other = this.nearbyCarsBuf[k];
+        if (other.ahead < minAhead || other.ahead > maxAhead) continue;
+        if (Math.abs(other.obsOffsetFromLine - candOffset) < 2.3) return false;
+      }
+      return true;
+    };
+
+    const activeLineBias = state.passOffset ?? 0;
+    let blockerIdx = -1;
+    let closestBlockerAhead = 999;
+    for (let k = 0; k < nearbyCount; k++) {
+      const obs = this.nearbyCarsBuf[k];
+      if (
+        obs.ahead > 2.2 &&
+        obs.ahead <= passLookDist &&
+        Math.abs(obs.obsOffsetFromLine - activeLineBias) < 2.0 &&
+        (ctrl.speed >= obs.speed + 0.6 || (hasSlipstream && ctrl.speed >= obs.speed - 0.5))
+      ) {
+        if (obs.ahead < closestBlockerAhead) {
+          closestBlockerAhead = obs.ahead;
+          blockerIdx = k;
+        }
+      }
+    }
+
+    if (state.passLockTimer <= 0 && blockerIdx < 0 && !hasSideOverlap) {
+      state.passOffset = null;
+    }
+
+    if (
+      !opts.isLaunchPhase &&
+      !onBridge &&
+      blockerIdx >= 0 &&
+      effAggression > 0.15 &&
+      state.passLockTimer <= 0 &&
+      !hasSideOverlap &&
+      peakUpcomingCurv < 0.0055
+    ) {
+      const blocker = this.nearbyCarsBuf[blockerIdx];
+      const leftCand = blocker.obsOffsetFromLine - passClearance;
+      const rightCand = blocker.obsOffsetFromLine + passClearance;
+      const leftOk = isCorridorFree(leftCand, -3.5, 20.0, blockerIdx);
+      const rightOk = isCorridorFree(rightCand, -3.5, 20.0, blockerIdx);
+
+      if (leftOk || rightOk) {
+        let chosenCand: number;
+        if (leftOk && !rightOk) {
+          chosenCand = leftCand;
+        } else if (rightOk && !leftOk) {
+          chosenCand = rightCand;
+        } else {
+          const insideSign = Math.sign(peakUpcomingSignedCurv);
+          if (peakUpcomingCurv > 0.0022 && insideSign !== 0) {
+            chosenCand = insideSign < 0 ? leftCand : rightCand;
+          } else {
+            chosenCand = Math.abs(leftCand) <= Math.abs(rightCand) ? leftCand : rightCand;
+          }
+        }
+        state.passOffset = clamp(chosenCand, safeMinOffset, safeMaxOffset);
+        state.passLockTimer = 1.25;
+      }
+    }
+
+    let isInsideDive = false;
+    const approachingBrakingZone =
+      this.ahead38SampleBuf.targetSpeed < ctrl.speed - 3.0 && peakUpcomingCurv > 0.0022;
+    const diveTarget = primaryRivalSample ?? closestRivalAhead;
+    if (
+      !opts.isLaunchPhase &&
+      !onBridge &&
+      approachingBrakingZone &&
+      diveTarget !== null &&
+      diveTarget.ahead >= 0.5 &&
+      diveTarget.ahead <= 16.0 &&
+      (ctrl.speed >= diveTarget.speed - 2.0 || hasPrimarySlipstream || hasSlipstream) &&
+      effAggression >= 0.65 &&
+      peakUpcomingCurv < 0.0055
+    ) {
+      const insideSign = Math.sign(peakUpcomingSignedCurv);
+      if (insideSign !== 0) {
+        const diveCand = diveTarget.obsOffsetFromLine + insideSign * passClearance;
+        const targetIdx = this.nearbyCarsBuf.indexOf(diveTarget);
+        if (
+          Math.abs(diveCand - diveTarget.obsOffsetFromLine) >= 2.2 &&
+          isCorridorFree(diveCand, -3.2, 18.0, targetIdx)
+        ) {
+          if (state.passOffset === null || Math.sign(state.passOffset) === insideSign) {
+            state.passOffset = clamp(diveCand, safeMinOffset, safeMaxOffset);
+            state.passLockTimer = Math.max(state.passLockTimer, 1.2);
+            isInsideDive = true;
+          }
+        }
+      }
+    }
+
+    const onStraightBeforeBraking =
+      peakUpcomingCurv < 0.0028 &&
+      this.ahead38SampleBuf.targetSpeed >= ctrl.speed - 1.5 &&
+      outInput.brake <= 0.05;
+    const defendTarget = primaryRivalSample ?? closestFastRivalBehind;
+    if (!onStraightBeforeBraking || state.passOffset !== null) {
+      state.defendOffset = 0;
+      state.defendLockTimer = 0;
+    } else if (
+      !opts.isLaunchPhase &&
+      defendTarget !== null &&
+      defendTarget.ahead <= -3.8 &&
+      defendTarget.ahead >= -22.0 &&
+      defendTarget.speed > ctrl.speed + 0.6 &&
+      !hasSideOverlap &&
+      effDefensiveness >= 0.45 &&
+      state.defendLockTimer <= 0
+    ) {
+      const nextInsideSign = Math.sign(this.ahead38SampleBuf.signedCurvature);
+      const defendGain = clamp(effDefensiveness, 0.5, 1.15);
+      const defendRaw =
+        nextInsideSign !== 0
+          ? nextInsideSign * 1.45 * defendGain
+          : clamp(defendTarget.obsOffsetFromLine, -1.35, 1.35);
+      state.defendOffset = clamp(
+        defendRaw,
+        Math.max(safeMinOffset, -2.2),
+        Math.min(safeMaxOffset, 2.2),
+      );
+      state.defendLockTimer = 1.5;
+    } else if (state.defendLockTimer <= 0) {
+      state.defendOffset = 0;
+    }
+
+    // Explicit Drive State assignment
+    state.driveState = opts.isLaunchPhase
+      ? 'LAUNCH'
+      : state.passOffset !== null
+        ? 'OVERTAKE'
+        : 'RACING';
+
+    // Blend tactical lateral offset (returns smoothly to 0.0m = drawn racing line when clear)
+    const launchBias = clamp(
+      (opts.preferredLane - curr.laneOffset) * opts.launchMergeWeight,
+      minOffsetFromLine,
+      maxOffsetFromLine,
+    );
+    const tacticalTarget = opts.isLaunchPhase
+      ? launchBias
+      : state.passOffset !== null
+        ? clamp(state.passOffset, safeMinOffset, safeMaxOffset)
+        : clamp(state.defendOffset, safeMinOffset, safeMaxOffset);
+
+    const dampRate = opts.isLaunchPhase ? 9.0 : tacticalTarget === 0 ? 5.8 : 7.0;
+    state.tacticalLaneOffset = clamp(
+      damp(state.tacticalLaneOffset, tacticalTarget, dampRate, safeDt),
+      minOffsetFromLine,
+      maxOffsetFromLine,
+    );
+    const desiredLatOffset = state.tacticalLaneOffset;
+    const effCte = cteLine - desiredLatOffset;
+
+    // 4. Lateral Steering: Critically Damped Path-Following PD + dYaw/ds Curvature Feedforward + Grip-Capped Yaw
+    const ffLead = clamp(1.0 + absSpeed * 0.045, 1.0, 4.5);
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead - 3.0, this.ffPrevSampleBuf);
+    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead + 3.0, this.ffNextSampleBuf);
+    const pathYawPrev = Math.atan2(this.ffPrevSampleBuf.tanX, this.ffPrevSampleBuf.tanZ);
+    const pathYawNext = Math.atan2(this.ffNextSampleBuf.tanX, this.ffNextSampleBuf.tanZ);
+    const dYawDs = wrapAngle(pathYawNext - pathYawPrev) / 6.0;
+
+    sampleRacingLineAtS(
+      nodes,
+      this.totalLineLen,
+      currS + clamp(absSpeed * 0.015, 0, 1.5),
+      this.aimSampleBuf,
+    );
+    const pathYaw = Math.atan2(this.aimSampleBuf.tanX, this.aimSampleBuf.tanZ);
+    const cteApproachAngle = clamp(
+      Math.atan2(2.4 * effCte, Math.max(8.0, absSpeed)),
+      -0.45,
+      0.45,
+    );
+    const desiredHeading = wrapAngle(pathYaw + cteApproachAngle);
+
+    const cmdVel = ctrl.getCommandedVelocity();
+    const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
+    const travelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : ctrl.yaw;
+    const absSlipRad = Math.abs(ctrl.slipAngleRad);
+    const slipBlend = clamp((absSlipRad - 0.03) / 0.14, 0, 0.72);
+    const blendYaw = ctrl.yaw + wrapAngle(travelYaw - ctrl.yaw) * slipBlend;
+    const headingErr = wrapAngle(desiredHeading - blendYaw);
+
+    const kYaw = clamp(4.2 + 28.0 / Math.max(12.0, absSpeed), 4.2, 6.0);
+    const modePeakLat = isDriftMode
+      ? ctrl.spec.peakLatAccel.drift
+      : isSportMode
+        ? ctrl.spec.peakLatAccel.sport
+        : ctrl.spec.peakLatAccel.normal;
+    const safeMaxYaw = (modePeakLat * tune.lateralGripScale * 0.92) / Math.max(5.0, absSpeed);
+    const desYawRate = clamp(absSpeed * dYawDs + kYaw * headingErr, -safeMaxYaw, safeMaxYaw);
+    const desiredSteerRad = Math.atan((desYawRate * ctrl.spec.wheelbase) / Math.max(4.5, absSpeed));
+
+    const maxSteerRad =
+      (isDriftMode ? 55.4 : ctrl.spec.maxSteerDeg) * tune.steerAngleScale * DEG2RAD;
+    const rawBaseSteerFactor =
+      (isDriftMode ? 0.80 : isSportMode ? 0.60 : 0.55) +
+      (isDriftMode ? 0.20 : isSportMode ? 0.40 : 0.45) *
+        Math.exp(-absSpeed / (isDriftMode ? 40.0 : isSportMode ? 35.5 : 32.0));
+    const highSpeedAuthority = clamp(tune.highSpeedSteerAuthority, 0.4, 1.5);
+    const baseSteerFactor = clamp(
+      1.0 - (1.0 - rawBaseSteerFactor) / highSpeedAuthority,
+      0.22,
+      1.0,
+    );
+    const brakeT = clamp((outInput.brake - 0.08) / 0.57, 0, 1);
+    const brakeTurnAuthority =
+      outInput.brake > 0.08 && ctrl.speed > 2.0
+        ? (0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))) * (isDriftMode ? 1.15 : 0.75)
+        : 0;
+    const steerSpeedFactor = Math.max(baseSteerFactor, brakeTurnAuthority);
+    const shapedTarget = clamp(
+      desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor),
+      -1,
+      1,
+    );
+    const lin = clamp(tune.steerLinearity, 0.15, 0.95);
+    const quad = 1.0 - lin;
+    const invQuadMag =
+      quad > 0.001
+        ? (Math.sqrt(lin * lin + 4 * quad * Math.abs(shapedTarget)) - lin) / (2 * quad)
+        : Math.abs(shapedTarget);
+    const targetSteerInput = Math.sign(shapedTarget) * clamp(invQuadMag, 0, 1);
+    const steerInput = opts.isLaunchInstant
+      ? targetSteerInput
+      : damp(
+          outInput.steerInput,
+          targetSteerInput,
+          (opts.isLaunchPhase ? 24.0 : 20.0) * this.tuning.steerResponseScale,
+          safeDt,
+        );
+
+    // 5. Longitudinal Speed Control (145m Exact Braking Lookahead + Nitro + Slipstream)
+    const effectiveBrakingBias = isInsideDive
+      ? Math.max(opts.brakingBias, 1.14)
+      : opts.brakingBias;
+
+    const slipstreamMult = hasSlipstream ? 1.0 + 0.06 * effectiveSlipstreamScale : 1.0;
+    const effectiveTopSpeed = clamp(
+      opts.baseTopSpeedMs * opts.topSpeedScale * slipstreamMult * opts.nemesisTopScale,
+      28,
+      160,
+    );
+
+    const brLead = clamp(
+      ((2.6 + absSpeed * 0.105) * clamp(this.tuning.brakeMarginScale / 0.76, 0.65, 1.65)) /
+        clamp(effectiveBrakingBias, 0.9, 1.18),
+      1.4,
+      18.0,
+    );
+    const effDecel = clamp(
+      opts.effDecelBase * (onBridge ? 0.91 : 1.0),
+      5.3,
+      14.5,
+    );
+    let plannedSpeed = curr.targetSpeed * opts.cornerGripScale;
+    for (let look = brLead; look <= 145.0; look += 5.0) {
+      sampleRacingLineAtS(nodes, this.totalLineLen, currS + look, this.brakeSampleBuf);
+      const vFut = this.brakeSampleBuf.targetSpeed * opts.cornerGripScale;
+      const distAvail = Math.max(0, look - brLead);
+      const vAllowed = Math.sqrt(vFut * vFut + 2.0 * effDecel * distAvail);
+      if (vAllowed < plannedSpeed) {
+        plannedSpeed = vAllowed;
+      }
+    }
+
+    let nearestTrafficAhead = 999;
+    let blockingCarSpeed = effectiveTopSpeed;
+    for (let k = 0; k < nearbyCount; k++) {
+      const obs = this.nearbyCarsBuf[k];
+      if (
+        obs.ahead > 1.8 &&
+        obs.ahead < 15.0 &&
+        Math.abs(obs.obsOffsetFromLine - desiredLatOffset) < 2.2 &&
+        obs.ahead < nearestTrafficAhead
+      ) {
+        nearestTrafficAhead = obs.ahead;
+        blockingCarSpeed = obs.speed;
+      }
+    }
+
+    const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.005 : ctrl.nitro > 0.16;
+    const straightAligned =
+      !opts.isLaunchPhase &&
+      Math.abs(steerInput) < 0.15 &&
+      peakUpcomingCurv < 0.0025 &&
+      curr.targetSpeed > ctrl.speed + 2.0 &&
+      ctrl.speed > 6.0 &&
+      this.tuning.throttleLimit >= 0.85 &&
+      !(nearestTrafficAhead < 12.0 && ctrl.speed > blockingCarSpeed + 0.5);
+    const wantsNitro = hasNitroCharge && straightAligned;
+    const nitroHeadroom = wantsNitro || ctrl.nitroActive ? 1.10 : 1.0;
+
+    let goalSpeed = clamp(
+      Math.min(
+        effectiveTopSpeed * nitroHeadroom,
+        plannedSpeed * (wantsNitro || ctrl.nitroActive ? 1.06 : 1.0) * (hasSlipstream ? 1.04 : 1.0),
+      ),
+      6.5,
+      effectiveTopSpeed * nitroHeadroom,
+    );
+    if (!opts.isLaunchPhase && nearestTrafficAhead < 15.0 && ctrl.speed > blockingCarSpeed + 0.3) {
+      const gapRatio = clamp((nearestTrafficAhead - 5.5) / 9.5, 0, 1);
+      const trafficCap = Math.max(7.0, blockingCarSpeed * (0.78 + 0.22 * gapRatio));
+      goalSpeed = Math.min(goalSpeed, trafficCap);
+    }
+    if (!opts.isLaunchPhase && Math.abs(desiredLatOffset) > 0.35 && cornerTightness > 0.15) {
+      goalSpeed *= clamp(1.0 - Math.abs(desiredLatOffset) * cornerTightness * 0.08, 0.78, 1.0);
+    }
+    if (!opts.isLaunchPhase && Math.abs(effCte) > 1.8 && cornerTightness > 0.25) {
+      goalSpeed *= clamp(1.0 - (Math.abs(effCte) - 1.8) * 0.06, 0.80, 1.0);
+    }
+    const roadEdgeCap = onBridge ? 4.85 : 6.60;
+    if (!opts.isLaunchPhase && Math.abs(roadLat) > roadEdgeCap) {
+      goalSpeed *= clamp(1.0 - (Math.abs(roadLat) - roadEdgeCap) * 0.10, 0.72, 0.96);
+    }
+
+    let throttle = 0;
+    let brake = 0;
+
+    if (opts.isLaunchPhase) {
+      const spinExcess = Math.max(ctrl.wheelspinSlip, Math.max(0, ctrl.slipRatio - 0.10));
+      const spinTrim =
+        spinExcess > 0.012 ? clamp((spinExcess - 0.012) * 4.2, 0, 0.25) : 0;
+      throttle = clamp(1.0 - spinTrim, 0.75, 1.0);
+      brake = 0;
+    } else {
+      const speedErr = goalSpeed - ctrl.speed;
+      if (speedErr >= 0.35) {
+        throttle = 1.0;
+        brake = 0;
+      } else if (speedErr >= -0.35) {
+        throttle = clamp(0.60 + (speedErr + 0.35) * 0.57, 0.22, 1.0);
+        brake = 0;
+      } else {
+        const rawBrake = clamp((-speedErr - 0.35) / 2.2, 0.12, 1.0);
+        brake = damp(outInput.brake, rawBrake, 16.0, safeDt);
+        throttle = 0;
+      }
+    }
+
+    throttle = Math.min(throttle, this.tuning.throttleLimit);
+    const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
+
+    outInput.throttle = throttle;
+    outInput.brake = brake;
+    outInput.steerInput = steerInput;
+    outInput.handbrake = false;
+    outInput.revBlip = false;
+    outInput.nitro = nitroActiveCmd;
+    outInput.slipstreamDraft = hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0;
   }
 
   public prePhysicsStep(
@@ -1613,10 +2287,9 @@ export class NpcRacerManager {
     }
 
     const isLaunchPhase = effectiveRaceStarted && this.raceElapsed < 1.8;
-    const isDriftMode = this.tuning.driveMode === 'drift';
-    const isSportMode = this.tuning.driveMode === 'sport';
-    const nodes = this.racingNodes;
-    const nodeCount = nodes.length;
+    const nodeCount = this.racingNodes.length;
+    const stuckTriggerSec = 1.2 / clamp(this.tuning.stuckRecoverySpeed, 0.3, 2.2);
+    const launchMergeWeight = isLaunchPhase ? clamp(1.0 - (this.raceElapsed - 0.15) / 1.4, 0, 1) : 0;
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
@@ -1670,479 +2343,27 @@ export class NpcRacerManager {
           ? clamp((-progDiff - 0.025) / 0.10, 0, 1) * this.tuning.slowdownWhenAhead
           : 0;
 
-      // 1. Project car continuously onto the global RacingNode[] curve
-      npc.nodeIdx = findNearestRacingNodeIdx(nodes, ctrl.pos.x, ctrl.pos.z, npc.nodeIdx);
-      const nearestNode = nodes[npc.nodeIdx];
-      const alongNode =
-        (ctrl.pos.x - nearestNode.x) * nearestNode.tanX +
-        (ctrl.pos.z - nearestNode.z) * nearestNode.tanZ;
-      const currS =
-        (((nearestNode.s + alongNode) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS, this.currSampleBuf);
-      const curr = this.currSampleBuf;
-
-      // Signed cross-track error relative to the drawn line & road centerline
-      const cteLine = (ctrl.pos.x - curr.x) * curr.rightX + (ctrl.pos.z - curr.z) * curr.rightZ;
-      const roadLat = curr.laneOffset + cteLine;
-      const onBridge = isBridgeCorridor(ctrl.pos.x, ctrl.pos.z);
-
-      // Rare physics-tunneling failsafe: only if clipped beyond the 3D outer perimeter barriers
-      const inPitZone = Math.abs(ctrl.pos.x) < 35 && ctrl.pos.z > -62 && ctrl.pos.z < 68;
-      const maxBarrierLat = inPitZone ? 38.0 : onBridge ? 11.0 : 16.8;
-      if (Math.abs(roadLat) > maxBarrierLat) {
-        const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
-        const yDiff = wrapAngle(lineYaw - ctrl.yaw);
-        ctrl.syncExternalPose(curr.x, curr.z, ctrl.yaw + yDiff * 0.75, 0.80);
-      }
-
-      // Measure upcoming curvature & signed turn direction over ~38m along the racing line
-      let peakUpcomingCurv = curr.curvature;
-      let peakUpcomingSignedCurv = curr.signedCurvature;
-      let scanDist = 0;
-      for (let step = 1; step < 32 && scanDist < 38.0; step++) {
-        const nAhead = nodes[(npc.nodeIdx + step) % nodeCount];
-        scanDist += nAhead.ds;
-        if (nAhead.curvature > peakUpcomingCurv) {
-          peakUpcomingCurv = nAhead.curvature;
-        }
-        if (Math.abs(nAhead.signedCurvature) > Math.abs(peakUpcomingSignedCurv)) {
-          peakUpcomingSignedCurv = nAhead.signedCurvature;
-        }
-      }
-      const cornerTightness = clamp((peakUpcomingCurv - 0.0020) / 0.0085, 0, 1);
-
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 38.0, this.ahead38SampleBuf);
-
-      // 2. Stuck & Incident Detection -> Explicit RECOVERY State
-      const absSpeed = Math.abs(ctrl.speed);
-      const stuckTriggerSec = 1.2 / clamp(this.tuning.stuckRecoverySpeed, 0.3, 2.2);
-      const isOffAsphaltStalled =
-        Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
-      if (
-        !isLaunchPhase &&
-        this.raceElapsed > 3.0 &&
-        npc.recoveryTimer <= 0 &&
-        npc.postRecoveryTimer <= 0 &&
-        (absSpeed < 2.2 || isOffAsphaltStalled)
-      ) {
-        npc.stuckTimer += safeDt * (isOffAsphaltStalled ? 1.5 : 1.0);
-        if (npc.stuckTimer >= stuckTriggerSec) {
-          const fwdX = Math.sin(ctrl.yaw);
-          const fwdZ = Math.cos(ctrl.yaw);
-          const carRightX = -fwdZ;
-          const carRightZ = fwdX;
-          let blockedAhead = false;
-          let blockedBehind = false;
-
-          const checkBlock = (ox: number, oz: number) => {
-            const dx = ox - ctrl.pos.x;
-            const dz = oz - ctrl.pos.z;
-            const carAhead = dx * fwdX + dz * fwdZ;
-            const carLat = dx * carRightX + dz * carRightZ;
-            if (Math.abs(carLat) < 2.6) {
-              if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
-              if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
-            }
-          };
-          checkBlock(playerPos.x, playerPos.z);
-          for (let j = 0; j < this.npcs.length; j++) {
-            if (i !== j && this.npcs[j].runtimeEnabled) {
-              checkBlock(this.npcs[j].controller.pos.x, this.npcs[j].controller.pos.z);
-            }
-          }
-
-          if (Math.abs(roadLat) > 6.4) {
-            const fwdRightProj = (fwdX * curr.rightX + fwdZ * curr.rightZ) * 3.5;
-            const fwdLat = roadLat + fwdRightProj;
-            const revLat = roadLat - fwdRightProj;
-            if (Math.abs(fwdLat) > Math.abs(roadLat) + 0.25) blockedAhead = true;
-            if (Math.abs(revLat) > Math.abs(roadLat) + 0.25) blockedBehind = true;
-          }
-
-          npc.stuckTimer = 0;
-          npc.passOffset = null;
-          npc.passLockTimer = 0;
-          npc.defendOffset = 0;
-          npc.defendLockTimer = 0;
-          if (blockedBehind && !blockedAhead) {
-            npc.postRecoveryTimer = 0.75;
-          } else {
-            npc.recoveryTimer = 0.85;
-          }
-        }
-      } else {
-        npc.stuckTimer = Math.max(0, npc.stuckTimer - safeDt * 2.0);
-      }
-
-      if (npc.recoveryTimer > 0) {
-        npc.driveState = 'RECOVERY';
-        npc.recoveryTimer = Math.max(0, npc.recoveryTimer - safeDt);
-        if (npc.recoveryTimer === 0) {
-          npc.postRecoveryTimer = 0.75;
-        }
-        const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
-        const offSide = Math.abs(cteLine) > 0.6 ? Math.sign(cteLine) : 0;
-        const targetReverseYaw = lineYaw - offSide * 0.45;
-        const revErr = wrapAngle(targetReverseYaw - ctrl.yaw);
-        const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
-        npc.lastInput.throttle = 0;
-        npc.lastInput.brake = 0.9;
-        npc.lastInput.steerInput = reverseSteer;
-        npc.lastInput.handbrake = false;
-        npc.lastInput.revBlip = false;
-        npc.lastInput.nitro = false;
-        npc.lastInput.slipstreamDraft = 0;
-        ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
-        continue;
-      }
-
-      if (npc.postRecoveryTimer > 0) {
-        npc.driveState = 'RECOVERY';
-        npc.postRecoveryTimer = Math.max(0, npc.postRecoveryTimer - safeDt);
-        sampleRacingLineAtS(nodes, this.totalLineLen, currS + 8.5, this.aimSampleBuf);
-        const rejoinYaw = Math.atan2(
-          this.aimSampleBuf.x - ctrl.pos.x,
-          this.aimSampleBuf.z - ctrl.pos.z,
-        );
-        const yawErr = wrapAngle(rejoinYaw - ctrl.yaw);
-        const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
-        npc.lastInput.throttle = 0.68;
-        npc.lastInput.brake = 0;
-        npc.lastInput.steerInput = rejoinSteer;
-        npc.lastInput.handbrake = false;
-        npc.lastInput.revBlip = false;
-        npc.lastInput.nitro = false;
-        npc.lastInput.slipstreamDraft = 0;
-        ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
-        continue;
-      }
-
-      // 3. Tactical Multi-Car Racecraft Layer (smooth laneOffset returning to 0.0m when clear)
-      npc.passLockTimer = Math.max(0, npc.passLockTimer - safeDt);
-      npc.defendLockTimer = Math.max(0, npc.defendLockTimer - safeDt);
-
-      let nearbyCount = 0;
-      let inSlipstreamNow = false;
-      let inPlayerSlipstreamNow = false;
-      let playerSample: NearbyCarSample | null = null;
-      let hasSideOverlap = false;
-
-      const collectCar = (ox: number, oz: number, oSpeed: number, isPlayerCar: boolean) => {
-        const dx = ox - ctrl.pos.x;
-        const dz = oz - ctrl.pos.z;
-        const ahead = dx * curr.tanX + dz * curr.tanZ;
-        const relLat = dx * curr.rightX + dz * curr.rightZ;
-        const obsOffsetFromLine = (ox - curr.x) * curr.rightX + (oz - curr.z) * curr.rightZ;
-
-        if (ahead >= -26.0 && ahead <= 34.0 && nearbyCount < this.nearbyCarsBuf.length) {
-          const slot = this.nearbyCarsBuf[nearbyCount++];
-          slot.ahead = ahead;
-          slot.relLat = relLat;
-          slot.obsOffsetFromLine = obsOffsetFromLine;
-          slot.speed = oSpeed;
-          slot.isPlayer = isPlayerCar;
-          if (isPlayerCar) {
-            playerSample = slot;
-          }
-        }
-
-        if (ahead >= -3.8 && ahead <= 4.0 && Math.abs(relLat) < 2.45) {
-          hasSideOverlap = true;
-        }
-
-        if (!isLaunchPhase && ahead >= 3.5 && ahead <= 30.0 && Math.abs(relLat) < 2.25 && ctrl.speed > 15.0) {
-          inSlipstreamNow = true;
-          if (isPlayerCar) inPlayerSlipstreamNow = true;
-        }
-      };
-
-      collectCar(playerPos.x, playerPos.z, playerPos.speed, true);
+      let trafficCount = 0;
+      const pSlot = this.aiTrafficBuf[trafficCount++];
+      pSlot.x = playerPos.x;
+      pSlot.z = playerPos.z;
+      pSlot.speed = playerPos.speed;
+      pSlot.isPrimaryRival = true;
       for (let j = 0; j < this.npcs.length; j++) {
-        if (i !== j && this.npcs[j].runtimeEnabled) {
-          collectCar(
-            this.npcs[j].controller.pos.x,
-            this.npcs[j].controller.pos.z,
-            this.npcs[j].controller.speed,
-            false,
-          );
+        if (i !== j && this.npcs[j].runtimeEnabled && trafficCount < this.aiTrafficBuf.length) {
+          const oSlot = this.aiTrafficBuf[trafficCount++];
+          oSlot.x = this.npcs[j].controller.pos.x;
+          oSlot.z = this.npcs[j].controller.pos.z;
+          oSlot.speed = this.npcs[j].controller.speed;
+          oSlot.isPrimaryRival = false;
         }
       }
-
-      if (inSlipstreamNow && this.tuning.slipstreamBoostScale > 0.01) {
-        npc.slipstreamTimer = 0.45;
-      } else {
-        npc.slipstreamTimer = Math.max(0, npc.slipstreamTimer - safeDt);
-      }
-      if (inPlayerSlipstreamNow && this.tuning.slipstreamBoostScale > 0.01) {
-        npc.inPlayerSlipstreamTimer = 0.55;
-      } else {
-        npc.inPlayerSlipstreamTimer = Math.max(0, npc.inPlayerSlipstreamTimer - safeDt);
-      }
-      const hasSlipstream = npc.slipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
-      const hasPlayerSlipstream = npc.inPlayerSlipstreamTimer > 0 && this.tuning.slipstreamBoostScale > 0.01;
-      const effectiveSlipstreamScale = hasPlayerSlipstream
-        ? Math.max(this.tuning.slipstreamBoostScale, 1.45)
-        : this.tuning.slipstreamBoostScale;
-
-      const minOffsetFromLine = -curr.maxSafeLane - curr.laneOffset;
-      const maxOffsetFromLine = curr.maxSafeLane - curr.laneOffset;
-      const cornerMargin = onBridge ? 1.0 : cornerTightness * 1.5;
-      const safeMinOffset = Math.min(0, -curr.maxSafeLane + cornerMargin - curr.laneOffset);
-      const safeMaxOffset = Math.max(0, curr.maxSafeLane - cornerMargin - curr.laneOffset);
-      const effAggression = clamp(
-        (profile?.aggression ?? npc.spec.aggression) * this.tuning.aggressionScale,
-        0.05,
-        1.6,
-      );
-      const effDefensiveness = clamp(
-        (profile?.defensiveness ?? npc.spec.defensiveness) * this.tuning.defensivenessScale,
-        0.0,
-        1.5,
-      );
-      const passClearance = clamp(2.15 + 0.35 * this.tuning.overtakeGapMinScale, 2.25, 2.95);
-      const passLookDist = 16.0 + clamp(effAggression, 0.3, 1.3) * 6.5;
-
-      const isCorridorFree = (candOffset: number, minAhead: number, maxAhead: number, ignoreIdx = -1): boolean => {
-        if (candOffset < safeMinOffset || candOffset > safeMaxOffset) return false;
-        for (let k = 0; k < nearbyCount; k++) {
-          if (k === ignoreIdx) continue;
-          const other = this.nearbyCarsBuf[k];
-          if (other.ahead < minAhead || other.ahead > maxAhead) continue;
-          if (Math.abs(other.obsOffsetFromLine - candOffset) < 2.3) return false;
-        }
-        return true;
-      };
-
-      const activeLineBias = npc.passOffset ?? 0;
-      let blockerIdx = -1;
-      let closestBlockerAhead = 999;
-      for (let k = 0; k < nearbyCount; k++) {
-        const obs = this.nearbyCarsBuf[k];
-        if (
-          obs.ahead > 2.2 &&
-          obs.ahead <= passLookDist &&
-          Math.abs(obs.obsOffsetFromLine - activeLineBias) < 2.0 &&
-          (ctrl.speed >= obs.speed + 0.6 || (hasSlipstream && ctrl.speed >= obs.speed - 0.5))
-        ) {
-          if (obs.ahead < closestBlockerAhead) {
-            closestBlockerAhead = obs.ahead;
-            blockerIdx = k;
-          }
-        }
-      }
-
-      if (npc.passLockTimer <= 0 && blockerIdx < 0 && !hasSideOverlap) {
-        npc.passOffset = null;
-      }
-
-      if (
-        !isLaunchPhase &&
-        !onBridge &&
-        blockerIdx >= 0 &&
-        effAggression > 0.15 &&
-        npc.passLockTimer <= 0 &&
-        !hasSideOverlap &&
-        peakUpcomingCurv < 0.0055
-      ) {
-        const blocker = this.nearbyCarsBuf[blockerIdx];
-        const leftCand = blocker.obsOffsetFromLine - passClearance;
-        const rightCand = blocker.obsOffsetFromLine + passClearance;
-        const leftOk = isCorridorFree(leftCand, -3.5, 20.0, blockerIdx);
-        const rightOk = isCorridorFree(rightCand, -3.5, 20.0, blockerIdx);
-
-        if (leftOk || rightOk) {
-          let chosenCand: number;
-          if (leftOk && !rightOk) {
-            chosenCand = leftCand;
-          } else if (rightOk && !leftOk) {
-            chosenCand = rightCand;
-          } else {
-            const insideSign = Math.sign(peakUpcomingSignedCurv);
-            if (peakUpcomingCurv > 0.0022 && insideSign !== 0) {
-              chosenCand = insideSign < 0 ? leftCand : rightCand;
-            } else {
-              chosenCand = Math.abs(leftCand) <= Math.abs(rightCand) ? leftCand : rightCand;
-            }
-          }
-          npc.passOffset = clamp(chosenCand, safeMinOffset, safeMaxOffset);
-          npc.passLockTimer = 1.25;
-        }
-      }
-
-      let isInsideDive = false;
-      const approachingBrakingZone =
-        this.ahead38SampleBuf.targetSpeed < ctrl.speed - 3.0 && peakUpcomingCurv > 0.0022;
-      const pCar = playerSample as NearbyCarSample | null;
-      if (
-        !isLaunchPhase &&
-        !onBridge &&
-        approachingBrakingZone &&
-        pCar !== null &&
-        pCar.ahead >= 0.5 &&
-        pCar.ahead <= 16.0 &&
-        (ctrl.speed >= pCar.speed - 2.0 || hasPlayerSlipstream) &&
-        effAggression >= 0.65 &&
-        peakUpcomingCurv < 0.0055
-      ) {
-        const insideSign = Math.sign(peakUpcomingSignedCurv);
-        if (insideSign !== 0) {
-          const diveCand = pCar.obsOffsetFromLine + insideSign * passClearance;
-          const playerIdx = this.nearbyCarsBuf.indexOf(pCar);
-          if (
-            Math.abs(diveCand - pCar.obsOffsetFromLine) >= 2.2 &&
-            isCorridorFree(diveCand, -3.2, 18.0, playerIdx)
-          ) {
-            if (npc.passOffset === null || Math.sign(npc.passOffset) === insideSign) {
-              npc.passOffset = clamp(diveCand, safeMinOffset, safeMaxOffset);
-              npc.passLockTimer = Math.max(npc.passLockTimer, 1.2);
-              isInsideDive = true;
-            }
-          }
-        }
-      }
-
-      const onStraightBeforeBraking =
-        peakUpcomingCurv < 0.0028 &&
-        this.ahead38SampleBuf.targetSpeed >= ctrl.speed - 1.5 &&
-        npc.lastInput.brake <= 0.05;
-      if (!onStraightBeforeBraking || npc.passOffset !== null) {
-        npc.defendOffset = 0;
-        npc.defendLockTimer = 0;
-      } else if (
-        !isLaunchPhase &&
-        pCar !== null &&
-        pCar.ahead <= -3.8 &&
-        pCar.ahead >= -22.0 &&
-        pCar.speed > ctrl.speed + 0.6 &&
-        !hasSideOverlap &&
-        effDefensiveness >= 0.45 &&
-        npc.defendLockTimer <= 0
-      ) {
-        const nextInsideSign = Math.sign(this.ahead38SampleBuf.signedCurvature);
-        const defendGain = clamp(effDefensiveness, 0.5, 1.15);
-        const defendRaw =
-          nextInsideSign !== 0
-            ? nextInsideSign * 1.45 * defendGain
-            : clamp(pCar.obsOffsetFromLine, -1.35, 1.35);
-        npc.defendOffset = clamp(defendRaw, Math.max(safeMinOffset, -2.2), Math.min(safeMaxOffset, 2.2));
-        npc.defendLockTimer = 1.5;
-      } else if (npc.defendLockTimer <= 0) {
-        npc.defendOffset = 0;
-      }
-
-      // Explicit Drive State assignment
-      npc.driveState = isLaunchPhase
-        ? 'LAUNCH'
-        : npc.passOffset !== null
-          ? 'OVERTAKE'
-          : 'RACING';
-
-      // Blend tactical lateral offset (returns smoothly to 0.0m = drawn racing line when clear)
-      const launchMergeWeight = isLaunchPhase ? clamp(1.0 - (this.raceElapsed - 0.15) / 1.4, 0, 1) : 0;
-      const preferredLane = profile?.preferredLane ?? npc.spec.preferredLane;
-      const launchBias = clamp(
-        (preferredLane - curr.laneOffset) * launchMergeWeight,
-        minOffsetFromLine,
-        maxOffsetFromLine,
-      );
-      const tacticalTarget = isLaunchPhase
-        ? launchBias
-        : npc.passOffset !== null
-          ? clamp(npc.passOffset, safeMinOffset, safeMaxOffset)
-          : clamp(npc.defendOffset, safeMinOffset, safeMaxOffset);
-
-      const dampRate = isLaunchPhase ? 9.0 : tacticalTarget === 0 ? 5.8 : 7.0;
-      npc.tacticalLaneOffset = clamp(
-        damp(npc.tacticalLaneOffset, tacticalTarget, dampRate, safeDt),
-        minOffsetFromLine,
-        maxOffsetFromLine,
-      );
-      const desiredLatOffset = npc.tacticalLaneOffset;
-      const effCte = cteLine - desiredLatOffset;
-
-      // 4. Lateral Steering: Critically Damped Path-Following PD + dYaw/ds Curvature Feedforward + Grip-Capped Yaw
-      const ffLead = clamp(1.0 + absSpeed * 0.045, 1.0, 4.5);
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead - 3.0, this.ffPrevSampleBuf);
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead + 3.0, this.ffNextSampleBuf);
-      const pathYawPrev = Math.atan2(this.ffPrevSampleBuf.tanX, this.ffPrevSampleBuf.tanZ);
-      const pathYawNext = Math.atan2(this.ffNextSampleBuf.tanX, this.ffNextSampleBuf.tanZ);
-      const dYawDs = wrapAngle(pathYawNext - pathYawPrev) / 6.0;
-
-      sampleRacingLineAtS(
-        nodes,
-        this.totalLineLen,
-        currS + clamp(absSpeed * 0.015, 0, 1.5),
-        this.aimSampleBuf,
-      );
-      const pathYaw = Math.atan2(this.aimSampleBuf.tanX, this.aimSampleBuf.tanZ);
-      const cteApproachAngle = clamp(Math.atan2(2.4 * effCte, Math.max(8.0, absSpeed)), -0.45, 0.45);
-      const desiredHeading = wrapAngle(pathYaw + cteApproachAngle);
-
-      const cmdVel = ctrl.getCommandedVelocity();
-      const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
-      const travelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : ctrl.yaw;
-      const absSlipRad = Math.abs(ctrl.slipAngleRad);
-      const slipBlend = clamp((absSlipRad - 0.03) / 0.14, 0, 0.72);
-      const blendYaw = ctrl.yaw + wrapAngle(travelYaw - ctrl.yaw) * slipBlend;
-      const headingErr = wrapAngle(desiredHeading - blendYaw);
-
-      const kYaw = clamp(4.2 + 28.0 / Math.max(12.0, absSpeed), 4.2, 6.0);
-      const modePeakLat = isDriftMode
-        ? ctrl.spec.peakLatAccel.drift
-        : isSportMode
-          ? ctrl.spec.peakLatAccel.sport
-          : ctrl.spec.peakLatAccel.normal;
-      const safeMaxYaw = (modePeakLat * this.tuning.lateralGripScale * 0.92) / Math.max(5.0, absSpeed);
-      const desYawRate = clamp(absSpeed * dYawDs + kYaw * headingErr, -safeMaxYaw, safeMaxYaw);
-      const desiredSteerRad = Math.atan((desYawRate * ctrl.spec.wheelbase) / Math.max(4.5, absSpeed));
-
-      const maxSteerRad = (isDriftMode ? 55.4 : ctrl.spec.maxSteerDeg) * DEG2RAD;
-      const rawBaseSteerFactor =
-        (isDriftMode ? 0.80 : isSportMode ? 0.60 : 0.55) +
-        (isDriftMode ? 0.20 : isSportMode ? 0.40 : 0.45) *
-          Math.exp(-absSpeed / (isDriftMode ? 40.0 : isSportMode ? 35.5 : 32.0));
-      const highSpeedAuthority = clamp(0.95 + (this.tuning.steerResponseScale - 1) * 0.8, 0.4, 1.5);
-      const baseSteerFactor = clamp(1.0 - (1.0 - rawBaseSteerFactor) / highSpeedAuthority, 0.22, 1.0);
-      const brakeT = clamp((npc.lastInput.brake - 0.08) / 0.57, 0, 1);
-      const brakeTurnAuthority =
-        npc.lastInput.brake > 0.08 && ctrl.speed > 2.0
-          ? (0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))) * (isDriftMode ? 1.15 : 0.75)
-          : 0;
-      const steerSpeedFactor = Math.max(baseSteerFactor, brakeTurnAuthority);
-      const shapedTarget = clamp(desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor), -1, 1);
-      const invQuadMag =
-        (Math.sqrt(0.38 * 0.38 + 4 * 0.62 * Math.abs(shapedTarget)) - 0.38) / (2 * 0.62);
-      const targetSteerInput = Math.sign(shapedTarget) * clamp(invQuadMag, 0, 1);
-      const steerInput = isLaunchInstant
-        ? targetSteerInput
-        : damp(
-            npc.lastInput.steerInput,
-            targetSteerInput,
-            (isLaunchPhase ? 24.0 : 20.0) * this.tuning.steerResponseScale,
-            safeDt,
-          );
-
-      // 5. Longitudinal Speed Control (145m Exact Braking Lookahead + Personalities + Nitro)
-      const baseBrakingBias = profile?.brakingBias ?? npc.spec.brakingBias;
-      const npcBrakingBias = isInsideDive
-        ? Math.max(baseBrakingBias, 1.14)
-        : baseBrakingBias;
-
-      const slipstreamMult = hasSlipstream ? 1.0 + 0.06 * effectiveSlipstreamScale : 1.0;
-      const nemesisTopScale = 1.0 + catchupNorm * 0.05 - aheadSlowNorm * 0.14;
-      const effectiveTopSpeed = clamp(
-        (profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs) *
-          this.tuning.topSpeedScale *
-          (profile?.topSpeedScale ?? 1.0) *
-          slipstreamMult *
-          nemesisTopScale,
-        28,
-        160,
-      );
 
       const npcCornerSkill = profile?.cornerSkill ?? npc.spec.cornerSkill;
       const skillPace = 1.0 + (npcCornerSkill - 1.12) * 0.35;
-      const nemesisCornerMult = Math.sqrt(clamp(1.0 + catchupNorm * 0.12 - aheadSlowNorm * 0.10, 0.75, 1.25));
+      const nemesisCornerMult = Math.sqrt(
+        clamp(1.0 + catchupNorm * 0.12 - aheadSlowNorm * 0.10, 0.75, 1.25),
+      );
       const cornerGripScale = clamp(
         Math.sqrt(
           this.tuning.lateralGripScale *
@@ -2156,113 +2377,24 @@ export class NpcRacerManager {
         0.995,
       );
 
-      const brLead = clamp(
-        ((2.6 + absSpeed * 0.105) * clamp(this.tuning.brakeMarginScale / 0.76, 0.65, 1.65)) /
-          clamp(npcBrakingBias, 0.9, 1.18),
-        1.4,
-        18.0,
-      );
-      const effDecel = clamp(
-        10.8 * (this.tuning.brakeForceScale / 1.6) * (onBridge ? 0.91 : 1.0),
-        5.3,
-        14.5,
-      );
-      let plannedSpeed = curr.targetSpeed * cornerGripScale;
-      for (let look = brLead; look <= 145.0; look += 5.0) {
-        sampleRacingLineAtS(nodes, this.totalLineLen, currS + look, this.brakeSampleBuf);
-        const vFut = this.brakeSampleBuf.targetSpeed * cornerGripScale;
-        const distAvail = Math.max(0, look - brLead);
-        const vAllowed = Math.sqrt(vFut * vFut + 2.0 * effDecel * distAvail);
-        if (vAllowed < plannedSpeed) {
-          plannedSpeed = vAllowed;
-        }
-      }
-
-      let nearestTrafficAhead = 999;
-      let blockingCarSpeed = effectiveTopSpeed;
-      for (let k = 0; k < nearbyCount; k++) {
-        const obs = this.nearbyCarsBuf[k];
-        if (
-          obs.ahead > 1.8 &&
-          obs.ahead < 15.0 &&
-          Math.abs(obs.obsOffsetFromLine - desiredLatOffset) < 2.2 &&
-          obs.ahead < nearestTrafficAhead
-        ) {
-          nearestTrafficAhead = obs.ahead;
-          blockingCarSpeed = obs.speed;
-        }
-      }
-
-      const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.005 : ctrl.nitro > 0.16;
-      const straightAligned =
-        !isLaunchPhase &&
-        Math.abs(steerInput) < 0.15 &&
-        peakUpcomingCurv < 0.0025 &&
-        curr.targetSpeed > ctrl.speed + 2.0 &&
-        ctrl.speed > 6.0 &&
-        this.tuning.throttleLimit >= 0.85 &&
-        !(nearestTrafficAhead < 12.0 && ctrl.speed > blockingCarSpeed + 0.5);
-      const wantsNitro = hasNitroCharge && straightAligned;
-      const nitroHeadroom = wantsNitro || ctrl.nitroActive ? 1.10 : 1.0;
-
-      let goalSpeed = clamp(
-        Math.min(
-          effectiveTopSpeed * nitroHeadroom,
-          plannedSpeed * (wantsNitro || ctrl.nitroActive ? 1.06 : 1.0) * (hasSlipstream ? 1.04 : 1.0),
-        ),
-        6.5,
-        effectiveTopSpeed * nitroHeadroom,
-      );
-      if (!isLaunchPhase && nearestTrafficAhead < 15.0 && ctrl.speed > blockingCarSpeed + 0.3) {
-        const gapRatio = clamp((nearestTrafficAhead - 5.5) / 9.5, 0, 1);
-        const trafficCap = Math.max(7.0, blockingCarSpeed * (0.78 + 0.22 * gapRatio));
-        goalSpeed = Math.min(goalSpeed, trafficCap);
-      }
-      if (!isLaunchPhase && Math.abs(desiredLatOffset) > 0.35 && cornerTightness > 0.15) {
-        goalSpeed *= clamp(1.0 - Math.abs(desiredLatOffset) * cornerTightness * 0.08, 0.78, 1.0);
-      }
-      if (!isLaunchPhase && Math.abs(effCte) > 1.8 && cornerTightness > 0.25) {
-        goalSpeed *= clamp(1.0 - (Math.abs(effCte) - 1.8) * 0.06, 0.80, 1.0);
-      }
-      const roadEdgeCap = onBridge ? 4.85 : 6.60;
-      if (!isLaunchPhase && Math.abs(roadLat) > roadEdgeCap) {
-        goalSpeed *= clamp(1.0 - (Math.abs(roadLat) - roadEdgeCap) * 0.10, 0.72, 0.96);
-      }
-
-      let throttle = 0;
-      let brake = 0;
-
-      if (isLaunchPhase) {
-        const spinExcess = Math.max(ctrl.wheelspinSlip, Math.max(0, ctrl.slipRatio - 0.10));
-        const spinTrim =
-          spinExcess > 0.012 ? clamp((spinExcess - 0.012) * 4.2, 0, 0.25) : 0;
-        throttle = clamp(1.0 - spinTrim, 0.75, 1.0);
-        brake = 0;
-      } else {
-        const speedErr = goalSpeed - ctrl.speed;
-        if (speedErr >= 0.35) {
-          throttle = 1.0;
-          brake = 0;
-        } else if (speedErr >= -0.35) {
-          throttle = clamp(0.60 + (speedErr + 0.35) * 0.57, 0.22, 1.0);
-          brake = 0;
-        } else {
-          const rawBrake = clamp((-speedErr - 0.35) / 2.2, 0.12, 1.0);
-          brake = damp(npc.lastInput.brake, rawBrake, 16.0, safeDt);
-          throttle = 0;
-        }
-      }
-
-      throttle = Math.min(throttle, this.tuning.throttleLimit);
-      const nitroActiveCmd = wantsNitro && brake <= 0.05 && throttle >= 0.85;
-
-      npc.lastInput.throttle = throttle;
-      npc.lastInput.brake = brake;
-      npc.lastInput.steerInput = steerInput;
-      npc.lastInput.handbrake = false;
-      npc.lastInput.revBlip = false;
-      npc.lastInput.nitro = nitroActiveCmd;
-      npc.lastInput.slipstreamDraft = hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0;
+      this.computeCompetitiveAiInput(safeDt, ctrl, npc, npc.lastInput, {
+        driveMode: this.tuning.driveMode,
+        isLaunchPhase,
+        isLaunchInstant,
+        allowStuckRecovery: !isLaunchPhase && this.raceElapsed > 3.0,
+        stuckTriggerSec,
+        preferredLane: profile?.preferredLane ?? npc.spec.preferredLane,
+        launchMergeWeight,
+        aggression: profile?.aggression ?? npc.spec.aggression,
+        defensiveness: profile?.defensiveness ?? npc.spec.defensiveness,
+        brakingBias: profile?.brakingBias ?? npc.spec.brakingBias,
+        baseTopSpeedMs: profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs,
+        topSpeedScale: this.tuning.topSpeedScale * (profile?.topSpeedScale ?? 1.0),
+        nemesisTopScale: 1.0 + catchupNorm * 0.05 - aheadSlowNorm * 0.14,
+        cornerGripScale,
+        effDecelBase: 10.8 * (this.tuning.brakeForceScale / 1.6),
+        trafficCount,
+      });
       ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
     }
   }
@@ -2276,8 +2408,7 @@ export class NpcRacerManager {
   ): void {
     const safeDt = Math.min(Math.max(dt, 1 / 240), 0.05);
     const nodes = this.racingNodes;
-    const nodeCount = nodes.length;
-    if (nodeCount === 0) {
+    if (nodes.length === 0) {
       outInput.throttle = 0;
       outInput.brake = 0.5;
       outInput.steerInput = 0;
@@ -2288,421 +2419,97 @@ export class NpcRacerManager {
       return;
     }
 
-    if (this.playerAutopilotElapsed === 0) {
-      this.playerAutopilotSteer = clamp(initialSteer ?? outInput.steerInput, -1, 1);
-      this.playerAutopilotBrake = clamp(outInput.brake, 0, 1);
-      this.playerAutopilotNodeIdx = findNearestRacingNodeIdx(
+    if (this.playerAiElapsed === 0) {
+      this.playerAiState.lastInput.steerInput = clamp(initialSteer ?? outInput.steerInput, -1, 1);
+      this.playerAiState.lastInput.brake = clamp(outInput.brake, 0, 1);
+      this.playerAiState.lastInput.throttle = clamp(outInput.throttle, 0, 1);
+      this.playerAiState.lastInput.handbrake = false;
+      this.playerAiState.lastInput.revBlip = false;
+      this.playerAiState.lastInput.nitro = false;
+      this.playerAiState.lastInput.slipstreamDraft = 0;
+      this.playerAiState.passOffset = null;
+      this.playerAiState.passLockTimer = 0;
+      this.playerAiState.defendOffset = 0;
+      this.playerAiState.defendLockTimer = 0;
+      this.playerAiState.slipstreamTimer = 0;
+      this.playerAiState.inPlayerSlipstreamTimer = 0;
+      this.playerAiState.stuckTimer = 0;
+      this.playerAiState.recoveryTimer = 0;
+      this.playerAiState.postRecoveryTimer = 0;
+      this.playerAiState.nodeIdx = findNearestRacingNodeIdx(
         nodes,
         playerCtrl.pos.x,
         playerCtrl.pos.z,
-        this.playerAutopilotNodeIdx,
+        this.playerWpHint,
       );
-      const initNode = nodes[this.playerAutopilotNodeIdx];
+      const initNode = nodes[this.playerAiState.nodeIdx];
       const initAlong =
         (playerCtrl.pos.x - initNode.x) * initNode.tanX +
         (playerCtrl.pos.z - initNode.z) * initNode.tanZ;
       const initS =
         (((initNode.s + initAlong) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
       sampleRacingLineAtS(nodes, this.totalLineLen, initS, this.currSampleBuf);
-      this.playerAutopilotTacticalOffset = clamp(
+      this.playerAiState.tacticalLaneOffset = clamp(
         (playerCtrl.pos.x - this.currSampleBuf.x) * this.currSampleBuf.rightX +
           (playerCtrl.pos.z - this.currSampleBuf.z) * this.currSampleBuf.rightZ,
         -6.0,
         6.0,
       );
     }
-    this.playerAutopilotElapsed += safeDt;
+    this.playerAiElapsed += safeDt;
 
-    this.playerAutopilotNodeIdx = findNearestRacingNodeIdx(
-      nodes,
-      playerCtrl.pos.x,
-      playerCtrl.pos.z,
-      this.playerAutopilotNodeIdx,
-    );
-    const nearestNode = nodes[this.playerAutopilotNodeIdx];
-    const alongNode =
-      (playerCtrl.pos.x - nearestNode.x) * nearestNode.tanX +
-      (playerCtrl.pos.z - nearestNode.z) * nearestNode.tanZ;
-    const currS =
-      (((nearestNode.s + alongNode) % this.totalLineLen) + this.totalLineLen) % this.totalLineLen;
-    sampleRacingLineAtS(nodes, this.totalLineLen, currS, this.currSampleBuf);
-    const curr = this.currSampleBuf;
-
-    const cteLine = (playerCtrl.pos.x - curr.x) * curr.rightX + (playerCtrl.pos.z - curr.z) * curr.rightZ;
-    const roadLat = curr.laneOffset + cteLine;
-    const onBridge = isBridgeCorridor(playerCtrl.pos.x, playerCtrl.pos.z);
-
-    const inPitZone = Math.abs(playerCtrl.pos.x) < 35 && playerCtrl.pos.z > -62 && playerCtrl.pos.z < 68;
-    const maxBarrierLat = inPitZone ? 38.0 : onBridge ? 11.0 : 16.8;
-    if (Math.abs(roadLat) > maxBarrierLat) {
-      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
-      const yDiff = wrapAngle(lineYaw - playerCtrl.yaw);
-      playerCtrl.syncExternalPose(curr.x, curr.z, playerCtrl.yaw + yDiff * 0.75, 0.8);
-    }
-
-    let peakUpcomingCurv = curr.curvature;
-    let peakUpcomingSignedCurv = curr.signedCurvature;
-    let scanDist = 0;
-    for (let step = 1; step < 32 && scanDist < 38.0; step++) {
-      const nAhead = nodes[(this.playerAutopilotNodeIdx + step) % nodeCount];
-      scanDist += nAhead.ds;
-      if (nAhead.curvature > peakUpcomingCurv) {
-        peakUpcomingCurv = nAhead.curvature;
-      }
-      if (Math.abs(nAhead.signedCurvature) > Math.abs(peakUpcomingSignedCurv)) {
-        peakUpcomingSignedCurv = nAhead.signedCurvature;
-      }
-    }
-    const cornerTightness = clamp((peakUpcomingCurv - 0.002) / 0.0085, 0, 1);
-    sampleRacingLineAtS(nodes, this.totalLineLen, currS + 38.0, this.ahead38SampleBuf);
-
-    // Stuck & Off-Road Recovery
-    const absSpeed = Math.abs(playerCtrl.speed);
-    const isOffAsphaltStalled = Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
-    if (
-      this.playerAutopilotElapsed > 0.6 &&
-      this.playerAutopilotRecoveryTimer <= 0 &&
-      this.playerAutopilotPostRecoveryTimer <= 0 &&
-      (absSpeed < 2.2 || isOffAsphaltStalled)
-    ) {
-      this.playerAutopilotStuckTimer += safeDt * (isOffAsphaltStalled ? 1.5 : 1.0);
-      if (this.playerAutopilotStuckTimer >= 1.1) {
-        const fwdX = Math.sin(playerCtrl.yaw);
-        const fwdZ = Math.cos(playerCtrl.yaw);
-        const carRightX = -fwdZ;
-        const carRightZ = fwdX;
-        let blockedAhead = false;
-        let blockedBehind = false;
-
-        for (let j = 0; j < this.npcs.length; j++) {
-          if (!this.npcs[j].runtimeEnabled) continue;
-          const ox = this.npcs[j].controller.pos.x;
-          const oz = this.npcs[j].controller.pos.z;
-          const dx = ox - playerCtrl.pos.x;
-          const dz = oz - playerCtrl.pos.z;
-          const carAhead = dx * fwdX + dz * fwdZ;
-          const carLat = dx * carRightX + dz * carRightZ;
-          if (Math.abs(carLat) < 2.6) {
-            if (carAhead > 0.3 && carAhead < 6.0) blockedAhead = true;
-            if (carAhead < -0.3 && carAhead > -6.0) blockedBehind = true;
-          }
-        }
-        if (Math.abs(roadLat) > 6.4) {
-          const fwdRightProj = (fwdX * curr.rightX + fwdZ * curr.rightZ) * 3.5;
-          const fwdLat = roadLat + fwdRightProj;
-          const revLat = roadLat - fwdRightProj;
-          if (Math.abs(fwdLat) > Math.abs(roadLat) + 0.25) blockedAhead = true;
-          if (Math.abs(revLat) > Math.abs(roadLat) + 0.25) blockedBehind = true;
-        }
-
-        this.playerAutopilotStuckTimer = 0;
-        this.playerAutopilotPassOffset = null;
-        this.playerAutopilotPassLock = 0;
-        if (blockedBehind && !blockedAhead) {
-          this.playerAutopilotPostRecoveryTimer = 0.75;
-        } else {
-          this.playerAutopilotRecoveryTimer = 0.85;
-        }
-      }
-    } else {
-      this.playerAutopilotStuckTimer = Math.max(0, this.playerAutopilotStuckTimer - safeDt * 2.0);
-    }
-
-    if (this.playerAutopilotRecoveryTimer > 0) {
-      this.playerAutopilotRecoveryTimer = Math.max(0, this.playerAutopilotRecoveryTimer - safeDt);
-      if (this.playerAutopilotRecoveryTimer === 0) {
-        this.playerAutopilotPostRecoveryTimer = 0.75;
-      }
-      const lineYaw = Math.atan2(curr.tanX, curr.tanZ);
-      const offSide = Math.abs(cteLine) > 0.6 ? Math.sign(cteLine) : 0;
-      const targetReverseYaw = lineYaw - offSide * 0.45;
-      const revErr = wrapAngle(targetReverseYaw - playerCtrl.yaw);
-      const reverseSteer = Math.abs(revErr) > 0.04 ? clamp(-revErr * 2.6, -1, 1) : 0;
-      this.playerAutopilotSteer = reverseSteer;
-      this.playerAutopilotBrake = 0.9;
-      outInput.throttle = 0;
-      outInput.brake = 0.9;
-      outInput.steerInput = reverseSteer;
-      outInput.handbrake = false;
-      outInput.revBlip = false;
-      outInput.nitro = false;
-      outInput.slipstreamDraft = 0;
-      return;
-    }
-
-    if (this.playerAutopilotPostRecoveryTimer > 0) {
-      this.playerAutopilotPostRecoveryTimer = Math.max(
-        0,
-        this.playerAutopilotPostRecoveryTimer - safeDt,
-      );
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS + 8.5, this.aimSampleBuf);
-      const rejoinYaw = Math.atan2(
-        this.aimSampleBuf.x - playerCtrl.pos.x,
-        this.aimSampleBuf.z - playerCtrl.pos.z,
-      );
-      const yawErr = wrapAngle(rejoinYaw - playerCtrl.yaw);
-      const rejoinSteer = clamp(yawErr * 2.2, -1, 1);
-      this.playerAutopilotSteer = rejoinSteer;
-      this.playerAutopilotBrake = 0;
-      outInput.throttle = 0.68;
-      outInput.brake = 0;
-      outInput.steerInput = rejoinSteer;
-      outInput.handbrake = false;
-      outInput.revBlip = false;
-      outInput.nitro = false;
-      outInput.slipstreamDraft = 0;
-      return;
-    }
-
-    // Collect NPC traffic for clean avoidance & passing
-    this.playerAutopilotPassLock = Math.max(0, this.playerAutopilotPassLock - safeDt);
-    let nearbyCount = 0;
-    let hasSideOverlap = false;
+    let trafficCount = 0;
     for (let j = 0; j < this.npcs.length; j++) {
-      if (!this.npcs[j].runtimeEnabled) continue;
-      const oc = this.npcs[j].controller;
-      const dx = oc.pos.x - playerCtrl.pos.x;
-      const dz = oc.pos.z - playerCtrl.pos.z;
-      const ahead = dx * curr.tanX + dz * curr.tanZ;
-      const relLat = dx * curr.rightX + dz * curr.rightZ;
-      const obsOffsetFromLine = (oc.pos.x - curr.x) * curr.rightX + (oc.pos.z - curr.z) * curr.rightZ;
-      if (ahead >= -26.0 && ahead <= 34.0 && nearbyCount < this.nearbyCarsBuf.length) {
-        const slot = this.nearbyCarsBuf[nearbyCount++];
-        slot.ahead = ahead;
-        slot.relLat = relLat;
-        slot.obsOffsetFromLine = obsOffsetFromLine;
-        slot.speed = oc.speed;
-        slot.isPlayer = false;
-      }
-      if (ahead >= -3.8 && ahead <= 4.0 && Math.abs(relLat) < 2.45) {
-        hasSideOverlap = true;
+      if (this.npcs[j].runtimeEnabled && trafficCount < this.aiTrafficBuf.length) {
+        const slot = this.aiTrafficBuf[trafficCount++];
+        slot.x = this.npcs[j].controller.pos.x;
+        slot.z = this.npcs[j].controller.pos.z;
+        slot.speed = this.npcs[j].controller.speed;
+        slot.isPrimaryRival = false;
       }
     }
-
-    const minOffsetFromLine = -curr.maxSafeLane - curr.laneOffset;
-    const maxOffsetFromLine = curr.maxSafeLane - curr.laneOffset;
-    const cornerMargin = onBridge ? 1.0 : cornerTightness * 1.5;
-    const safeMinOffset = Math.min(0, -curr.maxSafeLane + cornerMargin - curr.laneOffset);
-    const safeMaxOffset = Math.max(0, curr.maxSafeLane - cornerMargin - curr.laneOffset);
-    const passClearance = 2.45;
-
-    const activeLineBias = this.playerAutopilotPassOffset ?? 0;
-    let blockerIdx = -1;
-    let closestBlockerAhead = 999;
-    for (let k = 0; k < nearbyCount; k++) {
-      const obs = this.nearbyCarsBuf[k];
-      if (
-        obs.ahead > 2.2 &&
-        obs.ahead <= 21.0 &&
-        Math.abs(obs.obsOffsetFromLine - activeLineBias) < 2.0 &&
-        playerCtrl.speed >= obs.speed + 0.5
-      ) {
-        if (obs.ahead < closestBlockerAhead) {
-          closestBlockerAhead = obs.ahead;
-          blockerIdx = k;
-        }
-      }
-    }
-    if (this.playerAutopilotPassLock <= 0 && blockerIdx < 0 && !hasSideOverlap) {
-      this.playerAutopilotPassOffset = null;
-    }
-
-    const isCorridorFree = (candOffset: number, minAhead: number, maxAhead: number, ignoreIdx: number): boolean => {
-      if (candOffset < safeMinOffset || candOffset > safeMaxOffset) return false;
-      for (let k = 0; k < nearbyCount; k++) {
-        if (k === ignoreIdx) continue;
-        const other = this.nearbyCarsBuf[k];
-        if (other.ahead < minAhead || other.ahead > maxAhead) continue;
-        if (Math.abs(other.obsOffsetFromLine - candOffset) < 2.3) return false;
-      }
-      return true;
-    };
-
-    if (
-      !onBridge &&
-      blockerIdx >= 0 &&
-      this.playerAutopilotPassLock <= 0 &&
-      !hasSideOverlap &&
-      peakUpcomingCurv < 0.0055
-    ) {
-      const blocker = this.nearbyCarsBuf[blockerIdx];
-      const leftCand = blocker.obsOffsetFromLine - passClearance;
-      const rightCand = blocker.obsOffsetFromLine + passClearance;
-      const leftOk = isCorridorFree(leftCand, -3.5, 20.0, blockerIdx);
-      const rightOk = isCorridorFree(rightCand, -3.5, 20.0, blockerIdx);
-      if (leftOk || rightOk) {
-        const chosenCand =
-          leftOk && !rightOk
-            ? leftCand
-            : rightOk && !leftOk
-              ? rightCand
-              : Math.abs(leftCand) <= Math.abs(rightCand)
-                ? leftCand
-                : rightCand;
-        this.playerAutopilotPassOffset = clamp(chosenCand, safeMinOffset, safeMaxOffset);
-        this.playerAutopilotPassLock = 1.25;
-      }
-    }
-
-    const tacticalTarget =
-      this.playerAutopilotPassOffset !== null
-        ? clamp(this.playerAutopilotPassOffset, safeMinOffset, safeMaxOffset)
-        : 0;
-    const dampRate = tacticalTarget === 0 ? 5.8 : 7.0;
-    this.playerAutopilotTacticalOffset = clamp(
-      damp(this.playerAutopilotTacticalOffset, tacticalTarget, dampRate, safeDt),
-      minOffsetFromLine,
-      maxOffsetFromLine,
-    );
-    const desiredLatOffset = this.playerAutopilotTacticalOffset;
-    const effCte = cteLine - desiredLatOffset;
-
-    // Lateral Steering: Path-Following PD + Curvature Feedforward
-    const ffLead = clamp(1.0 + absSpeed * 0.045, 1.0, 4.5);
-    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead - 3.0, this.ffPrevSampleBuf);
-    sampleRacingLineAtS(nodes, this.totalLineLen, currS + ffLead + 3.0, this.ffNextSampleBuf);
-    const pathYawPrev = Math.atan2(this.ffPrevSampleBuf.tanX, this.ffPrevSampleBuf.tanZ);
-    const pathYawNext = Math.atan2(this.ffNextSampleBuf.tanX, this.ffNextSampleBuf.tanZ);
-    const dYawDs = wrapAngle(pathYawNext - pathYawPrev) / 6.0;
-
-    sampleRacingLineAtS(
-      nodes,
-      this.totalLineLen,
-      currS + clamp(absSpeed * 0.015, 0, 1.5),
-      this.aimSampleBuf,
-    );
-    const pathYaw = Math.atan2(this.aimSampleBuf.tanX, this.aimSampleBuf.tanZ);
-    const cteApproachAngle = clamp(Math.atan2(2.4 * effCte, Math.max(8.0, absSpeed)), -0.45, 0.45);
-    const desiredHeading = wrapAngle(pathYaw + cteApproachAngle);
-
-    const cmdVel = playerCtrl.getCommandedVelocity();
-    const velSpeed = Math.hypot(cmdVel.vx, cmdVel.vz);
-    const travelYaw = velSpeed > 4.0 ? Math.atan2(cmdVel.vx, cmdVel.vz) : playerCtrl.yaw;
-    const absSlipRad = Math.abs(playerCtrl.slipAngleRad);
-    const slipBlend = clamp((absSlipRad - 0.03) / 0.14, 0, 0.72);
-    const blendYaw = playerCtrl.yaw + wrapAngle(travelYaw - playerCtrl.yaw) * slipBlend;
-    const headingErr = wrapAngle(desiredHeading - blendYaw);
 
     const tune = playerCtrl.getHandlingTuning();
     const isDriftMode = flags.driveMode === 'drift';
     const isSportMode = flags.driveMode === 'sport';
-    const kYaw = clamp(4.2 + 28.0 / Math.max(12.0, absSpeed), 4.2, 6.0);
     const modePeakLat = isDriftMode
       ? playerCtrl.spec.peakLatAccel.drift
       : isSportMode
         ? playerCtrl.spec.peakLatAccel.sport
         : playerCtrl.spec.peakLatAccel.normal;
-    const safeMaxYaw = (modePeakLat * tune.lateralGripScale * 0.90) / Math.max(5.0, absSpeed);
-    const desYawRate = clamp(absSpeed * dYawDs + kYaw * headingErr, -safeMaxYaw, safeMaxYaw);
-    const desiredSteerRad = Math.atan((desYawRate * playerCtrl.spec.wheelbase) / Math.max(4.5, absSpeed));
-
-    const baseMaxSteerDeg = (isDriftMode ? 55.4 : playerCtrl.spec.maxSteerDeg) * tune.steerAngleScale;
-    const maxSteerRad = baseMaxSteerDeg * DEG2RAD;
-    const rawBaseSteerFactor =
-      (isDriftMode ? 0.8 : isSportMode ? 0.6 : 0.55) +
-      (isDriftMode ? 0.2 : isSportMode ? 0.4 : 0.45) *
-        Math.exp(-absSpeed / (isDriftMode ? 40.0 : isSportMode ? 35.5 : 32.0));
-    const baseSteerFactor = clamp(
-      1.0 - (1.0 - rawBaseSteerFactor) / clamp(tune.highSpeedSteerAuthority, 0.4, 1.5),
-      0.22,
-      1.0,
-    );
-    const brakeT = clamp((this.playerAutopilotBrake - 0.08) / 0.57, 0, 1);
-    const brakeTurnAuthority =
-      this.playerAutopilotBrake > 0.08 && playerCtrl.speed > 2.0
-        ? (0.68 + 0.16 * (brakeT * brakeT * (3 - 2 * brakeT))) * (isDriftMode ? 1.15 : 0.75)
-        : 0;
-    const steerSpeedFactor = Math.max(baseSteerFactor, brakeTurnAuthority);
-    const shapedTarget = clamp(desiredSteerRad / Math.max(0.05, maxSteerRad * steerSpeedFactor), -1, 1);
-    const lin = clamp(tune.steerLinearity, 0.15, 0.95);
-    const quad = 1.0 - lin;
-    const invQuadMag =
-      quad > 0.001
-        ? (Math.sqrt(lin * lin + 4 * quad * Math.abs(shapedTarget)) - lin) / (2 * quad)
-        : Math.abs(shapedTarget);
-    const targetSteerInput = Math.sign(shapedTarget) * clamp(invQuadMag, 0, 1);
-    const steerInput = damp(
-      this.playerAutopilotSteer,
-      targetSteerInput,
-      20.0 * clamp(tune.steerSpeedScale, 0.5, 1.8),
-      safeDt,
-    );
-    this.playerAutopilotSteer = steerInput;
-
-    // Longitudinal Speed Control (145m Braking Lookahead)
+    const playerLatCap = modePeakLat * tune.lateralGripScale;
+    const playerGripRatio = Math.sqrt(Math.max(0.25, playerLatCap / 28.8678));
+    const cornerGripScale = clamp(playerGripRatio * 0.955, 0.66, 0.995);
     const specTopSpeed =
-      playerCtrl.spec.gearMaxSpeeds[playerCtrl.spec.gearMaxSpeeds.length - 1] ?? 64.5;
-    const effectiveTopSpeed = clamp(specTopSpeed * tune.topSpeedScale * 0.92, 24, 140);
-    const cornerGripScale = clamp(Math.sqrt(tune.lateralGripScale) * 0.9, 0.64, 0.98);
-    const brLead = clamp(2.8 + absSpeed * 0.11, 1.6, 18.0);
-    const effDecel = clamp(10.0 * tune.brakeForceScale * (onBridge ? 0.91 : 1.0), 5.3, 14.5);
+      (playerCtrl.spec.gearMaxSpeeds[playerCtrl.spec.gearMaxSpeeds.length - 1] ?? 64.5) *
+      (isSportMode ? 1.05 : 1.0);
 
-    let plannedSpeed = curr.targetSpeed * cornerGripScale;
-    for (let look = brLead; look <= 145.0; look += 5.0) {
-      sampleRacingLineAtS(nodes, this.totalLineLen, currS + look, this.brakeSampleBuf);
-      const vFut = this.brakeSampleBuf.targetSpeed * cornerGripScale;
-      const distAvail = Math.max(0, look - brLead);
-      const vAllowed = Math.sqrt(vFut * vFut + 2.0 * effDecel * distAvail);
-      if (vAllowed < plannedSpeed) {
-        plannedSpeed = vAllowed;
-      }
-    }
+    this.computeCompetitiveAiInput(safeDt, playerCtrl, this.playerAiState, this.playerAiState.lastInput, {
+      driveMode: flags.driveMode,
+      isLaunchPhase: false,
+      isLaunchInstant: false,
+      allowStuckRecovery: this.playerAiElapsed > 0.6,
+      stuckTriggerSec: 1.1,
+      preferredLane: 0,
+      launchMergeWeight: 0,
+      aggression: 0.96,
+      defensiveness: 0.90,
+      brakingBias: 1.12,
+      baseTopSpeedMs: specTopSpeed,
+      topSpeedScale: tune.topSpeedScale,
+      nemesisTopScale: 1.0,
+      cornerGripScale,
+      effDecelBase: (isSportMode ? 11.2 : 10.4) * tune.brakeForceScale,
+      trafficCount,
+    });
 
-    let nearestTrafficAhead = 999;
-    let blockingCarSpeed = effectiveTopSpeed;
-    for (let k = 0; k < nearbyCount; k++) {
-      const obs = this.nearbyCarsBuf[k];
-      if (
-        obs.ahead > 1.8 &&
-        obs.ahead < 15.0 &&
-        Math.abs(obs.obsOffsetFromLine - desiredLatOffset) < 2.2 &&
-        obs.ahead < nearestTrafficAhead
-      ) {
-        nearestTrafficAhead = obs.ahead;
-        blockingCarSpeed = obs.speed;
-      }
-    }
-
-    let goalSpeed = clamp(Math.min(effectiveTopSpeed, plannedSpeed), 6.5, effectiveTopSpeed);
-    if (nearestTrafficAhead < 15.0 && playerCtrl.speed > blockingCarSpeed + 0.3) {
-      const gapRatio = clamp((nearestTrafficAhead - 5.5) / 9.5, 0, 1);
-      const trafficCap = Math.max(7.0, blockingCarSpeed * (0.78 + 0.22 * gapRatio));
-      goalSpeed = Math.min(goalSpeed, trafficCap);
-    }
-    if (Math.abs(desiredLatOffset) > 0.35 && cornerTightness > 0.15) {
-      goalSpeed *= clamp(1.0 - Math.abs(desiredLatOffset) * cornerTightness * 0.08, 0.78, 1.0);
-    }
-    if (Math.abs(effCte) > 1.8 && cornerTightness > 0.25) {
-      goalSpeed *= clamp(1.0 - (Math.abs(effCte) - 1.8) * 0.06, 0.8, 1.0);
-    }
-    const roadEdgeCap = onBridge ? 4.85 : 6.6;
-    if (Math.abs(roadLat) > roadEdgeCap) {
-      goalSpeed *= clamp(1.0 - (Math.abs(roadLat) - roadEdgeCap) * 0.1, 0.72, 0.96);
-    }
-
-    let throttle = 0;
-    let brake = 0;
-    const speedErr = goalSpeed - playerCtrl.speed;
-    if (speedErr >= 0.35) {
-      throttle = 0.92;
-      brake = 0;
-    } else if (speedErr >= -0.35) {
-      throttle = clamp(0.55 + (speedErr + 0.35) * 0.52, 0.2, 0.92);
-      brake = 0;
-    } else {
-      const rawBrake = clamp((-speedErr - 0.35) / 2.2, 0.12, 1.0);
-      brake = damp(this.playerAutopilotBrake, rawBrake, 16.0, safeDt);
-      throttle = 0;
-    }
-
-    this.playerAutopilotBrake = brake;
-    outInput.throttle = throttle;
-    outInput.brake = brake;
-    outInput.steerInput = steerInput;
-    outInput.handbrake = false;
-    outInput.revBlip = false;
-    outInput.nitro = false;
-    outInput.slipstreamDraft = 0;
+    outInput.throttle = this.playerAiState.lastInput.throttle;
+    outInput.brake = this.playerAiState.lastInput.brake;
+    outInput.steerInput = this.playerAiState.lastInput.steerInput;
+    outInput.handbrake = this.playerAiState.lastInput.handbrake;
+    outInput.revBlip = this.playerAiState.lastInput.revBlip;
+    outInput.nitro = this.playerAiState.lastInput.nitro;
+    outInput.slipstreamDraft = this.playerAiState.lastInput.slipstreamDraft;
   }
 
   public postPhysicsSync(dt: number) {
