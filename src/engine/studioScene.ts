@@ -1439,7 +1439,7 @@ export class ChallengerStudioScene {
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
 
-    if (carId !== 'porsche_911') {
+    if (carId !== 'porsche_911' && carId !== 'lancia_fulvia') {
       aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
         isCarro: true,
         gerarSombra: false,
@@ -1476,7 +1476,7 @@ export class ChallengerStudioScene {
       if (typeof mesh.disableEdgesRendering === 'function') {
         mesh.disableEdgesRendering();
       }
-      if (carId !== 'porsche_911' && mesh instanceof Mesh) {
+      if (carId !== 'porsche_911' && carId !== 'lancia_fulvia' && mesh instanceof Mesh) {
         try {
           mesh.convertToFlatShadedMesh();
         } catch {
@@ -1512,7 +1512,14 @@ export class ChallengerStudioScene {
 
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
-      this.contactShadowOffsetZ = carId === 'i30' ? 0.065 : carId === 'porsche_911' ? -0.09 : 0;
+      this.contactShadowOffsetZ =
+        carId === 'i30'
+          ? 0.065
+          : carId === 'porsche_911'
+            ? -0.09
+            : carId === 'lancia_fulvia'
+              ? 0.018
+              : 0;
       this.contactShadow.parent = playerRoot;
       this.contactShadow.position.set(0, 0.02, this.contactShadowOffsetZ);
       if (this.contactShadow.rotationQuaternion) {
@@ -1656,7 +1663,9 @@ export class ChallengerStudioScene {
             ? 0.785
             : ctrl.spec.id === 'porsche_911'
               ? 0.732
-              : 0.755;
+              : ctrl.spec.id === 'lancia_fulvia'
+                ? 0.67
+                : 0.755;
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 

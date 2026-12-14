@@ -221,9 +221,14 @@ export interface CarTelemetry {
   standings: RaceStandingEntry[];
 }
 
-export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911';
+export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'lancia_fulvia';
 
-export type EngineTorqueProfile = 'v8_muscle' | 'turbo_hatch' | 'baja_offroad' | 'flat6_sport';
+export type EngineTorqueProfile =
+  | 'v8_muscle'
+  | 'turbo_hatch'
+  | 'baja_offroad'
+  | 'flat6_sport'
+  | 'rally_v4';
 
 export interface VehicleSpec {
   id: CarModelId;
@@ -465,6 +470,52 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     ],
     cameraBaseDistOffset: -0.22,
   },
+  lancia_fulvia: {
+    id: 'lancia_fulvia',
+    name: 'Lancia Fulvia Rallye 1.6 HF',
+    shortName: 'Fulvia Rallye',
+    subtitle: '1.6 V4 · Rally HF',
+    standingsName: 'Você (Fulvia)',
+    swatchHex: '#c92a2a',
+    standingsColor: '#f87171',
+    glbPath: getAssetUrl('models/lancia_fulvia.glb'),
+    rideHeight: 0.166,
+    wheelbase: 2.439,
+    trackWidth: 1.38,
+    frontHalfTrack: 0.71,
+    rearHalfTrack: 0.67,
+    frontTireZ: 1.219,
+    rearTireZ: -1.219,
+    wheelRadius: 0.315,
+    frontRadius: 0.315,
+    rearRadius: 0.315,
+    frontHalfTireW: 0.098,
+    rearHalfTireW: 0.098,
+    maxSteerDeg: 46.0,
+    gearRatios: [3.52, 2.52, 1.90, 1.46, 1.16, 0.92],
+    gearMaxSpeeds: [16.0, 24.5, 34.0, 44.0, 53.5, 62.5],
+    gearTorque: [14.8, 12.0, 9.8, 8.0, 6.6, 5.5],
+    finalDrive: 3.88,
+    peakLatAccel: { normal: 22.8, sport: 24.8, drift: 21.4 },
+    steerRespBoost: 1.34,
+    physBoxSize: [1.64, 1.21, 4.17],
+    mass: 960,
+    yawInertia: 1850,
+    centerOfMassOffset: [0, 0.46, 0.14],
+    offRoadRetention: 0.26,
+    suspTravelScale: 1.12,
+    torqueProfile: 'rally_v4',
+    contactShadowSize: [2.24, 4.78],
+    headlightPos: [0.568, 0.519, 1.950],
+    taillightZ: -2.046,
+    taillightY: 0.719,
+    exhaustTips: [[0.399, 0.320, -1.857]],
+    rearTireSmokeOffsets: [
+      [-0.67, 0.06, -1.219],
+      [0.67, 0.06, -1.219],
+    ],
+    cameraBaseDistOffset: -0.35,
+  },
 };
 
 export const CAR_LIST: readonly VehicleSpec[] = [
@@ -472,6 +523,7 @@ export const CAR_LIST: readonly VehicleSpec[] = [
   CAR_SPECS.i30,
   CAR_SPECS.baja_buggy,
   CAR_SPECS.porsche_911,
+  CAR_SPECS.lancia_fulvia,
 ];
 
 const FRONT_RADIUS = 0.345;
@@ -2287,7 +2339,12 @@ export function extractCarRig(
     nodeMap.has('Porsche_930_Turbo_Root') ||
     nodeMap.has('Porsche_911_Root');
 
-  if (bodyShell && !isBaja && !isPorsche && !meshByName('Underbody_Floorpan')) {
+  const isLancia =
+    prefix.toLowerCase().includes('lancia') ||
+    (rootNode.name || '').toLowerCase().includes('lancia') ||
+    nodeMap.has('Lancia_Fulvia_Rallye_Root');
+
+  if (bodyShell && !isBaja && !isPorsche && !isLancia && !meshByName('Underbody_Floorpan')) {
     const floorpan = buildCarUnderbodyFloorpan(
       bodyShell,
       rootNode.getScene(),
@@ -2410,6 +2467,88 @@ export function extractCarRig(
     if (!rootNode.rotationQuaternion) {
       rootNode.rotationQuaternion = Quaternion.Identity();
     }
+  } else if (isLancia) {
+    const visitedLanciaMats = new Set<Material>();
+    for (const mesh of rootNode.getChildMeshes(false)) {
+      mesh.receiveShadows = false;
+      if (typeof mesh.disableEdgesRendering === 'function') {
+        mesh.disableEdgesRendering();
+      }
+      const mat = mesh.material;
+      if (!mat) continue;
+      if ('wireframe' in mat) {
+        (mat as { wireframe: boolean }).wireframe = false;
+      }
+      if ('pointsCloud' in mat) {
+        (mat as { pointsCloud: boolean }).pointsCloud = false;
+      }
+      if (!(mat instanceof PBRMaterial) || visitedLanciaMats.has(mat)) continue;
+      visitedLanciaMats.add(mat);
+      mat.enableSpecularAntiAliasing = true;
+      mat.directIntensity = 1.56;
+
+      if (mat.name === '00_exter') {
+        mat.metallic = 0.25;
+        mat.roughness = 0.26;
+        mat.ambientTextureStrength = 0.50;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.78;
+        mat.clearCoat.roughness = 0.12;
+        mat.environmentIntensity = 1.24;
+        mat.specularIntensity = 1.38;
+      } else if (mat.name === '00_chrome') {
+        mat.metallic = 0.88;
+        mat.roughness = 0.22;
+        mat.ambientTextureStrength = 0.55;
+        mat.directIntensity = 1.65;
+        mat.environmentIntensity = 1.42;
+      } else if (mat.name === '00_roues') {
+        mat.metallic = 0.28;
+        mat.ambientTextureStrength = 0.45;
+        mat.environmentIntensity = 1.08;
+      } else if (mat.name === '00_tech') {
+        mat.metallic = 0.42;
+        mat.ambientTextureStrength = 0.45;
+        mat.environmentIntensity = 1.04;
+      } else if (mat.name === '00_autres') {
+        mat.metallic = 0.45;
+        mat.ambientTextureStrength = 0.50;
+        mat.environmentIntensity = 1.12;
+      } else if (mat.name === '00_decals') {
+        mat.metallic = 0.05;
+        mat.roughness = 0.45;
+        mat.environmentIntensity = 1.12;
+      } else if (mat.name === '00_vitres') {
+        mat.directIntensity = 1.55;
+        mat.environmentIntensity = 1.58;
+        mat.specularIntensity = 1.55;
+      } else if (mat.name === '00_inter') {
+        mat.directIntensity = 1.40;
+        mat.environmentIntensity = 0.85;
+      } else if (mat.name === 'glass_flou') {
+        mat.environmentIntensity = 1.35;
+      } else if (
+        mat.name === 'Lamp_Headlight_Fulvia_Ext' ||
+        mat.name === 'Lamp_Taillight_Fulvia_Ext'
+      ) {
+        mat.environmentIntensity = 1.42;
+      } else {
+        mat.environmentIntensity = 1.15;
+      }
+
+      if (mat.name === 'Lamp_Headlight_Fulvia_Int') {
+        mat.emissiveColor = Color3.FromHexString('#fff0cc');
+        mat.emissiveIntensity = 1.15;
+        headlightMat = mat;
+      } else if (mat.name === 'Lamp_Taillight_Fulvia_Int') {
+        mat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
+        mat.emissiveIntensity = 0.85;
+        taillightMat = mat;
+      }
+    }
+    if (!rootNode.rotationQuaternion) {
+      rootNode.rotationQuaternion = Quaternion.Identity();
+    }
   } else {
     upgradeChallengerPaintAndGlass(rootNode);
     upgradeChallengerGeometryAndOutlines(
@@ -2505,7 +2644,8 @@ export function extractCarRig(
       }
     }
   }
-  const markerMat = isPorsche
+  const hasCustomLights = isPorsche || isLancia;
+  const markerMat = hasCustomLights
     ? null
     : (() => {
         const m = meshByName('MarkerLamps');
@@ -2515,7 +2655,7 @@ export function extractCarRig(
         }
         return m.material;
       })();
-  const rearMarkerMat = isPorsche
+  const rearMarkerMat = hasCustomLights
     ? null
     : (() => {
         const m = meshByName('RearSideMarkers');
@@ -2580,6 +2720,20 @@ function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile {
         { x: -0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
         { x: 0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
         { x: 0.656, y: 0.653, z: 1.925, flareW: 0.56, flareH: 0.28, flareWeight: 0.95 },
+      ],
+    };
+  }
+  if (carId === 'lancia_fulvia') {
+    return {
+      spotHex: '#fff0cc',
+      coneRgb: [1.0, 0.92, 0.74],
+      pods: [
+        { x: -0.568, y: 0.519, z: 1.950, flareW: 0.64, flareH: 0.34, flareWeight: 0.96 },
+        { x: -0.389, y: 0.515, z: 1.981, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
+        { x: 0.389, y: 0.515, z: 1.981, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
+        { x: 0.568, y: 0.519, z: 1.950, flareW: 0.64, flareH: 0.34, flareWeight: 0.96 },
+        { x: -0.324, y: 0.331, z: 2.079, flareW: 0.48, flareH: 0.26, flareWeight: 0.74 },
+        { x: 0.324, y: 0.331, z: 2.079, flareW: 0.48, flareH: 0.26, flareWeight: 0.74 },
       ],
     };
   }
@@ -3707,6 +3861,18 @@ export class ChallengerMechanicsController {
         }
         const t = (r - 0.74) / 0.26;
         return 1.12 - 0.20 * (t * t);
+      }
+      if (this.spec.torqueProfile === 'rally_v4') {
+        if (r < 0.48) {
+          const t = (r - 0.15) / 0.33;
+          return 0.78 + 0.32 * Math.sin(t * Math.PI * 0.5);
+        }
+        if (r <= 0.86) {
+          const mid = 1.0 - Math.abs((r - 0.70) / 0.18);
+          return 1.10 + 0.08 * Math.max(0, mid);
+        }
+        const t = (r - 0.86) / 0.14;
+        return 1.10 - 0.11 * (t * t);
       }
       if (this.spec.torqueProfile === 'flat6_sport') {
         if (r < 0.50) {
