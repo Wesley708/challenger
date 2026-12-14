@@ -31,6 +31,7 @@ import {
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
 import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
+import { getAssetUrl } from '../utils/assets';
 import {
   CAR_SPECS,
   CarControlFlags,
@@ -51,6 +52,12 @@ import {
   DestructibleWorldManager,
 } from './destructibleProps';
 import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from './exhaustSmoke';
+import {
+  attachFoxToCar,
+  type FoxShowcaseResult,
+  mountFoxShowcase,
+  updateFoxMotion,
+} from './foxShowcase';
 import {
   driveSurfaceHeightAtToRef,
   type DriveSurfaceSample,
@@ -81,7 +88,7 @@ import {
   type StartGantryLightsController,
 } from './worldMap';
 
-export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension';
+export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension' | 'fox';
 
 export interface StudioSceneCallbacks {
   onLoaded: () => void;
@@ -178,6 +185,8 @@ export class ChallengerStudioScene {
   private useProceduralBaja = true;
   private playerCastMeshes: AbstractMesh[] = [];
   private playerGlowExcludedMeshes: Mesh[] = [];
+  private foxShowcase: FoxShowcaseResult | null = null;
+  private foxHeight = 0.83;
   private wheelMotionBlurDiscs: Array<{
     mesh: Mesh;
     isFront: boolean;
@@ -681,14 +690,33 @@ export class ChallengerStudioScene {
         this.pipeline.automaticBuild = true;
       }
 
-      // 7. Load 1970 Dodge Challenger R/T GLB once and instantiate Player + 4 NPCs
-      const container = await LoadAssetContainerAsync(CAR_SPECS.challenger.glbPath, this.scene);
+      // 7. Load 1970 Dodge Challenger R/T GLB + Fox showcase GLB
+      const [container, foxContainer] = await Promise.all([
+        LoadAssetContainerAsync(CAR_SPECS.challenger.glbPath, this.scene),
+        LoadAssetContainerAsync(getAssetUrl('models/fox.glb'), this.scene).catch((err) => {
+          console.warn('Optional fox.glb failed to load:', err);
+          return null;
+        }),
+      ]);
       if (this.disposed) {
         container.dispose();
+        foxContainer?.dispose();
         return;
       }
       this.carContainers.set('challenger', container);
       this.mountPlayerCar('challenger', container);
+      if (foxContainer) {
+        this.foxShowcase = mountFoxShowcase(
+          this.scene,
+          foxContainer,
+          this.shadowGenerator,
+          this.glowLayer,
+        );
+        this.foxHeight = this.foxShowcase.height;
+        if (this.controller) {
+          attachFoxToCar(this.foxShowcase, this.controller);
+        }
+      }
       this.npcManager = new NpcRacerManager(
         this.scene,
         container,
@@ -1205,6 +1233,15 @@ export class ChallengerStudioScene {
     this.skyAtmosphere?.updateCelestialPositions(this.dayNightState, this.camera.position);
 
     this.updateWheelMotionBlur(dt, input);
+    if (this.foxShowcase) {
+      updateFoxMotion(
+        this.foxShowcase,
+        dt,
+        this.controller.speed,
+        telemetry.steerDeg * DEG2RAD,
+        this.elapsedSec,
+      );
+    }
 
     if (this.speedLinesSystem) {
       const rw = this.engine.getRenderWidth();
@@ -1815,7 +1852,8 @@ export class ChallengerStudioScene {
       lower.includes('motionblur') ||
       lower.includes('flame') ||
       lower.includes('collisionspark') ||
-      lower.includes('skid')
+      lower.includes('skid') ||
+      lower.includes('fox_')
     ) {
       return true;
     }
@@ -1913,6 +1951,10 @@ export class ChallengerStudioScene {
     if (this.contactShadow) {
       this.contactShadow.parent = null;
     }
+    if (this.foxShowcase) {
+      this.foxShowcase.root.parent = null;
+      this.foxShowcase.roofShadow.parent = null;
+    }
     this.controller?.dispose();
     this.controller = null;
 
@@ -1924,6 +1966,9 @@ export class ChallengerStudioScene {
           createProceduralBajaBuggyRoot(this.scene, prefix),
           prefix,
         );
+    if (this.foxShowcase) {
+      attachFoxToCar(this.foxShowcase, nextCtrl);
+    }
     this.syncGlowLayerMeshes();
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
@@ -2010,7 +2055,8 @@ export class ChallengerStudioScene {
   public setCameraPreset(preset: CameraPreset) {
     this.cameraPreset = preset;
     this.resetChaseOrbit(true);
-    if (preset === 'studio' || preset === 'suspension') {
+    this.camera.lowerRadiusLimit = preset === 'fox' ? 1.1 : 2.0;
+    if (preset === 'studio' || preset === 'suspension' || preset === 'fox') {
       if (!this.cameraControlAttached) {
         this.camera.attachControl(this.canvas, true);
         this.cameraControlAttached = true;
@@ -2568,7 +2614,18 @@ export class ChallengerStudioScene {
       this.camera.rotation.z = damp(this.camera.rotation.z, hoodShakeRoll, 8.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
-      if (this.cameraPreset === 'studio') {
+      if (this.cameraPreset === 'fox') {
+        const foxPos = this.foxShowcase
+          ? this.foxShowcase.root.computeWorldMatrix(true) && this.foxShowcase.root.getAbsolutePosition()
+          : pos;
+        const fh = this.foxHeight;
+        _camTargetPos.set(
+          foxPos.x + (1.05 * cosY - 2.05 * sinY) * dMul,
+          foxPos.y + fh * 0.62,
+          foxPos.z + (-1.05 * sinY - 2.05 * cosY) * dMul,
+        );
+        _camLookAt.set(foxPos.x, foxPos.y + 0.04, foxPos.z);
+      } else if (this.cameraPreset === 'studio') {
         _camTargetPos.set(
           pos.x + (4.15 * cosY + 4.45 * sinY) * dMul,
           pos.y + 1.56 * (isPortrait ? 1.12 : 1.0),

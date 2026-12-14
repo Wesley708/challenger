@@ -4,6 +4,7 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Maximize,
   Minimize,
   Moon,
@@ -62,7 +63,7 @@ const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
 const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
 
-const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
+const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension', 'fox'];
 
 function formatTimeOfDay(hour: number): { timeStr: string; isNight: boolean } {
   const h = ((hour % 24) + 24) % 24;
@@ -119,7 +120,7 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
 
   const [telemetry, setTelemetry] = useState<CarTelemetry>(INITIAL_TELEMETRY);
-  const [, setCameraPreset] = useState<CameraPreset>('chase');
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('chase');
   const [volume, setVolume] = useState<number>(() => {
     try {
       const raw =
@@ -388,6 +389,14 @@ export default function App() {
     setCameraPreset((prev) => {
       const idx = CAMERA_ORDER.indexOf(prev);
       const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
+      sceneRef.current?.setCameraPreset(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleFoxCamera = useCallback(() => {
+    setCameraPreset((prev) => {
+      const next: CameraPreset = prev === 'fox' ? 'chase' : 'fox';
       sceneRef.current?.setCameraPreset(next);
       return next;
     });
@@ -973,6 +982,23 @@ export default function App() {
                 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'}
                 strokeWidth={2.2}
               />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleFoxCamera}
+              aria-label="Inspecionar raposa 3D"
+              aria-pressed={cameraPreset === 'fox'}
+              title="Ver Raposa 3D"
+              className={`${
+                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
+              } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+                cameraPreset === 'fox'
+                  ? 'border-orange-300 bg-orange-500/45 shadow-[0_0_18px_rgba(249,115,22,0.55),inset_0_1px_1px_rgba(255,255,255,0.6)]'
+                  : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
+              }`}
+            >
+              <Eye className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
             </button>
 
             <button
