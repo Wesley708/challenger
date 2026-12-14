@@ -221,9 +221,9 @@ export interface CarTelemetry {
   standings: RaceStandingEntry[];
 }
 
-export type CarModelId = 'challenger' | 'i30' | 'baja_buggy';
+export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911';
 
-export type EngineTorqueProfile = 'v8_muscle' | 'turbo_hatch' | 'baja_offroad';
+export type EngineTorqueProfile = 'v8_muscle' | 'turbo_hatch' | 'baja_offroad' | 'flat6_sport';
 
 export interface VehicleSpec {
   id: CarModelId;
@@ -419,12 +419,62 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     ],
     cameraBaseDistOffset: -0.20,
   },
+  porsche_911: {
+    id: 'porsche_911',
+    name: 'Porsche 911 Carrera',
+    shortName: 'Porsche 911',
+    subtitle: '3.8 Flat-6 · Traseira',
+    standingsName: 'Você (911)',
+    swatchHex: '#b8bec8',
+    standingsColor: '#cbd5e1',
+    glbPath: getAssetUrl('models/porsche_911.glb'),
+    rideHeight: 0.13,
+    wheelbase: 2.45,
+    trackWidth: 1.56,
+    frontHalfTrack: 0.775,
+    rearHalfTrack: 0.785,
+    frontTireZ: 1.30,
+    rearTireZ: -1.15,
+    wheelRadius: 0.34,
+    frontRadius: 0.335,
+    rearRadius: 0.345,
+    frontHalfTireW: 0.115,
+    rearHalfTireW: 0.135,
+    maxSteerDeg: 45.0,
+    gearRatios: [3.42, 2.46, 1.86, 1.44, 1.14, 0.90],
+    gearMaxSpeeds: [17.5, 27.0, 37.5, 48.0, 58.5, 68.0],
+    gearTorque: [15.6, 12.6, 10.2, 8.3, 6.9, 5.8],
+    finalDrive: 3.58,
+    peakLatAccel: { normal: 23.2, sport: 25.1, drift: 20.9 },
+    steerRespBoost: 1.24,
+    physBoxSize: [2.04, 1.18, 4.56],
+    mass: 1440,
+    yawInertia: 2950,
+    centerOfMassOffset: [0, 0.48, -0.14],
+    offRoadRetention: 0.04,
+    suspTravelScale: 0.86,
+    torqueProfile: 'flat6_sport',
+    contactShadowSize: [2.68, 5.20],
+    headlightPos: [0.62, 0.65, 1.98],
+    taillightZ: -2.15,
+    taillightY: 0.76,
+    exhaustTips: [
+      [-0.44, 0.215, -2.28],
+      [0.44, 0.215, -2.28],
+    ],
+    rearTireSmokeOffsets: [
+      [-0.785, 0.06, -1.15],
+      [0.785, 0.06, -1.15],
+    ],
+    cameraBaseDistOffset: -0.18,
+  },
 };
 
 export const CAR_LIST: readonly VehicleSpec[] = [
   CAR_SPECS.challenger,
   CAR_SPECS.i30,
   CAR_SPECS.baja_buggy,
+  CAR_SPECS.porsche_911,
 ];
 
 const FRONT_RADIUS = 0.345;
@@ -1520,6 +1570,17 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.directIntensity = 1.22;
       mat.specularIntensity = 0.65;
       mat.clearCoat.isEnabled = false;
+    } else if (mat.name.includes('CarPaint_PorscheSilver')) {
+      mat.albedoColor = Color3.FromHexString('#bcc3ce');
+      mat.metallic = 0.38;
+      mat.roughness = 0.23;
+      mat.environmentIntensity = 0.82;
+      mat.directIntensity = 1.30;
+      mat.specularIntensity = 1.35;
+      mat.backFaceCulling = false;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.72;
+      mat.clearCoat.roughness = 0.09;
     } else if (
       mat.name.includes('CarPaint_PerformanceBlue') ||
       mat.name.includes('CarPaint_SportRed') ||
@@ -1576,6 +1637,14 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 1.15;
       mat.directIntensity = 1.32;
       mat.specularIntensity = 1.35;
+    } else if (mat.name.includes('Wheel_PorscheGunmetal')) {
+      mat.albedoColor = Color3.FromHexString('#58606c');
+      mat.metallic = 0.86;
+      mat.roughness = 0.21;
+      mat.environmentIntensity = 1.05;
+      mat.directIntensity = 1.30;
+      mat.specularIntensity = 1.32;
+      mat.backFaceCulling = false;
     } else if (mat.name.includes('Wheel_ForgedSpoke')) {
       mat.albedoColor = Color3.FromHexString('#87909e');
       mat.metallic = 0.88;
@@ -2215,7 +2284,12 @@ export function extractCarRig(
     (rootNode.name || '').toLowerCase().includes('i30') ||
     meshByName('RearHatch_Emblem') !== null;
 
-  if (bodyShell && !isBaja && !meshByName('Underbody_Floorpan')) {
+  const isPorsche =
+    prefix.toLowerCase().includes('porsche') ||
+    (rootNode.name || '').toLowerCase().includes('porsche') ||
+    nodeMap.has('Porsche_911_Root');
+
+  if (bodyShell && !isBaja && !isPorsche && !meshByName('Underbody_Floorpan')) {
     const floorpan = buildCarUnderbodyFloorpan(
       bodyShell,
       rootNode.getScene(),
@@ -2258,10 +2332,12 @@ export function extractCarRig(
       !mat.name.includes('CarPaint_PerformanceBlue') &&
       !mat.name.includes('CarPaint_SportRed') &&
       !mat.name.includes('CarPaint_NardoGray') &&
+      !mat.name.includes('CarPaint_PorscheSilver') &&
       !mat.name.endsWith('Paint') &&
       !mat.name.includes('Accent_SportRed') &&
       !mat.name.includes('Wheel_DarkPocket') &&
       !mat.name.includes('Wheel_MachinedLip') &&
+      !mat.name.includes('Wheel_PorscheGunmetal') &&
       !mat.name.includes('Wheel_ForgedSpoke') &&
       !mat.name.includes('Brake_RotorSteel') &&
       !mat.name.includes('Brake_CaliperRed') &&
@@ -2289,8 +2365,8 @@ export function extractCarRig(
       m.material.emissiveColor = Color3.FromHexString(defaultHex);
     }
     if (meshName === 'HeadlightLamps') {
-      m.material.backFaceCulling = true;
-      if (isI30) {
+      m.material.backFaceCulling = !isPorsche;
+      if (isI30 || isPorsche) {
         m.material.albedoColor = Color3.FromHexString('#f4f9ff');
         m.material.emissiveColor = Color3.FromHexString('#ffffff');
         m.material.emissiveIntensity = 1.55;
@@ -2386,6 +2462,18 @@ function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile {
         { x: -0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
         { x: 0.564, y: 0.636, z: 1.955, flareW: 0.72, flareH: 0.34, flareWeight: 1.0 },
         { x: 0.656, y: 0.653, z: 1.925, flareW: 0.56, flareH: 0.28, flareWeight: 0.95 },
+      ],
+    };
+  }
+  if (carId === 'porsche_911') {
+    return {
+      spotHex: '#eef5ff',
+      coneRgb: [0.86, 0.93, 1.0],
+      pods: [
+        { x: -0.652, y: 0.648, z: 1.945, flareW: 0.62, flareH: 0.34, flareWeight: 0.95 },
+        { x: -0.585, y: 0.648, z: 1.970, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
+        { x: 0.585, y: 0.648, z: 1.970, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
+        { x: 0.652, y: 0.648, z: 1.945, flareW: 0.62, flareH: 0.34, flareWeight: 0.95 },
       ],
     };
   }
@@ -2907,9 +2995,21 @@ export class ChallengerMechanicsController {
     if (this.rig.suspRR) this.rig.suspRR.rotation.z = 0;
     if (this.rig.bodyShell) {
       const staticPitchRad =
-        this.spec.id === 'challenger' ? -0.015 : this.spec.id === 'baja_buggy' ? 0.004 : -0.008;
+        this.spec.id === 'challenger'
+          ? -0.015
+          : this.spec.id === 'baja_buggy'
+            ? 0.004
+            : this.spec.id === 'porsche_911'
+              ? -0.006
+              : -0.008;
       const staticBodyLiftY =
-        this.spec.id === 'challenger' ? 0.021 : this.spec.id === 'baja_buggy' ? 0.0 : 0.011;
+        this.spec.id === 'challenger'
+          ? 0.021
+          : this.spec.id === 'baja_buggy'
+            ? 0.0
+            : this.spec.id === 'porsche_911'
+              ? 0.008
+              : 0.011;
       this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
       this.rig.bodyShell.rotation.x = staticPitchRad;
     }
@@ -3489,6 +3589,18 @@ export class ChallengerMechanicsController {
         }
         const t = (r - 0.74) / 0.26;
         return 1.12 - 0.20 * (t * t);
+      }
+      if (this.spec.torqueProfile === 'flat6_sport') {
+        if (r < 0.50) {
+          const t = (r - 0.15) / 0.35;
+          return 0.76 + 0.34 * Math.sin(t * Math.PI * 0.5);
+        }
+        if (r <= 0.88) {
+          const mid = 1.0 - Math.abs((r - 0.72) / 0.18);
+          return 1.10 + 0.08 * Math.max(0, mid);
+        }
+        const t = (r - 0.88) / 0.12;
+        return 1.10 - 0.10 * (t * t);
       }
       if (r < 0.55) {
         const t = (r - 0.15) / 0.40;
@@ -4276,9 +4388,21 @@ export class ChallengerMechanicsController {
     }
 
     const staticPitchRad =
-      this.spec.id === 'challenger' ? -0.015 : this.spec.id === 'baja_buggy' ? 0.004 : -0.008;
+      this.spec.id === 'challenger'
+        ? -0.015
+        : this.spec.id === 'baja_buggy'
+          ? 0.004
+          : this.spec.id === 'porsche_911'
+            ? -0.006
+            : -0.008;
     const staticBodyLiftY =
-      this.spec.id === 'challenger' ? 0.021 : this.spec.id === 'baja_buggy' ? 0.0 : 0.011;
+      this.spec.id === 'challenger'
+        ? 0.021
+        : this.spec.id === 'baja_buggy'
+          ? 0.0
+          : this.spec.id === 'porsche_911'
+            ? 0.008
+            : 0.011;
     const bodyHeave = -clamp(Math.abs(this.pitchRad) * 0.05 + Math.abs(this.rollRad) * 0.07, 0, 0.013);
     if (this.rig.bodyShell) {
       this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY + bodyHeave;

@@ -230,6 +230,7 @@ const CAR_ROOF_ANCHORS: Record<CarModelId, { roofY: number; roofZ: number }> = {
   challenger: { roofY: 1.255, roofZ: -0.35 },
   i30: { roofY: 1.402, roofZ: -0.25 },
   baja_buggy: { roofY: 1.568, roofZ: -0.15 },
+  porsche_911: { roofY: 1.283, roofZ: -0.10 },
 };
 
 function srgbToLinear(c: number): number {

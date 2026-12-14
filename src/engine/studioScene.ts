@@ -14,7 +14,6 @@ import {
   HavokPlugin,
   HemisphericLight,
   ImageProcessingConfiguration,
-  LoadAssetContainerAsync,
   Material,
   Matrix,
   Mesh,
@@ -31,7 +30,7 @@ import {
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
 import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
-import { getAssetUrl } from '../utils/assets';
+import { getAssetUrl, loadGlbAssetContainer } from '../utils/assets';
 import {
   CAR_SPECS,
   CarControlFlags,
@@ -692,8 +691,8 @@ export class ChallengerStudioScene {
 
       // 7. Load 1970 Dodge Challenger R/T GLB + Fox showcase GLB
       const [container, foxContainer] = await Promise.all([
-        LoadAssetContainerAsync(CAR_SPECS.challenger.glbPath, this.scene),
-        LoadAssetContainerAsync(getAssetUrl('models/fox.glb'), this.scene).catch((err) => {
+        loadGlbAssetContainer(CAR_SPECS.challenger.glbPath, this.scene),
+        loadGlbAssetContainer(getAssetUrl('models/fox.glb'), this.scene).catch((err) => {
           console.warn('Optional fox.glb failed to load:', err);
           return null;
         }),
@@ -1685,7 +1684,13 @@ export class ChallengerStudioScene {
             : ctrl.spec.rearHalfTireW;
       const wheelRadius = w.isFront ? ctrl.spec.frontRadius : ctrl.spec.rearRadius;
       const rimRatio =
-        ctrl.spec.id === 'baja_buggy' ? 0.525 : ctrl.spec.id === 'challenger' ? 0.785 : 0.755;
+        ctrl.spec.id === 'baja_buggy'
+          ? 0.525
+          : ctrl.spec.id === 'challenger'
+            ? 0.785
+            : ctrl.spec.id === 'porsche_911'
+              ? 0.72
+              : 0.755;
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 
@@ -1901,7 +1906,7 @@ export class ChallengerStudioScene {
         }
         if (hasGlb) {
           try {
-            container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
+            container = await loadGlbAssetContainer(spec.glbPath, this.scene);
             if (this.disposed) {
               container.dispose();
               return;
@@ -1914,7 +1919,7 @@ export class ChallengerStudioScene {
           this.useProceduralBaja = true;
         }
       } else {
-        container = await LoadAssetContainerAsync(spec.glbPath, this.scene);
+        container = await loadGlbAssetContainer(spec.glbPath, this.scene);
         if (this.disposed) {
           container.dispose();
           return;

@@ -1,4 +1,4 @@
-import { getAssetUrl } from '../utils/assets';
+import { fetchBinaryWithRetry, getAssetUrl } from '../utils/assets';
 import type { NpcAudioSource } from './npcRacers';
 
 type AudioAssetKey =
@@ -188,7 +188,7 @@ export class V8SoundEngine {
   private loopsActive = false;
   private enabled = false;
   private isInteriorCamera = false;
-  private vehicleProfile: 'challenger' | 'i30' | 'baja_buggy' = 'challenger';
+  private vehicleProfile: 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' = 'challenger';
   private smoothedThrottle = 0;
   private prevThrottle = 0;
   private recentPeakThrottle = 0;
@@ -238,9 +238,7 @@ export class V8SoundEngine {
       entries.map(async ([key, url]) => {
         if (this.buffers.has(key)) return;
         try {
-          const resp = await fetch(url);
-          if (!resp.ok) return;
-          const arr = await resp.arrayBuffer();
+          const arr = await fetchBinaryWithRetry(url);
           if (!this.ctx) return;
           const decoded = await this.ctx.decodeAudioData(arr);
           this.buffers.set(key, decoded);
@@ -1060,7 +1058,7 @@ export class V8SoundEngine {
     this.tearDownLoops();
   }
 
-  public setVehicleProfile(profile: 'challenger' | 'i30' | 'baja_buggy') {
+  public setVehicleProfile(profile: 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911') {
     this.vehicleProfile = profile;
     this.setCameraPerspective(this.isInteriorCamera);
   }
@@ -1455,9 +1453,11 @@ export class V8SoundEngine {
     const pitchScale =
       this.vehicleProfile === 'baja_buggy'
         ? 0.87
-        : this.vehicleProfile === 'i30'
-          ? 0.96
-          : 0.9;
+        : this.vehicleProfile === 'porsche_911'
+          ? 1.02
+          : this.vehicleProfile === 'i30'
+            ? 0.96
+            : 0.9;
     for (let i = 0; i < V8_RPM_BANDS.length; i++) {
       const bandRpm = V8_RPM_BANDS[i];
       const rate = Math.max(0.49, Math.min(1.7, (clampedRpm / bandRpm) * pitchScale));
@@ -1506,7 +1506,12 @@ export class V8SoundEngine {
     this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
 
     // Dynamic throttle-load lowpass filter (630 Hz off-throttle/decel up to 4680 Hz WOT)
-    const maxCutoff = this.vehicleProfile === 'baja_buggy' ? 4150 : 4680;
+    const maxCutoff =
+      this.vehicleProfile === 'baja_buggy'
+        ? 4150
+        : this.vehicleProfile === 'porsche_911'
+          ? 4950
+          : 4680;
     const cutoff = 630 + Math.pow(thrLoad, 0.85) * (maxCutoff - 630);
     this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
     this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);

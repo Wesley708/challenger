@@ -21,7 +21,6 @@ import {
   Quaternion,
   RawCubeTexture,
   Scene,
-  SceneLoader,
   ShaderLanguage,
   ShaderMaterial,
   ShadowGenerator,
@@ -33,7 +32,7 @@ import {
   VertexBuffer,
   VertexData,
 } from '@babylonjs/core';
-import { getAssetUrl } from '../utils/assets';
+import { getAssetUrl, importGlbMeshes, loadGlbAssetContainer } from '../utils/assets';
 import { DestructibleWorldManager } from './destructibleProps';
 
 const ASSET_MODELS_DIR = getAssetUrl('assets/models/');
@@ -2919,7 +2918,7 @@ function loadThinInstancedGlb(
   const receiveShadows = options?.receiveShadows ?? true;
   const castShadows = options?.castShadows ?? true;
   const alwaysActive = options?.alwaysActive ?? true;
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fileName, scene)
+  importGlbMeshes(ASSET_MODELS_DIR, fileName, scene)
     .then((result) => {
       const templatePairs: Array<{
         mesh: Mesh;
@@ -2959,7 +2958,9 @@ function loadThinInstancedGlb(
       }
     })
     .catch((err) => {
-      console.error(`Failed to load ${fileName} from Blender:`, err);
+      if (!scene.isDisposed) {
+        console.error(`Failed to load ${fileName} from Blender:`, err);
+      }
     });
 }
 
@@ -4608,7 +4609,7 @@ export function buildDrivingWorld(
   }
 
   // 8. Low-Poly Blender Space-Frame Lattice Start/Finish Gantry & Sector Gantries
-  const gantryContainerPromise = SceneLoader.LoadAssetContainerAsync(ASSET_MODELS_DIR, 'start_gantry.glb', scene);
+  const gantryContainerPromise = loadGlbAssetContainer(`${ASSET_MODELS_DIR}start_gantry.glb`, scene);
 
   const startPodMats: PBRMaterial[] = [];
   let startSigRedMat: PBRMaterial | null = null;
@@ -4964,7 +4965,9 @@ export function buildDrivingWorld(
         }
       })
       .catch((err) => {
-        console.error(`Failed to load start_gantry.glb for ${name}:`, err);
+        if (!scene.isDisposed) {
+          console.error(`Failed to load start_gantry.glb for ${name}:`, err);
+        }
       });
 
     if (isStartFinish) {
@@ -5240,7 +5243,7 @@ export function buildDrivingWorld(
       onMeshesReady?: (meshes: AbstractMesh[]) => void;
     },
   ) => {
-    SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fileName, scene)
+    importGlbMeshes(ASSET_MODELS_DIR, fileName, scene)
       .then((result) => {
         const rootMesh = result.meshes[0];
         if (!rootMesh) return;
@@ -5312,7 +5315,9 @@ export function buildDrivingWorld(
         tempOrigin.dispose();
       })
       .catch((err) => {
-        console.error(`Failed to load ${fileName} from Blender:`, err);
+        if (!scene.isDisposed) {
+          console.error(`Failed to load ${fileName} from Blender:`, err);
+        }
       });
   };
 
@@ -5516,7 +5521,7 @@ export function buildDrivingWorld(
   registerShadowZone(9.4, 12, 92, [pitWall], true);
 
   // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall (leaning toward track -X)
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
     .then((result) => {
       const rootMesh = result.meshes[0];
       if (rootMesh) {
@@ -5546,7 +5551,9 @@ export function buildDrivingWorld(
       }
     })
     .catch((err) => {
-      console.error('Failed to load pit_wall_fence.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load pit_wall_fence.glb from Blender:', err);
+      }
     });
 
   // West Pit-Entry Flanking Sponsor Walls & Catch Fences (keeping z = -14..20 open for pit entry!)
@@ -5590,7 +5597,7 @@ export function buildDrivingWorld(
     pitCapMeshes.push(wCap);
 
     const fenceModel = seg.name === 'westPitWallSouth' ? 'west_pit_fence_south.glb' : 'west_pit_fence_north.glb';
-    SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, fenceModel, scene)
+    importGlbMeshes(ASSET_MODELS_DIR, fenceModel, scene)
       .then((result) => {
         const rootMesh = result.meshes[0];
         if (rootMesh) {
@@ -5619,7 +5626,9 @@ export function buildDrivingWorld(
         }
       })
       .catch((err) => {
-        console.error(`Failed to load ${fenceModel} from Blender:`, err);
+        if (!scene.isDisposed) {
+          console.error(`Failed to load ${fenceModel} from Blender:`, err);
+        }
       });
   }
   const pitSponsorMerged = mergeStaticGroup('pitSponsorWalls', pitSponsorMeshes, worldRoot, {
@@ -5689,7 +5698,7 @@ export function buildDrivingWorld(
   }
 
   // Load optimized 3D GLB model generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'pit_garage.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'pit_garage.glb', scene)
     .then((result) => {
       const rootMesh = result.meshes[0];
       if (rootMesh) {
@@ -5717,7 +5726,9 @@ export function buildDrivingWorld(
       }
     })
     .catch((err) => {
-      console.error('Failed to load pit_garage.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load pit_garage.glb from Blender:', err);
+      }
     });
 
   // Havok physics colliders aligned with the pit garage building structure
@@ -5761,7 +5772,7 @@ export function buildDrivingWorld(
     }
   }
 
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'street_light.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'street_light.glb', scene)
     .then((result) => {
       const polePrims: Mesh[] = [];
       let bulbMesh: Mesh | null = null;
@@ -5832,7 +5843,9 @@ export function buildDrivingWorld(
       destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
     })
     .catch((err) => {
-      console.error('Failed to load street_light.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load street_light.glb from Blender:', err);
+      }
     });
 
   // 11. ThinInstanced Low-Poly Faceted Rock Outcrops generated via Blender CLI
@@ -6273,7 +6286,7 @@ export function buildDrivingWorld(
   }
 
   // Low-poly concrete safety barriers with embedded PATROCÍNIO & geometric decals generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'jersey_barrier_segment.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'jersey_barrier_segment.glb', scene)
     .then((result) => {
       let bodyMesh: Mesh | null = null;
       let sponsorMesh: Mesh | null = null;
@@ -6313,11 +6326,13 @@ export function buildDrivingWorld(
       }
     })
     .catch((err) => {
-      console.error('Failed to load jersey_barrier_segment.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load jersey_barrier_segment.glb from Blender:', err);
+      }
     });
 
   // Low-poly corrugated W-beam steel guardrails generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'guardrail_segment.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'guardrail_segment.glb', scene)
     .then((result) => {
       let beamMesh: Mesh | null = null;
       let postsMesh: Mesh | null = null;
@@ -6352,11 +6367,13 @@ export function buildDrivingWorld(
       }
     })
     .catch((err) => {
-      console.error('Failed to load guardrail_segment.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load guardrail_segment.glb from Blender:', err);
+      }
     });
 
   // Modular low-poly 3D diamond-lattice catch-fence bays generated via Blender CLI
-  SceneLoader.ImportMeshAsync('', ASSET_MODELS_DIR, 'catch_fence_segment.glb', scene)
+  importGlbMeshes(ASSET_MODELS_DIR, 'catch_fence_segment.glb', scene)
     .then((result) => {
       let frameMesh: Mesh | null = null;
       let latticeMesh: Mesh | null = null;
@@ -6391,7 +6408,9 @@ export function buildDrivingWorld(
       }
     })
     .catch((err) => {
-      console.error('Failed to load catch_fence_segment.glb from Blender:', err);
+      if (!scene.isDisposed) {
+        console.error('Failed to load catch_fence_segment.glb from Blender:', err);
+      }
     });
 
   const chevPostMesh = MeshBuilder.CreateCylinder(
