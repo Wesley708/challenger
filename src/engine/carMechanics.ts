@@ -421,25 +421,25 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
   },
   porsche_911: {
     id: 'porsche_911',
-    name: 'Porsche 911 Carrera',
-    shortName: 'Porsche 911',
-    subtitle: '3.8 Flat-6 · Traseira',
-    standingsName: 'Você (911)',
-    swatchHex: '#b8bec8',
-    standingsColor: '#cbd5e1',
+    name: 'Porsche 911 Turbo (930)',
+    shortName: 'Porsche 930',
+    subtitle: '3.0 Turbo · Flat-6',
+    standingsName: 'Você (930)',
+    swatchHex: '#c4cbd6',
+    standingsColor: '#e2e8f0',
     glbPath: getAssetUrl('models/porsche_911.glb'),
-    rideHeight: 0.13,
-    wheelbase: 2.45,
-    trackWidth: 1.56,
-    frontHalfTrack: 0.775,
-    rearHalfTrack: 0.785,
-    frontTireZ: 1.30,
-    rearTireZ: -1.15,
-    wheelRadius: 0.34,
-    frontRadius: 0.335,
-    rearRadius: 0.345,
-    frontHalfTireW: 0.115,
-    rearHalfTireW: 0.135,
+    rideHeight: 0.12,
+    wheelbase: 2.326,
+    trackWidth: 1.572,
+    frontHalfTrack: 0.777,
+    rearHalfTrack: 0.795,
+    frontTireZ: 1.163,
+    rearTireZ: -1.163,
+    wheelRadius: 0.322,
+    frontRadius: 0.322,
+    rearRadius: 0.322,
+    frontHalfTireW: 0.1206,
+    rearHalfTireW: 0.1387,
     maxSteerDeg: 45.0,
     gearRatios: [3.42, 2.46, 1.86, 1.44, 1.14, 0.90],
     gearMaxSpeeds: [17.5, 27.0, 37.5, 48.0, 58.5, 68.0],
@@ -447,26 +447,23 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     finalDrive: 3.58,
     peakLatAccel: { normal: 23.2, sport: 25.1, drift: 20.9 },
     steerRespBoost: 1.24,
-    physBoxSize: [2.04, 1.18, 4.56],
-    mass: 1440,
-    yawInertia: 2950,
-    centerOfMassOffset: [0, 0.48, -0.14],
+    physBoxSize: [1.94, 1.18, 4.40],
+    mass: 1380,
+    yawInertia: 2850,
+    centerOfMassOffset: [0, 0.47, -0.14],
     offRoadRetention: 0.04,
     suspTravelScale: 0.86,
     torqueProfile: 'flat6_sport',
-    contactShadowSize: [2.68, 5.20],
-    headlightPos: [0.62, 0.65, 1.98],
-    taillightZ: -2.15,
-    taillightY: 0.76,
-    exhaustTips: [
-      [-0.44, 0.215, -2.28],
-      [0.44, 0.215, -2.28],
-    ],
+    contactShadowSize: [2.58, 5.05],
+    headlightPos: [0.653, 0.645, 1.791],
+    taillightZ: -2.20,
+    taillightY: 0.49,
+    exhaustTips: [[0.59, 0.262, -2.115]],
     rearTireSmokeOffsets: [
-      [-0.785, 0.06, -1.15],
-      [0.785, 0.06, -1.15],
+      [-0.795, 0.06, -1.163],
+      [0.795, 0.06, -1.163],
     ],
-    cameraBaseDistOffset: -0.18,
+    cameraBaseDistOffset: -0.22,
   },
 };
 
@@ -2287,6 +2284,7 @@ export function extractCarRig(
   const isPorsche =
     prefix.toLowerCase().includes('porsche') ||
     (rootNode.name || '').toLowerCase().includes('porsche') ||
+    nodeMap.has('Porsche_930_Turbo_Root') ||
     nodeMap.has('Porsche_911_Root');
 
   if (bodyShell && !isBaja && !isPorsche && !meshByName('Underbody_Floorpan')) {
@@ -2312,101 +2310,221 @@ export function extractCarRig(
     }
   }
 
-  upgradeChallengerPaintAndGlass(rootNode);
-  upgradeChallengerGeometryAndOutlines(
-    rootNode,
-    rootNode.getScene(),
-    prefix,
-  );
+  let headlightMat: PBRMaterial | null = null;
+  let taillightMat: PBRMaterial | null = null;
 
-  for (const mesh of meshMap.values()) {
-    mesh.receiveShadows = false;
-    const mat = mesh.material;
-    if (mat instanceof PBRMaterial) {
+  if (isPorsche) {
+    const scaleAlbedo = (mat: PBRMaterial, factor: number, minFloor = 0) => {
+      const c = mat.albedoColor;
+      if (!c) return;
+      c.r = clamp(Math.max(c.r * factor, minFloor), 0, 1);
+      c.g = clamp(Math.max(c.g * factor, minFloor), 0, 1);
+      c.b = clamp(Math.max(c.b * factor, minFloor), 0, 1);
+    };
+    const visitedPorscheMats = new Set<Material>();
+    for (const mesh of rootNode.getChildMeshes(false)) {
+      mesh.receiveShadows = false;
+      if (typeof mesh.disableEdgesRendering === 'function') {
+        mesh.disableEdgesRendering();
+      }
+      const mat = mesh.material;
+      if (!mat) continue;
+      if ('wireframe' in mat) {
+        (mat as { wireframe: boolean }).wireframe = false;
+      }
+      if ('pointsCloud' in mat) {
+        (mat as { pointsCloud: boolean }).pointsCloud = false;
+      }
+      if (!(mat instanceof PBRMaterial) || visitedPorscheMats.has(mat)) continue;
+      visitedPorscheMats.add(mat);
       mat.enableSpecularAntiAliasing = true;
-    }
-    if (
-      mat &&
-      mat instanceof PBRMaterial &&
-      !mat.name.includes('CarPaint_Crimson') &&
-      !mat.name.includes('CarPaint_PerformanceBlue') &&
-      !mat.name.includes('CarPaint_SportRed') &&
-      !mat.name.includes('CarPaint_NardoGray') &&
-      !mat.name.includes('CarPaint_PorscheSilver') &&
-      !mat.name.endsWith('Paint') &&
-      !mat.name.includes('Accent_SportRed') &&
-      !mat.name.includes('Wheel_DarkPocket') &&
-      !mat.name.includes('Wheel_MachinedLip') &&
-      !mat.name.includes('Wheel_PorscheGunmetal') &&
-      !mat.name.includes('Wheel_ForgedSpoke') &&
-      !mat.name.includes('Brake_RotorSteel') &&
-      !mat.name.includes('Brake_CaliperRed') &&
-      !mat.name.includes('Plate_White') &&
-      !mat.name.includes('Lamp_WhiteReverse') &&
-      !mat.name.includes('Cabin_Glass') &&
-      !mat.name.includes('Chrome_Mirror') &&
-      !mat.name.includes('RacingStripe') &&
-      !mat.name.includes('TailPanel_MatteBlack') &&
-      !mat.name.includes('Trim_GlossBlack') &&
-      !mat.name.includes('Trim_DarkAnodized') &&
-      !mat.name.includes('Tire_Rubber') &&
-      !mat.name.includes('Underbody_InteriorFloorMat') &&
-      !mat.name.includes('Interior_CockpitLiner')
-    ) {
-      mat.environmentIntensity = 0.504;
-      mat.directIntensity = 1.26;
-    }
-  }
+      mat.directIntensity = 1.62;
 
-  const getEmissiveMat = (meshName: string, defaultHex: string): PBRMaterial | null => {
-    const m = meshByName(meshName);
-    if (!m || !(m.material instanceof PBRMaterial)) return null;
-    if (m.material.emissiveColor.r === 0 && m.material.emissiveColor.g === 0 && m.material.emissiveColor.b === 0) {
-      m.material.emissiveColor = Color3.FromHexString(defaultHex);
-    }
-    if (meshName === 'HeadlightLamps') {
-      m.material.backFaceCulling = !isPorsche;
-      if (isI30 || isPorsche) {
-        m.material.albedoColor = Color3.FromHexString('#f4f9ff');
-        m.material.emissiveColor = Color3.FromHexString('#ffffff');
-        m.material.emissiveIntensity = 1.55;
+      if (mat.name === 'paint') {
+        // Replace dark gunmetal/lead (metallic=1.0, baseColor ~0.09) with crisp bright Porsche Silver metallic
+        mat.albedoColor = Color3.FromHexString('#c4cbd6');
+        mat.metallic = 0.36;
+        mat.roughness = 0.24;
+        mat.ambientTextureStrength = 0.45;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.82;
+        mat.clearCoat.roughness = 0.11;
+        mat.directIntensity = 1.52;
+        mat.environmentIntensity = 1.18;
+        mat.specularIntensity = 1.38;
+      } else if (mat.name === 'coat') {
+        // Original coat mesh blends a dark grey surface grime texture over the whole shell
+        mat.albedoColor = Color3.White();
+        mat.alpha = 0.04;
+        mat.environmentIntensity = 1.15;
+      } else if (mat.name === '930_rim') {
+        scaleAlbedo(mat, 1.32);
+        mat.metallic = 0.78;
+        if (typeof mat.roughness === 'number') {
+          mat.roughness = Math.min(mat.roughness, 0.40);
+        }
+        mat.environmentIntensity = 1.38;
+        mat.specularIntensity = 1.4;
+      } else if (mat.name === '930_chromes') {
+        scaleAlbedo(mat, 1.25);
+        if (typeof mat.roughness === 'number') {
+          mat.roughness = Math.min(mat.roughness, 0.35);
+        }
+        mat.environmentIntensity = 1.38;
+      } else if (mat.name === '930_plastics') {
+        scaleAlbedo(mat, 1.44);
+        mat.environmentIntensity = 1.04;
+      } else if (mat.name === '930_tire') {
+        scaleAlbedo(mat, 1.45);
+        mat.environmentIntensity = 1.02;
+      } else if (mat.name === '930_stickers') {
+        scaleAlbedo(mat, 1.42);
+        mat.environmentIntensity = 1.22;
+      } else if (mat.name === 'plate') {
+        scaleAlbedo(mat, 1.55);
+        mat.environmentIntensity = 1.06;
+      } else if (mat.name === '930_wunderbaum') {
+        scaleAlbedo(mat, 1.38);
+        mat.environmentIntensity = 1.02;
+      } else if (mat.name === 'glass') {
+        mat.directIntensity = 1.55;
+        mat.environmentIntensity = 1.60;
+        mat.specularIntensity = 1.55;
+      } else if (mat.name === 'black' || mat.name === 'material_0') {
+        mat.directIntensity = 1.48;
+        mat.environmentIntensity = 0.86;
       } else {
-        m.material.albedoColor = Color3.FromHexString('#fff6e5');
-        m.material.emissiveColor = Color3.FromHexString('#ffefd1');
+        mat.environmentIntensity = 1.15;
       }
-    }
-    return m.material;
-  };
 
-  if (!rootNode.rotationQuaternion) {
-    rootNode.rotationQuaternion = Quaternion.Identity();
-  }
-  const headlightMat = getEmissiveMat('HeadlightLamps', '#fff2d4');
-  let taillightMat = getEmissiveMat('TaillightLamps', '#b80a00');
-  if (taillightMat) {
-    if (prefix.startsWith('player_') && !taillightMat.name.startsWith(prefix)) {
-      const clonedTailMat = taillightMat.clone(`${prefix}TaillightMat`);
-      const tailMesh = meshByName('TaillightLamps');
-      if (tailMesh) {
-        tailMesh.material = clonedTailMat;
+      if (mat.name === 'Lamp_Headlight_930') {
+        mat.emissiveColor = Color3.FromHexString('#ffefd1');
+        mat.emissiveIntensity = 1.1;
+        headlightMat = mat;
+      } else if (mat.name === 'Lamp_Taillight_930') {
+        mat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
+        mat.emissiveIntensity = 0.75;
+        taillightMat = mat;
       }
-      taillightMat = clonedTailMat;
     }
-    taillightMat.albedoColor = Color3.FromHexString('#420200');
-    taillightMat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
-    taillightMat.emissiveIntensity = 1.15;
-    for (const [cleanName, m] of meshMap.entries()) {
+    if (!rootNode.rotationQuaternion) {
+      rootNode.rotationQuaternion = Quaternion.Identity();
+    }
+  } else {
+    upgradeChallengerPaintAndGlass(rootNode);
+    upgradeChallengerGeometryAndOutlines(
+      rootNode,
+      rootNode.getScene(),
+      prefix,
+    );
+
+    for (const mesh of meshMap.values()) {
+      mesh.receiveShadows = false;
+      const mat = mesh.material;
+      if (mat instanceof PBRMaterial) {
+        mat.enableSpecularAntiAliasing = true;
+      }
       if (
-        cleanName.includes('TaillightLamps') ||
-        cleanName.includes('ThirdBrake') ||
-        m.material?.name.includes('Lamp_Taillight')
+        mat &&
+        mat instanceof PBRMaterial &&
+        !mat.name.includes('CarPaint_Crimson') &&
+        !mat.name.includes('CarPaint_PerformanceBlue') &&
+        !mat.name.includes('CarPaint_SportRed') &&
+        !mat.name.includes('CarPaint_NardoGray') &&
+        !mat.name.includes('CarPaint_PorscheSilver') &&
+        !mat.name.endsWith('Paint') &&
+        !mat.name.includes('Accent_SportRed') &&
+        !mat.name.includes('Wheel_DarkPocket') &&
+        !mat.name.includes('Wheel_MachinedLip') &&
+        !mat.name.includes('Wheel_PorscheGunmetal') &&
+        !mat.name.includes('Wheel_ForgedSpoke') &&
+        !mat.name.includes('Brake_RotorSteel') &&
+        !mat.name.includes('Brake_CaliperRed') &&
+        !mat.name.includes('Plate_White') &&
+        !mat.name.includes('Lamp_WhiteReverse') &&
+        !mat.name.includes('Cabin_Glass') &&
+        !mat.name.includes('Chrome_Mirror') &&
+        !mat.name.includes('RacingStripe') &&
+        !mat.name.includes('TailPanel_MatteBlack') &&
+        !mat.name.includes('Trim_GlossBlack') &&
+        !mat.name.includes('Trim_DarkAnodized') &&
+        !mat.name.includes('Tire_Rubber') &&
+        !mat.name.includes('Underbody_InteriorFloorMat') &&
+        !mat.name.includes('Interior_CockpitLiner')
       ) {
-        m.material = taillightMat;
+        mat.environmentIntensity = 0.504;
+        mat.directIntensity = 1.26;
+      }
+    }
+
+    const getEmissiveMat = (meshName: string, defaultHex: string): PBRMaterial | null => {
+      const m = meshByName(meshName);
+      if (!m || !(m.material instanceof PBRMaterial)) return null;
+      if (m.material.emissiveColor.r === 0 && m.material.emissiveColor.g === 0 && m.material.emissiveColor.b === 0) {
+        m.material.emissiveColor = Color3.FromHexString(defaultHex);
+      }
+      if (meshName === 'HeadlightLamps') {
+        m.material.backFaceCulling = true;
+        if (isI30) {
+          m.material.albedoColor = Color3.FromHexString('#f4f9ff');
+          m.material.emissiveColor = Color3.FromHexString('#ffffff');
+          m.material.emissiveIntensity = 1.55;
+        } else {
+          m.material.albedoColor = Color3.FromHexString('#fff6e5');
+          m.material.emissiveColor = Color3.FromHexString('#ffefd1');
+        }
+      }
+      return m.material;
+    };
+
+    if (!rootNode.rotationQuaternion) {
+      rootNode.rotationQuaternion = Quaternion.Identity();
+    }
+    headlightMat = getEmissiveMat('HeadlightLamps', '#fff2d4');
+    taillightMat = getEmissiveMat('TaillightLamps', '#b80a00');
+    if (taillightMat) {
+      if (prefix.startsWith('player_') && !taillightMat.name.startsWith(prefix)) {
+        const clonedTailMat = taillightMat.clone(`${prefix}TaillightMat`);
+        const tailMesh = meshByName('TaillightLamps');
+        if (tailMesh) {
+          tailMesh.material = clonedTailMat;
+        }
+        taillightMat = clonedTailMat;
+      }
+      taillightMat.albedoColor = Color3.FromHexString('#420200');
+      taillightMat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
+      taillightMat.emissiveIntensity = 1.15;
+      for (const [cleanName, m] of meshMap.entries()) {
+        if (
+          cleanName.includes('TaillightLamps') ||
+          cleanName.includes('ThirdBrake') ||
+          m.material?.name.includes('Lamp_Taillight')
+        ) {
+          m.material = taillightMat;
+        }
       }
     }
   }
-  const markerMat = getEmissiveMat('MarkerLamps', '#f59e0b');
-  const rearMarkerMat = getEmissiveMat('RearSideMarkers', '#dc2626');
+  const markerMat = isPorsche
+    ? null
+    : (() => {
+        const m = meshByName('MarkerLamps');
+        if (!m || !(m.material instanceof PBRMaterial)) return null;
+        if (m.material.emissiveColor.r === 0 && m.material.emissiveColor.g === 0 && m.material.emissiveColor.b === 0) {
+          m.material.emissiveColor = Color3.FromHexString('#f59e0b');
+        }
+        return m.material;
+      })();
+  const rearMarkerMat = isPorsche
+    ? null
+    : (() => {
+        const m = meshByName('RearSideMarkers');
+        if (!m || !(m.material instanceof PBRMaterial)) return null;
+        if (m.material.emissiveColor.r === 0 && m.material.emissiveColor.g === 0 && m.material.emissiveColor.b === 0) {
+          m.material.emissiveColor = Color3.FromHexString('#dc2626');
+        }
+        return m.material;
+      })();
 
   return {
     root: rootNode,
@@ -2467,13 +2585,13 @@ function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile {
   }
   if (carId === 'porsche_911') {
     return {
-      spotHex: '#eef5ff',
-      coneRgb: [0.86, 0.93, 1.0],
+      spotHex: '#ffebc4',
+      coneRgb: [1.0, 0.90, 0.72],
       pods: [
-        { x: -0.652, y: 0.648, z: 1.945, flareW: 0.62, flareH: 0.34, flareWeight: 0.95 },
-        { x: -0.585, y: 0.648, z: 1.970, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
-        { x: 0.585, y: 0.648, z: 1.970, flareW: 0.70, flareH: 0.36, flareWeight: 1.0 },
-        { x: 0.652, y: 0.648, z: 1.945, flareW: 0.62, flareH: 0.34, flareWeight: 0.95 },
+        { x: -0.653, y: 0.645, z: 1.791, flareW: 0.74, flareH: 0.38, flareWeight: 1.0 },
+        { x: 0.653, y: 0.645, z: 1.791, flareW: 0.74, flareH: 0.38, flareWeight: 1.0 },
+        { x: -0.488, y: 0.264, z: 2.022, flareW: 0.44, flareH: 0.24, flareWeight: 0.68 },
+        { x: 0.488, y: 0.264, z: 2.022, flareW: 0.44, flareH: 0.24, flareWeight: 0.68 },
       ],
     };
   }

@@ -1,505 +1,289 @@
 #!/usr/bin/env python3
 """
-Converts porshe/porsche_911_lowpoly.obj into a rigged Babylon-compatible glTF 2.0 binary
-at public/models/porsche_911.glb.
+Adapts porshe/free_1975_porsche_911_930_turbo.glb into a Babylon-compatible
+rigged vehicle GLB at public/models/porsche_911.glb.
 
-Node hierarchy produced:
-  Porsche_911_Root
-    ├── BodyShell
-    │     ├── CarBody_Main         (Body_Silver)
-    │     ├── Exterior_Trim        (Trim_Black)
-    │     ├── Cabin_Glass          (Glass_Tinted)
-    │     ├── HeadlightLamps       (Headlight_Glass)
-    │     ├── TaillightLamps       (Taillight_Red)
-    │     └── ExhaustTips          (Rim_Gunmetal with z < -1.65)
-    ├── Suspension_FL              [0.775, 0.335, 1.300]
-    │     └── SteerKnuckle_FL
-    │           ├── BrakeCaliper_FL
-    │           └── Wheel_FL
-    │                 ├── Wheel_FL_Tire
-    │                 └── Wheel_FL_Rim
-    ├── Suspension_FR              [-0.775, 0.335, 1.300]
-    │     └── SteerKnuckle_FR
-    │           ├── BrakeCaliper_FR
-    │           └── Wheel_FR
-    │                 ├── Wheel_FR_Tire
-    │                 └── Wheel_FR_Rim
-    ├── Suspension_RL              [0.785, 0.345, -1.150]
-    │     ├── BrakeCaliper_RL
-    │     └── Wheel_RL
-    │           ├── Wheel_RL_Tire
-    │           └── Wheel_RL_Rim
-    └── Suspension_RR              [-0.785, 0.345, -1.150]
-          ├── BrakeCaliper_RR
-          └── Wheel_RR
-                ├── Wheel_RR_Tire
-                └── Wheel_RR_Rim
+Operations performed cleanly via glTF node hierarchy & matrix rebasing
+(preserving all original meshes, smooth normals, UVs, textures, and PBR maps):
+  1. Removes the baked ground shadow quad (Plane.015_62 / Object_140).
+  2. Uniformly scales by 0.90, grounds tire bottoms to Y = 0.000, and centers
+     the wheelbase midpoint at Z = 0.000.
+  3. Un-steers the pre-turned front wheels (-18.52 deg -> 0.00 deg) and places
+     each wheel's exact geometric center at (0,0,0) under:
+       Suspension_XX -> SteerKnuckle_XX (front) -> Wheel_XX -> Wheel_XX_Aligned
+  4. Splits 930_lights into 930_Headlights (front) and 930_Taillights (rear)
+     so headlight toggling and brake light brightening operate independently.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
 import struct
-from collections import defaultdict
 from typing import Dict, List, Tuple
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OBJ_PATH = os.path.join(ROOT_DIR, "porshe", "porsche_911_lowpoly.obj")
+SRC_GLB_PATH = os.path.join(ROOT_DIR, "porshe", "free_1975_porsche_911_930_turbo.glb")
 OUT_GLB_PATH = os.path.join(ROOT_DIR, "public", "models", "porsche_911.glb")
 
-# Shift model down by 5 mm so lowest tire tread rests cleanly at Y = 0.000
-Y_OFFSET = -0.005
+SCALE = 0.90
+RAW_MIN_Y = 0.0949
+RAW_MID_Z = 0.3106  # (1.6031 + -0.9819) / 2
 
-WHEEL_CENTERS: Dict[str, Tuple[float, float, float]] = {
-    "FL": (0.775, 0.335, 1.300),
-    "FR": (-0.775, 0.335, 1.300),
-    "RL": (0.785, 0.345, -1.150),
-    "RR": (-0.785, 0.345, -1.150),
-}
+# Raw wheel hub pivot nodes in GLB
+WHEEL_SPECS = [
+    {"tag": "FL", "nodes": [87, 119], "center_raw": (0.8633, 0.4527, 1.6031), "front": True},
+    {"tag": "FR", "nodes": [10], "center_raw": (-0.8633, 0.4527, 1.6031), "front": True},
+    {"tag": "RL", "nodes": [116], "center_raw": (0.8831, 0.4527, -0.9819), "front": False},
+    {"tag": "RR", "nodes": [7], "center_raw": (-0.8831, 0.4527, -0.9819), "front": False},
+]
 
-
-def srgb_to_linear(c: float) -> float:
-    c = max(0.0, min(1.0, c))
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def vec_sub(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+SHADOW_PLANE_NODE = 139
+FRONT_LIGHT_NODES = {24, 97, 126, 130, 134}
+REAR_LIGHT_NODES = {20, 22, 124, 132}
 
 
-def vec_cross(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    )
+def mat_identity() -> List[float]:
+    return [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
-def vec_norm(v: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    length = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-    if length < 1e-12:
-        return (0.0, 1.0, 0.0)
-    return (v[0] / length, v[1] / length, v[2] / length)
+def mat_mul(a: List[float], b: List[float]) -> List[float]:
+    res = [0.0] * 16
+    for c in range(4):
+        for r in range(4):
+            res[c * 4 + r] = sum(a[k * 4 + r] * b[c * 4 + k] for k in range(4))
+    return res
 
 
-def parse_obj(path: str):
-    verts: List[Tuple[float, float, float]] = []
-    normals: List[Tuple[float, float, float]] = []
-    faces_by_mat: Dict[str, List[List[Tuple[int, int | None]]]] = defaultdict(list)
-    cur_mat = "Body_Silver"
-
-    with open(path, "r", encoding="utf-8") as f:
-        for raw_line in f:
-            parts = raw_line.strip().split()
-            if not parts:
-                continue
-            tag = parts[0]
-            if tag == "v":
-                verts.append((float(parts[1]), float(parts[2]) + Y_OFFSET, float(parts[3])))
-            elif tag == "vn":
-                normals.append((float(parts[1]), float(parts[2]), float(parts[3])))
-            elif tag == "usemtl":
-                cur_mat = parts[1]
-            elif tag == "f":
-                face_pts: List[Tuple[int, int | None]] = []
-                for tok in parts[1:]:
-                    sp = tok.split("/")
-                    vi = int(sp[0]) - 1
-                    ni = int(sp[2]) - 1 if len(sp) > 2 and sp[2] else None
-                    face_pts.append((vi, ni))
-                # Fan-triangulate if any polygon has >3 vertices
-                for k in range(1, len(face_pts) - 1):
-                    faces_by_mat[cur_mat].append([face_pts[0], face_pts[k], face_pts[k + 1]])
-
-    return verts, normals, faces_by_mat
+def mat_translate(tx: float, ty: float, tz: float) -> List[float]:
+    return [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]
 
 
-def classify_quadrant(cx: float, cz: float) -> str:
-    if cx >= 0.0 and cz >= 0.0:
-        return "FL"
-    if cx < 0.0 and cz >= 0.0:
-        return "FR"
-    if cx >= 0.0 and cz < 0.0:
-        return "RL"
-    return "RR"
+def mat_scale(sx: float, sy: float, sz: float) -> List[float]:
+    return [sx, 0.0, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 0.0, sz, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
-def build_mesh_geometry(
-    tris: List[List[Tuple[int, int | None]]],
-    verts: List[Tuple[float, float, float]],
-    origin_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
-):
-    positions: List[Tuple[float, float, float]] = []
-    out_normals: List[Tuple[float, float, float]] = []
-    indices: List[int] = []
-
-    ox, oy, oz = origin_offset
-    min_v = [float("inf"), float("inf"), float("inf")]
-    max_v = [float("-inf"), float("-inf"), float("-inf")]
-
-    for tri in tris:
-        p0 = verts[tri[0][0]]
-        p1 = verts[tri[1][0]]
-        p2 = verts[tri[2][0]]
-
-        fn = vec_norm(vec_cross(vec_sub(p1, p0), vec_sub(p2, p0)))
-        base_idx = len(positions)
-        for p in (p0, p1, p2):
-            lx = p[0] - ox
-            ly = p[1] - oy
-            lz = p[2] - oz
-            positions.append((lx, ly, lz))
-            out_normals.append(fn)
-            if lx < min_v[0]:
-                min_v[0] = lx
-            if ly < min_v[1]:
-                min_v[1] = ly
-            if lz < min_v[2]:
-                min_v[2] = lz
-            if lx > max_v[0]:
-                max_v[0] = lx
-            if ly > max_v[1]:
-                max_v[1] = ly
-            if lz > max_v[2]:
-                max_v[2] = lz
-        indices.extend((base_idx, base_idx + 1, base_idx + 2))
-
-    return positions, out_normals, indices, min_v, max_v
+def mat_rot_y(rad: float) -> List[float]:
+    c = math.cos(rad)
+    s = math.sin(rad)
+    # Column-major right-handed rotation around +Y
+    return [c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
-def pad4(buf: bytearray) -> None:
-    rem = len(buf) % 4
-    if rem:
-        buf.extend(b"\x00" * (4 - rem))
+def quat_to_mat(q: List[float]) -> List[float]:
+    x, y, z, w = q
+    return [
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y + z * w),
+        2.0 * (x * z - y * w),
+        0.0,
+        2.0 * (x * y - z * w),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z + x * w),
+        0.0,
+        2.0 * (x * z + y * w),
+        2.0 * (y * z - x * w),
+        1.0 - 2.0 * (x * x + y * y),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    ]
+
+
+def node_local_mat(node: dict) -> List[float]:
+    if "matrix" in node:
+        return [float(v) for v in node["matrix"]]
+    m = mat_identity()
+    if "scale" in node:
+        sx, sy, sz = node["scale"]
+        m = mat_mul(mat_scale(sx, sy, sz), m)
+    if "rotation" in node:
+        m = mat_mul(quat_to_mat(node["rotation"]), m)
+    if "translation" in node:
+        tx, ty, tz = node["translation"]
+        m = mat_mul(mat_translate(tx, ty, tz), m)
+    return m
 
 
 def main() -> None:
-    verts, _normals, faces_by_mat = parse_obj(OBJ_PATH)
+    with open(SRC_GLB_PATH, "rb") as f:
+        magic, version, _ = struct.unpack("<4sII", f.read(12))
+        assert magic == b"glTF" and version == 2
+        jlen, jtype = struct.unpack("<II", f.read(8))
+        assert jtype == 0x4E4F534A
+        gltf = json.loads(f.read(jlen).decode("utf-8"))
+        blen, btype = struct.unpack("<II", f.read(8))
+        assert btype == 0x004E4942
+        bin_data = f.read(blen)
 
-    # Split wheel/caliper/exhaust parts cleanly
-    rim_exhaust_tris = []
-    wheel_tire_quads: Dict[str, List] = defaultdict(list)
-    wheel_rim_quads: Dict[str, List] = defaultdict(list)
-    caliper_quads: Dict[str, List] = defaultdict(list)
+    nodes: List[dict] = gltf["nodes"]
+    meshes: List[dict] = gltf["meshes"]
+    materials: List[dict] = gltf["materials"]
 
-    for tri in faces_by_mat["Rim_Gunmetal"]:
-        zs = [verts[vi][2] for vi, _ in tri]
-        if max(zs) < -1.65:
-            rim_exhaust_tris.append(tri)
-        else:
-            cx = sum(verts[vi][0] for vi, _ in tri) / 3.0
-            cz = sum(verts[vi][2] for vi, _ in tri) / 3.0
-            wheel_rim_quads[classify_quadrant(cx, cz)].append(tri)
+    # Build parent map & world transforms of original scene
+    parent_of: Dict[int, int] = {}
+    for i, n in enumerate(nodes):
+        for ch in n.get("children", []):
+            parent_of[ch] = i
 
-    for tri in faces_by_mat["Tire_Rubber"]:
-        cx = sum(verts[vi][0] for vi, _ in tri) / 3.0
-        cz = sum(verts[vi][2] for vi, _ in tri) / 3.0
-        wheel_tire_quads[classify_quadrant(cx, cz)].append(tri)
+    def get_world_mat(ni: int) -> List[float]:
+        chain: List[int] = []
+        cur: int | None = ni
+        while cur is not None:
+            chain.append(cur)
+            cur = parent_of.get(cur)
+        m = mat_identity()
+        for idx in reversed(chain):
+            m = mat_mul(m, node_local_mat(nodes[idx]))
+        return m
 
-    for tri in faces_by_mat["Brake_Red"]:
-        cx = sum(verts[vi][0] for vi, _ in tri) / 3.0
-        cz = sum(verts[vi][2] for vi, _ in tri) / 3.0
-        caliper_quads[classify_quadrant(cx, cz)].append(tri)
+    # Split 930_lights material into HeadlightLamps and TaillightLamps materials
+    lights_mat_idx = next(i for i, m in enumerate(materials) if m.get("name") == "930_lights")
+    head_mat = copy.deepcopy(materials[lights_mat_idx])
+    head_mat["name"] = "Lamp_Headlight_930"
+    head_mat_idx = len(materials)
+    materials.append(head_mat)
 
-    # Materials (sRGB converted to linear for glTF 2.0)
-    materials = [
+    tail_mat = copy.deepcopy(materials[lights_mat_idx])
+    tail_mat["name"] = "Lamp_Taillight_930"
+    tail_mat_idx = len(materials)
+    materials.append(tail_mat)
+
+    for ni in FRONT_LIGHT_NODES:
+        m_idx = nodes[ni]["mesh"]
+        meshes[m_idx] = copy.deepcopy(meshes[m_idx])
+        for prim in meshes[m_idx]["primitives"]:
+            if prim.get("material") == lights_mat_idx:
+                prim["material"] = head_mat_idx
+        nodes[ni]["name"] = f"HeadlightLamps_{ni}"
+
+    for ni in REAR_LIGHT_NODES:
+        m_idx = nodes[ni]["mesh"]
+        meshes[m_idx] = copy.deepcopy(meshes[m_idx])
+        for prim in meshes[m_idx]["primitives"]:
+            if prim.get("material") == lights_mat_idx:
+                prim["material"] = tail_mat_idx
+        nodes[ni]["name"] = f"TaillightLamps_{ni}"
+
+    # Ground + center + scale transform
+    m_ground_scale = mat_mul(
+        mat_scale(SCALE, SCALE, SCALE),
+        mat_translate(0.0, -RAW_MIN_Y, -RAW_MID_Z),
+    )
+
+    # Detach shadow plane and wheels from GLTF_SceneRootNode (node 2)
+    detach_set = {SHADOW_PLANE_NODE}
+    for ws in WHEEL_SPECS:
+        detach_set.update(ws["nodes"])
+    nodes[2]["children"] = [c for c in nodes[2].get("children", []) if c not in detach_set]
+
+    # Wrap original body tree (node 0: Sketchfab_model) in BodyTransform -> BodyShell
+    body_xform_idx = len(nodes)
+    nodes.append(
         {
-            "name": "CarPaint_PorscheSilver",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [
-                    round(srgb_to_linear(0.72), 4),
-                    round(srgb_to_linear(0.75), 4),
-                    round(srgb_to_linear(0.79), 4),
-                    1.0,
-                ],
-                "metallicFactor": 0.34,
-                "roughnessFactor": 0.25,
-            },
-        },
+            "name": "BodyTransform",
+            "translation": [0.0, round(-RAW_MIN_Y * SCALE, 6), round(-RAW_MID_Z * SCALE, 6)],
+            "scale": [SCALE, SCALE, SCALE],
+            "children": [0],
+        }
+    )
+    body_shell_idx = len(nodes)
+    nodes.append(
         {
-            "name": "Trim_GlossBlack",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.0056, 0.0065, 0.0091, 1.0],
-                "metallicFactor": 0.22,
-                "roughnessFactor": 0.14,
-            },
-        },
-        {
-            "name": "Cabin_Glass_Smoked",
-            "doubleSided": True,
-            "alphaMode": "BLEND",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.003, 0.004, 0.006, 0.84],
-                "metallicFactor": 0.08,
-                "roughnessFactor": 0.10,
-            },
-        },
-        {
-            "name": "Lamp_Headlight",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.95, 0.97, 1.0, 1.0],
-                "metallicFactor": 0.04,
-                "roughnessFactor": 0.10,
-            },
-            "emissiveFactor": [0.95, 0.98, 1.0],
-            "extensions": {
-                "KHR_materials_emissive_strength": {"emissiveStrength": 1.45}
-            },
-        },
-        {
-            "name": "Lamp_Taillight",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.35, 0.004, 0.002, 1.0],
-                "metallicFactor": 0.04,
-                "roughnessFactor": 0.14,
-            },
-            "emissiveFactor": [1.0, 0.02, 0.01],
-            "extensions": {
-                "KHR_materials_emissive_strength": {"emissiveStrength": 1.40}
-            },
-        },
-        {
-            "name": "Exhaust_HeatSteel",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.42, 0.40, 0.39, 1.0],
-                "metallicFactor": 0.88,
-                "roughnessFactor": 0.26,
-            },
-        },
-        {
-            "name": "Tire_Rubber",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.022, 0.024, 0.029, 1.0],
-                "metallicFactor": 0.02,
-                "roughnessFactor": 0.84,
-            },
-        },
-        {
-            "name": "Wheel_PorscheGunmetal",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [
-                    round(srgb_to_linear(0.32), 4),
-                    round(srgb_to_linear(0.35), 4),
-                    round(srgb_to_linear(0.39), 4),
-                    1.0,
-                ],
-                "metallicFactor": 0.84,
-                "roughnessFactor": 0.22,
-            },
-        },
-        {
-            "name": "Brake_CaliperRed",
-            "doubleSided": True,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [0.72, 0.028, 0.025, 1.0],
-                "metallicFactor": 0.34,
-                "roughnessFactor": 0.26,
-            },
-        },
-    ]
-    mat_idx = {m["name"]: i for i, m in enumerate(materials)}
+            "name": "BodyShell",
+            "children": [body_xform_idx],
+        }
+    )
 
-    bin_buf = bytearray()
-    buffer_views: List[dict] = []
-    accessors: List[dict] = []
-    meshes: List[dict] = []
-
-    def add_mesh(
-        name: str,
-        tris: List,
-        material_name: str,
-        origin_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
-    ) -> int:
-        pos, norm, idx, min_v, max_v = build_mesh_geometry(tris, verts, origin_offset)
-        v_count = len(pos)
-        i_count = len(idx)
-
-        pad4(bin_buf)
-        pos_offset = len(bin_buf)
-        for p in pos:
-            bin_buf.extend(struct.pack("<fff", *p))
-        pos_bv = len(buffer_views)
-        buffer_views.append(
-            {
-                "buffer": 0,
-                "byteOffset": pos_offset,
-                "byteLength": v_count * 12,
-                "target": 34962,  # ARRAY_BUFFER
-            }
-        )
-        pos_acc = len(accessors)
-        accessors.append(
-            {
-                "bufferView": pos_bv,
-                "componentType": 5126,  # FLOAT
-                "count": v_count,
-                "type": "VEC3",
-                "min": [round(min_v[0], 6), round(min_v[1], 6), round(min_v[2], 6)],
-                "max": [round(max_v[0], 6), round(max_v[1], 6), round(max_v[2], 6)],
-            }
-        )
-
-        pad4(bin_buf)
-        norm_offset = len(bin_buf)
-        for n in norm:
-            bin_buf.extend(struct.pack("<fff", *n))
-        norm_bv = len(buffer_views)
-        buffer_views.append(
-            {
-                "buffer": 0,
-                "byteOffset": norm_offset,
-                "byteLength": v_count * 12,
-                "target": 34962,
-            }
-        )
-        norm_acc = len(accessors)
-        accessors.append(
-            {
-                "bufferView": norm_bv,
-                "componentType": 5126,
-                "count": v_count,
-                "type": "VEC3",
-            }
-        )
-
-        pad4(bin_buf)
-        idx_offset = len(bin_buf)
-        use_u16 = v_count <= 65535
-        fmt = "<H" if use_u16 else "<I"
-        comp_type = 5123 if use_u16 else 5125
-        for ii in idx:
-            bin_buf.extend(struct.pack(fmt, ii))
-        idx_bv = len(buffer_views)
-        buffer_views.append(
-            {
-                "buffer": 0,
-                "byteOffset": idx_offset,
-                "byteLength": i_count * (2 if use_u16 else 4),
-                "target": 34963,  # ELEMENT_ARRAY_BUFFER
-            }
-        )
-        idx_acc = len(accessors)
-        accessors.append(
-            {
-                "bufferView": idx_bv,
-                "componentType": comp_type,
-                "count": i_count,
-                "type": "SCALAR",
-            }
-        )
-
-        m_id = len(meshes)
-        meshes.append(
-            {
-                "name": name,
-                "primitives": [
-                    {
-                        "attributes": {"POSITION": pos_acc, "NORMAL": norm_acc},
-                        "indices": idx_acc,
-                        "material": mat_idx[material_name],
-                        "mode": 4,
-                    }
-                ],
-            }
-        )
-        return m_id
-
-    nodes: List[dict] = []
-
-    def add_node(
-        name: str,
-        mesh: int | None = None,
-        translation: Tuple[float, float, float] | None = None,
-        children: List[int] | None = None,
-    ) -> int:
-        idx = len(nodes)
-        node: dict = {"name": name}
-        if translation is not None:
-            node["translation"] = [round(translation[0], 5), round(translation[1], 5), round(translation[2], 5)]
-        if mesh is not None:
-            node["mesh"] = mesh
-        if children:
-            node["children"] = children
-        nodes.append(node)
-        return idx
-
-    # BodyShell & child meshes
-    body_children = [
-        add_node("CarBody_Main", mesh=add_mesh("CarBody_Main", faces_by_mat["Body_Silver"], "CarPaint_PorscheSilver")),
-        add_node("Exterior_Trim", mesh=add_mesh("Exterior_Trim", faces_by_mat["Trim_Black"], "Trim_GlossBlack")),
-        add_node("Cabin_Glass", mesh=add_mesh("Cabin_Glass", faces_by_mat["Glass_Tinted"], "Cabin_Glass_Smoked")),
-        add_node("HeadlightLamps", mesh=add_mesh("HeadlightLamps", faces_by_mat["Headlight_Glass"], "Lamp_Headlight")),
-        add_node("TaillightLamps", mesh=add_mesh("TaillightLamps", faces_by_mat["Taillight_Red"], "Lamp_Taillight")),
-        add_node("ExhaustTips", mesh=add_mesh("ExhaustTips", rim_exhaust_tris, "Exhaust_HeatSteel")),
-    ]
-    body_shell_idx = add_node("BodyShell", children=body_children)
-
-    # Suspension + Steering + Wheels
+    # Build Suspension_XX -> (SteerKnuckle_XX) -> Wheel_XX -> aligned original wheel nodes
     susp_nodes: List[int] = []
-    for tag in ("FL", "FR", "RL", "RR"):
-        center = WHEEL_CENTERS[tag]
-        tire_mesh = add_mesh(f"Wheel_{tag}_Tire", wheel_tire_quads[tag], "Tire_Rubber", center)
-        rim_mesh = add_mesh(f"Wheel_{tag}_Rim", wheel_rim_quads[tag], "Wheel_PorscheGunmetal", center)
-        caliper_mesh = add_mesh(f"BrakeCaliper_{tag}", caliper_quads[tag], "Brake_CaliperRed", center)
+    for ws in WHEEL_SPECS:
+        tag = ws["tag"]
+        cx_raw, cy_raw, cz_raw = ws["center_raw"]
+        cx = cx_raw * SCALE
+        cy = (cy_raw - RAW_MIN_Y) * SCALE
+        cz = (cz_raw - RAW_MID_Z) * SCALE
 
-        tire_node = add_node(f"Wheel_{tag}_Tire", mesh=tire_mesh)
-        rim_node = add_node(f"Wheel_{tag}_Rim", mesh=rim_mesh)
-        wheel_node = add_node(f"Wheel_{tag}", children=[tire_node, rim_node])
-        caliper_node = add_node(f"BrakeCaliper_{tag}", mesh=caliper_mesh)
+        aligned_children: List[int] = []
+        for raw_wheel_node_idx in ws["nodes"]:
+            w_raw = get_world_mat(raw_wheel_node_idx)
+            # Remove any Y steering rotation around the raw wheel hub origin
+            ox, _, oz = w_raw[12], w_raw[13], w_raw[14]
+            theta = math.atan2(-w_raw[2], w_raw[0])
+            m_unsteer = mat_mul(
+                mat_translate(ox, 0.0, oz),
+                mat_mul(mat_rot_y(-theta), mat_translate(-ox, 0.0, -oz)),
+            )
+            m_final = mat_mul(
+                mat_translate(-cx, -cy, -cz),
+                mat_mul(m_ground_scale, mat_mul(m_unsteer, w_raw)),
+            )
 
-        if tag in ("FL", "FR"):
-            knuckle_node = add_node(f"SteerKnuckle_{tag}", children=[caliper_node, wheel_node])
-            susp_node = add_node(f"Suspension_{tag}", translation=center, children=[knuckle_node])
+            # Create an aligned wrapper node holding the baked wheel children directly
+            raw_children = nodes[raw_wheel_node_idx].get("children", [])
+            align_idx = len(nodes)
+            nodes.append(
+                {
+                    "name": f"Wheel_{tag}_Aligned_{raw_wheel_node_idx}",
+                    "matrix": [round(v, 7) for v in m_final],
+                    "children": raw_children,
+                }
+            )
+            aligned_children.append(align_idx)
+
+        wheel_idx = len(nodes)
+        nodes.append({"name": f"Wheel_{tag}", "children": aligned_children})
+
+        if ws["front"]:
+            knuckle_idx = len(nodes)
+            nodes.append({"name": f"SteerKnuckle_{tag}", "children": [wheel_idx]})
+            susp_child = knuckle_idx
         else:
-            susp_node = add_node(f"Suspension_{tag}", translation=center, children=[caliper_node, wheel_node])
-        susp_nodes.append(susp_node)
+            susp_child = wheel_idx
 
-    root_idx = add_node("Porsche_911_Root", children=[body_shell_idx, *susp_nodes])
+        susp_idx = len(nodes)
+        nodes.append(
+            {
+                "name": f"Suspension_{tag}",
+                "translation": [round(cx, 5), round(cy, 5), round(cz, 5)],
+                "children": [susp_child],
+            }
+        )
+        susp_nodes.append(susp_idx)
 
-    pad4(bin_buf)
-    gltf = {
-        "asset": {
-            "version": "2.0",
-            "generator": "scripts/build_porsche_glb.py",
-        },
-        "extensionsUsed": ["KHR_materials_emissive_strength"],
-        "scene": 0,
-        "scenes": [{"name": "Porsche_911_Scene", "nodes": [root_idx]}],
-        "nodes": nodes,
-        "meshes": meshes,
-        "materials": materials,
-        "accessors": accessors,
-        "bufferViews": buffer_views,
-        "buffers": [{"byteLength": len(bin_buf)}],
-    }
+    root_idx = len(nodes)
+    nodes.append(
+        {
+            "name": "Porsche_930_Turbo_Root",
+            "children": [body_shell_idx, *susp_nodes],
+        }
+    )
+
+    gltf["scene"] = 0
+    gltf["scenes"] = [{"name": "Porsche_930_Scene", "nodes": [root_idx]}]
 
     json_bytes = bytearray(json.dumps(gltf, separators=(",", ":")).encode("utf-8"))
     while len(json_bytes) % 4 != 0:
         json_bytes.extend(b" ")
 
-    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
+    bin_padded = bytearray(bin_data)
+    while len(bin_padded) % 4 != 0:
+        bin_padded.extend(b"\x00")
 
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_padded)
     os.makedirs(os.path.dirname(OUT_GLB_PATH), exist_ok=True)
     with open(OUT_GLB_PATH, "wb") as out_f:
         out_f.write(struct.pack("<4sII", b"glTF", 2, total_len))
-        out_f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))  # JSON
+        out_f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
         out_f.write(json_bytes)
-        out_f.write(struct.pack("<II", len(bin_buf), 0x004E4942))  # BIN
-        out_f.write(bin_buf)
+        out_f.write(struct.pack("<II", len(bin_padded), 0x004E4942))
+        out_f.write(bin_padded)
 
-    print(
-        f"Wrote {OUT_GLB_PATH} ({total_len} bytes): "
-        f"{len(nodes)} nodes, {len(meshes)} meshes, {len(materials)} materials"
-    )
+    print(f"Wrote {OUT_GLB_PATH} ({total_len} bytes, {len(nodes)} nodes, {len(materials)} materials)")
 
 
 if __name__ == "__main__":

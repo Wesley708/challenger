@@ -30,7 +30,7 @@ import {
 } from '@babylonjs/core';
 import HavokPhysics from '@babylonjs/havok';
 import havokWasmUrl from '@babylonjs/havok/lib/esm/HavokPhysics.wasm?url';
-import { getAssetUrl, loadGlbAssetContainer } from '../utils/assets';
+import { loadGlbAssetContainer } from '../utils/assets';
 import {
   CAR_SPECS,
   CarControlFlags,
@@ -51,12 +51,6 @@ import {
   DestructibleWorldManager,
 } from './destructibleProps';
 import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from './exhaustSmoke';
-import {
-  attachFoxToCar,
-  type FoxShowcaseResult,
-  mountFoxShowcase,
-  updateFoxMotion,
-} from './foxShowcase';
 import {
   driveSurfaceHeightAtToRef,
   type DriveSurfaceSample,
@@ -87,7 +81,7 @@ import {
   type StartGantryLightsController,
 } from './worldMap';
 
-export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension' | 'fox';
+export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension';
 
 export interface StudioSceneCallbacks {
   onLoaded: () => void;
@@ -184,8 +178,6 @@ export class ChallengerStudioScene {
   private useProceduralBaja = true;
   private playerCastMeshes: AbstractMesh[] = [];
   private playerGlowExcludedMeshes: Mesh[] = [];
-  private foxShowcase: FoxShowcaseResult | null = null;
-  private foxHeight = 0.83;
   private wheelMotionBlurDiscs: Array<{
     mesh: Mesh;
     isFront: boolean;
@@ -689,33 +681,14 @@ export class ChallengerStudioScene {
         this.pipeline.automaticBuild = true;
       }
 
-      // 7. Load 1970 Dodge Challenger R/T GLB + Fox showcase GLB
-      const [container, foxContainer] = await Promise.all([
-        loadGlbAssetContainer(CAR_SPECS.challenger.glbPath, this.scene),
-        loadGlbAssetContainer(getAssetUrl('models/fox.glb'), this.scene).catch((err) => {
-          console.warn('Optional fox.glb failed to load:', err);
-          return null;
-        }),
-      ]);
+      // 7. Load 1970 Dodge Challenger R/T GLB
+      const container = await loadGlbAssetContainer(CAR_SPECS.challenger.glbPath, this.scene);
       if (this.disposed) {
         container.dispose();
-        foxContainer?.dispose();
         return;
       }
       this.carContainers.set('challenger', container);
       this.mountPlayerCar('challenger', container);
-      if (foxContainer) {
-        this.foxShowcase = mountFoxShowcase(
-          this.scene,
-          foxContainer,
-          this.shadowGenerator,
-          this.glowLayer,
-        );
-        this.foxHeight = this.foxShowcase.height;
-        if (this.controller) {
-          attachFoxToCar(this.foxShowcase, this.controller);
-        }
-      }
       this.npcManager = new NpcRacerManager(
         this.scene,
         container,
@@ -1232,15 +1205,6 @@ export class ChallengerStudioScene {
     this.skyAtmosphere?.updateCelestialPositions(this.dayNightState, this.camera.position);
 
     this.updateWheelMotionBlur(dt, input);
-    if (this.foxShowcase) {
-      updateFoxMotion(
-        this.foxShowcase,
-        dt,
-        this.controller.speed,
-        telemetry.steerDeg * DEG2RAD,
-        this.elapsedSec,
-      );
-    }
 
     if (this.speedLinesSystem) {
       const rw = this.engine.getRenderWidth();
@@ -1475,13 +1439,15 @@ export class ChallengerStudioScene {
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
 
-    aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
-      isCarro: true,
-      gerarSombra: false,
-      receberSombra: false,
-      shadowGenerator: null,
-      preserveEmissive: true,
-    });
+    if (carId !== 'porsche_911') {
+      aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
+        isCarro: true,
+        gerarSombra: false,
+        receberSombra: false,
+        shadowGenerator: null,
+        preserveEmissive: true,
+      });
+    }
 
     if (carId === 'baja_buggy') {
       const BAJA_BRIGHTNESS_BOOST = 1.3;
@@ -1510,7 +1476,7 @@ export class ChallengerStudioScene {
       if (typeof mesh.disableEdgesRendering === 'function') {
         mesh.disableEdgesRendering();
       }
-      if (mesh instanceof Mesh) {
+      if (carId !== 'porsche_911' && mesh instanceof Mesh) {
         try {
           mesh.convertToFlatShadedMesh();
         } catch {
@@ -1546,7 +1512,7 @@ export class ChallengerStudioScene {
 
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
-      this.contactShadowOffsetZ = carId === 'i30' ? 0.065 : 0;
+      this.contactShadowOffsetZ = carId === 'i30' ? 0.065 : carId === 'porsche_911' ? -0.09 : 0;
       this.contactShadow.parent = playerRoot;
       this.contactShadow.position.set(0, 0.02, this.contactShadowOffsetZ);
       if (this.contactShadow.rotationQuaternion) {
@@ -1689,7 +1655,7 @@ export class ChallengerStudioScene {
           : ctrl.spec.id === 'challenger'
             ? 0.785
             : ctrl.spec.id === 'porsche_911'
-              ? 0.72
+              ? 0.732
               : 0.755;
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
@@ -1857,8 +1823,7 @@ export class ChallengerStudioScene {
       lower.includes('motionblur') ||
       lower.includes('flame') ||
       lower.includes('collisionspark') ||
-      lower.includes('skid') ||
-      lower.includes('fox_')
+      lower.includes('skid')
     ) {
       return true;
     }
@@ -1956,10 +1921,6 @@ export class ChallengerStudioScene {
     if (this.contactShadow) {
       this.contactShadow.parent = null;
     }
-    if (this.foxShowcase) {
-      this.foxShowcase.root.parent = null;
-      this.foxShowcase.roofShadow.parent = null;
-    }
     this.controller?.dispose();
     this.controller = null;
 
@@ -1971,9 +1932,6 @@ export class ChallengerStudioScene {
           createProceduralBajaBuggyRoot(this.scene, prefix),
           prefix,
         );
-    if (this.foxShowcase) {
-      attachFoxToCar(this.foxShowcase, nextCtrl);
-    }
     this.syncGlowLayerMeshes();
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
@@ -2060,8 +2018,8 @@ export class ChallengerStudioScene {
   public setCameraPreset(preset: CameraPreset) {
     this.cameraPreset = preset;
     this.resetChaseOrbit(true);
-    this.camera.lowerRadiusLimit = preset === 'fox' ? 1.1 : 2.0;
-    if (preset === 'studio' || preset === 'suspension' || preset === 'fox') {
+    this.camera.lowerRadiusLimit = 2.0;
+    if (preset === 'studio' || preset === 'suspension') {
       if (!this.cameraControlAttached) {
         this.camera.attachControl(this.canvas, true);
         this.cameraControlAttached = true;
@@ -2619,18 +2577,7 @@ export class ChallengerStudioScene {
       this.camera.rotation.z = damp(this.camera.rotation.z, hoodShakeRoll, 8.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
-      if (this.cameraPreset === 'fox') {
-        const foxPos = this.foxShowcase
-          ? this.foxShowcase.root.computeWorldMatrix(true) && this.foxShowcase.root.getAbsolutePosition()
-          : pos;
-        const fh = this.foxHeight;
-        _camTargetPos.set(
-          foxPos.x + (1.05 * cosY - 2.05 * sinY) * dMul,
-          foxPos.y + fh * 0.62,
-          foxPos.z + (-1.05 * sinY - 2.05 * cosY) * dMul,
-        );
-        _camLookAt.set(foxPos.x, foxPos.y + 0.04, foxPos.z);
-      } else if (this.cameraPreset === 'studio') {
+      if (this.cameraPreset === 'studio') {
         _camTargetPos.set(
           pos.x + (4.15 * cosY + 4.45 * sinY) * dMul,
           pos.y + 1.56 * (isPortrait ? 1.12 : 1.0),
