@@ -289,8 +289,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     wheelRadius: 0.35,
     frontRadius: 0.345,
     rearRadius: 0.355,
-    frontHalfTireW: 0.1425,
-    rearHalfTireW: 0.1725,
+    frontHalfTireW: 0.1325,
+    rearHalfTireW: 0.1525,
     maxSteerDeg: 44.05,
     gearRatios: [3.36, 2.38, 1.78, 1.38, 1.10, 0.88],
     gearMaxSpeeds: [16.5, 25.0, 34.5, 44.5, 54.5, 64.5],
@@ -361,8 +361,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -1.97,
     taillightY: 0.86,
     exhaustTips: [
-      [-0.485, 0.260, -1.925],
-      [0.485, 0.260, -1.925],
+      [-0.485, 0.225, -1.970],
+      [0.485, 0.225, -1.970],
     ],
     rearTireSmokeOffsets: [
       [-0.816, 0.06, -1.33],
@@ -1563,12 +1563,40 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.environmentIntensity = 0.655;
       mat.directIntensity = 1.26;
     } else if (mat.name.includes('Wheel_DarkPocket')) {
-      mat.albedoColor = Color3.FromHexString('#171a22');
-      mat.metallic = 0.45;
-      mat.roughness = 0.257;
-      mat.environmentIntensity = 0.693;
-      mat.directIntensity = 1.26;
+      mat.albedoColor = Color3.FromHexString('#14171f');
+      mat.metallic = 0.58;
+      mat.roughness = 0.25;
+      mat.environmentIntensity = 0.72;
+      mat.directIntensity = 1.24;
       mat.specularIntensity = 1.26;
+    } else if (mat.name.includes('Wheel_MachinedLip')) {
+      mat.albedoColor = Color3.FromHexString('#dce2ec');
+      mat.metallic = 0.94;
+      mat.roughness = 0.13;
+      mat.environmentIntensity = 1.15;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.35;
+    } else if (mat.name.includes('Wheel_ForgedSpoke')) {
+      mat.albedoColor = Color3.FromHexString('#87909e');
+      mat.metallic = 0.88;
+      mat.roughness = 0.19;
+      mat.environmentIntensity = 1.05;
+      mat.directIntensity = 1.30;
+      mat.specularIntensity = 1.32;
+    } else if (mat.name.includes('Brake_RotorSteel')) {
+      mat.albedoColor = Color3.FromHexString('#8b93a0');
+      mat.metallic = 0.90;
+      mat.roughness = 0.27;
+      mat.environmentIntensity = 1.02;
+      mat.directIntensity = 1.26;
+      mat.specularIntensity = 1.25;
+    } else if (mat.name.includes('Brake_CaliperRed')) {
+      mat.albedoColor = Color3.FromHexString('#cc1410');
+      mat.metallic = 0.34;
+      mat.roughness = 0.26;
+      mat.environmentIntensity = 0.78;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.28;
     } else if (mat.name.includes('Plate_White') || mat.name.includes('Lamp_WhiteReverse')) {
       mat.environmentIntensity = 0.529;
       mat.directIntensity = 1.26;
@@ -1809,7 +1837,7 @@ export function upgradeChallengerWheels(
     const sign = spec.isLeft ? 1 : -1;
     const hw = spec.width * 0.5;
     const rOuter = spec.radius;
-    const rRim = rOuter * 0.725; // Modern widebody 18-inch rim proportion
+    const rRim = rOuter * 0.785; // Modern widebody 20/21-inch low-profile proportion
     const segs = 40;
 
     // 1. Wide low-profile radial tire
@@ -2233,6 +2261,10 @@ export function extractCarRig(
       !mat.name.endsWith('Paint') &&
       !mat.name.includes('Accent_SportRed') &&
       !mat.name.includes('Wheel_DarkPocket') &&
+      !mat.name.includes('Wheel_MachinedLip') &&
+      !mat.name.includes('Wheel_ForgedSpoke') &&
+      !mat.name.includes('Brake_RotorSteel') &&
+      !mat.name.includes('Brake_CaliperRed') &&
       !mat.name.includes('Plate_White') &&
       !mat.name.includes('Lamp_WhiteReverse') &&
       !mat.name.includes('Cabin_Glass') &&

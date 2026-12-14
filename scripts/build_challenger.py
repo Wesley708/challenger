@@ -268,9 +268,21 @@ def create_materials():
     )
     mats["wheel_dark_pocket"] = make_material(
         "Wheel_DarkPocket",
-        base_color=(0.06, 0.065, 0.085),
-        metallic=0.45,
+        base_color=(0.045, 0.050, 0.064),
+        metallic=0.58,
         roughness=0.26,
+    )
+    mats["wheel_machined"] = make_material(
+        "Wheel_MachinedLip",
+        base_color=(0.74, 0.78, 0.84),
+        metallic=0.92,
+        roughness=0.14,
+    )
+    mats["wheel_spoke"] = make_material(
+        "Wheel_ForgedSpoke",
+        base_color=(0.44, 0.48, 0.54),
+        metallic=0.86,
+        roughness=0.20,
     )
     return mats
 
@@ -2305,27 +2317,31 @@ def build_chassis_engine_drivetrain(mats, root):
 
 
 # ---------------------------------------------------------------------------
-# Low-Poly Suspension, Brakes & Clean 10-Spoke Metallic Alloy Wheels
+# Low-Poly Suspension, Big Brakes & Low-Profile Concave Split-5 Forged Wheels
 # ---------------------------------------------------------------------------
-def create_lowpoly_wheel(name, mats, parent, radius=0.345, width=0.255, is_left=True):
+def create_lowpoly_wheel(name, mats, parent, radius=0.345, width=0.265, is_left=True):
     sign = 1.0 if is_left else -1.0
     wheel_spin = create_empty(name, (0, 0, 0), parent)
 
     t_bm = bmesh.new()
-    r_rim = radius * 0.695
+    # Low-profile 20"/21"-style forged performance ratio (~21.5% sidewall vs ~30.5% previously)
+    r_rim = radius * 0.785
     r_outer = radius
+    sw_h = r_outer - r_rim
     hw = width * 0.5
     prof = [
-        (r_rim, -hw * 0.86),
-        (r_rim + 0.020, -hw * 0.99),
-        (r_outer - 0.020, -hw * 0.96),
-        (r_outer, -hw * 0.82),
-        (r_outer, hw * 0.82),
-        (r_outer - 0.020, hw * 0.96),
-        (r_rim + 0.020, hw * 0.99),
-        (r_rim, hw * 0.86),
+        (r_rim - 0.004, -hw * 0.86),
+        (r_rim + 0.008, -hw * 0.995),
+        (r_rim + sw_h * 0.44, -hw * 1.015),
+        (r_outer - sw_h * 0.22, -hw * 0.970),
+        (r_outer, -hw * 0.87),
+        (r_outer, hw * 0.87),
+        (r_outer - sw_h * 0.22, hw * 0.970),
+        (r_rim + sw_h * 0.44, hw * 1.015),
+        (r_rim + 0.008, hw * 0.995),
+        (r_rim - 0.004, hw * 0.86),
     ]
-    segs = 24
+    segs = 36
     rings = []
     for i in range(segs):
         a = 2 * math.pi * i / segs
@@ -2339,20 +2355,24 @@ def create_lowpoly_wheel(name, mats, parent, radius=0.345, width=0.255, is_left=
     bmesh.ops.recalc_face_normals(t_bm, faces=t_bm.faces)
     link_mesh(name + "_WideTire", t_bm, mats["rubber"], parent=wheel_spin, smooth_angle_deg=42)
 
-    # Two-Tone Forged Alloy Rim Lip + Deep Dark Gunmetal Inner Barrel
+    # Stepped Forged Two-Tone Alloy Barrel: crisp diamond-cut outer lip + dark anthracite inner dish
     rim_bm = bmesh.new()
-    outer_face_x = sign * (hw * 0.93)
-    step_x = sign * (hw * 0.50)
+    outer_lip_x = sign * (hw * 0.94)
+    lip_step_x = sign * (hw * 0.64)
+    spoke_seat_x = sign * (hw * 0.50)
+    inner_lip_x = -sign * (hw * 0.84)
     rim_prof = [
-        (r_rim + 0.007, outer_face_x),
-        (r_rim - 0.016, outer_face_x),
-        (r_rim - 0.022, step_x),
-        (r_rim - 0.022, -sign * (hw * 0.78)),
-        (r_rim + 0.006, -sign * (hw * 0.86)),
-        (r_rim - 0.008, -sign * (hw * 0.86)),
-        (r_rim - 0.030, -sign * (hw * 0.76)),
-        (r_rim - 0.030, step_x),
-        (r_rim - 0.004, sign * (hw * 0.76)),
+        (r_rim + 0.006, outer_lip_x),          # 0: outer lip flange crest (machined)
+        (r_rim - 0.011, outer_lip_x),          # 1: outer lip face (machined)
+        (r_rim - 0.015, lip_step_x),           # 2: chamfered outer step lip (machined)
+        (r_rim - 0.022, spoke_seat_x),         # 3: spoke drop pocket (dark)
+        (r_rim - 0.024, inner_lip_x * 0.92),   # 4: deep inner barrel bed (dark)
+        (r_rim + 0.005, inner_lip_x),          # 5: inner bead flange (dark)
+        (r_rim - 0.008, inner_lip_x),          # 6: inner flange back (dark)
+        (r_rim - 0.032, inner_lip_x * 0.90),   # 7: inner barrel wall (dark)
+        (r_rim - 0.032, spoke_seat_x),         # 8: inner barrel step (dark)
+        (r_rim - 0.018, lip_step_x),           # 9: lip step wall (dark)
+        (r_rim - 0.002, sign * (hw * 0.80)),   # 10: bead seat under tire (machined)
     ]
     rrings = []
     for i in range(segs):
@@ -2363,75 +2383,140 @@ def create_lowpoly_wheel(name, mats, parent, radius=0.345, width=0.255, is_left=
         inext = (i + 1) % segs
         for j in range(len(rim_prof)):
             jn = (j + 1) % len(rim_prof)
-            f = rim_bm.faces.new((rrings[i][j], rrings[inext][j], rrings[inext][jn], rrings[i][jn]))
-            # Machined bright aluminum outer lip (j in 0, 1, 8), dark gunmetal pocket inner barrel
-            f.material_index = 0 if j in (0, 1, 8) else 1
+            if sign > 0:
+                f = rim_bm.faces.new((rrings[i][j], rrings[inext][j], rrings[inext][jn], rrings[i][jn]))
+            else:
+                f = rim_bm.faces.new((rrings[i][jn], rrings[inext][jn], rrings[inext][j], rrings[i][j]))
+            f.material_index = 0 if j in (0, 1, 2, 10) else 1
     bmesh.ops.recalc_face_normals(rim_bm, faces=rim_bm.faces)
-    link_mesh(name + "_AlloyBarrel", rim_bm, [mats["cast_alu"], mats["wheel_dark_pocket"]], parent=wheel_spin, smooth_angle_deg=42)
+    link_mesh(
+        name + "_AlloyBarrel",
+        rim_bm,
+        [mats["wheel_machined"], mats["wheel_dark_pocket"]],
+        parent=wheel_spin,
+        smooth_angle_deg=42,
+    )
 
-    # Crisp Forged Split-5-Spoke (Y-Spoke) Metallic Alloy Spider + Dark Center Cap
+    # Concave Forged Split-5 Y-Spoke Spider (tapered 6-sided beveled spokes + deep center hub + badge)
     spk_bm = bmesh.new()
     lug_bm = bmesh.new()
-    hub_x = sign * (hw * 0.54)
-    spoke_len = r_rim - 0.044
+    hub_x = sign * (hw * 0.22)
+    rim_attach_x = sign * (hw * 0.66)
 
-    cap_ring = bmesh.ops.create_cone(spk_bm, cap_ends=True, segments=10, radius1=0.062, radius2=0.056, depth=0.034)
-    bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=cap_ring["verts"])
-    bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.010, 0, 0), verts=cap_ring["verts"])
+    # Recessed forged hub bowl & machined center-cap collar
+    hub_base = bmesh.ops.create_cone(spk_bm, cap_ends=True, segments=15, radius1=0.072, radius2=0.064, depth=0.036)
+    bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=hub_base["verts"])
+    bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.004, 0, 0), verts=hub_base["verts"])
     for f in spk_bm.faces:
-        f.material_index = 0
+        f.material_index = 1
 
-    cap_center = bmesh.ops.create_cone(spk_bm, cap_ends=True, segments=10, radius1=0.030, radius2=0.028, depth=0.038)
-    bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=cap_center["verts"])
-    bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.014, 0, 0), verts=cap_center["verts"])
-    for v in cap_center["verts"]:
-        for f in spk_bm.faces:
-            if v in f.verts:
-                f.material_index = 1
+    cap_ring = bmesh.ops.create_cone(spk_bm, cap_ends=True, segments=15, radius1=0.035, radius2=0.033, depth=0.018)
+    bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=cap_ring["verts"])
+    bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.022, 0, 0), verts=cap_ring["verts"])
+    cap_ring_verts = set(cap_ring["verts"])
+    for f in spk_bm.faces:
+        if any(v in cap_ring_verts for v in f.verts):
+            f.material_index = 2
 
-    # 5 Split-Y spoke pairs (10 spokes grouped into 5 tight aggressive forged V-pairs)
+    cap_badge = bmesh.ops.create_cone(spk_bm, cap_ends=True, segments=15, radius1=0.024, radius2=0.022, depth=0.008)
+    bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=cap_badge["verts"])
+    bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.031, 0, 0), verts=cap_badge["verts"])
+    cap_badge_verts = set(cap_badge["verts"])
+    for f in spk_bm.faces:
+        if any(v in cap_badge_verts for v in f.verts):
+            f.material_index = 3
+
+    # 5 Sculpted Concave Split-5 Y-Spoke Clusters (10 tapered, beveled spokes)
+    r_in = 0.056
+    r_out = r_rim - 0.017
+    t_steps = (0.0, 0.34, 0.72, 1.0)
+    splay_degs = (9.5, 13.0, 15.2, 16.5)
+
     for k in range(5):
-        base_ang = k * 72.0
+        base_deg = k * 72.0
         for sub_sign in (-1.0, 1.0):
-            r_in = 0.052
-            r_out = r_rim - 0.014
-            ang_in = math.radians(base_ang + sub_sign * 4.2)
-            ang_out = math.radians(base_ang + sub_sign * 10.8)
-            y0, z0 = r_in * math.sin(ang_in), r_in * math.cos(ang_in)
-            y1, z1 = r_out * math.sin(ang_out), r_out * math.cos(ang_out)
-            dy, dz = y1 - y0, z1 - z0
-            slen = math.sqrt(dy * dy + dz * dz)
-            mid_ang = math.atan2(dy, dz)
-            sp = bmesh.ops.create_cube(spk_bm, size=1.0)
-            bmesh.ops.scale(spk_bm, vec=(0.022, 0.021, slen * 1.04), verts=sp["verts"])
-            bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(sign * -0.10, 3, "Y"), verts=sp["verts"])
-            bmesh.ops.rotate(spk_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(-mid_ang, 3, "X"), verts=sp["verts"])
-            bmesh.ops.translate(spk_bm, vec=(hub_x + sign * 0.016, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), verts=sp["verts"])
-            for v in sp["verts"]:
-                for f in spk_bm.faces:
-                    if v in f.verts:
-                        f.material_index = 0
+            spoke_rings = []
+            for idx_t, t in enumerate(t_steps):
+                rr = r_in + (r_out - r_in) * t
+                ang = math.radians(base_deg + sub_sign * splay_degs[idx_t])
+                ca, sa = math.cos(ang), math.sin(ang)
+                cy_pt = rr * sa
+                cz_pt = rr * ca
+                # Tangential direction perpendicular to radial vector in YZ plane
+                ty, tz = ca, -sa
+                # Concave dish sweep from deep hub out to stepped barrel lip
+                x_front = hub_x + (rim_attach_x - hub_x) * (t ** 1.22)
+                w_top = 0.0110 - 0.0022 * t
+                w_bot = 0.0150 - 0.0026 * t
+                thick = 0.022 - 0.004 * t
+                ring_coords = [
+                    Vector((x_front, cy_pt + w_top * ty, cz_pt + w_top * tz)),
+                    Vector((x_front, cy_pt - w_top * ty, cz_pt - w_top * tz)),
+                    Vector((x_front - sign * 0.006, cy_pt - w_bot * ty, cz_pt - w_bot * tz)),
+                    Vector((x_front - sign * thick, cy_pt - w_bot * 0.70 * ty, cz_pt - w_bot * 0.70 * tz)),
+                    Vector((x_front - sign * thick, cy_pt + w_bot * 0.70 * ty, cz_pt + w_bot * 0.70 * tz)),
+                    Vector((x_front - sign * 0.006, cy_pt + w_bot * ty, cz_pt + w_bot * tz)),
+                ]
+                spoke_rings.append([spk_bm.verts.new(c) for c in ring_coords])
 
+            for s_i in range(len(spoke_rings) - 1):
+                r0 = spoke_rings[s_i]
+                r1 = spoke_rings[s_i + 1]
+                for p_j in range(6):
+                    p_jn = (p_j + 1) % 6
+                    if sign > 0:
+                        f = spk_bm.faces.new((r0[p_j], r1[p_j], r1[p_jn], r0[p_jn]))
+                    else:
+                        f = spk_bm.faces.new((r0[p_jn], r1[p_jn], r1[p_j], r0[p_j]))
+                    # Front forged ridge & upper bevels in satin titanium alloy, rear pockets dark
+                    f.material_index = 0 if p_j in (0, 1, 5) else 1
+
+            # Cap root and outer barrel butt cleanly
+            f_start = spk_bm.faces.new(list(reversed(spoke_rings[0])) if sign > 0 else spoke_rings[0])
+            f_start.material_index = 1
+            f_end = spk_bm.faces.new(spoke_rings[-1] if sign > 0 else list(reversed(spoke_rings[-1])))
+            f_end.material_index = 1
+
+    # 5 Recessed Chrome Lug Nuts centered in the 5-lug pockets
     for k in range(5):
         lug_ang = math.radians(k * 72 + 36)
-        lug = bmesh.ops.create_cone(lug_bm, cap_ends=True, segments=6, radius1=0.008, radius2=0.008, depth=0.018)
+        lug = bmesh.ops.create_cone(lug_bm, cap_ends=True, segments=6, radius1=0.0085, radius2=0.0078, depth=0.018)
         bmesh.ops.rotate(lug_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=lug["verts"])
         bmesh.ops.translate(
             lug_bm,
-            vec=(hub_x + sign * 0.030, 0.042 * math.sin(lug_ang), 0.042 * math.cos(lug_ang)),
+            vec=(hub_x + sign * 0.024, 0.048 * math.sin(lug_ang), 0.048 * math.cos(lug_ang)),
             verts=lug["verts"],
         )
 
     bmesh.ops.recalc_face_normals(spk_bm, faces=spk_bm.faces)
-    link_mesh(name + "_AlloySpokes", spk_bm, [mats["cast_alu"], mats["wheel_dark_pocket"]], parent=wheel_spin)
+    link_mesh(
+        name + "_AlloySpokes",
+        spk_bm,
+        [mats["wheel_spoke"], mats["wheel_dark_pocket"], mats["wheel_machined"], mats["caliper_red"]],
+        parent=wheel_spin,
+    )
     link_mesh(name + "_LugNuts", lug_bm, mats["chrome"], parent=wheel_spin)
 
-    # Larger Slotted Performance Brake Rotor behind split-5 spokes
+    # Large Two-Piece Slotted Performance Brake Rotor (visible through open Split-5 Y-spokes)
     rot_bm = bmesh.new()
-    rot = bmesh.ops.create_cone(rot_bm, cap_ends=True, segments=16, radius1=0.196, radius2=0.196, depth=0.024)
-    bmesh.ops.rotate(rot_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=rot["verts"])
-    bmesh.ops.translate(rot_bm, vec=(sign * (hw * 0.16), 0, 0), verts=rot["verts"])
-    link_mesh(name + "_BigRotor", rot_bm, mats["brake_rotor"], parent=wheel_spin)
+    r_rot = r_rim * 0.805
+    rot_x = sign * (hw * 0.04)
+    rot_disc = bmesh.ops.create_cone(rot_bm, cap_ends=True, segments=24, radius1=r_rot, radius2=r_rot, depth=0.022)
+    bmesh.ops.rotate(rot_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=rot_disc["verts"])
+    bmesh.ops.translate(rot_bm, vec=(rot_x, 0, 0), verts=rot_disc["verts"])
+    for f in rot_bm.faces:
+        f.material_index = 0
+
+    rot_hat = bmesh.ops.create_cone(rot_bm, cap_ends=True, segments=16, radius1=0.095, radius2=0.088, depth=0.032)
+    bmesh.ops.rotate(rot_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(90), 3, "Y"), verts=rot_hat["verts"])
+    bmesh.ops.translate(rot_bm, vec=(rot_x + sign * 0.008, 0, 0), verts=rot_hat["verts"])
+    rot_hat_verts = set(rot_hat["verts"])
+    for f in rot_bm.faces:
+        if any(v in rot_hat_verts for v in f.verts):
+            f.material_index = 1
+
+    bmesh.ops.recalc_face_normals(rot_bm, faces=rot_bm.faces)
+    link_mesh(name + "_BigRotor", rot_bm, [mats["brake_rotor"], mats["wheel_dark_pocket"]], parent=wheel_spin)
 
     return wheel_spin
 
@@ -2466,15 +2551,20 @@ def build_suspension_and_wheels(mats, root):
 
         steer_knuckle = create_empty(f"SteerKnuckle_{tag}", (0, 0, 0), susp_travel)
 
+        # Sculpted 6-piston Brembo-style red caliper aligned to the larger 0.805*r_rim rotor
         cal_bm = bmesh.new()
         c_main = bmesh.ops.create_cube(cal_bm, size=1.0)
-        bmesh.ops.scale(cal_bm, vec=(0.064, 0.092, 0.145), verts=c_main["verts"])
-        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(32), 3, "X"), verts=c_main["verts"])
-        bmesh.ops.translate(cal_bm, vec=(sign * 0.032, 0.128, 0.088), verts=c_main["verts"])
+        bmesh.ops.scale(cal_bm, vec=(0.056, 0.088, 0.165), verts=c_main["verts"])
+        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(34), 3, "X"), verts=c_main["verts"])
+        bmesh.ops.translate(cal_bm, vec=(sign * 0.010, 0.156, 0.106), verts=c_main["verts"])
+        c_bridge = bmesh.ops.create_cube(cal_bm, size=1.0)
+        bmesh.ops.scale(cal_bm, vec=(0.064, 0.052, 0.115), verts=c_bridge["verts"])
+        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(34), 3, "X"), verts=c_bridge["verts"])
+        bmesh.ops.translate(cal_bm, vec=(sign * 0.014, 0.148, 0.100), verts=c_bridge["verts"])
         link_mesh(f"BrakeCaliper_{tag}", cal_bm, mats["caliper_red"], parent=steer_knuckle)
 
         create_lowpoly_wheel(
-            f"Wheel_{tag}", mats, steer_knuckle, radius=WHEEL_RADIUS_F, width=0.255, is_left=(sign > 0)
+            f"Wheel_{tag}", mats, steer_knuckle, radius=WHEEL_RADIUS_F, width=0.265, is_left=(sign > 0)
         )
 
     rear_axle_pivot = create_empty("RearAxleAssembly", (0, WHEEL_REAR_Y, WHEEL_RADIUS_R), susp_group)
@@ -2495,13 +2585,17 @@ def build_suspension_and_wheels(mats, root):
         )
         cal_bm = bmesh.new()
         c_main = bmesh.ops.create_cube(cal_bm, size=1.0)
-        bmesh.ops.scale(cal_bm, vec=(0.062, 0.088, 0.138), verts=c_main["verts"])
-        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-32), 3, "X"), verts=c_main["verts"])
-        bmesh.ops.translate(cal_bm, vec=(sign * 0.034, -0.128, 0.088), verts=c_main["verts"])
+        bmesh.ops.scale(cal_bm, vec=(0.056, 0.084, 0.155), verts=c_main["verts"])
+        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-34), 3, "X"), verts=c_main["verts"])
+        bmesh.ops.translate(cal_bm, vec=(sign * 0.010, -0.158, 0.106), verts=c_main["verts"])
+        c_bridge = bmesh.ops.create_cube(cal_bm, size=1.0)
+        bmesh.ops.scale(cal_bm, vec=(0.064, 0.050, 0.108), verts=c_bridge["verts"])
+        bmesh.ops.rotate(cal_bm, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(-34), 3, "X"), verts=c_bridge["verts"])
+        bmesh.ops.translate(cal_bm, vec=(sign * 0.014, -0.150, 0.100), verts=c_bridge["verts"])
         link_mesh(f"BrakeCaliper_{tag}", cal_bm, mats["caliper_red"], parent=susp_rear)
 
         create_lowpoly_wheel(
-            f"Wheel_{tag}", mats, susp_rear, radius=WHEEL_RADIUS_R, width=0.290, is_left=(sign > 0)
+            f"Wheel_{tag}", mats, susp_rear, radius=WHEEL_RADIUS_R, width=0.305, is_left=(sign > 0)
         )
 
 

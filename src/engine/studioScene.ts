@@ -1647,7 +1647,9 @@ export class ChallengerStudioScene {
             ? ctrl.spec.frontHalfTireW
             : ctrl.spec.rearHalfTireW;
       const wheelRadius = w.isFront ? ctrl.spec.frontRadius : ctrl.spec.rearRadius;
-      const rimRadius = wheelRadius * (ctrl.spec.id === 'baja_buggy' ? 0.525 : 0.705);
+      const rimRatio =
+        ctrl.spec.id === 'baja_buggy' ? 0.525 : ctrl.spec.id === 'challenger' ? 0.785 : 0.755;
+      const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 
       const disc = MeshBuilder.CreateDisc(
