@@ -6,8 +6,8 @@ import {
   type DriveMode,
   type SteeringControlMode,
   type TransmissionMode,
-} from '../engine/carMechanics';
-import { OFFICIAL_HANDLING_PRESETS, OfficialHandlingPreset } from '../engine/handlingPresets';
+} from '../engine/vehicles/carMechanics';
+import { OFFICIAL_HANDLING_PRESETS, OfficialHandlingPreset } from '../engine/physics/handlingPresets';
 
 interface SliderDef {
   key: keyof CarHandlingTuning;

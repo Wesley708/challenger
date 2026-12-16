@@ -1,23 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Activity,
-  Car,
-  ChevronLeft,
-  ChevronRight,
-  Maximize,
-  Minimize,
-  Moon,
-  Pause,
-  Play,
-  RotateCcw,
-  SlidersHorizontal,
-  Sun,
-  Users,
-  Video,
-  Volume1,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import { PauseModal } from './components/overlay/PauseModal';
+import { TopControlsBar } from './components/overlay/TopControlsBar';
 import {
   ArcTachometerHud,
   ArrowSteeringControl,
@@ -48,13 +31,13 @@ import {
   normalizeHandlingTuning,
   type SteeringControlMode,
   type TransmissionMode,
-} from './engine/carMechanics';
+} from './engine/vehicles/carMechanics';
 import {
   DEFAULT_NPC_TUNING,
   normalizeNpcTuning,
   type NpcTuningConfig,
-} from './engine/npcRacers';
-import { ChallengerStudioScene, type CameraPreset } from './engine/studioScene';
+} from './engine/race/npcRacers';
+import { ChallengerStudioScene, type CameraPreset } from './engine/scene/studioScene';
 
 const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v2';
 const NPC_STORAGE_KEY = 'challenger_npc_tuning_v7';
@@ -797,307 +780,43 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Right Minimalist Translucent Glassmorphism Circular Buttons */}
+      {/* Top-Right Controls Bar */}
       {loaded && (
-        <div
-          className={`fixed top-0 right-0 z-20 flex flex-col items-end ${
-            compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
-          }`}
-        >
-          <div className={`flex items-center ${compactHud ? 'gap-1.5' : 'gap-2.5 sm:gap-3'}`}>
-            {(() => {
-              const { timeStr, isNight } = formatTimeOfDay(currentTime);
-              return (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setTimePickerOpen((prev) => !prev)}
-                    aria-label="Ajustar horário do dia"
-                    title="Horário do dia (Q / E)"
-                    className={`h-11 sm:h-12 px-3.5 rounded-2xl border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center gap-2 text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
-                  >
-                    {isNight ? (
-                      <Moon className="w-4 h-4 text-sky-300" strokeWidth={2.2} />
-                    ) : (
-                      <Sun className="w-4 h-4 text-amber-400" strokeWidth={2.2} />
-                    )}
-                    <span className="font-display text-xs sm:text-sm font-bold tracking-wider">{timeStr}</span>
-                  </button>
-
-                  {timePickerOpen && (
-                    <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-white/25 bg-[#0b0f17]/95 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl z-30 space-y-3.5 text-left">
-                      <div className="flex items-center justify-between">
-                        <span className="font-display text-xs font-bold uppercase tracking-wider text-white/80">Ciclo Dia / Noite</span>
-                        <span className="font-display text-xs font-bold text-amber-300">{timeStr}</span>
-                      </div>
-
-                      {/* Slider 00:00 - 23:59 */}
-                      <div className="space-y-1">
-                        <input
-                          type="range"
-                          min={0}
-                          max={24}
-                          step={0.05}
-                          value={currentTime}
-                          onChange={(e) => {
-                            const val = parseFloat(e.target.value);
-                            setCurrentTime(val);
-                            sceneRef.current?.setTimeOfDay(val);
-                          }}
-                          className="w-full accent-amber-400 cursor-pointer"
-                        />
-                        <div className="flex justify-between text-[10px] text-white/50 font-display">
-                          <span>00:00</span>
-                          <span>06:00</span>
-                          <span>12:00</span>
-                          <span>18:00</span>
-                          <span>24:00</span>
-                        </div>
-                      </div>
-
-                      {/* Quick Shortcut Buttons */}
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[
-                          { hour: 6, label: '06:00 Amanhecer' },
-                          { hour: 12, label: '12:00 Meio-Dia' },
-                          { hour: 17.5, label: '17:30 Pôr do Sol' },
-                          { hour: 22, label: '22:00 Noite' },
-                        ].map((item) => (
-                          <button
-                            key={item.hour}
-                            type="button"
-                            onClick={() => {
-                              setCurrentTime(item.hour);
-                              sceneRef.current?.setTimeOfDay(item.hour);
-                            }}
-                            className="rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 py-1.5 px-1 font-display text-[10px] font-bold text-white/90 text-center transition-colors cursor-pointer"
-                          >
-                            {item.label.split(' ')[0]}
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Tactile -1h [Q] and +1h [E] buttons */}
-                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sceneRef.current?.adjustTimeOfDay(-1);
-                            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
-                          }}
-                          className="rounded-xl border border-white/20 bg-black/40 hover:bg-black/60 py-2 font-display text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5" /> -1h [Q]
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sceneRef.current?.adjustTimeOfDay(1);
-                            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
-                          }}
-                          className="rounded-xl border border-white/20 bg-black/40 hover:bg-black/60 py-2 font-display text-xs font-bold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          +1h [E] <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => void handleCycleCar()}
-                disabled={switchingCar}
-                aria-label={`Trocar carro (${CAR_SPECS[selectedCarId].shortName})`}
-                title={`Trocar carro: ${CAR_SPECS[selectedCarId].name}`}
-                className={`${
-                  compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-                } relative rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer disabled:opacity-60`}
-              >
-                <Car className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-                <span
-                  className="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full border border-white/80 shadow-sm"
-                  style={{ backgroundColor: CAR_SPECS[selectedCarId].swatchHex }}
-                />
-              </button>
-
-              {carHudVisible && (
-                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 rounded-lg border border-white/25 bg-[#0b0f17]/92 px-2.5 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex items-center gap-1.5 whitespace-nowrap">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: CAR_SPECS[selectedCarId].swatchHex }}
-                  />
-                  <span className="font-display text-[11px] font-bold text-white leading-none">
-                    {switchingCar ? 'Trocando...' : CAR_SPECS[selectedCarId].shortName}
-                  </span>
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleToggleNpc}
-              aria-label="Configurar NPCs"
-              aria-expanded={npcOpen}
-              title="NPCs & Rivais (Q)"
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
-                npcOpen
-                  ? 'border-white bg-white/35 shadow-[0_0_18px_rgba(255,255,255,0.55),inset_0_1px_1px_rgba(255,255,255,0.65)]'
-                  : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
-              }`}
-            >
-              <Users
-                className={compactHud ? 'w-4 h-4' : 'w-5 h-5'}
-                strokeWidth={2.2}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleTuning}
-              aria-label="Configurar dirigibilidade"
-              aria-expanded={tuningOpen}
-              title="Dirigibilidade (E)"
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
-                tuningOpen
-                  ? 'border-cyan-300 bg-cyan-400/35 shadow-[0_0_18px_rgba(34,211,238,0.55),inset_0_1px_1px_rgba(255,255,255,0.55)]'
-                  : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
-              }`}
-            >
-              <SlidersHorizontal
-                className={compactHud ? 'w-4 h-4' : 'w-5 h-5'}
-                strokeWidth={2.2}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={cycleCamera}
-              aria-label="Alternar câmera"
-              title="Câmera (C)"
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
-            >
-              <Video
-                className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
-                strokeWidth={1.8}
-              />
-            </button>
-
-            <div className="relative">
-              <button
-                ref={muteBtnRef}
-                type="button"
-                onClick={handleToggleAudio}
-                aria-label={audioOn && volume > 0 ? `Silenciar som (volume ${volume}%)` : 'Ativar som'}
-                title={
-                  audioOn && volume > 0
-                    ? `Som: ${volume}% (Scroll para ajustar 0–100)`
-                    : 'Som desativado (Scroll para aumentar 0–100)'
-                }
-                className={`${
-                  compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-                } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
-              >
-                {!audioOn || volume === 0 ? (
-                  <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-                ) : volume < 50 ? (
-                  <Volume1 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-                ) : (
-                  <Volume2 className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-                )}
-              </button>
-
-              {volumeHudVisible && (
-                <div className="pointer-events-none absolute left-1/2 -translate-x-1/2 top-full mt-2 w-16 rounded-lg border border-white/25 bg-[#0b0f17]/92 px-2 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.55)] flex flex-col items-center gap-1">
-                  <span className="font-display text-[11px] font-bold tabular-nums text-white leading-none whitespace-nowrap">
-                    {audioOn ? volume : 0}%
-                  </span>
-                  <div className="w-full h-1 rounded-full bg-white/15 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-cyan-400 transition-[width] duration-75"
-                      style={{ width: `${audioOn ? volume : 0}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleToggleFullscreen()}
-              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
-            >
-              {isFullscreen ? (
-                <Minimize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-              ) : (
-                <Maximize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleTogglePause}
-              aria-label={paused ? 'Retomar corrida' : 'Pausar corrida'}
-              title={paused ? 'Retomar (Esc)' : 'Pausar (Esc)'}
-              className={`${
-                compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-              } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
-            >
-              {paused ? (
-                <Play
-                  className={compactHud ? 'w-4 h-4 fill-white ml-0.5' : 'w-5 h-5 fill-white ml-0.5'}
-                  strokeWidth={2}
-                />
-              ) : (
-                <Pause
-                  className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'}
-                  strokeWidth={2}
-                />
-              )}
-            </button>
-          </div>
-
-          {showFps && (
-            <div className="pointer-events-none select-none flex items-baseline gap-1 font-display italic pr-0.5">
-              <span
-                className={`${
-                  compactHud ? 'text-[14px]' : 'text-[16px] sm:text-[18px]'
-                } font-bold tracking-wider ${
-                  fps >= 50 ? 'text-[#e4fbff]' : fps >= 30 ? 'text-[#fef08a]' : 'text-[#fca5a5]'
-                }`}
-                style={{
-                  fontVariantNumeric: 'tabular-nums',
-                  textShadow:
-                    fps >= 50
-                      ? '0 0 10px rgba(34, 211, 238, 0.78), 0 0 2px rgba(255, 255, 255, 0.9)'
-                      : fps >= 30
-                        ? '0 0 10px rgba(250, 204, 21, 0.72), 0 0 2px rgba(255, 255, 255, 0.75)'
-                        : '0 0 10px rgba(248, 113, 113, 0.78), 0 0 2px rgba(255, 255, 255, 0.75)',
-                }}
-              >
-                {fps}
-              </span>
-              <span
-                className={`${
-                  compactHud ? 'text-[11px]' : 'text-[12px] sm:text-[13px]'
-                } font-semibold tracking-wider text-zinc-100/95`}
-              >
-                FPS
-              </span>
-            </div>
-          )}
-        </div>
+        <TopControlsBar
+          compactHud={compactHud}
+          currentTime={currentTime}
+          timePickerOpen={timePickerOpen}
+          onToggleTimePicker={() => setTimePickerOpen((prev) => !prev)}
+          onSetTime={(hour) => {
+            setCurrentTime(hour);
+            sceneRef.current?.setTimeOfDay(hour);
+          }}
+          onAdjustTime={(delta) => {
+            sceneRef.current?.adjustTimeOfDay(delta);
+            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+          }}
+          formatTimeOfDay={formatTimeOfDay}
+          selectedCarId={selectedCarId}
+          switchingCar={switchingCar}
+          carHudVisible={carHudVisible}
+          onCycleCar={() => void handleCycleCar()}
+          npcOpen={npcOpen}
+          onToggleNpc={handleToggleNpc}
+          tuningOpen={tuningOpen}
+          onToggleTuning={handleToggleTuning}
+          onCycleCamera={cycleCamera}
+          audioOn={audioOn}
+          volume={volume}
+          volumeHudVisible={volumeHudVisible}
+          onToggleAudio={handleToggleAudio}
+          muteBtnRef={muteBtnRef}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={() => void handleToggleFullscreen()}
+          paused={paused}
+          onTogglePause={handleTogglePause}
+          showFps={showFps}
+          fps={fps}
+        />
       )}
 
       {/* Center Stylized Translucent Floating Start / Finish Banners */}
@@ -1218,116 +937,17 @@ export default function App() {
       )}
 
       {/* Minimalist Glassmorphism Pause Modal (only visible when paused) */}
-      {loaded && paused && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/45 backdrop-blur-sm p-4">
-          <div className="w-full max-w-xs rounded-2xl border border-white/30 bg-white/12 backdrop-blur-xl p-6 text-center shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
-            <h2 className="font-display text-xl font-bold italic tracking-wider text-white">
-              PAUSADO
-            </h2>
-            <div className="mt-5 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleTogglePause}
-                className="w-full rounded-xl border border-white/40 bg-white/20 hover:bg-white/30 py-2.5 font-display text-sm font-bold tracking-wider text-white flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-white" />
-                <span>RETOMAR</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRestartRace}
-                className="w-full rounded-xl border border-white/25 bg-black/30 hover:bg-black/45 py-2.5 font-display text-sm font-semibold tracking-wider text-zinc-100 flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>REINICIAR</span>
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={showFps}
-                onClick={handleToggleFps}
-                className="w-full rounded-xl border border-white/25 bg-black/30 hover:bg-black/45 px-4 py-2.5 font-display text-sm font-semibold tracking-wider text-zinc-100 flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-cyan-300" />
-                  <span>MEDIDOR FPS</span>
-                </span>
-                <span
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
-                    showFps
-                      ? 'border-cyan-200/70 bg-cyan-400/75 shadow-[0_0_10px_rgba(34,211,238,0.55)]'
-                      : 'border-white/25 bg-white/15'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-                      showFps ? 'translate-x-4' : 'translate-x-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
-              <div className="rounded-xl border border-white/20 bg-black/30 p-2.5 text-left space-y-2">
-                <div>
-                  <div className="text-[10px] font-display font-bold uppercase tracking-wider text-white/70 mb-1">
-                    Controle na Tela
-                  </div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {(
-                      [
-                        ['arrows', 'Setas'],
-                        ['wheel', 'Volante'],
-                        ['slider', 'Barra'],
-                        ['gyro', 'Giro'],
-                      ] as const
-                    ).map(([mode, label]) => {
-                      const active = steeringMode === mode;
-                      return (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => handleChangeSteeringMode(mode)}
-                          className={`h-7 rounded-lg font-display text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-cyan-400/35 border border-cyan-300 text-white'
-                              : 'border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/15'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-display font-bold uppercase tracking-wider text-white/70 mb-1">
-                    Modo de Condução (M)
-                  </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {(['normal', 'sport', 'drift'] as const).map((mode) => {
-                      const active = flags.driveMode === mode;
-                      const label = mode === 'normal' ? 'Normal' : mode === 'sport' ? 'Sport' : 'Drift';
-                      return (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => updateFlags({ driveMode: mode })}
-                          className={`h-7 rounded-lg font-display text-[10.5px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-white/30 border border-white text-white'
-                              : 'border border-white/10 bg-white/5 text-white/70 hover:text-white hover:bg-white/15'
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <PauseModal
+        visible={loaded && paused}
+        showFps={showFps}
+        steeringMode={steeringMode}
+        driveMode={flags.driveMode}
+        onResume={handleTogglePause}
+        onRestart={handleRestartRace}
+        onToggleFps={handleToggleFps}
+        onChangeSteeringMode={handleChangeSteeringMode}
+        onChangeDriveMode={(mode) => updateFlags({ driveMode: mode })}
+      />
 
       {/* WebGL Context Lost Banner */}
       {contextLost && (

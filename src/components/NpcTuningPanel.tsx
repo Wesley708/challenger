@@ -9,13 +9,13 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { DriveMode } from '../engine/carMechanics';
+import type { DriveMode } from '../engine/vehicles/carMechanics';
 import {
   DEFAULT_NPC_TUNING,
   type NpcIndividualTuning,
   type NpcTuningConfig,
-} from '../engine/npcRacers';
-import { OFFICIAL_NPC_PRESETS, type OfficialNpcPreset } from '../engine/npcPresets';
+} from '../engine/race/npcRacers';
+import { OFFICIAL_NPC_PRESETS, type OfficialNpcPreset } from '../engine/race/npcPresets';
 
 type NumericNpcKey = {
   [K in keyof NpcTuningConfig]: NpcTuningConfig[K] extends number ? K : never;

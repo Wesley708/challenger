@@ -1,0 +1,4466 @@
+import {
+  AbstractMesh,
+  Color3,
+  Curve3,
+  DynamicTexture,
+  Matrix,
+  Mesh,
+  MeshBuilder,
+  PBRMaterial,
+  PointLight,
+  Quaternion,
+  Scene,
+  ShaderMaterial,
+  ShadowGenerator,
+  StandardMaterial,
+  Texture,
+  TransformNode,
+  Vector3,
+  Vector4,
+  VertexBuffer,
+  VertexData,
+} from '@babylonjs/core';
+import { importGlbMeshes, loadGlbAssetContainer } from '../../utils/assets';
+import {
+  aplicarEstiloLowPoly,
+  createEmptyDayNightState,
+  createSunsetEnvironmentCube,
+  createValleyHazeMaterial,
+  criarCeuPorDoSol,
+  criarEstrelasCeu,
+  criarNuvensLowPoly,
+  criarSolELua,
+  criarSombraContato,
+  type DayNightState,
+  evaluateDayNightState,
+  fbm3,
+  type SkyAtmosphereController,
+  SUN_DIR,
+} from './dayNightSky';
+import { DestructibleWorldManager } from './destructibleProps';
+import {
+  clearCurbSurfaces,
+  getBridgeSpineSamples,
+  getCircuitLength,
+  getCurvePointAt,
+  getCurveTangentAt,
+  getSpacedCurvePoints,
+  groundHeightAt,
+  isBridgeCorridor,
+  isOverBridgeDeck,
+  registerCurbSurfaceQuad,
+  ROAD_WIDTH,
+  terrainBedHeightAt,
+  TRACK_WAYPOINTS,
+  WATER_LEVEL,
+} from './mapLayout';
+import {
+  applyThinInstances,
+  ASSET_MODELS_DIR,
+  consolidateGlbMeshesByMaterial,
+  createStaticBoxBody,
+  createStaticCylinderBody,
+  freezeStaticSubtree,
+  hslToRgb,
+  loadThinInstancedGlb,
+  mergeStaticGroup,
+} from './worldMeshUtils';
+import {
+  createCheckeredLineTexture,
+  createChevronTexture,
+  createCircuitSponsorStripTexture,
+  createDistanceBoardTexture,
+  createLowPolyAsphaltTexture,
+  createPalmFrondTexture,
+  createPineBarkTextures,
+  createPitBoxWallTexture,
+  createPlazaTexture,
+  createSignTexture,
+  createSkidMarkTexture,
+  createSponsorBannerTexture,
+  createWaterBumpTexture,
+  createWaterTexture,
+  drawStartBannerPanel,
+  drawStartChronoPanel,
+  drawTimingScoreboard,
+  formatChronoMs,
+  SHARED_LOWPOLY_WATER_GRID,
+} from './worldTextures';
+
+export {
+  aplicarEstiloLowPoly,
+  createEmptyDayNightState,
+  createSunsetEnvironmentCube,
+  criarCeuPorDoSol,
+  criarSombraContato,
+  type DayNightState,
+  evaluateDayNightState,
+  type SkyAtmosphereController,
+  SUN_DIR,
+};
+
+export type GantryStartPhase = 'ready' | 'countdown' | 'racing';
+
+export interface GantryTelemetryState {
+  phase: GantryStartPhase;
+  litRedCount: number;
+  isGreen: boolean;
+  lapTimeMs: number;
+  totalRaceMs: number;
+  bestLapMs: number | null;
+  lap: number;
+  totalLaps: number;
+  position: number;
+  totalRacers: number;
+  speedKmh: number;
+  raceFinished: boolean;
+}
+
+export interface StartGantryLightsController {
+  setState: (
+    phase: GantryStartPhase,
+    litRedCount: number,
+    isGreen: boolean,
+    telemetry?: Partial<GantryTelemetryState>,
+  ) => void;
+  setChronoTimeMs: (elapsedMs: number) => void;
+}
+
+export interface WorldBuildResult {
+  waterTex: DynamicTexture;
+  waterBumpTex: DynamicTexture;
+  skyMat: ShaderMaterial | null;
+  hazeMats: ShaderMaterial[];
+  skyAtmosphere: SkyAtmosphereController;
+  shadowCasters: Mesh[];
+  colliderCount: number;
+  destructibleWorld: DestructibleWorldManager;
+  startGantryLights: StartGantryLightsController;
+  updateProximityCulling: (playerX: number, playerZ: number) => void;
+}
+
+export function buildDrivingWorld(
+  scene: Scene,
+  maxAniso: number,
+  isMobile: boolean,
+  isSoftwareGl: boolean,
+  shadowGenerator: ShadowGenerator | null = null,
+): WorldBuildResult {
+  clearCurbSurfaces();
+  const worldRoot = new TransformNode('DrivingWorld', scene);
+  const colliderRoot = new TransformNode('StaticColliders', scene);
+  const destructibleWorld = new DestructibleWorldManager(scene, worldRoot);
+  const shadowCasters: Mesh[] = [];
+  let shadowPlayerX = 0;
+  let shadowPlayerZ = 0;
+  const shadowZones: Array<{
+    x: number;
+    z: number;
+    radiusSq: number;
+    meshes: Mesh[];
+    active: boolean;
+  }> = [];
+  const registerShadowZone = (
+    x: number,
+    z: number,
+    radius: number,
+    meshes: Array<Mesh | null | undefined>,
+    alreadyAddedToInitialList = false,
+  ) => {
+    const valid = meshes.filter((m): m is Mesh => Boolean(m && !m.isDisposed()));
+    if (valid.length === 0) return;
+    const radiusSq = radius * radius;
+    const dx = shadowPlayerX - x;
+    const dz = shadowPlayerZ - z;
+    const inRange = dx * dx + dz * dz <= radiusSq;
+    if (inRange) {
+      for (let i = 0; i < valid.length; i++) {
+        if (alreadyAddedToInitialList) {
+          shadowCasters.push(valid[i]);
+        } else {
+          shadowGenerator?.addShadowCaster(valid[i], false);
+        }
+      }
+    }
+    shadowZones.push({ x, z, radiusSq, meshes: valid, active: inRange });
+  };
+  let colliderCount = 0;
+
+  const addBoxCol = (
+    name: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    yaw = 0,
+  ) => {
+    createStaticBoxBody(scene, colliderRoot, name, x, y, z, w, h, d, yaw);
+    colliderCount++;
+  };
+
+  const addCylCol = (name: string, x: number, y: number, z: number, radius: number, height: number) => {
+    createStaticCylinderBody(scene, colliderRoot, name, x, y, z, radius, height);
+    colliderCount++;
+  };
+
+  // 1. Céu gradiente dinâmico Dia/Noite + estrelas noturnas + nuvens 3D facetadas + Sol e Lua low-poly
+  // skyDome, nuvens e estrelas NÃO devem ter parent (parent = null) para infiniteDistance funcionar no Babylon.js.
+  const skyResult = criarCeuPorDoSol(scene);
+  const skyDome = skyResult.mesh;
+  skyDome.parent = null;
+  freezeStaticSubtree(skyDome, { freezeMaterials: false, freezeBounds: true });
+  const skyMat: ShaderMaterial | null = null;
+  const cloudsResult = criarNuvensLowPoly(scene);
+  if (cloudsResult) {
+    cloudsResult.mesh.parent = null;
+    freezeStaticSubtree(cloudsResult.mesh, { freezeMaterials: false, freezeBounds: true });
+  }
+  const starsResult = criarEstrelasCeu(scene);
+  starsResult.mesh.parent = null;
+  freezeStaticSubtree(starsResult.mesh, { freezeMaterials: false, freezeBounds: true });
+  const celestialBodies = criarSolELua(scene);
+
+  // Dense road centerline lookup for terrain recessing & off-road placement
+  const roadSamples = getSpacedCurvePoints(700);
+  const distToRoadFast = (px: number, pz: number): number => {
+    let minSq = Infinity;
+    const count = roadSamples.length;
+    for (let s = 0; s < count; s++) {
+      const a = roadSamples[s];
+      const dx = px - a.x;
+      if (dx > 56 || dx < -56) continue;
+      const dz = pz - a.z;
+      if (dz > 56 || dz < -56) continue;
+      const b = roadSamples[(s + 1) % count];
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const abLenSq = abx * abx + abz * abz;
+      const u = abLenSq > 1e-6 ? Math.max(0, Math.min(1, (dx * abx + dz * abz) / abLenSq)) : 0;
+      const cx = dx - abx * u;
+      const cz = dz - abz * u;
+      const dSq = cx * cx + cz * cz;
+      if (dSq < minSq) minSq = dSq;
+    }
+    return Math.sqrt(minSq);
+  };
+
+  // Shared exclusion check for road surface, curbs/shoulders, start-side pit plaza, diner apron, bridge, and trackside structures
+  const isRestrictedPropZone = (
+    px: number,
+    pz: number,
+    roadClearance: number,
+    structMargin = 1.5,
+  ): boolean => {
+    if (distToRoadFast(px, pz) < roadClearance) return true;
+    if (isOverBridgeDeck(px, pz)) return true;
+    // Coastal arch bridge corridor & abutment slopes
+    if (px > 498 - structMargin && px < 542 + structMargin && pz > -234 - structMargin && pz < -46 + structMargin) {
+      return true;
+    }
+    // Start/finish pit plaza (plazaPad x:[-33,-9], z:[-34,38]), pit walls, control tower, pit garages & grandstand (x:[9,31.5], z:[-20,39])
+    if (px > -34.5 - structMargin && px < 33.0 + structMargin && pz > -36.0 - structMargin && pz < 40.5 + structMargin) {
+      return true;
+    }
+    // Hemi 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
+    if (px > -30.5 - structMargin && px < -13.5 + structMargin && pz > -87.5 - structMargin && pz < -68.5 + structMargin) {
+      return true;
+    }
+    // Serra do Canyon Overlook timber deck (240, 526), footprint 15.0 x 7.2
+    if (px > 232.0 - structMargin && px < 248.0 + structMargin && pz > 522.0 - structMargin && pz < 530.0 + structMargin) {
+      return true;
+    }
+    // Coastal Lighthouse headland base (585, -195)
+    if (Math.hypot(px - 585, pz + 195) < 5.5 + structMargin) {
+      return true;
+    }
+    return false;
+  };
+
+  // Unified terrain surface height helper matching terrainMesh vertices for grounded prop placement
+  const terrainSurfaceHeightAt = (px: number, pz: number): number => {
+    let y = terrainBedHeightAt(px, pz);
+    const dRoad = distToRoadFast(px, pz);
+    if (!isBridgeCorridor(px, pz) && dRoad < 15.0) {
+      const roadH = groundHeightAt(px, pz);
+      const roadBlend = Math.min(1, Math.max(0, (15.0 - dRoad) / 8.0));
+      y = y * (1 - roadBlend) + roadH * roadBlend;
+    }
+    return y;
+  };
+
+  // 2. Unified Low-Poly Grass Terrain (1260m x 1360m) matching trackside verges seamlessly
+  const terrainW = 1260;
+  const terrainD = 1360;
+  const segX = isMobile ? 168 : 220;
+  const segZ = isMobile ? 168 : 220;
+  const terrainMesh = new Mesh('terrainMesh', scene);
+  terrainMesh.parent = worldRoot;
+
+  const tPositions: number[] = [];
+  const tUvs: number[] = [];
+  const tIndices: number[] = [];
+
+  for (let iz = 0; iz <= segZ; iz++) {
+    const vz = iz / segZ;
+    const z = 45 + (vz - 0.5) * terrainD;
+    for (let ix = 0; ix <= segX; ix++) {
+      const ux = ix / segX;
+      const x = 165 + (ux - 0.5) * terrainW;
+
+      let y = terrainBedHeightAt(x, z);
+      const dRoad = distToRoadFast(x, z);
+      if (!isBridgeCorridor(x, z) && dRoad < 15.0) {
+        const roadH = groundHeightAt(x, z);
+        const roadBlend = Math.min(1, Math.max(0, (15.0 - dRoad) / 8.0));
+        y = y * (1 - roadBlend) + roadH * roadBlend;
+        if (dRoad < 11.2) {
+          y -= 0.085 * Math.min(1, (11.2 - dRoad) / 3.2);
+        }
+      }
+
+      tPositions.push(x, y, z);
+      tUvs.push(ux, vz);
+    }
+  }
+
+  const rowStride = segX + 1;
+  for (let iz = 0; iz < segZ; iz++) {
+    for (let ix = 0; ix < segX; ix++) {
+      const a = iz * rowStride + ix;
+      const b = a + 1;
+      const c = a + rowStride;
+      const d = c + 1;
+      tIndices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const tNormals: number[] = [];
+  VertexData.ComputeNormals(tPositions, tIndices, tNormals, { useRightHandedSystem: false });
+  const tVd = new VertexData();
+  tVd.positions = tPositions;
+  tVd.normals = tNormals;
+  tVd.uvs = tUvs;
+  tVd.indices = tIndices;
+  tVd.applyToMesh(terrainMesh, false);
+  terrainMesh.convertToFlatShadedMesh();
+  terrainMesh.disableEdgesRendering();
+
+  const terrainMat = new PBRMaterial('terrainMat', scene);
+  terrainMat.wireframe = false;
+  terrainMat.albedoColor = Color3.FromHexString('#3f6329');
+  terrainMat.roughness = 0.95;
+  terrainMat.metallic = 0.0;
+  terrainMat.environmentIntensity = 0.4;
+  terrainMat.maxSimultaneousLights = 4;
+  terrainMesh.material = terrainMat;
+  terrainMesh.receiveShadows = true;
+
+  // 2b. Sculpted Faceted Low-Poly Alpine Mountain Ranges (4 distinct ridge/spur variants, layered across 3 horizon tiers)
+  const distToRoadExact = (px: number, pz: number): number => {
+    let minSq = Infinity;
+    for (let s = 0; s < roadSamples.length; s++) {
+      const rp = roadSamples[s];
+      const dx = px - rp.x;
+      const dz = pz - rp.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minSq) minSq = dSq;
+    }
+    return Math.sqrt(minSq);
+  };
+
+  interface AlpinePeakSpec {
+    x: number;
+    z: number;
+    h: number;
+    rx: number;
+    rz: number;
+    rot: number;
+    ribAngles: number[];
+    ribStrength: number;
+    slopeExp: number;
+  }
+
+  interface AlpineRidgeVariant {
+    peaks: AlpinePeakSpec[];
+    ridgeLinks: Array<[number, number, number]>; // [peakIdxA, peakIdxB, saddleWidth]
+    seed: number;
+  }
+
+  const mountainVariants: AlpineRidgeVariant[] = [
+    // Variant 0: Grand central alpine massif flanked by twin shoulder summits
+    {
+      seed: 17,
+      peaks: [
+        { x: -128, z: 14, h: 66, rx: 112, rz: 92, rot: 0.25, ribAngles: [-2.4, -0.7, 1.1, 2.5], ribStrength: 0.34, slopeExp: 1.24 },
+        { x: -8, z: -10, h: 96, rx: 132, rz: 108, rot: -0.18, ribAngles: [-2.1, -0.55, 0.95, 2.25], ribStrength: 0.38, slopeExp: 1.22 },
+        { x: 122, z: 12, h: 74, rx: 118, rz: 96, rot: 0.14, ribAngles: [-2.5, -0.85, 0.7, 2.0], ribStrength: 0.34, slopeExp: 1.25 },
+      ],
+      ridgeLinks: [
+        [0, 1, 74],
+        [1, 2, 76],
+      ],
+    },
+    // Variant 1: Twin scenic horns separated by a sweeping glacial col
+    {
+      seed: 43,
+      peaks: [
+        { x: -94, z: -6, h: 92, rx: 124, rz: 102, rot: -0.22, ribAngles: [-2.6, -1.0, 0.45, 1.9], ribStrength: 0.36, slopeExp: 1.21 },
+        { x: 6, z: 18, h: 52, rx: 98, rz: 86, rot: 0.12, ribAngles: [-2.2, -0.4, 1.5, 2.7], ribStrength: 0.28, slopeExp: 1.32 },
+        { x: 102, z: -8, h: 86, rx: 122, rz: 100, rot: 0.28, ribAngles: [-2.3, -0.7, 0.85, 2.45], ribStrength: 0.36, slopeExp: 1.22 },
+      ],
+      ridgeLinks: [
+        [0, 1, 72],
+        [1, 2, 72],
+      ],
+    },
+    // Variant 2: Sweeping asymmetric crest stepping down along terraced arêtes
+    {
+      seed: 79,
+      peaks: [
+        { x: -136, z: 18, h: 58, rx: 108, rz: 90, rot: -0.1, ribAngles: [-2.4, -0.8, 0.9, 2.3], ribStrength: 0.32, slopeExp: 1.28 },
+        { x: -34, z: -12, h: 100, rx: 136, rz: 108, rot: 0.2, ribAngles: [-2.55, -0.95, 0.55, 1.95], ribStrength: 0.38, slopeExp: 1.20 },
+        { x: 84, z: 6, h: 78, rx: 118, rz: 98, rot: -0.24, ribAngles: [-2.15, -0.5, 1.15, 2.55], ribStrength: 0.34, slopeExp: 1.24 },
+        { x: 158, z: 22, h: 48, rx: 94, rz: 80, rot: 0.15, ribAngles: [-2.3, -0.6, 1.2, 2.6], ribStrength: 0.28, slopeExp: 1.34 },
+      ],
+      ridgeLinks: [
+        [0, 1, 72],
+        [1, 2, 78],
+        [2, 3, 66],
+      ],
+    },
+    // Variant 3: Layered triplet with rugged foothill spurs facing the valley
+    {
+      seed: 113,
+      peaks: [
+        { x: -116, z: -14, h: 80, rx: 118, rz: 98, rot: 0.18, ribAngles: [-2.5, -0.85, 0.75, 2.25], ribStrength: 0.35, slopeExp: 1.23 },
+        { x: 14, z: 10, h: 90, rx: 128, rz: 104, rot: -0.14, ribAngles: [-2.25, -0.6, 0.95, 2.45], ribStrength: 0.37, slopeExp: 1.22 },
+        { x: 128, z: -10, h: 70, rx: 114, rz: 94, rot: 0.22, ribAngles: [-2.6, -0.9, 0.65, 2.1], ribStrength: 0.33, slopeExp: 1.26 },
+        { x: -42, z: -48, h: 42, rx: 86, rz: 66, rot: -0.32, ribAngles: [-2.4, -0.75, 0.9, 2.35], ribStrength: 0.30, slopeExp: 1.30 },
+      ],
+      ridgeLinks: [
+        [0, 1, 76],
+        [1, 2, 74],
+        [1, 3, 58],
+      ],
+    },
+  ];
+
+  const mtnLinFoothill = Color3.FromHexString('#4c5c34').toLinearSpace();
+  const mtnLinMeadowRock = Color3.FromHexString('#67614c').toLinearSpace();
+  const mtnLinMidRock = Color3.FromHexString('#695d62').toLinearSpace();
+  const mtnLinCliffSlate = Color3.FromHexString('#574e5e').toLinearSpace();
+  const mtnLinUpperCrag = Color3.FromHexString('#8b7a78').toLinearSpace();
+  const mtnLinSnowDust = Color3.FromHexString('#bda9a2').toLinearSpace();
+  const mtnLinSnowCap = Color3.FromHexString('#ecddd1').toLinearSpace();
+
+  const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
+    const spanX = 468;
+    const spanZ = 256;
+    const cols = 22;
+    const rows = 12;
+    const cellX = spanX / cols;
+    const cellZ = spanZ / rows;
+    const stride = cols + 1;
+
+    const hash2 = (a: number, b: number, salt: number): number => {
+      const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
+
+    const smax = (a: number, b: number, k: number): number => {
+      const h = Math.max(k - Math.abs(a - b), 0) / k;
+      return Math.max(a, b) + h * h * k * 0.25;
+    };
+
+    const evalHeight = (px: number, pz: number): number => {
+      let elev = 0;
+
+      for (let p = 0; p < spec.peaks.length; p++) {
+        const pk = spec.peaks[p];
+        const dx0 = px - pk.x;
+        const dz0 = pz - pk.z;
+        const cosR = Math.cos(pk.rot);
+        const sinR = Math.sin(pk.rot);
+        const dx = dx0 * cosR - dz0 * sinR;
+        const dz = dx0 * sinR + dz0 * cosR;
+        const r = Math.hypot(dx / pk.rx, dz / pk.rz);
+        if (r >= 1.35) continue;
+
+        const ang = Math.atan2(dz, dx);
+        let rib = 0;
+        for (let k = 0; k < pk.ribAngles.length; k++) {
+          const dAng = Math.abs(Math.atan2(Math.sin(ang - pk.ribAngles[k]), Math.cos(ang - pk.ribAngles[k])));
+          const angularCone = Math.max(0, 1 - dAng / 0.88);
+          rib = Math.max(rib, Math.pow(angularCone, 1.35));
+        }
+
+        const radialScale = 0.74 + pk.ribStrength * rib;
+        const u = r / radialScale;
+        if (u < 1) {
+          const hPeak = pk.h * Math.pow(Math.max(0, 1 - u), pk.slopeExp);
+          elev = smax(elev, hPeak, 9.5);
+        }
+      }
+
+      for (let l = 0; l < spec.ridgeLinks.length; l++) {
+        const [idxA, idxB, saddleW] = spec.ridgeLinks[l];
+        const a = spec.peaks[idxA];
+        const b = spec.peaks[idxB];
+        const abx = b.x - a.x;
+        const abz = b.z - a.z;
+        const abLenSq = abx * abx + abz * abz;
+        const t = abLenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - a.x) * abx + (pz - a.z) * abz) / abLenSq)) : 0;
+        const cx = a.x + abx * t;
+        const cz = a.z + abz * t;
+        const dSeg = Math.hypot(px - cx, pz - cz);
+        const uSeg = dSeg / saddleW;
+        if (uSeg < 1) {
+          const sag = 1 - 0.34 * Math.sin(t * Math.PI);
+          const ridgeH = (a.h * (1 - t) + b.h * t) * 0.62 * sag * Math.pow(1 - uSeg, 1.42);
+          elev = smax(elev, ridgeH, 11.0);
+        }
+      }
+
+      const ex = Math.max(0, Math.min(1, (spanX * 0.5 - Math.abs(px)) / 42));
+      const ez = Math.max(0, Math.min(1, (spanZ * 0.5 - Math.abs(pz)) / 34));
+      const skirtFade = ex * ex * (3 - 2 * ex) * ez * ez * (3 - 2 * ez);
+      return elev * skirtFade - 5.5;
+    };
+
+    const gridX = new Float32Array((cols + 1) * (rows + 1));
+    const gridY = new Float32Array((cols + 1) * (rows + 1));
+    const gridZ = new Float32Array((cols + 1) * (rows + 1));
+    let maxVariantH = 1;
+
+    for (let iz = 0; iz <= rows; iz++) {
+      for (let ix = 0; ix <= cols; ix++) {
+        const idx = iz * stride + ix;
+        const isEdgeX = ix === 0 || ix === cols;
+        const isEdgeZ = iz === 0 || iz === rows;
+        const jx = isEdgeX ? 0 : (hash2(ix, iz, spec.seed) - 0.5) * cellX * 0.52;
+        const jz = isEdgeZ ? 0 : (hash2(ix, iz, spec.seed + 19) - 0.5) * cellZ * 0.52;
+        const vx = -spanX * 0.5 + ix * cellX + jx;
+        const vz = -spanZ * 0.5 + iz * cellZ + jz;
+        const vy = evalHeight(vx, vz);
+        gridX[idx] = vx;
+        gridY[idx] = vy;
+        gridZ[idx] = vz;
+        if (vy > maxVariantH) maxVariantH = vy;
+      }
+    }
+
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const colsOut: number[] = [];
+    const indices: number[] = [];
+    let vertCursor = 0;
+
+    const cTmp = new Color3();
+    const cRock = new Color3();
+    const mixColor = (a: Color3, b: Color3, t: number, out: Color3) => {
+      const k = Math.max(0, Math.min(1, t));
+      out.r = a.r + (b.r - a.r) * k;
+      out.g = a.g + (b.g - a.g) * k;
+      out.b = a.b + (b.b - a.b) * k;
+    };
+
+    const pushTriangle = (ia: number, ib: number, ic: number, triId: number) => {
+      const ax = gridX[ia];
+      const ay = gridY[ia];
+      const az = gridZ[ia];
+      const bx = gridX[ib];
+      const by = gridY[ib];
+      const bz = gridZ[ib];
+      const cx = gridX[ic];
+      const cy = gridY[ic];
+      const cz = gridZ[ic];
+
+      // Exact clockwise RHS flat normal matching Babylon _getFlattenedNormals: (p1 - p2) x (p3 - p2)
+      const p12x = ax - bx;
+      const p12y = ay - by;
+      const p12z = az - bz;
+      const p32x = cx - bx;
+      const p32y = cy - by;
+      const p32z = cz - bz;
+      let nx = p12y * p32z - p12z * p32y;
+      let ny = p12z * p32x - p12x * p32z;
+      let nz = p12x * p32y - p12y * p32x;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+
+      const midY = (ay + by + cy) / 3;
+      const hRatio = Math.max(0, Math.min(1, midY / maxVariantH));
+      const steepness = Math.max(0, Math.min(1, 1 - ny));
+      const facetJitter = hash2(triId, variantIdx, spec.seed + 53) - 0.5;
+
+      if (hRatio < 0.22) {
+        mixColor(mtnLinFoothill, mtnLinMeadowRock, hRatio / 0.22, cTmp);
+      } else if (hRatio < 0.56) {
+        mixColor(mtnLinMeadowRock, mtnLinMidRock, (hRatio - 0.22) / 0.34, cTmp);
+      } else {
+        mixColor(mtnLinMidRock, mtnLinUpperCrag, (hRatio - 0.56) / 0.44, cTmp);
+      }
+
+      // Steeper faces expose cooler twilight slate crag stone
+      const cliffBlend = Math.max(0, Math.min(0.82, (steepness - 0.16) * 2.1));
+      mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
+      mixColor(cTmp, cRock, cliffBlend, cTmp);
+
+      // Gentle alpine summit snow cap along high ridge crests & non-vertical summit facets
+      const snowScore = hRatio - steepness * 0.26 + facetJitter * 0.045;
+      if (snowScore > 0.63) {
+        mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - 0.63) / 0.10), cTmp);
+      } else if (snowScore > 0.54) {
+        mixColor(cTmp, mtnLinSnowDust, ((snowScore - 0.54) / 0.09) * 0.65, cTmp);
+      }
+
+      const facetScale = 1 + facetJitter * 0.07;
+      const r = Math.max(0, Math.min(1, cTmp.r * facetScale));
+      const g = Math.max(0, Math.min(1, cTmp.g * facetScale));
+      const b = Math.max(0, Math.min(1, cTmp.b * facetScale));
+
+      pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      colsOut.push(r, g, b, 1, r, g, b, 1, r, g, b, 1);
+      indices.push(vertCursor, vertCursor + 1, vertCursor + 2);
+      vertCursor += 3;
+    };
+
+    let triId = 0;
+    for (let iz = 0; iz < rows; iz++) {
+      for (let ix = 0; ix < cols; ix++) {
+        const a = iz * stride + ix;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        // Align diagonal along the ridge contour (smaller elevation delta) for razor-sharp facets
+        if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
+          pushTriangle(a, b, d, triId++);
+          pushTriangle(a, d, c, triId++);
+        } else {
+          pushTriangle(a, b, c, triId++);
+          pushTriangle(b, d, c, triId++);
+        }
+      }
+    }
+
+    const mesh = new Mesh(`mountainRangeVar_${variantIdx}`, scene);
+    const vd = new VertexData();
+    vd.positions = pos;
+    vd.normals = norm;
+    vd.colors = colsOut;
+    vd.indices = indices;
+    vd.applyToMesh(mesh, false);
+    mesh.parent = worldRoot;
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.disableEdgesRendering();
+
+    const mat = new PBRMaterial(`mountainRangeMat_${variantIdx}`, scene);
+    mat.albedoColor = Color3.White();
+    mat.roughness = 0.94;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.24;
+    mat.maxSimultaneousLights = 4;
+    mat.fogEnabled = false;
+    mat.backFaceCulling = true;
+    mesh.material = mat;
+    return mesh;
+  };
+
+  const mountainVariantBuckets: Array<
+    Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>
+  > = mountainVariants.map(() => []);
+  const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
+  const mountainCount = 98;
+  for (let i = 0; i < mountainCount; i++) {
+    const tier = i < 42 ? 0 : i < 72 ? 1 : 2;
+    const tierIdx = tier === 0 ? i : tier === 1 ? i - 42 : i - 72;
+    const tierTotal = tier === 0 ? 42 : tier === 1 ? 30 : mountainCount - 72;
+    const ang = (tierIdx / tierTotal) * Math.PI * 2 + tier * 0.095;
+    const variantIdx = (i + tier * 2) % mountainVariants.length;
+
+    const wScale =
+      tier === 0
+        ? 0.86 + (i % 4) * 0.06
+        : tier === 1
+          ? 1.06 + (i % 4) * 0.07
+          : 1.32 + (i % 3) * 0.10;
+    const hScale =
+      tier === 0
+        ? 0.78 + ((i * 7) % 5) * 0.05
+        : tier === 1
+          ? 0.98 + ((i * 7) % 5) * 0.06
+          : 1.18 + ((i * 5) % 4) * 0.07;
+    let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
+    let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
+    let mx = 165 + Math.cos(ang) * radX;
+    let mz = 45 + Math.sin(ang) * radZ;
+
+    const minClearance = 195 * wScale + 36;
+    let guard = 0;
+    while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
+      radX += 36;
+      radZ += 36;
+      mx = 165 + Math.cos(ang) * radX;
+      mz = 45 + Math.sin(ang) * radZ;
+      guard++;
+    }
+
+    const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
+    const color: [number, number, number] =
+      tier === 2
+        ? [0.90 + sunFacing * 0.08, 0.74 + sunFacing * 0.06, 0.76]
+        : tier === 1
+          ? [0.95 + sunFacing * 0.07, 0.84 + sunFacing * 0.06, 0.82]
+          : [1.00 + sunFacing * 0.06, 0.94 + sunFacing * 0.05, 0.90];
+    const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
+
+    mountainVariantBuckets[variantIdx].push({
+      pos: new Vector3(mx, -4, mz),
+      yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
+      scale: new Vector3(wScale, hScale, wScale * 0.94),
+      color,
+    });
+  }
+
+  for (let v = 0; v < mountainVariants.length; v++) {
+    const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
+    applyThinInstances(mMesh, mountainVariantBuckets[v], true);
+    freezeStaticSubtree(mMesh, { freezeMaterials: true, freezeBounds: false });
+  }
+
+  // 2c. Layered Airy Sky-Blue Valley Atmospheric Mist Rings nestled between mountain tiers
+  const hazeLayerSpecs = [
+    { name: 'valleyHazeNear', radius: 700, height: 76, y: 13, alpha: 0.16, warmBias: 0.08, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1030, height: 100, y: 21, alpha: 0.24, warmBias: 0.14, phase: 2.8 },
+  ];
+  const hazeMats: ShaderMaterial[] = [];
+  for (const spec of hazeLayerSpecs) {
+    const hazeMat = createValleyHazeMaterial(
+      scene,
+      `${spec.name}Mat`,
+      spec.alpha,
+      spec.warmBias,
+      spec.phase,
+    );
+    const hazeRing = MeshBuilder.CreateCylinder(
+      spec.name,
+      {
+        diameter: spec.radius * 2,
+        height: spec.height,
+        tessellation: isMobile ? 48 : 72,
+        cap: Mesh.NO_CAP,
+        sideOrientation: Mesh.BACKSIDE,
+      },
+      scene,
+    );
+    hazeRing.parent = worldRoot;
+    hazeRing.position.set(165, spec.y, 45);
+    hazeRing.material = hazeMat;
+    hazeRing.isPickable = false;
+    hazeMats.push(hazeMat);
+  }
+
+  // 3. Stylized Low-Poly Flat-Shaded Coastal Bay Water with Faceted Wave Geometry & Caustic Sparkle
+  const waterTex = createWaterTexture(scene, maxAniso);
+  const waterBumpTex = createWaterBumpTexture(scene, maxAniso);
+  const waterCols = isMobile ? 28 : 42;
+  const waterRows = isMobile ? 18 : 26;
+  const waterW = 380;
+  const waterD = 225;
+  const wPos: number[] = [];
+  const wUvs: number[] = [];
+  const wIdx: number[] = [];
+
+  for (let iz = 0; iz <= waterRows; iz++) {
+    const vz = iz / waterRows;
+    for (let ix = 0; ix <= waterCols; ix++) {
+      const ux = ix / waterCols;
+      const isBorder = ix === 0 || ix === waterCols || iz === 0 || iz === waterRows;
+      const jx = isBorder ? 0 : (Math.sin(ix * 19.3 + iz * 47.1) * 0.32 * waterW) / waterCols;
+      const jz = isBorder ? 0 : (Math.cos(ix * 31.7 + iz * 13.9) * 0.32 * waterD) / waterRows;
+      const wx = (ux - 0.5) * waterW + jx;
+      const wz = (vz - 0.5) * waterD + jz;
+      const wy = isBorder
+        ? 0
+        : Math.sin(wx * 0.14 + wz * 0.09) * 0.075 + Math.cos(wx * 0.23 - wz * 0.17) * 0.055;
+      wPos.push(wx, wy, wz);
+      wUvs.push(ux, vz);
+    }
+  }
+  const wStride = waterCols + 1;
+  for (let iz = 0; iz < waterRows; iz++) {
+    for (let ix = 0; ix < waterCols; ix++) {
+      const a = iz * wStride + ix;
+      const b = a + 1;
+      const c = a + wStride;
+      const d = c + 1;
+      if ((ix + iz) % 2 === 0) {
+        wIdx.push(a, b, d, a, d, c);
+      } else {
+        wIdx.push(a, b, c, b, d, c);
+      }
+    }
+  }
+  const wNormals: number[] = [];
+  VertexData.ComputeNormals(wPos, wIdx, wNormals, { useRightHandedSystem: false });
+  const waterMesh = new Mesh('waterMesh', scene);
+  const wVd = new VertexData();
+  wVd.positions = wPos;
+  wVd.normals = wNormals;
+  wVd.uvs = wUvs;
+  wVd.indices = wIdx;
+  wVd.applyToMesh(waterMesh, false);
+  waterMesh.convertToFlatShadedMesh();
+  waterMesh.disableEdgesRendering();
+
+  waterMesh.parent = worldRoot;
+  waterMesh.position.set(520, WATER_LEVEL, -140);
+  const waterMat = new PBRMaterial('waterMat', scene);
+  waterMat.wireframe = false;
+  waterMat.albedoTexture = waterTex;
+  waterMat.bumpTexture = waterBumpTex;
+  waterMat.bumpTexture.level = 0.72;
+  waterMat.albedoColor = Color3.FromHexString('#95b9c7');
+  waterMat.roughness = 0.24;
+  waterMat.metallic = 0.12;
+  waterMat.specularIntensity = 0.75;
+  waterMat.environmentIntensity = 0.45;
+  waterMesh.material = waterMat;
+  waterMesh.receiveShadows = true;
+
+  // 4. Paved Pit Plaza Pad on the Garage Side (x = -33 to -9, never crossing under east track/gravel)
+  const plaza = MeshBuilder.CreateGround('plazaPad', { width: 24, height: 72, subdivisions: 1 }, scene);
+  plaza.parent = worldRoot;
+  plaza.position.set(-21, 0.025, 2);
+  const plazaMat = new PBRMaterial('plazaMat', scene);
+  plazaMat.albedoTexture = createPlazaTexture(scene, maxAniso);
+  plazaMat.roughness = 0.86;
+  plazaMat.metallic = 0.0;
+  plazaMat.specularIntensity = 0.25;
+  plazaMat.environmentIntensity = 0.62;
+  plazaMat.maxSimultaneousLights = 4;
+  plazaMat.zOffset = -1;
+  plaza.material = plazaMat;
+  plaza.receiveShadows = true;
+
+  // 5. High-Resolution ~3.7 km Asphalt Highway Ribbon + 3D Ribbed Curbs + Gravel Shoulders
+  const segments = isMobile ? 700 : 840;
+  const pts = getSpacedCurvePoints(segments);
+  const totalLen = getCircuitLength();
+
+  interface CurbEdgePoint {
+    inX: number;
+    inY: number;
+    inZ: number;
+    outX: number;
+    outY: number;
+    outZ: number;
+  }
+
+  const curbFlags: boolean[] = new Array(segments).fill(false);
+  const leftCurbEdges: CurbEdgePoint[] = new Array(segments);
+  const rightCurbEdges: CurbEdgePoint[] = new Array(segments);
+
+  // Smooth local ribbon tangents so tight hairpins never pinch or fold inner road/curb edges
+  const smoothedTans: Array<{ tx: number; tz: number }> = new Array(segments);
+  for (let i = 0; i < segments; i++) {
+    let sx = 0;
+    let sz = 0;
+    for (let k = -4; k <= 4; k++) {
+      const w = 5 - Math.abs(k);
+      const pA = pts[(i + k - 1 + segments) % segments];
+      const pB = pts[(i + k + 1 + segments) % segments];
+      const dx = pB.x - pA.x;
+      const dz = pB.z - pA.z;
+      const len = Math.max(1e-5, Math.hypot(dx, dz));
+      sx += (dx / len) * w;
+      sz += (dz / len) * w;
+    }
+    const len = Math.max(1e-5, Math.hypot(sx, sz));
+    smoothedTans[i] = { tx: sx / len, tz: sz / len };
+  }
+
+  const roadPositions: number[] = [];
+  const roadUvs: number[] = [];
+  const roadIndices: number[] = [];
+
+  const gravelPositions: number[] = [];
+  const gravelUvs: number[] = [];
+  const gravelIndices: number[] = [];
+
+  const vergePositions: number[] = [];
+  const vergeUvs: number[] = [];
+  const vergeIndices: number[] = [];
+
+  const halfW = ROAD_WIDTH * 0.5;
+  const curbW = 1.08;
+  const gravelW = 2.2;
+  const vergeW = 3.4;
+  let accumDist = 0;
+
+  for (let i = 0; i <= segments; i++) {
+    const idx = i % segments;
+    const curr = pts[idx];
+    const prev = pts[(i - 1 + segments) % segments];
+    if (i > 0) accumDist += Math.hypot(curr.x - prev.x, curr.z - prev.z);
+
+    const { tx: tanX, tz: tanZ } = smoothedTans[idx];
+    const rxDir = -tanZ;
+    const rzDir = tanX;
+
+    const lx = curr.x - rxDir * halfW;
+    const lz = curr.z - rzDir * halfW;
+    const rx = curr.x + rxDir * halfW;
+    const rz = curr.z + rzDir * halfW;
+
+    const ly = groundHeightAt(lx, lz) + 0.035;
+    const ry = groundHeightAt(rx, rz) + 0.035;
+
+    roadPositions.push(lx, ly, lz, rx, ry, rz);
+    const vCoord = (accumDist / totalLen) * 260;
+    roadUvs.push(0, vCoord, 1, vCoord);
+
+    const olx = curr.x - rxDir * (halfW + curbW);
+    const olz = curr.z - rzDir * (halfW + curbW);
+    const orx = curr.x + rxDir * (halfW + curbW);
+    const orz = curr.z + rzDir * (halfW + curbW);
+
+    if (i < segments) {
+      const wpIdx = Math.floor((i / segments) * TRACK_WAYPOINTS.length) % TRACK_WAYPOINTS.length;
+      const curvature = TRACK_WAYPOINTS[wpIdx].curvature;
+      const isApex = !isBridgeCorridor(curr.x, curr.z) && (curvature > 0.0014 || (curr.z > -32 && curr.z < 65));
+      curbFlags[i] = isApex;
+
+      const ilx = curr.x - rxDir * (halfW + 0.015);
+      const ilz = curr.z - rzDir * (halfW + 0.015);
+      const irx = curr.x + rxDir * (halfW + 0.015);
+      const irz = curr.z + rzDir * (halfW + 0.015);
+
+      leftCurbEdges[i] = {
+        inX: ilx,
+        inY: groundHeightAt(ilx, ilz) + 0.036,
+        inZ: ilz,
+        outX: olx,
+        outY: groundHeightAt(olx, olz) + 0.012,
+        outZ: olz,
+      };
+      rightCurbEdges[i] = {
+        inX: irx,
+        inY: groundHeightAt(irx, irz) + 0.036,
+        inZ: irz,
+        outX: orx,
+        outY: groundHeightAt(orx, orz) + 0.012,
+        outZ: orz,
+      };
+    }
+
+    // Grass runoff strip starting flush at the asphalt edge (tucks cleanly beneath raised curbs)
+    const gilx = curr.x - rxDir * (halfW + 0.015);
+    const gilz = curr.z - rzDir * (halfW + 0.015);
+    const girx = curr.x + rxDir * (halfW + 0.015);
+    const girz = curr.z + rzDir * (halfW + 0.015);
+    const glx = curr.x - rxDir * (halfW + curbW + gravelW);
+    const glz = curr.z - rzDir * (halfW + curbW + gravelW);
+    const grx = curr.x + rxDir * (halfW + curbW + gravelW);
+    const grz = curr.z + rzDir * (halfW + curbW + gravelW);
+
+    gravelPositions.push(
+      gilx, groundHeightAt(gilx, gilz) + 0.012, gilz,
+      glx, groundHeightAt(glx, glz) + 0.008, glz,
+      girx, groundHeightAt(girx, girz) + 0.012, girz,
+      grx, groundHeightAt(grx, grz) + 0.008, grz,
+    );
+    const gCoord = (accumDist / totalLen) * 120;
+    gravelUvs.push(0, gCoord, 1, gCoord, 0, gCoord, 1, gCoord);
+
+    // Soft Roadside Verge Ribbon (seamlessly blends roadside grass into surrounding terrain)
+    const vlx = curr.x - rxDir * (halfW + curbW + gravelW + vergeW);
+    const vlz = curr.z - rzDir * (halfW + curbW + gravelW + vergeW);
+    const vrx = curr.x + rxDir * (halfW + curbW + gravelW + vergeW);
+    const vrz = curr.z + rzDir * (halfW + curbW + gravelW + vergeW);
+
+    vergePositions.push(
+      glx, groundHeightAt(glx, glz) + 0.007, glz,
+      vlx, terrainBedHeightAt(vlx, vlz) + 0.002, vlz,
+      grx, groundHeightAt(grx, grz) + 0.007, grz,
+      vrx, terrainBedHeightAt(vrx, vrz) + 0.002, vrz,
+    );
+    const vVergeCoord = (accumDist / totalLen) * 90;
+    vergeUvs.push(0, vVergeCoord, 1, vVergeCoord, 0, vVergeCoord, 1, vVergeCoord);
+
+    if (i < segments) {
+      // Road Indices
+      const b = i * 2;
+      roadIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+
+      // Gravel Indices (both left and right strips wound clockwise from above for +Y normals)
+      const gb = i * 4;
+      gravelIndices.push(
+        gb, gb + 1, gb + 4, gb + 1, gb + 5, gb + 4,
+        gb + 2, gb + 6, gb + 3, gb + 3, gb + 6, gb + 7,
+      );
+
+      // Verge Indices (both left and right strips wound clockwise from above for +Y normals)
+      const vb = i * 4;
+      vergeIndices.push(
+        vb, vb + 1, vb + 4, vb + 1, vb + 5, vb + 4,
+        vb + 2, vb + 6, vb + 3, vb + 3, vb + 6, vb + 7,
+      );
+    }
+  }
+
+  // Road mesh & material
+  const roadMesh = new Mesh('roadRibbon', scene);
+  roadMesh.parent = worldRoot;
+  const roadNormals: number[] = [];
+  VertexData.ComputeNormals(roadPositions, roadIndices, roadNormals, { useRightHandedSystem: false });
+  const roadVd = new VertexData();
+  roadVd.positions = roadPositions;
+  roadVd.normals = roadNormals;
+  roadVd.uvs = roadUvs;
+  roadVd.indices = roadIndices;
+  roadVd.applyToMesh(roadMesh, false);
+  roadMesh.disableEdgesRendering();
+
+  const roadMat = new PBRMaterial('roadMat', scene);
+  roadMat.wireframe = false;
+  roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
+  roadMat.albedoColor = Color3.White();
+  roadMat.roughness = 0.84;
+  roadMat.metallic = 0.0;
+  roadMat.environmentIntensity = 0.50;
+  roadMat.specularIntensity = 0.28;
+  roadMat.enableSpecularAntiAliasing = true;
+  roadMat.clearCoat.isEnabled = false;
+  roadMat.maxSimultaneousLights = 4;
+  roadMat.backFaceCulling = false;
+  roadMat.zOffset = -2;
+  roadMesh.material = roadMat;
+  roadMesh.receiveShadows = true;
+
+  // 5b. Dynamic Braking Zones, Cornering Apex & Launch Burnout Skid Marks
+  const skidPositions: number[] = [];
+  const skidUvs: number[] = [];
+  const skidColors: number[] = [];
+  const skidIndices: number[] = [];
+
+  const emitSkidStrip = (
+    sampleFilter: (idx: number, pt: { x: number; z: number }) => { active: boolean; latOffset: number; alpha: number },
+    stripWidth: number,
+  ) => {
+    let stripActive = false;
+    let stripAccum = 0;
+    let prevPt: { x: number; z: number } | null = null;
+
+    for (let i = 0; i <= segments; i++) {
+      const idx = i % segments;
+      const curr = pts[idx];
+      const prev = pts[(idx - 1 + segments) % segments];
+      const next = pts[(idx + 1) % segments];
+
+      const info = sampleFilter(idx, curr);
+      if (!info.active || info.alpha <= 0.02) {
+        stripActive = false;
+        prevPt = null;
+        continue;
+      }
+
+      if (prevPt) {
+        stripAccum += Math.hypot(curr.x - prevPt.x, curr.z - prevPt.z);
+      }
+      prevPt = curr;
+
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const tlen = Math.max(1e-5, Math.hypot(tx, tz));
+      const rxDir = -tz / tlen;
+      const rzDir = tx / tlen;
+
+      const cx = curr.x + rxDir * info.latOffset;
+      const cz = curr.z + rzDir * info.latOffset;
+      const halfSkid = stripWidth * 0.5;
+      const slx = cx - rxDir * halfSkid;
+      const slz = cz - rzDir * halfSkid;
+      const srx = cx + rxDir * halfSkid;
+      const srz = cz + rzDir * halfSkid;
+
+      const sly = groundHeightAt(slx, slz) + 0.041;
+      const sry = groundHeightAt(srx, srz) + 0.041;
+
+      const baseVert = skidPositions.length / 3;
+      skidPositions.push(slx, sly, slz, srx, sry, srz);
+      const vSkid = stripAccum * 0.25;
+      skidUvs.push(0, vSkid, 1, vSkid);
+      skidColors.push(0.05, 0.05, 0.06, info.alpha, 0.05, 0.05, 0.06, info.alpha);
+
+      if (stripActive) {
+        const b = baseVert - 2;
+        skidIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+      stripActive = true;
+    }
+  };
+
+  // Precompute smoothed signed curvature & braking intensity around the circuit
+  const cornerIntensities = new Float32Array(segments);
+  const cornerOffsets = new Float32Array(segments);
+  for (let i = 0; i < segments; i++) {
+    const pBack = pts[(i - 3 + segments) % segments];
+    const pCurr = pts[i];
+    const pFwd = pts[(i + 3) % segments];
+    const pBrk = pts[(i + 7) % segments];
+    const pBrk2 = pts[(i + 12) % segments];
+
+    const v1x = pCurr.x - pBack.x;
+    const v1z = pCurr.z - pBack.z;
+    const v2x = pFwd.x - pCurr.x;
+    const v2z = pFwd.z - pCurr.z;
+    const l1 = Math.max(1e-5, Math.hypot(v1x, v1z));
+    const l2 = Math.max(1e-5, Math.hypot(v2x, v2z));
+    const crossLocal = (v1x / l1) * (v2z / l2) - (v1z / l1) * (v2x / l2);
+
+    const vb1x = pBrk.x - pCurr.x;
+    const vb1z = pBrk.z - pCurr.z;
+    const vb2x = pBrk2.x - pBrk.x;
+    const vb2z = pBrk2.z - pBrk.z;
+    const lb1 = Math.max(1e-5, Math.hypot(vb1x, vb1z));
+    const lb2 = Math.max(1e-5, Math.hypot(vb2x, vb2z));
+    const crossAhead = (vb1x / lb1) * (vb2z / lb2) - (vb1z / lb1) * (vb2x / lb2);
+
+    const wpIdx = Math.round((i / segments) * (TRACK_WAYPOINTS.length - 1)) % TRACK_WAYPOINTS.length;
+    const curv = TRACK_WAYPOINTS[wpIdx].curvature;
+    const wpAhead = Math.round(((i + 7) / segments) * (TRACK_WAYPOINTS.length - 1)) % TRACK_WAYPOINTS.length;
+    const curvAhead = TRACK_WAYPOINTS[wpAhead].curvature;
+
+    const peak = Math.max(curv, curvAhead * 0.92);
+    if (peak > 0.0017) {
+      const norm = Math.min(1, (peak - 0.0017) / 0.0042);
+      cornerIntensities[i] = norm;
+      const turnDir = Math.abs(crossLocal) > Math.abs(crossAhead) ? crossLocal : crossAhead;
+      // Shift racing skid line toward the inside apex/braking entry
+      cornerOffsets[i] = Math.sign(turnDir) * (1.8 + norm * 2.1);
+    }
+  }
+
+  // Smooth corner intensities over +/- 3 steps for soft entry/exit fade
+  const smoothedIntensity = new Float32Array(segments);
+  const smoothedOffset = new Float32Array(segments);
+  for (let i = 0; i < segments; i++) {
+    let sum = 0;
+    let offSum = 0;
+    for (let k = -3; k <= 3; k++) {
+      const idx = (i + k + segments) % segments;
+      sum += cornerIntensities[idx];
+      offSum += cornerOffsets[idx];
+    }
+    smoothedIntensity[i] = sum / 7;
+    smoothedOffset[i] = offSum / 7;
+  }
+
+  // Cornering & braking zone dual-tire marks
+  emitSkidStrip((idx) => {
+    const intensity = smoothedIntensity[idx];
+    return {
+      active: intensity > 0.08,
+      latOffset: smoothedOffset[idx],
+      alpha: Math.min(0.32, intensity * 0.36),
+    };
+  }, 2.1);
+
+  // Starting Grid launch burnout & long straightaway rubber racing streaks
+  for (const gridLat of [0, -3.1, 3.1, -1.65, 1.85]) {
+    const isMainLane = Math.abs(gridLat) > 2.2 || gridLat === 0;
+    const zMin = isMainLane ? -18 : -10;
+    const zMax = isMainLane ? 88 : 54;
+    emitSkidStrip((_, pt) => {
+      const inZone = Math.abs(pt.x) < 6.5 && pt.z > zMin && pt.z < zMax;
+      if (!inZone) return { active: false, latOffset: gridLat, alpha: 0 };
+      const fadeIn = Math.min(1, Math.max(0, (pt.z - zMin) / 7));
+      const fadeOut = Math.min(1, Math.max(0, (zMax - pt.z) / 14));
+      const wave = 0.85 + 0.15 * Math.sin(pt.z * 0.22 + gridLat);
+      const baseAlpha = gridLat === 0 ? 0.28 : isMainLane ? 0.24 : 0.16;
+      const sway = isMainLane ? 0 : Math.sin(pt.z * 0.08 + gridLat) * 0.45;
+      return { active: true, latOffset: gridLat + sway, alpha: baseAlpha * fadeIn * fadeOut * wave };
+    }, isMainLane ? 2.0 : 1.75);
+  }
+
+  if (skidPositions.length > 0 && skidIndices.length > 0) {
+    const skidMesh = new Mesh('trackSkidMarks', scene);
+    skidMesh.parent = worldRoot;
+    const skidNormals: number[] = [];
+    VertexData.ComputeNormals(skidPositions, skidIndices, skidNormals, { useRightHandedSystem: false });
+    const skidVd = new VertexData();
+    skidVd.positions = skidPositions;
+    skidVd.normals = skidNormals;
+    skidVd.uvs = skidUvs;
+    skidVd.colors = skidColors;
+    skidVd.indices = skidIndices;
+    skidVd.applyToMesh(skidMesh, false);
+    skidMesh.hasVertexAlpha = true;
+
+    const skidMat = new PBRMaterial('skidMarkMat', scene);
+    skidMat.albedoTexture = createSkidMarkTexture(scene, maxAniso);
+    skidMat.albedoColor = Color3.FromHexString('#262830');
+    skidMat.roughness = 0.9;
+    skidMat.metallic = 0.0;
+    skidMat.environmentIntensity = 0.4;
+    skidMat.specularIntensity = 0.16;
+    skidMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    skidMat.disableDepthWrite = true;
+    skidMat.backFaceCulling = false;
+    skidMat.zOffset = -3;
+    skidMesh.material = skidMat;
+    skidMesh.receiveShadows = true;
+    skidMesh.isPickable = false;
+  }
+
+  // Curve-conforming low-poly 3D chamfered race curbs (zero overlap on corners & zero asphalt intrusion)
+  interface CurbMeshBucket {
+    positions: number[];
+    normals: number[];
+    indices: number[];
+  }
+  const curbRedBucket: CurbMeshBucket = { positions: [], normals: [], indices: [] };
+  const curbWhiteBucket: CurbMeshBucket = { positions: [], normals: [], indices: [] };
+
+  // Bridge 1-segment gaps and filter isolated <4-segment curb blips
+  const cleanCurbFlags = [...curbFlags];
+  for (let i = 0; i < segments; i++) {
+    if (!cleanCurbFlags[i] && cleanCurbFlags[(i - 1 + segments) % segments] && cleanCurbFlags[(i + 1) % segments]) {
+      cleanCurbFlags[i] = true;
+    }
+  }
+  const curbRuns: Array<{ start: number; len: number }> = [];
+  for (let i = 0; i < segments; i++) {
+    if (cleanCurbFlags[i] && !cleanCurbFlags[(i - 1 + segments) % segments]) {
+      let len = 0;
+      while (cleanCurbFlags[(i + len) % segments] && len < segments) len++;
+      if (len >= 4) curbRuns.push({ start: i, len });
+    }
+  }
+
+  const emitCurbQuad = (
+    bucket: CurbMeshBucket,
+    a0: [number, number, number],
+    a1: [number, number, number],
+    b0: [number, number, number],
+    b1: [number, number, number],
+  ) => {
+    const ux = b0[0] - a0[0];
+    const uy = b0[1] - a0[1];
+    const uz = b0[2] - a0[2];
+    const vx = a1[0] - a0[0];
+    const vy = a1[1] - a0[1];
+    const vz = a1[2] - a0[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen > 1e-5) {
+      nx /= nLen;
+      ny /= nLen;
+      nz /= nLen;
+    } else {
+      nx = 0;
+      ny = 1;
+      nz = 0;
+    }
+    if (ny < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    const base = bucket.positions.length / 3;
+    bucket.positions.push(
+      a0[0], a0[1], a0[2],
+      a1[0], a1[1], a1[2],
+      b1[0], b1[1], b1[2],
+      b0[0], b0[1], b0[2],
+    );
+    for (let k = 0; k < 4; k++) {
+      bucket.normals.push(nx, ny, nz);
+    }
+    bucket.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+
+  for (const edgeArr of [leftCurbEdges, rightCurbEdges]) {
+    for (const run of curbRuns) {
+      const nPts = run.len + 1;
+      const runEdges: CurbEdgePoint[] = new Array(nPts);
+      const sArc: number[] = new Array(nPts).fill(0);
+      for (let k = 0; k < nPts; k++) {
+        const pt = edgeArr[(run.start + k) % segments];
+        runEdges[k] = pt;
+        if (k > 0) {
+          const prev = runEdges[k - 1];
+          const mx0 = (prev.inX + prev.outX) * 0.5;
+          const mz0 = (prev.inZ + prev.outZ) * 0.5;
+          const mx1 = (pt.inX + pt.outX) * 0.5;
+          const mz1 = (pt.inZ + pt.outZ) * 0.5;
+          sArc[k] = sArc[k - 1] + Math.hypot(mx1 - mx0, mz1 - mz0);
+        }
+      }
+      const runLen = sArc[nPts - 1];
+      if (runLen < 2.0) continue;
+
+      const sampleEdgeAtArc = (s: number): CurbEdgePoint & { s: number } => {
+        const clamped = Math.max(0, Math.min(runLen, s));
+        let lo = 0;
+        let hi = nPts - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (sArc[mid] <= clamped) lo = mid;
+          else hi = mid;
+        }
+        const span = sArc[hi] - sArc[lo];
+        const f = span > 1e-5 ? (clamped - sArc[lo]) / span : 0;
+        const a = runEdges[lo];
+        const b = runEdges[hi];
+        return {
+          s: clamped,
+          inX: a.inX + (b.inX - a.inX) * f,
+          inY: a.inY + (b.inY - a.inY) * f,
+          inZ: a.inZ + (b.inZ - a.inZ) * f,
+          outX: a.outX + (b.outX - a.outX) * f,
+          outY: a.outY + (b.outY - a.outY) * f,
+          outZ: a.outZ + (b.outZ - a.outZ) * f,
+        };
+      };
+
+      const makeSlice = (e: CurbEdgePoint & { s: number }): Array<[number, number, number]> => {
+        const taper = Math.min(1.0, e.s / 1.4, (runLen - e.s) / 1.4);
+        const h = 0.125 * Math.max(0, taper);
+        const p0: [number, number, number] = [e.inX, e.inY, e.inZ];
+        const p1: [number, number, number] = [
+          e.inX + (e.outX - e.inX) * 0.16,
+          e.inY + h,
+          e.inZ + (e.outZ - e.inZ) * 0.16,
+        ];
+        const p2: [number, number, number] = [
+          e.inX + (e.outX - e.inX) * 0.84,
+          e.inY + (e.outY - e.inY) * 0.84 + h,
+          e.inZ + (e.outZ - e.inZ) * 0.84,
+        ];
+        const p3: [number, number, number] = [e.outX, e.outY - 0.03, e.outZ];
+        return [p0, p1, p2, p3];
+      };
+
+      const numBlocks = Math.max(2, Math.round(runLen / 2.2));
+      for (let b = 0; b < numBlocks; b++) {
+        const bucket = b % 2 === 0 ? curbRedBucket : curbWhiteBucket;
+        const s0 = (b / numBlocks) * runLen;
+        const s1 = ((b + 1) / numBlocks) * runLen;
+        const slices: Array<Array<[number, number, number]>> = [makeSlice(sampleEdgeAtArc(s0))];
+        for (let k = 1; k < nPts - 1; k++) {
+          if (sArc[k] > s0 + 0.06 && sArc[k] < s1 - 0.06) {
+            slices.push(makeSlice({ ...runEdges[k], s: sArc[k] }));
+          }
+        }
+        slices.push(makeSlice(sampleEdgeAtArc(s1)));
+
+        for (let m = 0; m < slices.length - 1; m++) {
+          const sa = slices[m];
+          const sb = slices[m + 1];
+          emitCurbQuad(bucket, sa[0], sa[1], sb[0], sb[1]);
+          emitCurbQuad(bucket, sa[1], sa[2], sb[1], sb[2]);
+          emitCurbQuad(bucket, sa[2], sa[3], sb[2], sb[3]);
+          registerCurbSurfaceQuad(sa[0], sa[1], sb[0], sb[1]);
+          registerCurbSurfaceQuad(sa[1], sa[2], sb[1], sb[2]);
+          registerCurbSurfaceQuad(sa[2], sa[3], sb[2], sb[3]);
+        }
+      }
+    }
+  }
+
+  const buildCurbMesh = (name: string, bucket: CurbMeshBucket, hex: string) => {
+    if (bucket.indices.length === 0) return;
+    const mesh = new Mesh(name, scene);
+    mesh.parent = worldRoot;
+    const vd = new VertexData();
+    vd.positions = bucket.positions;
+    vd.normals = bucket.normals;
+    vd.indices = bucket.indices;
+    vd.applyToMesh(mesh, false);
+    mesh.convertToFlatShadedMesh();
+    mesh.disableEdgesRendering();
+
+    const mat = new PBRMaterial(`${name}Mat`, scene);
+    mat.wireframe = false;
+    mat.albedoColor = Color3.FromHexString(hex);
+    mat.roughness = 0.65;
+    mat.metallic = 0.0;
+    mat.environmentIntensity = 0.4;
+    mat.backFaceCulling = false;
+    mesh.material = mat;
+    mesh.receiveShadows = true;
+  };
+
+  buildCurbMesh('trackCurbRed', curbRedBucket, '#d63c2f');
+  buildCurbMesh('trackCurbWhite', curbWhiteBucket, '#f0ece6');
+
+  // Gravel runoff mesh & material
+  const gravelMesh = new Mesh('gravelRibbon', scene);
+  gravelMesh.parent = worldRoot;
+  const gravelNormals: number[] = [];
+  VertexData.ComputeNormals(gravelPositions, gravelIndices, gravelNormals, { useRightHandedSystem: false });
+  const gravelVd = new VertexData();
+  gravelVd.positions = gravelPositions;
+  gravelVd.normals = gravelNormals;
+  gravelVd.uvs = gravelUvs;
+  gravelVd.indices = gravelIndices;
+  gravelVd.applyToMesh(gravelMesh, false);
+  gravelMesh.convertToFlatShadedMesh();
+  gravelMesh.disableEdgesRendering();
+
+  // Gramado lateral limpo em estilo low poly unificado com o terreno (#3f6329, roughness = 0.95)
+  const gravelMat = new PBRMaterial('gravelMat', scene);
+  gravelMat.wireframe = false;
+  gravelMat.albedoColor = Color3.FromHexString('#3f6329');
+  gravelMat.roughness = 0.95;
+  gravelMat.metallic = 0.0;
+  gravelMat.environmentIntensity = 0.4;
+  gravelMat.backFaceCulling = true;
+  gravelMat.zOffset = -1;
+  gravelMat.maxSimultaneousLights = 4;
+  gravelMesh.material = gravelMat;
+  gravelMesh.receiveShadows = true;
+
+  // Soft Roadside Verge mesh & material
+  const vergeMesh = new Mesh('vergeRibbon', scene);
+  vergeMesh.parent = worldRoot;
+  const vergeNormals: number[] = [];
+  VertexData.ComputeNormals(vergePositions, vergeIndices, vergeNormals, { useRightHandedSystem: false });
+  const vergeVd = new VertexData();
+  vergeVd.positions = vergePositions;
+  vergeVd.normals = vergeNormals;
+  vergeVd.uvs = vergeUvs;
+  vergeVd.indices = vergeIndices;
+  vergeVd.applyToMesh(vergeMesh, false);
+  vergeMesh.convertToFlatShadedMesh();
+  vergeMesh.disableEdgesRendering();
+
+  const vergeMat = new PBRMaterial('vergeMat', scene);
+  vergeMat.albedoColor = Color3.FromHexString('#3f6329');
+  vergeMat.roughness = 0.95;
+  vergeMat.metallic = 0.0;
+  vergeMat.environmentIntensity = 0.4;
+  vergeMat.backFaceCulling = true;
+  vergeMat.zOffset = -1;
+  vergeMat.maxSimultaneousLights = 4;
+  vergeMesh.material = vergeMat;
+  vergeMesh.receiveShadows = true;
+
+  // Shared high-detail architectural materials
+  const concreteMat = new PBRMaterial('concreteMat', scene);
+  concreteMat.albedoColor = Color3.FromHexString('#4b5563');
+  concreteMat.roughness = 0.78;
+  concreteMat.metallic = 0.12;
+
+  const steelMat = new PBRMaterial('steelMat', scene);
+  steelMat.albedoColor = Color3.FromHexString('#2a3140');
+  steelMat.roughness = 0.38;
+  steelMat.metallic = 0.78;
+
+  const yellowSafetyMat = new PBRMaterial('yellowSafetyMat', scene);
+  yellowSafetyMat.albedoColor = Color3.FromHexString('#eab308');
+  yellowSafetyMat.roughness = 0.42;
+  yellowSafetyMat.metallic = 0.15;
+
+  const bridgeAmberMat = new PBRMaterial('bridgeAmberMat', scene);
+  bridgeAmberMat.albedoColor = Color3.FromHexString('#ffd79a');
+  bridgeAmberMat.emissiveColor = Color3.FromHexString('#ff5500');
+  bridgeAmberMat.emissiveIntensity = 2.5;
+  bridgeAmberMat.roughness = 0.25;
+  bridgeAmberMat.metallic = 0.1;
+
+  const redTrimMat = new PBRMaterial('redTrimMat', scene);
+  redTrimMat.albedoColor = Color3.FromHexString('#991b1b');
+  redTrimMat.roughness = 0.38;
+  redTrimMat.metallic = 0.3;
+
+  const aluminumMat = new PBRMaterial('aluminumMat', scene);
+  aluminumMat.albedoColor = Color3.FromHexString('#94a3b8');
+  aluminumMat.roughness = 0.32;
+  aluminumMat.metallic = 0.76;
+
+  const darkGlassMat = new PBRMaterial('darkGlassMat', scene);
+  darkGlassMat.albedoColor = Color3.FromHexString('#0b1120');
+  darkGlassMat.roughness = 0.08;
+  darkGlassMat.metallic = 0.85;
+  darkGlassMat.alpha = 0.88;
+
+  const redBeaconMat = new PBRMaterial('redBeaconMat', scene);
+  redBeaconMat.albedoColor = Color3.FromHexString('#fca5a5');
+  redBeaconMat.emissiveColor = Color3.FromHexString('#ef4444');
+  redBeaconMat.roughness = 0.2;
+
+  // 6. Pit Straight Speed Strips (z = 34m & z = 48m)
+  const bumpMat = new PBRMaterial('bumpMat', scene);
+  bumpMat.albedoColor = Color3.FromHexString('#333844');
+  bumpMat.roughness = 0.65;
+  bumpMat.metallic = 0.2;
+
+  const stripeMat = new PBRMaterial('stripeMat', scene);
+  stripeMat.albedoColor = Color3.FromHexString('#d99b26');
+  stripeMat.roughness = 0.48;
+  stripeMat.metallic = 0.1;
+
+  const bumpMeshes: Mesh[] = [];
+  const bumpMarkMeshes: Mesh[] = [];
+  const addBump = (x: number, z: number, width: number, rotY: number, height: number) => {
+    const bump = MeshBuilder.CreateCylinder(
+      `bump_${z}`,
+      { diameterTop: 0.9, diameterBottom: 1.3, height: width, tessellation: 14 },
+      scene,
+    );
+    bump.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
+    bump.bakeTransformIntoVertices(Matrix.Scaling(1, height / 0.45, 1.3));
+    bump.parent = worldRoot;
+    bump.position.set(x, 0.025, z);
+    bump.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
+    bump.material = bumpMat;
+    bump.receiveShadows = true;
+    bumpMeshes.push(bump);
+
+    const marker = MeshBuilder.CreateBox(
+      `bumpMark_${z}`,
+      { width: width * 0.94, height: 0.012, depth: 0.14 },
+      scene,
+    );
+    marker.parent = worldRoot;
+    marker.position.set(x, height + 0.028, z);
+    marker.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
+    marker.material = stripeMat;
+    bumpMarkMeshes.push(marker);
+  };
+  addBump(0, 34.0, 13.6, 0, 0.055);
+  addBump(0, 48.0, 13.6, Math.atan(0.3), 0.065);
+  mergeStaticGroup('speedBumps', bumpMeshes, worldRoot, { receiveShadows: true });
+  mergeStaticGroup('speedBumpMarks', bumpMarkMeshes, worldRoot, { receiveShadows: false });
+
+  // 7. Grand Coastal Arch Bridge Architecture + Havok Static Parapets
+  const bridgeGroup = new TransformNode('CoastalBridge', scene);
+  bridgeGroup.parent = worldRoot;
+  const spine = getBridgeSpineSamples();
+  const archPtsL: Vector3[] = [];
+  const archPtsR: Vector3[] = [];
+  const deckBarL: Vector3[] = [];
+  const deckBarR: Vector3[] = [];
+
+  const cableInstances: Array<{ pos: Vector3; scale: Vector3 }> = [];
+  const strutInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const beaconInstances: Array<{ pos: Vector3; yaw: number }> = [];
+
+  if (spine.length >= 2) {
+    const slabPos: number[] = [];
+    const slabIdx: number[] = [];
+    const slabHalfW = halfW + 1.25;
+
+    for (let k = 0; k < spine.length; k++) {
+      const s = spine[k];
+      const f = k / (spine.length - 1);
+      const deckY = groundHeightAt(s.x, s.z);
+      const lx = s.x - s.rightX * slabHalfW;
+      const lz = s.z - s.rightZ * slabHalfW;
+      const rx = s.x + s.rightX * slabHalfW;
+      const rz = s.z + s.rightZ * slabHalfW;
+
+      slabPos.push(
+        lx, deckY - 0.05, lz,
+        rx, deckY - 0.05, rz,
+        lx, deckY - 0.95, lz,
+        rx, deckY - 0.95, rz,
+      );
+
+      if (k < spine.length - 1) {
+        const b = k * 4;
+        const n = (k + 1) * 4;
+        slabIdx.push(
+          // Top deck surface
+          b, n, b + 1, b + 1, n, n + 1,
+          // Bottom surface
+          b + 2, n + 2, b + 3, b + 3, n + 2, n + 3,
+          // Left wall
+          b, b + 2, n, n, b + 2, n + 2,
+          // Right wall
+          b + 1, n + 1, b + 3, b + 3, n + 1, n + 3,
+        );
+      }
+
+      const barOff = halfW + 0.95;
+      deckBarL.push(new Vector3(s.x - s.rightX * barOff, deckY + 0.65, s.z - s.rightZ * barOff));
+      deckBarR.push(new Vector3(s.x + s.rightX * barOff, deckY + 0.65, s.z + s.rightZ * barOff));
+
+      const archRise = Math.sin(f * Math.PI) * 13.5;
+      const archOff = halfW + 1.25;
+      archPtsL.push(new Vector3(s.x - s.rightX * archOff, deckY + archRise, s.z - s.rightZ * archOff));
+      archPtsR.push(new Vector3(s.x + s.rightX * archOff, deckY + archRise, s.z + s.rightZ * archOff));
+
+      if (k > 3 && k < spine.length - 4 && k % 3 === 0 && archRise > 1.4) {
+        for (const side of [-1, 1]) {
+          cableInstances.push({
+            pos: new Vector3(
+              s.x + s.rightX * side * archOff,
+              deckY + archRise * 0.5,
+              s.z + s.rightZ * side * archOff,
+            ),
+            scale: new Vector3(1, archRise, 1),
+          });
+        }
+      }
+
+      if (k >= 6 && k <= spine.length - 7 && k % 5 === 0) {
+        const yaw = Math.atan2(s.tanX, s.tanZ);
+        strutInstances.push({ pos: new Vector3(s.x, deckY + archRise, s.z), yaw });
+        beaconInstances.push({ pos: new Vector3(s.x, deckY + archRise + 0.28, s.z), yaw });
+      }
+
+      if (k < spine.length - 1 && k % 2 === 0) {
+        const nxt = spine[Math.min(spine.length - 1, k + 2)];
+        const segDx = nxt.x - s.x;
+        const segDz = nxt.z - s.z;
+        const segLen = Math.hypot(segDx, segDz);
+        const segYaw = Math.atan2(segDx, segDz);
+        const midX = (s.x + nxt.x) * 0.5;
+        const midZ = (s.z + nxt.z) * 0.5;
+        const midRx = (s.rightX + nxt.rightX) * 0.5;
+        const midRz = (s.rightZ + nxt.rightZ) * 0.5;
+        for (const side of [-1, 1]) {
+          addBoxCol(
+            `bridgeWall_${k}_${side}`,
+            midX + midRx * side * barOff,
+            deckY + 2,
+            midZ + midRz * side * barOff,
+            0.78,
+            12,
+            segLen + 0.6,
+            segYaw,
+          );
+        }
+      }
+    }
+
+    const slabMesh = new Mesh('bridgeSlab', scene);
+    slabMesh.parent = bridgeGroup;
+    const slabNormals: number[] = [];
+    VertexData.ComputeNormals(slabPos, slabIdx, slabNormals, { useRightHandedSystem: true });
+    const slabVd = new VertexData();
+    slabVd.positions = slabPos;
+    slabVd.normals = slabNormals;
+    slabVd.indices = slabIdx;
+    slabVd.applyToMesh(slabMesh, false);
+    const slabMat = concreteMat.clone('bridgeSlabMat');
+    slabMat.backFaceCulling = false;
+    slabMesh.material = slabMat;
+    slabMesh.receiveShadows = true;
+
+    const cableBase = MeshBuilder.CreateCylinder('bridgeCables', { diameter: 0.12, height: 1, tessellation: 6 }, scene);
+    cableBase.material = steelMat;
+    applyThinInstances(cableBase, cableInstances);
+
+    const strutBase = MeshBuilder.CreateBox(
+      'bridgeStruts',
+      { width: (halfW + 1.25) * 2, height: 0.4, depth: 0.4 },
+      scene,
+    );
+    strutBase.material = steelMat;
+    applyThinInstances(strutBase, strutInstances);
+
+    const beaconBase = MeshBuilder.CreateBox('bridgeBeacons', { width: 1.8, height: 0.22, depth: 0.26 }, scene);
+    beaconBase.material = bridgeAmberMat;
+    applyThinInstances(beaconBase, beaconInstances);
+
+    const archMat = new PBRMaterial('bridgeArchMat', scene);
+    archMat.albedoColor = Color3.FromHexString('#b91c1c');
+    archMat.roughness = 0.32;
+    archMat.metallic = 0.65;
+
+    const buildTube = (name: string, curvePts: Vector3[], radius: number, mat: PBRMaterial) => {
+      const catmull = Curve3.CreateCatmullRomSpline(curvePts, 3, false);
+      const tube = MeshBuilder.CreateTube(
+        name,
+        { path: catmull.getPoints(), radius, tessellation: 8, updatable: false },
+        scene,
+      );
+      tube.parent = bridgeGroup;
+      tube.material = mat;
+      return tube;
+    };
+
+    const archLMesh = buildTube('archL', archPtsL, 0.46, archMat);
+    const archRMesh = buildTube('archR', archPtsR, 0.46, archMat);
+    const deckBarLMesh = buildTube('deckBarL', deckBarL, 0.28, concreteMat);
+    const deckBarRMesh = buildTube('deckBarR', deckBarR, 0.28, concreteMat);
+    const archMerged = mergeStaticGroup('bridgeArches', [archLMesh, archRMesh], worldRoot, {
+      receiveShadows: true,
+      castShadows: true,
+    });
+    const deckMerged = mergeStaticGroup('bridgeDeckBars', [deckBarLMesh, deckBarRMesh], worldRoot, {
+      receiveShadows: true,
+      castShadows: true,
+    });
+    const bridgeMid = spine[Math.floor(spine.length / 2)] ?? spine[0];
+    if (bridgeMid) {
+      registerShadowZone(
+        bridgeMid.x,
+        bridgeMid.z,
+        155,
+        [cableBase, strutBase, archMerged, deckMerged],
+        true,
+      );
+    }
+  }
+
+  // 8. Low-Poly Blender Space-Frame Lattice Start/Finish Gantry & Sector Gantries
+  const gantryContainerPromise = loadGlbAssetContainer(`${ASSET_MODELS_DIR}start_gantry.glb`, scene);
+
+  const startPodMats: PBRMaterial[] = [];
+  let startSigRedMat: PBRMaterial | null = null;
+  let startSigGreenMat: PBRMaterial | null = null;
+  let startSignalLight: PointLight | null = null;
+  let towerLedTex: DynamicTexture | null = null;
+  let startChronoTex: DynamicTexture | null = null;
+  let lastStartChronoStr = '00:00.00';
+  interface ScoreboardTracker {
+    tex: DynamicTexture;
+    title: string;
+    accent: string;
+    x: number;
+    z: number;
+    lastDrawMs: number;
+    lastPhase: GantryStartPhase | '';
+    lastLitRed: number;
+    lastGreen: boolean;
+    lastLap: number;
+    lastPos: number;
+    lastFinished: boolean;
+  }
+  const sectorScoreboards: Array<ScoreboardTracker> = [];
+
+  let lastLightPhase: GantryStartPhase | '' = '';
+  let lastLightLitRed = -1;
+  let lastLightIsGreen = false;
+  let lastScreenPhase: GantryStartPhase | '' = '';
+  let lastScreenLitRed = -1;
+  let lastScreenIsGreen = false;
+  let lastScreenLap = -1;
+  let lastScreenPos = -1;
+  let lastScreenFinished = false;
+  let lastScreenChronoBucket = -1;
+  let lastScreenDrawMs = 0;
+  let trackedPlayerX = 0;
+  let trackedPlayerZ = 0;
+  let pitLightsEnabled = true;
+
+  const defaultGantryTelemetry: GantryTelemetryState = {
+    phase: 'ready',
+    litRedCount: 0,
+    isGreen: false,
+    lapTimeMs: 0,
+    totalRaceMs: 0,
+    bestLapMs: null,
+    lap: 1,
+    totalLaps: 3,
+    position: 1,
+    totalRacers: 5,
+    speedKmh: 0,
+    raceFinished: false,
+  };
+  const gantryStateBuf: GantryTelemetryState = { ...defaultGantryTelemetry };
+
+  const applyStartGantryState = (
+    phase: GantryStartPhase,
+    litRedCount: number,
+    isGreen: boolean,
+    telemetry?: Partial<GantryTelemetryState>,
+  ) => {
+    const lightChanged =
+      phase !== lastLightPhase || litRedCount !== lastLightLitRed || isGreen !== lastLightIsGreen;
+
+    if (lightChanged) {
+      lastLightPhase = phase;
+      lastLightLitRed = litRedCount;
+      lastLightIsGreen = isGreen;
+
+      for (let idx = 0; idx < startPodMats.length; idx++) {
+        const m = startPodMats[idx];
+        if (phase === 'countdown' && idx < litRedCount) {
+          m.albedoColor = Color3.FromHexString('#ff2020');
+          m.emissiveColor = Color3.FromHexString('#ff1414');
+          m.emissiveIntensity = 5.4;
+        } else if (phase === 'racing' && isGreen) {
+          m.albedoColor = Color3.FromHexString('#22ff66');
+          m.emissiveColor = Color3.FromHexString('#10ff60');
+          m.emissiveIntensity = 5.6;
+        } else if (phase === 'ready') {
+          m.albedoColor = Color3.FromHexString('#1e2028');
+          m.emissiveColor = Color3.FromHexString('#5c1212');
+          m.emissiveIntensity = 0.22;
+        } else {
+          m.albedoColor = Color3.FromHexString('#16181f');
+          m.emissiveColor = Color3.FromHexString('#090b10');
+          m.emissiveIntensity = 0.06;
+        }
+      }
+
+      if (startSigRedMat) {
+        if (phase === 'countdown') {
+          startSigRedMat.emissiveColor = Color3.FromHexString('#ff1e1e');
+          startSigRedMat.emissiveIntensity = 5.0;
+        } else if (phase === 'ready') {
+          startSigRedMat.emissiveColor = Color3.FromHexString('#b91c1c');
+          startSigRedMat.emissiveIntensity = 0.9;
+        } else {
+          startSigRedMat.emissiveColor = Color3.FromHexString('#2a0b0b');
+          startSigRedMat.emissiveIntensity = 0.08;
+        }
+      }
+
+      if (startSigGreenMat) {
+        if (phase === 'racing') {
+          startSigGreenMat.emissiveColor = Color3.FromHexString('#14ff66');
+          startSigGreenMat.emissiveIntensity = isGreen ? 5.4 : 1.6;
+        } else {
+          startSigGreenMat.emissiveColor = Color3.FromHexString('#092413');
+          startSigGreenMat.emissiveIntensity = 0.08;
+        }
+      }
+
+      if (startSignalLight && !isSoftwareGl) {
+        const nearStart =
+          Math.abs(trackedPlayerX) < 90 && Math.abs(trackedPlayerZ - 24) < 110;
+        if (phase === 'countdown' && nearStart) {
+          startSignalLight.setEnabled(true);
+          startSignalLight.diffuse = Color3.FromHexString('#ff2a2a');
+          startSignalLight.specular = Color3.FromHexString('#ff3b3b');
+          startSignalLight.intensity = 10 + litRedCount * 7.5;
+        } else if (phase === 'racing' && isGreen && nearStart) {
+          startSignalLight.setEnabled(true);
+          startSignalLight.diffuse = Color3.FromHexString('#22ff66');
+          startSignalLight.specular = Color3.FromHexString('#4ade80');
+          startSignalLight.intensity = 46;
+        } else {
+          startSignalLight.setEnabled(false);
+        }
+      }
+    }
+
+    gantryStateBuf.phase = phase;
+    gantryStateBuf.litRedCount = litRedCount;
+    gantryStateBuf.isGreen = isGreen;
+    gantryStateBuf.lapTimeMs = telemetry?.lapTimeMs ?? defaultGantryTelemetry.lapTimeMs;
+    gantryStateBuf.totalRaceMs = telemetry?.totalRaceMs ?? defaultGantryTelemetry.totalRaceMs;
+    gantryStateBuf.bestLapMs = telemetry?.bestLapMs !== undefined ? telemetry.bestLapMs : defaultGantryTelemetry.bestLapMs;
+    gantryStateBuf.lap = telemetry?.lap ?? defaultGantryTelemetry.lap;
+    gantryStateBuf.totalLaps = telemetry?.totalLaps ?? defaultGantryTelemetry.totalLaps;
+    gantryStateBuf.position = telemetry?.position ?? defaultGantryTelemetry.position;
+    gantryStateBuf.totalRacers = telemetry?.totalRacers ?? defaultGantryTelemetry.totalRacers;
+    gantryStateBuf.speedKmh = telemetry?.speedKmh ?? defaultGantryTelemetry.speedKmh;
+    gantryStateBuf.raceFinished = telemetry?.raceFinished ?? defaultGantryTelemetry.raceFinished;
+
+    const chronoBucket = phase === 'racing' ? Math.floor(gantryStateBuf.lapTimeMs / 100) : 0;
+    const screenMetaChanged =
+      phase !== lastScreenPhase ||
+      litRedCount !== lastScreenLitRed ||
+      isGreen !== lastScreenIsGreen ||
+      gantryStateBuf.lap !== lastScreenLap ||
+      gantryStateBuf.position !== lastScreenPos ||
+      gantryStateBuf.raceFinished !== lastScreenFinished;
+    const screenChanged = screenMetaChanged || chronoBucket !== lastScreenChronoBucket;
+
+    if (!screenChanged && !lightChanged) return;
+    const nowMs = performance.now();
+
+    if (towerLedTex && screenChanged) {
+      const tdX = trackedPlayerX - 15.5;
+      const tdZ = trackedPlayerZ + 4;
+      const nearTower = tdX * tdX + tdZ * tdZ < 175 * 175;
+      const towerInterval = nearTower ? 100 : 750;
+      if (lightChanged || gantryStateBuf.raceFinished || nowMs - lastScreenDrawMs >= towerInterval) {
+        lastScreenPhase = phase;
+        lastScreenLitRed = litRedCount;
+        lastScreenIsGreen = isGreen;
+        lastScreenLap = gantryStateBuf.lap;
+        lastScreenPos = gantryStateBuf.position;
+        lastScreenFinished = gantryStateBuf.raceFinished;
+        lastScreenChronoBucket = chronoBucket;
+        lastScreenDrawMs = nowMs;
+        drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', gantryStateBuf, '#38bdf8');
+      }
+    }
+
+    for (let i = 0; i < sectorScoreboards.length; i++) {
+      const sb = sectorScoreboards[i];
+      const sbMetaChanged =
+        phase !== sb.lastPhase ||
+        litRedCount !== sb.lastLitRed ||
+        isGreen !== sb.lastGreen ||
+        gantryStateBuf.lap !== sb.lastLap ||
+        gantryStateBuf.position !== sb.lastPos ||
+        gantryStateBuf.raceFinished !== sb.lastFinished;
+      if (!lightChanged && !gantryStateBuf.raceFinished && !sbMetaChanged) continue;
+      const sdx = trackedPlayerX - sb.x;
+      const sdz = trackedPlayerZ - sb.z;
+      const nearSector = sdx * sdx + sdz * sdz < 175 * 175;
+      const sectorInterval = nearSector ? 160 : 900;
+      if (lightChanged || gantryStateBuf.raceFinished || nowMs - sb.lastDrawMs >= sectorInterval) {
+        sb.lastPhase = phase;
+        sb.lastLitRed = litRedCount;
+        sb.lastGreen = isGreen;
+        sb.lastLap = gantryStateBuf.lap;
+        sb.lastPos = gantryStateBuf.position;
+        sb.lastFinished = gantryStateBuf.raceFinished;
+        sb.lastDrawMs = nowMs;
+        drawTimingScoreboard(sb.tex, sb.title, gantryStateBuf, sb.accent);
+      }
+    }
+  };
+
+  const setStartChronoTimeMs = (elapsedMs: number) => {
+    if (!startChronoTex) return;
+    const formatted = formatChronoMs(elapsedMs);
+    if (formatted === lastStartChronoStr) return;
+    lastStartChronoStr = formatted;
+    drawStartChronoPanel(startChronoTex, formatted);
+  };
+
+  const buildGantry = (
+    name: string,
+    x: number,
+    z: number,
+    rotY: number,
+    title: string,
+    _subtitle: string,
+    bg: string,
+    isStartFinish = false,
+  ) => {
+    const g = new TransformNode(name, scene);
+    g.parent = worldRoot;
+    const gy = groundHeightAt(x, z);
+    g.position.set(x, gy, z);
+    g.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
+
+    // Pillar Havok static colliders matching Blender tower positions (x = +/-9.2m)
+    for (const sx of [-9.2, 9.2]) {
+      addCylCol(
+        `${name}_colPhys_${sx}`,
+        x + sx * Math.cos(rotY),
+        gy + 3.8,
+        z - sx * Math.sin(rotY),
+        0.55,
+        8.2,
+      );
+    }
+
+    gantryContainerPromise
+      .then((container) => {
+        const inst = container.instantiateModelsToScene((srcName) => `${name}_${srcName}`, false);
+        const root = inst.rootNodes[0] as TransformNode | undefined;
+        if (root) {
+          root.parent = g;
+          root.position.set(0, 0, 0);
+          const gantryMeshes: Mesh[] = [];
+          for (const m of root.getChildMeshes()) {
+            if (
+              m.name.includes('Gantry_LEDs') ||
+              m.material?.name?.includes('Gantry_LED') ||
+              m.name.includes('Gantry_Panel') ||
+              m.material?.name?.includes('Gantry_Panel')
+            ) {
+              m.isVisible = false;
+              m.setEnabled(false);
+              continue;
+            }
+            if (m instanceof Mesh) {
+              if (m.name.includes('Gantry_DarkSteel') || m.name.includes('Gantry_Steel')) {
+                if (m.geometry) {
+                  m.geometry.copy(`${name}_${m.name}_uniq`).applyToMesh(m);
+                }
+                g.computeWorldMatrix(true);
+                m.computeWorldMatrix(true);
+                const toGantryLocal = m.getWorldMatrix().multiply(Matrix.Invert(g.getWorldMatrix()));
+                const positions = m.getVerticesData(VertexBuffer.PositionKind);
+                const indices = m.getIndices();
+                if (positions && indices && indices.length >= 3) {
+                  const v0 = new Vector3();
+                  const v1 = new Vector3();
+                  const v2 = new Vector3();
+                  const filteredIndices: number[] = [];
+                  for (let idx = 0; idx + 2 < indices.length; idx += 3) {
+                    const i0 = indices[idx];
+                    const i1 = indices[idx + 1];
+                    const i2 = indices[idx + 2];
+                    v0.set(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
+                    v1.set(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
+                    v2.set(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
+                    Vector3.TransformCoordinatesToRef(v0, toGantryLocal, v0);
+                    Vector3.TransformCoordinatesToRef(v1, toGantryLocal, v1);
+                    Vector3.TransformCoordinatesToRef(v2, toGantryLocal, v2);
+                    const cx = (v0.x + v1.x + v2.x) / 3;
+                    const cy = (v0.y + v1.y + v2.y) / 3;
+                    // On start gantry remove flanking LeftTimer & RightTimer housings; on sector gantries remove all 3 static timer housings
+                    const stripTimerBox = isStartFinish
+                      ? cy < 6.66 && Math.abs(cx) > 2.48 && Math.abs(cx) < 8.4
+                      : cy < 6.66 && Math.abs(cx) < 8.4;
+                    if (stripTimerBox) {
+                      continue;
+                    }
+                    filteredIndices.push(i0, i1, i2);
+                  }
+                  m.setIndices(filteredIndices, null, false);
+                  m.refreshBoundingInfo();
+                }
+              }
+              gantryMeshes.push(m);
+            }
+            m.receiveShadows = true;
+            if (m.material && 'maxSimultaneousLights' in m.material) {
+              (m.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
+            }
+            if (m.material instanceof PBRMaterial) {
+              if (m.name.includes('SigRed')) {
+                const cloned = m.material.clone(`${name}_SigRedMat`);
+                m.material = cloned;
+                if (isStartFinish) {
+                  startSigRedMat = cloned;
+                } else {
+                  cloned.emissiveColor = Color3.FromHexString('#261212');
+                  cloned.emissiveIntensity = 0.15;
+                }
+              } else if (m.name.includes('SigGreen')) {
+                const cloned = m.material.clone(`${name}_SigGreenMat`);
+                m.material = cloned;
+                if (isStartFinish) {
+                  startSigGreenMat = cloned;
+                } else {
+                  cloned.emissiveColor = Color3.FromHexString('#14532d');
+                  cloned.emissiveIntensity = 0.8;
+                }
+              }
+            }
+          }
+          aplicarEstiloLowPoly(gantryMeshes, {
+            isCarro: false,
+            gerarSombra: true,
+            receberSombra: true,
+            shadowGenerator: null,
+            preserveEmissive: true,
+          });
+          for (const gm of gantryMeshes) {
+            if (gm.material && 'maxSimultaneousLights' in gm.material) {
+              (gm.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
+            }
+          }
+          const gantryCasters = consolidateGlbMeshesByMaterial(`${name}_glb`, gantryMeshes, worldRoot, {
+            receiveShadows: true,
+            castShadows: true,
+          });
+          registerShadowZone(x, z, 90, gantryCasters, false);
+          if (isStartFinish) {
+            const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
+            const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
+            const prevGreen = lastLightIsGreen;
+            lastLightPhase = '';
+            lastScreenPhase = '';
+            applyStartGantryState(prevPhase, prevLit, prevGreen, gantryStateBuf);
+          }
+          freezeStaticSubtree(g, { freezeMaterials: !isStartFinish, freezeBounds: true });
+        }
+      })
+      .catch((err) => {
+        if (!scene.isDisposed) {
+          console.error(`Failed to load start_gantry.glb for ${name}:`, err);
+        }
+      });
+
+    if (isStartFinish) {
+      // Top centered race banner inside SponsorFrame (y = 7.45) using upright CreateBox F/B orientation
+      const bannerTex = new DynamicTexture(`${name}_bannerTex`, { width: 512, height: 160 }, scene, false);
+      bannerTex.anisotropicFilteringLevel = maxAniso;
+      drawStartBannerPanel(bannerTex, title, _subtitle, bg);
+
+      const bannerMat = new PBRMaterial(`${name}_bannerMat`, scene);
+      bannerMat.albedoTexture = bannerTex;
+      bannerMat.emissiveTexture = bannerTex;
+      bannerMat.emissiveColor = new Color3(0.55, 0.55, 0.55);
+      bannerMat.roughness = 0.42;
+      bannerMat.metallic = 0.06;
+
+      const bannerF = MeshBuilder.CreateBox(`${name}_bannerF`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      bannerF.parent = g;
+      bannerF.position.set(0, 7.45, 0.56);
+      bannerF.material = bannerMat;
+
+      const bannerB = MeshBuilder.CreateBox(`${name}_bannerB`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      bannerB.parent = g;
+      bannerB.position.set(0, 7.45, -0.56);
+      bannerB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      bannerB.material = bannerMat;
+      mergeStaticGroup(`${name}_banners`, [bannerF, bannerB], worldRoot, { receiveShadows: false });
+
+      // Single centered digital chronometer panel (MM:SS.cc) replacing the 3 split displays (00 0:00 00)
+      startChronoTex = new DynamicTexture(
+        `${name}_chronoTex`,
+        { width: 512, height: 160 },
+        scene,
+        false,
+      );
+      startChronoTex.anisotropicFilteringLevel = maxAniso;
+      lastStartChronoStr = '00:00.00';
+      drawStartChronoPanel(startChronoTex, '00:00.00');
+
+      const chronoMat = new PBRMaterial(`${name}_chronoMat`, scene);
+      chronoMat.albedoTexture = startChronoTex;
+      chronoMat.emissiveTexture = startChronoTex;
+      chronoMat.emissiveColor = new Color3(0.92, 0.92, 0.92);
+      chronoMat.emissiveIntensity = 1.25;
+      chronoMat.roughness = 0.34;
+      chronoMat.metallic = 0.05;
+
+      const chronoScreenF = MeshBuilder.CreateBox(
+        `${name}_chronoF`,
+        { width: 4.44, height: 1.42, depth: 0.08 },
+        scene,
+      );
+      chronoScreenF.parent = g;
+      chronoScreenF.position.set(0, 5.82, 0.265);
+      chronoScreenF.material = chronoMat;
+
+      const chronoScreenB = MeshBuilder.CreateBox(
+        `${name}_chronoB`,
+        { width: 4.44, height: 1.42, depth: 0.08 },
+        scene,
+      );
+      chronoScreenB.parent = g;
+      chronoScreenB.position.set(0, 5.82, -0.265);
+      chronoScreenB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      chronoScreenB.material = chronoMat;
+      mergeStaticGroup(`${name}_chronoFB`, [chronoScreenF, chronoScreenB], worldRoot, {
+        receiveShadows: false,
+      });
+
+      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the centered chronometer
+      const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
+      bridgeHousingMat.albedoColor = Color3.FromHexString('#090d16');
+      bridgeHousingMat.roughness = 0.78;
+      bridgeHousingMat.metallic = 0.14;
+      bridgeHousingMat.backFaceCulling = false;
+
+      const housingParts: Mesh[] = [];
+      const lightBarY = 4.34;
+      const lightBar = MeshBuilder.CreateBox(
+        `${name}_lightBar`,
+        { width: 6.1, height: 0.94, depth: 0.38 },
+        scene,
+      );
+      lightBar.parent = g;
+      lightBar.position.set(0, lightBarY, -0.56);
+      lightBar.material = bridgeHousingMat;
+      housingParts.push(lightBar);
+
+      for (const hx of [-1.75, 1.75]) {
+        const hanger = MeshBuilder.CreateBox(
+          `${name}_lightHanger_${hx}`,
+          { width: 0.14, height: 0.28, depth: 0.28 },
+          scene,
+        );
+        hanger.parent = g;
+        hanger.position.set(hx, 4.88, -0.4);
+        hanger.material = bridgeHousingMat;
+        housingParts.push(hanger);
+      }
+
+      // Order left-to-right from the starting grid perspective (+X is screen left in RHS)
+      const podOffsets = [2.2, 1.1, 0, -1.1, -2.2];
+      for (let idx = 0; idx < podOffsets.length; idx++) {
+        const px = podOffsets[idx];
+        const visor = MeshBuilder.CreateCylinder(
+          `${name}_podVisor_${idx}`,
+          { diameter: 0.74, height: 0.34, tessellation: 18, cap: Mesh.NO_CAP },
+          scene,
+        );
+        visor.parent = g;
+        visor.position.set(px, lightBarY, -0.84);
+        visor.rotation.x = Math.PI * 0.5;
+        visor.material = bridgeHousingMat;
+        housingParts.push(visor);
+
+        const podMat = new PBRMaterial(`${name}_podMat_${idx}`, scene);
+        podMat.albedoColor = Color3.FromHexString('#1e2028');
+        podMat.emissiveColor = Color3.FromHexString('#5c1212');
+        podMat.emissiveIntensity = 0.22;
+        podMat.roughness = 0.18;
+        podMat.metallic = 0.05;
+        startPodMats.push(podMat);
+
+        const lens = MeshBuilder.CreateCylinder(
+          `${name}_podLens_${idx}`,
+          { diameter: 0.6, height: 0.14, tessellation: 18 },
+          scene,
+        );
+        lens.parent = g;
+        lens.position.set(px, lightBarY, -0.79);
+        lens.rotation.x = Math.PI * 0.5;
+        lens.material = podMat;
+      }
+      mergeStaticGroup(`${name}_lightBridgeHousing`, housingParts, worldRoot, {
+        receiveShadows: false,
+      });
+
+      if (!isSoftwareGl) {
+        startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY - 0.85, -2.5), scene);
+        startSignalLight.parent = g;
+        startSignalLight.range = 34;
+        startSignalLight.intensity = 0;
+        startSignalLight.setEnabled(false);
+      }
+
+      applyStartGantryState('ready', 0, false);
+    } else {
+      // Live functional sector timing & chronometer scoreboards across the circuit
+      const sectorTex = new DynamicTexture(`${name}_sectorTex`, { width: 512, height: 160 }, scene, false);
+      sectorTex.anisotropicFilteringLevel = maxAniso;
+      const accent = bg === '#14532d' ? '#4ade80' : bg === '#7c2d12' ? '#fb923c' : '#38bdf8';
+      drawTimingScoreboard(sectorTex, title, defaultGantryTelemetry, accent);
+      sectorScoreboards.push({
+        tex: sectorTex,
+        title,
+        accent,
+        x,
+        z,
+        lastDrawMs: 0,
+        lastPhase: '',
+        lastLitRed: -1,
+        lastGreen: false,
+        lastLap: -1,
+        lastPos: -1,
+        lastFinished: false,
+      });
+
+      const signMat = new PBRMaterial(`${name}_signMat`, scene);
+      signMat.albedoTexture = sectorTex;
+      signMat.emissiveTexture = sectorTex;
+      signMat.emissiveColor = new Color3(0.75, 0.75, 0.75);
+      signMat.roughness = 0.34;
+      signMat.metallic = 0.06;
+
+      const signF = MeshBuilder.CreateBox(`${name}_signF`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
+      signF.parent = g;
+      signF.position.set(0, 7.45, 0.58);
+      signF.material = signMat;
+
+      const signB = MeshBuilder.CreateBox(`${name}_signB`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
+      signB.parent = g;
+      signB.position.set(0, 7.45, -0.58);
+      signB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+      signB.material = signMat;
+      mergeStaticGroup(`${name}_signFB`, [signF, signB], worldRoot, { receiveShadows: false });
+    }
+  };
+
+  const findNearestCurvePose = (targetX: number, targetZ: number) => {
+    let bestT = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < 400; i++) {
+      const t = i / 400;
+      const pt = getCurvePointAt(t);
+      const d = Math.hypot(pt.x - targetX, pt.z - targetZ);
+      if (d < bestDist) {
+        bestDist = d;
+        bestT = t;
+      }
+    }
+    const p = getCurvePointAt(bestT);
+    const tan = getCurveTangentAt(bestT);
+    return { t: bestT, x: p.x, z: p.z, yaw: Math.atan2(tan.x, tan.z), tan };
+  };
+
+  buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', 'LARGADA · CIRCUITO 3.7 KM', '#7f1d1d', true);
+  const summitPose = findNearestCurvePose(235, 505);
+  buildGantry('gantrySummit', summitPose.x, summitPose.z, summitPose.yaw, 'SERRA DO CANYON', 'SWITCHBACKS · ALTITUDE 720m', '#14532d');
+  const southPose = findNearestCurvePose(22, -428);
+  buildGantry('gantrySouth', southPose.x, southPose.z, southPose.yaw, 'CURVAS DO SUL', 'TRECHO TÉCNICO · RETORNO', '#7c2d12');
+
+  const northBridgeSample = spine.length > 0 ? spine[spine.length - 1] : null;
+  if (northBridgeSample) {
+    buildGantry('gantryBridge', northBridgeSample.x, northBridgeSample.z, Math.atan2(northBridgeSample.tanX, northBridgeSample.tanZ), 'PONTE DA BAÍA', 'VIA COSTEIRA SUL', '#1e3a8a');
+  }
+
+  // 8b. Checkered Start/Finish Line & Grid Markings
+  const checkerMat = new PBRMaterial('checkerMat', scene);
+  checkerMat.albedoTexture = createCheckeredLineTexture(scene, maxAniso);
+  checkerMat.roughness = 0.58;
+  checkerMat.metallic = 0.05;
+  checkerMat.backFaceCulling = false;
+  checkerMat.zOffset = -3;
+
+  const finishStrip = MeshBuilder.CreateGround(
+    'finishStrip',
+    { width: ROAD_WIDTH - 0.4, height: 2.8, subdivisions: 1 },
+    scene,
+  );
+  finishStrip.parent = worldRoot;
+  finishStrip.position.set(0, groundHeightAt(0, 24) + 0.048, 24);
+  finishStrip.material = checkerMat;
+  finishStrip.receiveShadows = true;
+
+  const gridLineMat = new PBRMaterial('gridLineMat', scene);
+  gridLineMat.albedoColor = Color3.FromHexString('#e2e8f0');
+  gridLineMat.roughness = 0.6;
+  gridLineMat.metallic = 0.05;
+  gridLineMat.zOffset = -3;
+
+  const gridBarMeshes: Mesh[] = [];
+  for (const [gx, gz] of [
+    [-3.2, 15.2],
+    [3.2, 12.7],
+    [0, 2.7],
+    [-3.2, -3.8],
+    [3.2, -6.3],
+  ] as Array<[number, number]>) {
+    const boxBar = MeshBuilder.CreateGround(
+      `gridBar_${gx}_${gz}`,
+      { width: 2.6, height: 0.16, subdivisions: 1 },
+      scene,
+    );
+    boxBar.parent = worldRoot;
+    boxBar.position.set(gx, groundHeightAt(gx, gz) + 0.048, gz);
+    boxBar.material = gridLineMat;
+    gridBarMeshes.push(boxBar);
+  }
+  mergeStaticGroup('gridBars', gridBarMeshes, worldRoot, { receiveShadows: false });
+
+  // 8c. Low-Poly Trackside Grandstand Stadiums (Thin Instanced) generated via Blender CLI
+  const grandstandTransforms: Array<{ pos: Vector3; yaw: number }> = [
+    { pos: new Vector3(18.5, groundHeightAt(18.5, 22), 22), yaw: Math.PI * 0.5 },
+    { pos: new Vector3(-23.5, groundHeightAt(-23.5, 12), 12), yaw: -Math.PI * 0.5 },
+  ];
+
+  const loadGrandstandThinPart = (
+    prefix: string,
+    fileName: string,
+    options: {
+      localPos?: Vector3;
+      localYaw?: number;
+      shadowGen?: ShadowGenerator | null;
+      onMeshesReady?: (meshes: AbstractMesh[]) => void;
+    },
+  ) => {
+    importGlbMeshes(ASSET_MODELS_DIR, fileName, scene)
+      .then((result) => {
+        const rootMesh = result.meshes[0];
+        if (!rootMesh) return;
+        const tempOrigin = new TransformNode(`${prefix}Origin`, scene);
+        const holder = new TransformNode(`${prefix}Holder`, scene);
+        holder.parent = tempOrigin;
+        if (options.localPos) {
+          holder.position.copyFrom(options.localPos);
+        }
+        if (options.localYaw) {
+          holder.rotationQuaternion = Quaternion.RotationYawPitchRoll(options.localYaw, 0, 0);
+        }
+        rootMesh.parent = holder;
+        rootMesh.position.set(0, 0, 0);
+
+        for (const m of result.meshes) {
+          if (m.material && 'maxSimultaneousLights' in m.material) {
+            (m.material as any).maxSimultaneousLights = 4;
+          }
+        }
+        aplicarEstiloLowPoly(result.meshes, {
+          isCarro: false,
+          gerarSombra: true,
+          receberSombra: true,
+          shadowGenerator: options.shadowGen ?? null,
+        });
+        options.onMeshesReady?.(result.meshes);
+
+        tempOrigin.computeWorldMatrix(true);
+        holder.computeWorldMatrix(true);
+        const consolidated = consolidateGlbMeshesByMaterial(prefix, result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: true,
+          shadowGenerator: options.shadowGen ?? null,
+        });
+
+        const thinMeshes = new Set<Mesh>(consolidated);
+        for (const raw of result.meshes) {
+          if (
+            raw instanceof Mesh &&
+            !raw.isDisposed() &&
+            raw.isEnabled() &&
+            raw.isVisible &&
+            raw.getTotalVertices() > 0 &&
+            !raw.skeleton
+          ) {
+            thinMeshes.add(raw);
+          }
+        }
+
+        for (const m of thinMeshes) {
+          if (m.isDisposed()) continue;
+          if (m.parent !== worldRoot) {
+            m.computeWorldMatrix(true);
+            m.bakeTransformIntoVertices(m.computeWorldMatrix(true));
+            m.parent = worldRoot;
+            m.position.set(0, 0, 0);
+            m.rotationQuaternion = null;
+            m.rotation.set(0, 0, 0);
+            m.scaling.set(1, 1, 1);
+          }
+          m.isPickable = false;
+          m.receiveShadows = true;
+          m.doNotSyncBoundingInfo = false;
+          applyThinInstances(m, grandstandTransforms, true);
+          freezeStaticSubtree(m, { freezeMaterials: true, freezeBounds: false });
+        }
+
+        tempOrigin.dispose();
+      })
+      .catch((err) => {
+        if (!scene.isDisposed) {
+          console.error(`Failed to load ${fileName} from Blender:`, err);
+        }
+      });
+  };
+
+  loadGrandstandThinPart('grandstand', 'grandstand.glb', {});
+
+  // Low-poly faceted 30m Jersey concrete safety barrier generated via Blender CLI
+  loadGrandstandThinPart('gsBarrier', 'grandstand_jersey_barrier.glb', {
+    localPos: new Vector3(0, 0.02, -5.7),
+    localYaw: Math.PI / 2,
+    onMeshesReady: (meshes) => {
+      for (const m of meshes) {
+        if (m.name.includes('Body') && m.material instanceof PBRMaterial) {
+          m.material.albedoColor = Color3.FromHexString('#c7beb4');
+          m.material.roughness = 0.92;
+          m.material.metallic = 0.0;
+        }
+      }
+    },
+  });
+
+  // Low-poly 3D diamond-lattice debris catch-fence generated via Blender CLI
+  loadGrandstandThinPart('gsFence', 'grandstand_fence.glb', {
+    localPos: new Vector3(0, 1.07, -5.7),
+    localYaw: Math.PI / 2,
+    shadowGen: shadowGenerator,
+  });
+
+  addBoxCol('grandstandCol', 18.5, groundHeightAt(18.5, 22) + 3, 22, 32.2, 9, 11.2, Math.PI * 0.5);
+  addBoxCol('grandstandWestCol', -23.5, groundHeightAt(-23.5, 12) + 3, 12, 32.2, 9, 11.2, -Math.PI * 0.5);
+
+  // 8d. Architectural 3-Level Race Control Tower
+  const tower = new TransformNode('ControlTower', scene);
+  tower.parent = worldRoot;
+  const towerY = groundHeightAt(15.5, -4);
+  tower.position.set(15.5, towerY, -4);
+  tower.rotationQuaternion = Quaternion.RotationYawPitchRoll(-Math.PI * 0.5, 0, 0);
+
+  // Level 1: Reinforced concrete plinth & entrance foyer
+  const towerPlinth = MeshBuilder.CreateBox('towerPlinth', { width: 5.4, height: 2.2, depth: 5.4 }, scene);
+  towerPlinth.parent = tower;
+  towerPlinth.position.set(0, 1.1, 0);
+  towerPlinth.material = concreteMat;
+
+  // Glass entrance doors with aluminum frame
+  const doorMat = new PBRMaterial('towerDoorMat', scene);
+  doorMat.albedoColor = Color3.FromHexString('#38bdf8');
+  doorMat.roughness = 0.12;
+  doorMat.metallic = 0.7;
+  const towerDoor = MeshBuilder.CreateBox('towerDoor', { width: 1.8, height: 1.8, depth: 0.12 }, scene);
+  towerDoor.parent = tower;
+  towerDoor.position.set(0, 1.1, -2.75);
+  towerDoor.material = doorMat;
+
+  // Level 2: Media & Steward Gallery with Cantilevered Catwalk
+  const towerShaft = MeshBuilder.CreateBox('towerShaft', { width: 3.4, height: 6.4, depth: 3.4 }, scene);
+  towerShaft.parent = tower;
+  towerShaft.position.set(0, 5.4, 0);
+  towerShaft.material = steelMat;
+
+  const catwalk = MeshBuilder.CreateBox('towerCatwalk', { width: 5.2, height: 0.22, depth: 5.2 }, scene);
+  catwalk.parent = tower;
+  catwalk.position.set(0, 7.8, 0);
+  catwalk.material = steelMat;
+  mergeStaticGroup('towerSteelFrame', [towerShaft, catwalk], worldRoot, { receiveShadows: false });
+
+  // Catwalk yellow safety railing
+  const towerRails: Mesh[] = [];
+  for (const s of [-2.45, 2.45]) {
+    const railZ = MeshBuilder.CreateBox(`towerRailZ_${s}`, { width: 5.1, height: 0.95, depth: 0.08 }, scene);
+    railZ.parent = tower;
+    railZ.position.set(0, 8.35, s);
+    railZ.material = yellowSafetyMat;
+    towerRails.push(railZ);
+
+    const railX = MeshBuilder.CreateBox(`towerRailX_${s}`, { width: 0.08, height: 0.95, depth: 5.1 }, scene);
+    railX.parent = tower;
+    railX.position.set(s, 8.35, 0);
+    railX.material = yellowSafetyMat;
+    towerRails.push(railX);
+  }
+  mergeStaticGroup('towerSafetyRails', towerRails, worldRoot, { receiveShadows: false });
+
+  // Level 3: Panoramic Hexagonal Observation Bridge with Outward-Angled Tinted Glass
+  const boothCore = MeshBuilder.CreateCylinder(
+    'boothCore',
+    { diameterTop: 5.8, diameterBottom: 5.0, height: 2.8, tessellation: 8 },
+    scene,
+  );
+  boothCore.parent = tower;
+  boothCore.position.set(0, 9.8, 0);
+  boothCore.material = darkGlassMat;
+
+  // Architectural overhanging sun-visor roof
+  const towerRoof = MeshBuilder.CreateCylinder(
+    'towerRoof',
+    { diameterTop: 6.4, diameterBottom: 6.0, height: 0.45, tessellation: 8 },
+    scene,
+  );
+  towerRoof.parent = tower;
+  towerRoof.position.set(0, 11.4, 0);
+  towerRoof.material = redTrimMat;
+
+  // Communications Mast, Satellite Dish & Aeronautical Beacons
+  const towerMast = MeshBuilder.CreateCylinder(
+    'towerMast',
+    { diameterTop: 0.12, diameterBottom: 0.26, height: 4.5, tessellation: 8 },
+    scene,
+  );
+  towerMast.parent = tower;
+  towerMast.position.set(0, 13.6, 0);
+  towerMast.material = aluminumMat;
+
+  // Circular microwave satellite dish
+  const dish = MeshBuilder.CreateCylinder(
+    'towerDish',
+    { diameterTop: 1.4, diameterBottom: 1.2, height: 0.25, tessellation: 12 },
+    scene,
+  );
+  dish.bakeTransformIntoVertices(Matrix.RotationX(Math.PI * 0.35));
+  dish.parent = tower;
+  dish.position.set(0.65, 12.8, 0.4);
+  dish.material = aluminumMat;
+  mergeStaticGroup('towerMastAndDish', [towerMast, dish], worldRoot, { receiveShadows: false });
+
+  // Dual flashing hazard beacons
+  const towerBeaconL = MeshBuilder.CreateSphere('towerBeaconL', { diameter: 0.42, segments: 8 }, scene);
+  towerBeaconL.parent = tower;
+  towerBeaconL.position.set(-0.35, 15.8, 0);
+  towerBeaconL.material = bridgeAmberMat;
+
+  const towerBeaconR = MeshBuilder.CreateSphere('towerBeaconR', { diameter: 0.42, segments: 8 }, scene);
+  towerBeaconR.parent = tower;
+  towerBeaconR.position.set(0.35, 15.8, 0);
+  towerBeaconR.material = redBeaconMat;
+
+  // Live digital LED timing scoreboards on the Control Tower (facing the track & approaching pit straight)
+  towerLedTex = new DynamicTexture('towerLedTex', { width: 512, height: 160 }, scene, false);
+  towerLedTex.anisotropicFilteringLevel = maxAniso;
+  drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', defaultGantryTelemetry, '#38bdf8');
+  const towerSignMat = new PBRMaterial('towerSignMat', scene);
+  towerSignMat.albedoTexture = towerLedTex;
+  towerSignMat.emissiveTexture = towerLedTex;
+  towerSignMat.emissiveColor = new Color3(0.75, 0.75, 0.75);
+  towerSignMat.roughness = 0.30;
+
+  const towerSignTrack = MeshBuilder.CreateBox('towerSign', { width: 4.8, height: 1.55, depth: 0.22 }, scene);
+  towerSignTrack.parent = tower;
+  towerSignTrack.position.set(0, 5.6, 1.82);
+  towerSignTrack.material = towerSignMat;
+
+  const towerSignApproach = MeshBuilder.CreateBox('towerSignApproach', { width: 4.8, height: 1.55, depth: 0.22 }, scene);
+  towerSignApproach.parent = tower;
+  towerSignApproach.position.set(-1.82, 5.6, 0);
+  towerSignApproach.rotationQuaternion = Quaternion.RotationYawPitchRoll(-Math.PI * 0.5, 0, 0);
+  towerSignApproach.material = towerSignMat;
+  mergeStaticGroup('towerSigns_signF', [towerSignTrack, towerSignApproach], worldRoot, {
+    receiveShadows: false,
+  });
+
+  addBoxCol('towerCol', 15.5, towerY + 3.5, -4, 5.4, 9, 5.4, -Math.PI * 0.5);
+
+  // 8e. Sponsor-Branded Pit Wall, Debris Catch-Fencing & Wrapped Tire Barriers
+  const pitWallY = groundHeightAt(9.4, 12);
+  const pitWall = MeshBuilder.CreateBox('pitWall', { width: 0.78, height: 1.15, depth: 62 }, scene);
+  pitWall.parent = worldRoot;
+  pitWall.position.set(9.4, pitWallY + 0.58, 12);
+  pitWall.material = concreteMat;
+  pitWall.receiveShadows = true;
+  addBoxCol('pitWallCol', 9.4, pitWallY + 2, 12, 0.9, 6, 62);
+
+  // Red safety wall top cap + continuous trackside sponsor fascia panels
+  const pitCap = MeshBuilder.CreateBox('pitCap', { width: 0.84, height: 0.1, depth: 62 }, scene);
+  pitCap.parent = pitWall;
+  pitCap.position.set(0, 0.62, 0);
+  pitCap.material = redTrimMat;
+
+  const pitWallSponsorMat = new PBRMaterial('pitWallSponsorMat', scene);
+  pitWallSponsorMat.albedoTexture = createCircuitSponsorStripTexture(scene, 'pitWallSponsorTex', maxAniso, 4);
+  pitWallSponsorMat.roughness = 0.44;
+  pitWallSponsorMat.metallic = 0.08;
+  pitWallSponsorMat.maxSimultaneousLights = 4;
+
+  const pitWallFaceUV = [
+    new Vector4(0, 0, 1, 1),
+    new Vector4(1, 1, 0, 0),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+    new Vector4(0, 0, 1, 1),
+  ];
+  const pitSponsorFascia = MeshBuilder.CreateBox(
+    'pitSponsorFascia',
+    { width: 61.6, height: 0.98, depth: 0.86, faceUV: pitWallFaceUV },
+    scene,
+  );
+  pitSponsorFascia.parent = pitWall;
+  pitSponsorFascia.position.set(0, 0.02, 0);
+  pitSponsorFascia.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
+  pitSponsorFascia.material = pitWallSponsorMat;
+  pitSponsorFascia.receiveShadows = true;
+  registerShadowZone(9.4, 12, 92, [pitWall], true);
+
+  // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall (leaning toward track -X)
+  importGlbMeshes(ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
+    .then((result) => {
+      const rootMesh = result.meshes[0];
+      if (rootMesh) {
+        const pitFenceHolder = new TransformNode('pitWall_fenceHolder', scene);
+        pitFenceHolder.parent = pitWall;
+        pitFenceHolder.position.set(0, 0.67, 0);
+        pitFenceHolder.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+        rootMesh.parent = pitFenceHolder;
+        rootMesh.position.set(0, 0, 0);
+        for (const m of result.meshes) {
+          if (m.material && 'maxSimultaneousLights' in m.material) {
+            (m.material as any).maxSimultaneousLights = 4;
+          }
+        }
+        aplicarEstiloLowPoly(result.meshes, {
+          isCarro: false,
+          gerarSombra: true,
+          receberSombra: true,
+          shadowGenerator,
+        });
+        consolidateGlbMeshesByMaterial('pitWallFence', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: true,
+          shadowGenerator,
+        });
+        freezeStaticSubtree(pitWall, { freezeMaterials: false, freezeBounds: true });
+      }
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load pit_wall_fence.glb from Blender:', err);
+      }
+    });
+
+  // West Pit-Entry Flanking Sponsor Walls & Catch Fences (keeping z = -14..20 open for pit entry!)
+  const westWallSegments: Array<{ name: string; zCenter: number; depth: number; uScale: number }> = [
+    { name: 'westPitWallSouth', zCenter: -18.2, depth: 8.2, uScale: 1 },
+    { name: 'westPitWallNorth', zCenter: 29.0, depth: 18.0, uScale: 2 },
+  ];
+  const pitSponsorMeshes: Mesh[] = [pitSponsorFascia];
+  const pitCapMeshes: Mesh[] = [pitCap];
+  for (const seg of westWallSegments) {
+    const wy = groundHeightAt(-10.8, seg.zCenter);
+    const wWallAnchor = new TransformNode(`${seg.name}_anchor`, scene);
+    wWallAnchor.parent = worldRoot;
+    wWallAnchor.position.set(-10.8, wy + 0.55, seg.zCenter);
+
+    const wWallU = seg.uScale / 4;
+    const wWallFaceUV = [
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(wWallU, 1, 0, 0),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+      new Vector4(0, 0, wWallU, 1),
+    ];
+    const wWall = MeshBuilder.CreateBox(
+      `${seg.name}_body`,
+      { width: seg.depth, height: 1.1, depth: 0.68, faceUV: wWallFaceUV },
+      scene,
+    );
+    wWall.parent = wWallAnchor;
+    wWall.position.set(0, 0, 0);
+    wWall.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
+    wWall.material = pitWallSponsorMat;
+    wWall.receiveShadows = true;
+    pitSponsorMeshes.push(wWall);
+
+    const wCap = MeshBuilder.CreateBox(`${seg.name}_cap`, { width: 0.74, height: 0.1, depth: seg.depth }, scene);
+    wCap.parent = wWallAnchor;
+    wCap.position.set(0, 0.6, 0);
+    wCap.material = redTrimMat;
+    pitCapMeshes.push(wCap);
+
+    const fenceModel = seg.name === 'westPitWallSouth' ? 'west_pit_fence_south.glb' : 'west_pit_fence_north.glb';
+    importGlbMeshes(ASSET_MODELS_DIR, fenceModel, scene)
+      .then((result) => {
+        const rootMesh = result.meshes[0];
+        if (rootMesh) {
+          const wFenceHolder = new TransformNode(`${seg.name}_fenceHolder`, scene);
+          wFenceHolder.parent = wWallAnchor;
+          wFenceHolder.position.set(0, 0.65, 0);
+          rootMesh.parent = wFenceHolder;
+          rootMesh.position.set(0, 0, 0);
+          for (const m of result.meshes) {
+            if (m.material && 'maxSimultaneousLights' in m.material) {
+              (m.material as any).maxSimultaneousLights = 4;
+            }
+          }
+          aplicarEstiloLowPoly(result.meshes, {
+            isCarro: false,
+            gerarSombra: false,
+            receberSombra: true,
+            shadowGenerator,
+          });
+          consolidateGlbMeshesByMaterial(seg.name, result.meshes, worldRoot, {
+            receiveShadows: true,
+            castShadows: false,
+            shadowGenerator,
+          });
+          freezeStaticSubtree(wFenceHolder, { freezeMaterials: false, freezeBounds: true });
+        }
+      })
+      .catch((err) => {
+        if (!scene.isDisposed) {
+          console.error(`Failed to load ${fenceModel} from Blender:`, err);
+        }
+      });
+  }
+  const pitSponsorMerged = mergeStaticGroup('pitSponsorWalls', pitSponsorMeshes, worldRoot, {
+    receiveShadows: true,
+    castShadows: false,
+  });
+  const pitCapsMerged = mergeStaticGroup('pitWallCaps', pitCapMeshes, worldRoot, {
+    receiveShadows: false,
+    castShadows: false,
+  });
+  void pitSponsorMerged;
+  void pitCapsMerged;
+
+  // Heavy-duty wrapped tire barrier bundles (3 layers of tires)
+  const tireMesh = MeshBuilder.CreateCylinder(
+    'tireBarriers',
+    { diameter: 0.94, height: 0.36, tessellation: 12 },
+    scene,
+  );
+  tireMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.18, 0));
+  const tireMat = new PBRMaterial('tireBarrierMat', scene);
+  tireMat.albedoColor = Color3.White();
+  tireMat.roughness = 0.86;
+  tireMat.metallic = 0.04;
+  tireMesh.material = tireMat;
+
+  const tireSpots: Array<[number, number]> = [];
+  for (let z = -20; z <= 38; z += 2.2) {
+    tireSpots.push([10.4, z]);
+    if (z < -14 || (z > 20 && Math.abs(z - 24) > 1.8)) tireSpots.push([-9.8, z]);
+  }
+  const tireInstances: Array<{ pos: Vector3; color: [number, number, number] }> = [];
+  for (let i = 0; i < tireSpots.length; i++) {
+    const [tx, tz] = tireSpots[i];
+    const baseH = groundHeightAt(tx, tz);
+    const col: [number, number, number] = i % 2 === 0 ? [0.78, 0.12, 0.12] : [0.92, 0.93, 0.95];
+    for (let layer = 0; layer < 3; layer++) {
+      tireInstances.push({ pos: new Vector3(tx, baseH + layer * 0.35, tz), color: col });
+    }
+  }
+  tireMesh.receiveShadows = true;
+  applyThinInstances(tireMesh, tireInstances);
+  registerShadowZone(0, 10, 92, [tireMesh], true);
+  addBoxCol('tireRowEast', 10.4, 1.5, 9, 1.1, 4, 58);
+  addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
+  addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
+
+  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · HEMI 426 SPEED SHOP")
+  // 9. Blender CLI High-Fidelity 4-Bay Pit Garage Complex with Cool Interior LED Lights & Equipment
+  const garageNode = new TransformNode('PitGarageComplex', scene);
+  garageNode.parent = worldRoot;
+  garageNode.position.set(24.5, 0, 4.0);
+
+  // Interior LED workshop lighting (scoped strictly to pit garage bays so it never steals car/track light slots)
+  const pitLights: PointLight[] = [];
+  const pitLightTargetMeshes: AbstractMesh[] = [];
+  const bayOffsetsZ = [-12.75, -4.25, 4.25, 12.75];
+  for (const [idx, bz] of bayOffsetsZ.entries()) {
+    const worldZ = 4.0 + bz;
+    const intLight = new PointLight(`pitIntCoolLight_${idx}`, new Vector3(24.0, 4.3, worldZ), scene);
+    intLight.diffuse = Color3.FromHexString('#fff0d8');
+    intLight.specular = Color3.FromHexString('#ffe0b5');
+    intLight.intensity = isMobile ? 16 : 22;
+    intLight.range = 14;
+    intLight.includedOnlyMeshes = pitLightTargetMeshes;
+    pitLights.push(intLight);
+  }
+
+  // Load optimized 3D GLB model generated via Blender CLI
+  importGlbMeshes(ASSET_MODELS_DIR, 'pit_garage.glb', scene)
+    .then((result) => {
+      const rootMesh = result.meshes[0];
+      if (rootMesh) {
+        rootMesh.parent = garageNode;
+        rootMesh.position.set(0, 0, 0);
+        aplicarEstiloLowPoly(result.meshes, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        for (const m of result.meshes) {
+          if (m.material && 'maxSimultaneousLights' in m.material) {
+            (m.material as any).maxSimultaneousLights = 6;
+          }
+        }
+        const garageCasters = consolidateGlbMeshesByMaterial('pitGarage', result.meshes, worldRoot, {
+          receiveShadows: true,
+          castShadows: false,
+        });
+        for (const gc of garageCasters) {
+          pitLightTargetMeshes.push(gc);
+        }
+        freezeStaticSubtree(garageNode, { freezeMaterials: false, freezeBounds: true });
+      }
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load pit_garage.glb from Blender:', err);
+      }
+    });
+
+  // Havok physics colliders aligned with the pit garage building structure
+  addBoxCol('garageBackPhys', 31.0, 2.7, 4.0, 0.8, 6.0, 35.0);
+  addBoxCol('garageLeftPhys', 24.5, 2.7, -13.0, 13.0, 6.0, 0.8);
+  addBoxCol('garageRightPhys', 24.5, 2.7, 21.0, 13.0, 6.0, 0.8);
+  for (const cz of [-17.0, -8.5, 0.0, 8.5, 17.0]) {
+    addCylCol(`garageColPhys_${cz}`, 18.5, 2.7, 4.0 + cz, 0.42, 5.5);
+  }
+
+  // 10. ThinInstanced Low-Poly Streetlamps generated via Blender CLI (138 lamps lining the 3.7 km highway)
+  const lampCount = 138;
+  const lampInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  for (let i = 0; i < lampCount; i++) {
+    const t = i / lampCount;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const rxDir = -tan.z;
+    const rzDir = tan.x;
+    const side = i % 2 === 0 ? 1 : -1;
+    const onBridge = isBridgeCorridor(p.x, p.z);
+    const latOff = onBridge ? halfW + 1.15 : halfW + 2.2;
+    const lx = p.x + rxDir * side * latOff;
+    const lz = p.z + rzDir * side * latOff;
+    const ly = onBridge ? groundHeightAt(p.x, p.z) + 0.55 : groundHeightAt(lx, lz);
+    const inX = rxDir * -side;
+    const inZ = rzDir * -side;
+    // GLB local arm extends toward -X; RH Y-rotation sends (-1,0,0) -> (-cos(yaw), 0, +sin(yaw))
+    const lampYaw = Math.atan2(inZ, -inX);
+    const instIdx = lampInstances.length;
+    lampInstances.push({ pos: new Vector3(lx, ly, lz), yaw: lampYaw });
+    if (!onBridge) {
+      destructibleWorld.registerProp({
+        kind: 'lamp',
+        x: lx,
+        y: ly,
+        z: lz,
+        yaw: lampYaw,
+        instanceIndex: instIdx,
+      });
+    }
+  }
+
+  importGlbMeshes(ASSET_MODELS_DIR, 'street_light.glb', scene)
+    .then((result) => {
+      const polePrims: Mesh[] = [];
+      let bulbMesh: Mesh | null = null;
+      for (const m of result.meshes) {
+        if (m.name.includes('Pole') && m instanceof Mesh && m.getTotalVertices() > 0) {
+          polePrims.push(m);
+        }
+        if (m.name.includes('Bulb') && m instanceof Mesh && m.getTotalVertices() > 0) {
+          bulbMesh = m;
+        }
+      }
+      for (const p of polePrims) {
+        p.computeWorldMatrix(true);
+        p.bakeTransformIntoVertices(p.computeWorldMatrix(true));
+        p.parent = null;
+        p.position.set(0, 0, 0);
+        p.rotationQuaternion = null;
+        p.rotation.set(0, 0, 0);
+        p.scaling.set(1, 1, 1);
+      }
+      const poleMesh =
+        polePrims.length > 1
+          ? Mesh.MergeMeshes(polePrims, true, true, undefined, false, true)
+          : polePrims[0] ?? null;
+      if (poleMesh) {
+        poleMesh.name = 'StreetLight_Pole';
+        poleMesh.parent = worldRoot;
+        poleMesh.position.set(0, 0, 0);
+        poleMesh.rotationQuaternion = null;
+        poleMesh.rotation.set(0, 0, 0);
+        poleMesh.scaling.set(1, 1, 1);
+      }
+      if (bulbMesh) {
+        bulbMesh.computeWorldMatrix(true);
+        bulbMesh.bakeTransformIntoVertices(bulbMesh.computeWorldMatrix(true));
+        bulbMesh.parent = worldRoot;
+        bulbMesh.position.set(0, 0, 0);
+        bulbMesh.rotationQuaternion = null;
+        bulbMesh.rotation.set(0, 0, 0);
+        bulbMesh.scaling.set(1, 1, 1);
+        bulbMesh.material = bridgeAmberMat;
+      }
+      if (poleMesh) {
+        aplicarEstiloLowPoly([poleMesh], {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: false,
+          shadowGenerator: null,
+        });
+      }
+      if (bulbMesh) {
+        aplicarEstiloLowPoly([bulbMesh], {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: false,
+          shadowGenerator: null,
+        });
+      }
+      if (poleMesh) {
+        destructibleWorld.registerLampTemplates(poleMesh, bulbMesh, lampInstances.length);
+        applyThinInstances(poleMesh, lampInstances, true, false);
+        freezeStaticSubtree(poleMesh, { freezeMaterials: true, freezeBounds: false });
+      }
+      if (bulbMesh) {
+        applyThinInstances(bulbMesh, lampInstances, true, false);
+        freezeStaticSubtree(bulbMesh, { freezeMaterials: true, freezeBounds: false });
+      }
+      destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load street_light.glb from Blender:', err);
+      }
+    });
+
+  // 11. ThinInstanced Low-Poly Faceted Rock Outcrops generated via Blender CLI
+
+  const outcropInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  let oAttempt = 0;
+  while (outcropInstances.length < 110 && oAttempt < 1100) {
+    oAttempt++;
+    const ba = oAttempt * 2.39996 + 0.7;
+    const brad = 48 + ((oAttempt * 71) % 525);
+    const bx = 165 + Math.cos(ba) * brad * 1.04;
+    const bz = 45 + Math.sin(ba) * brad * 0.98;
+    if (bx > -42 && bx < 36 && Math.abs(bz) < 52) continue;
+    const by = terrainSurfaceHeightAt(bx, bz);
+    if (by < WATER_LEVEL + 0.2) continue;
+    if (isRestrictedPropZone(bx, bz, 15.0, 3.0)) continue;
+    const bsc = 0.55 + ((oAttempt * 17) % 95) / 100;
+    outcropInstances.push({
+      pos: new Vector3(bx, by - 0.10 * bsc, bz),
+      yaw: oAttempt * 1.3,
+      scale: new Vector3(bsc * 1.32, bsc * 1.08, bsc * 1.18),
+      color: [0.90 + (oAttempt % 4) * 0.035, 0.90 + (oAttempt % 3) * 0.03, 0.91 + (oAttempt % 5) * 0.02],
+    });
+    if (distToRoadFast(bx, bz) < 42) {
+      addCylCol(`outcropCol_${oAttempt}`, bx, by + 1.2 * bsc, bz, 1.8 * bsc, 2.8 * bsc);
+    }
+  }
+  loadThinInstancedGlb(scene, worldRoot, 'rock_cluster.glb', () => outcropInstances, {
+    shadowGenerator,
+    castShadows: false,
+    receiveShadows: true,
+  });
+
+  // 12. ThinInstanced Low-Poly Pine & Broadleaf Forests generated via Blender CLI
+  const barkTex = createPineBarkTextures(scene, maxAniso);
+  const treeCount = isMobile ? 420 : 720;
+
+  const pineTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+  const pineCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  const leafyTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+  const leafyCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+
+  let treeId = 0;
+  const addTreeInstance = (tx: number, tz: number, baseScale: number) => {
+    const ty = terrainSurfaceHeightAt(tx, tz);
+    if (ty < WATER_LEVEL + 0.65) return;
+    if (isRestrictedPropZone(tx, tz, 15.4, 3.2)) return;
+
+    treeId++;
+    const sc = baseScale * 1.14;
+    const pos = new Vector3(tx, ty - 0.16, tz);
+    const yaw = (treeId * 1.1) % (Math.PI * 2);
+    const hueTint = 0.88 + (treeId % 6) * 0.035;
+    const color: [number, number, number] = [
+      hueTint * (0.96 + (treeId % 3) * 0.04),
+      hueTint * (1.02 + ((treeId + 1) % 3) * 0.03),
+      hueTint * (0.92 + (treeId % 4) * 0.03),
+    ];
+
+    const isPine = treeId % 10 < 7;
+    if (isPine) {
+      // Redução de 35% na escala vertical e geral para ficar na proporção dos postes (~6.5m) e arquibancada (~9.1m)
+      const pineSc = sc * 0.41;
+      const pineScale = new Vector3(pineSc, pineSc * (0.95 + ((treeId * 13) % 24) / 100), pineSc);
+      pineTrunkInst.push({ pos, yaw, scale: pineScale });
+      pineCanopyInst.push({ pos, yaw, scale: pineScale, color });
+      if (distToRoadFast(tx, tz) < 22) {
+        addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * pineSc, 6.0);
+      }
+    } else {
+      // Escala proporcional aos pinheiros (~7-9m) e postes (~6.5m) para evitar copas gigantes
+      const leafySc = sc * 0.48;
+      const leafyScale = new Vector3(leafySc, leafySc * (0.92 + ((treeId * 13) % 26) / 100), leafySc);
+      leafyTrunkInst.push({ pos, yaw, scale: leafyScale });
+      leafyCanopyInst.push({ pos, yaw, scale: leafyScale, color });
+      if (distToRoadFast(tx, tz) < 22) {
+        addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * leafySc, 6.0);
+      }
+    }
+  };
+
+  // 12a. Dedicated Trackside Forest Corridors framing the Start-Finish Straight
+  for (let z = -125; z <= 215; z += 11.5) {
+    const jz = z + ((treeId * 7) % 7) - 3.5;
+    addTreeInstance(-22 + ((treeId * 11) % 6) - 3, jz, 0.95 + (treeId % 4) * 0.10);
+    addTreeInstance(-36 + ((treeId * 13) % 8) - 4, jz + 4, 1.05 + (treeId % 3) * 0.12);
+    addTreeInstance(-54 + ((treeId * 17) % 12) - 6, jz - 3, 1.15 + (treeId % 4) * 0.10);
+    addTreeInstance(-82 + ((treeId * 19) % 16) - 8, jz + 2, 1.25 + (treeId % 3) * 0.14);
+  }
+
+  for (let z = -125; z <= 215; z += 12.5) {
+    const jz = z + ((treeId * 5) % 7) - 3.5;
+    if (z < -38 || z > 48) {
+      addTreeInstance(24 + ((treeId * 9) % 8) - 4, jz, 0.95 + (treeId % 3) * 0.10);
+    }
+    addTreeInstance(42 + ((treeId * 11) % 8) - 4, jz, 1.05 + (treeId % 4) * 0.12);
+    addTreeInstance(64 + ((treeId * 13) % 12) - 6, jz + 4, 1.18 + (treeId % 3) * 0.12);
+    addTreeInstance(90 + ((treeId * 17) % 16) - 8, jz - 3, 1.26 + (treeId % 4) * 0.14);
+  }
+
+  // 12b. Broad Circuit Forest Distribution (Mountains, Switchbacks, Canyon Rim, Embankments)
+  let attempt = 0;
+  while (pineTrunkInst.length + leafyTrunkInst.length < treeCount && attempt < 8500) {
+    attempt++;
+    const a = attempt * 2.39996;
+    const rad = 28 + ((attempt * 47) % 565);
+    const tx = 165 + Math.cos(a) * rad * 1.04;
+    const tz = 45 + Math.sin(a) * rad * 0.98;
+
+    const grove = fbm3(tx * 0.0075 + 1.2, 0.5, tz * 0.0075 - 2.1, 2);
+    if (grove < 0.28 && attempt % 3 !== 0) continue;
+
+    const sc = 0.88 + ((attempt * 19) % 52) / 100;
+    addTreeInstance(tx, tz, sc);
+  }
+
+  loadThinInstancedGlb(
+    scene,
+    worldRoot,
+    'pine_tree.glb',
+    (name) => {
+      if (name.includes('Trunk')) return pineTrunkInst;
+      if (name.includes('Canopy')) return pineCanopyInst;
+      return null;
+    },
+    {
+      shadowGenerator: null,
+      castShadows: false,
+      receiveShadows: false,
+    },
+  );
+  loadThinInstancedGlb(
+    scene,
+    worldRoot,
+    'leafy_tree.glb',
+    (name) => {
+      if (name.includes('Trunk')) return leafyTrunkInst;
+      if (name.includes('Canopy')) return leafyCanopyInst;
+      return null;
+    },
+    {
+      shadowGenerator: null,
+      castShadows: false,
+      receiveShadows: false,
+    },
+  );
+
+  // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds
+  const palmTrunkMesh = MeshBuilder.CreateCylinder(
+    'palmTrunks',
+    { diameterTop: 0.26, diameterBottom: 0.54, height: 7.0, tessellation: 8 },
+    scene,
+  );
+  palmTrunkMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.9, 0));
+  const palmTrunkMat = new PBRMaterial('palmTrunkMat', scene);
+  palmTrunkMat.albedoTexture = barkTex.albedo;
+  palmTrunkMat.bumpTexture = barkTex.bump;
+  palmTrunkMat.albedoColor = Color3.FromHexString('#a38b74');
+  palmTrunkMat.roughness = 0.9;
+  palmTrunkMat.metallic = 0.02;
+  palmTrunkMesh.material = palmTrunkMat;
+
+  const fronds: Mesh[] = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2;
+    const frond = MeshBuilder.CreateGround(
+      `frond_${i}`,
+      { width: 1.1, height: 3.1, subdivisions: 4 },
+      scene,
+    );
+    const fp = frond.getVerticesData('position');
+    if (fp) {
+      for (let k = 0; k < fp.length; k += 3) {
+        const fz = fp[k + 2] + 1.55;
+        const t = Math.max(0, fz / 3.1);
+        // Natural arch curve along frond length
+        fp[k + 1] += Math.sin(t * Math.PI * 0.85) * 0.55 - t * t * 0.95;
+        fp[k + 2] = fz;
+      }
+      frond.updateVerticesData('position', fp);
+      const fNorms: number[] = [];
+      const fIdx = frond.getIndices();
+      if (fIdx) {
+        VertexData.ComputeNormals(fp, fIdx, fNorms, { useRightHandedSystem: true });
+        frond.updateVerticesData('normal', fNorms);
+      }
+    }
+    frond.bakeTransformIntoVertices(Matrix.RotationY(ang));
+    frond.bakeTransformIntoVertices(Matrix.Translation(0, 6.25, 0));
+    fronds.push(frond);
+  }
+  const palmCrownMesh = Mesh.MergeMeshes(fronds, true, true, undefined, false, false)!;
+  palmCrownMesh.name = 'palmCrowns';
+  const palmCrownMat = new PBRMaterial('palmCrownMat', scene);
+  palmCrownMat.albedoTexture = createPalmFrondTexture(scene, maxAniso);
+  palmCrownMat.albedoColor = Color3.White();
+  palmCrownMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+  palmCrownMat.alphaCutOff = 0.28;
+  palmCrownMat.backFaceCulling = false;
+  palmCrownMat.roughness = 0.72;
+  palmCrownMat.metallic = 0.02;
+  palmCrownMesh.material = palmCrownMat;
+
+  const palmTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+  const palmCrownInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  let pAttempt = 0;
+  while (palmTrunkInst.length < 48 && pAttempt < 600) {
+    pAttempt++;
+    const px = pAttempt < 6 ? -34 - (pAttempt % 3) * 7 : 365 + ((pAttempt * 41) % 240);
+    const pz = pAttempt < 6 ? -65 - pAttempt * 9 : -255 + ((pAttempt * 59) % 235);
+    const py = terrainSurfaceHeightAt(px, pz);
+    if (py < WATER_LEVEL + 0.15 || py > 4.2) continue;
+    if (isRestrictedPropZone(px, pz, 14.5, 3.0)) continue;
+    const psc = 0.85 + ((pAttempt * 19) % 35) / 100;
+    const pos = new Vector3(px, py - 0.12, pz);
+    const yaw = pAttempt * 1.4;
+    const scale = new Vector3(psc, psc, psc);
+    palmTrunkInst.push({ pos, yaw, scale });
+    palmCrownInst.push({
+      pos,
+      yaw,
+      scale,
+      color: hslToRgb(0.28 + (pAttempt % 5) * 0.015, 0.46, 0.44 + (pAttempt % 4) * 0.04),
+    });
+    addCylCol(`palmCol_${pAttempt}`, px, py + 3, pz, 0.34 * psc, 6);
+  }
+  palmTrunkMesh.parent = worldRoot;
+  palmTrunkMesh.receiveShadows = false;
+  applyThinInstances(palmTrunkMesh, palmTrunkInst, true);
+  palmCrownMesh.parent = worldRoot;
+  palmCrownMesh.receiveShadows = false;
+  applyThinInstances(palmCrownMesh, palmCrownInst, true);
+
+  // 13. Full-Circuit Formula 1 Perimeter Containment Barriers, Catch-Fencing & Corner Chevrons
+  // Placed outside the gravel + grass runoff (~6.5m beyond asphalt edge) on BOTH sides of the entire circuit
+  // so cars can freely run onto the grass/curbs while staying inside the enclosed F1 track perimeter.
+  const guardrailInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const wBeamInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const catchFenceInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const chevronPostInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const chevronLeftInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const chevronRightInstances: Array<{ pos: Vector3; yaw: number }> = [];
+
+  // 13a. Corner entry chevron signs placed on outer grass edge in front of barriers
+  const chevSamples = 640;
+  for (let i = 0; i < chevSamples; i++) {
+    const t = i / chevSamples;
+    const p = getCurvePointAt(t);
+    if (isBridgeCorridor(p.x, p.z)) continue;
+    if (Math.abs(p.x) < 28 && p.z > -38 && p.z < 48) continue;
+
+    const tan = getCurveTangentAt(t);
+    const tanAhead = getCurveTangentAt((t + 0.0105) % 1);
+    const adx = tanAhead.x - tan.x;
+    const adz = tanAhead.z - tan.z;
+    const aheadCurv = Math.hypot(adx, adz);
+
+    if (aheadCurv > 0.072 && i % 3 === 0 && t > 0.015) {
+      const rxDir = -tan.z;
+      const rzDir = tan.x;
+      const chevOuterSide = adx * rxDir + adz * rzDir > 0 ? -1 : 1;
+      const chevDir: 'left' | 'right' = chevOuterSide > 0 ? 'left' : 'right';
+      const cx = p.x + rxDir * chevOuterSide * (halfW + 5.4);
+      const cz = p.z + rzDir * chevOuterSide * (halfW + 5.4);
+      const cy = groundHeightAt(cx, cz);
+      // Angle ~19.5 deg inward toward the road so the board faces approaching traffic squarely
+      const chevYaw = Math.atan2(-tan.x, -tan.z) - chevOuterSide * 0.34;
+      const postIdx = chevronPostInstances.length;
+      const posVec = new Vector3(cx, cy, cz);
+      chevronPostInstances.push({ pos: posVec, yaw: chevYaw });
+      const panelIdx =
+        chevDir === 'left' ? chevronLeftInstances.length : chevronRightInstances.length;
+      if (chevDir === 'left') {
+        chevronLeftInstances.push({ pos: posVec, yaw: chevYaw });
+      } else {
+        chevronRightInstances.push({ pos: posVec, yaw: chevYaw });
+      }
+      destructibleWorld.registerProp({
+        kind: 'chevron',
+        x: cx,
+        y: cy,
+        z: cz,
+        yaw: chevYaw,
+        instanceIndex: postIdx,
+        chevronDir: chevDir,
+        panelInstanceIndex: panelIdx,
+      });
+    }
+  }
+
+  // 13b. Continuous Dual-Side F1 Perimeter Barrier Paths (arc-length resampled at 5.20m pitch)
+  const perimN = 900;
+  const perimCenterPts = getSpacedCurvePoints(perimN);
+  const perimTans: Array<{ tx: number; tz: number }> = new Array(perimN);
+  const perimCurv: number[] = new Array(perimN).fill(0);
+  const perimOnBridge: boolean[] = new Array(perimN);
+
+  for (let i = 0; i < perimN; i++) {
+    let sx = 0;
+    let sz = 0;
+    for (let k = -5; k <= 5; k++) {
+      const w = 6 - Math.abs(k);
+      const pA = perimCenterPts[(i + k - 1 + perimN) % perimN];
+      const pB = perimCenterPts[(i + k + 1 + perimN) % perimN];
+      const dx = pB.x - pA.x;
+      const dz = pB.z - pA.z;
+      const len = Math.max(1e-5, Math.hypot(dx, dz));
+      sx += (dx / len) * w;
+      sz += (dz / len) * w;
+    }
+    const len = Math.max(1e-5, Math.hypot(sx, sz));
+    perimTans[i] = { tx: sx / len, tz: sz / len };
+    perimOnBridge[i] = isBridgeCorridor(perimCenterPts[i].x, perimCenterPts[i].z);
+  }
+
+  for (let i = 0; i < perimN; i++) {
+    const tPrev = perimTans[(i - 7 + perimN) % perimN];
+    const tNext = perimTans[(i + 7) % perimN];
+    perimCurv[i] = Math.hypot(tNext.tx - tPrev.tx, tNext.tz - tPrev.tz);
+  }
+
+  let firstLandIdx = 0;
+  for (let i = 0; i < perimN; i++) {
+    if (!perimOnBridge[i] && perimOnBridge[(i - 1 + perimN) % perimN]) {
+      firstLandIdx = i;
+      break;
+    }
+  }
+  const landIndices: number[] = [];
+  for (let step = 0; step < perimN; step++) {
+    const idx = (firstLandIdx + step) % perimN;
+    if (perimOnBridge[idx]) break;
+    landIndices.push(idx);
+  }
+
+  const landCount = landIndices.length;
+  const centerStepM = totalLen / perimN;
+  const baseRunoffOff = halfW + 6.5; // 13.75m from center (~5.4m of gravel + grass runoff beyond curbs)
+  const bridgeEndOff = halfW + 1.00; // 8.25m flush with Coastal Bridge concrete parapets
+
+  for (const side of [-1, 1] as const) {
+    interface PerimNode {
+      x: number;
+      z: number;
+      curv: number;
+      isPit: boolean;
+      arc: number;
+    }
+
+    const poly: PerimNode[] = new Array(landCount);
+    let accumArc = 0;
+
+    for (let k = 0; k < landCount; k++) {
+      const idx = landIndices[k];
+      const c = perimCenterPts[idx];
+      const tan = perimTans[idx];
+      const rxDir = -tan.tz;
+      const rzDir = tan.tx;
+
+      // Taper smoothly from bridge parapet width (8.25m) out to grass perimeter (13.75m) at bridge ends
+      const distToBridge = Math.min(k + 0.5, landCount - 1 - k + 0.5) * centerStepM;
+      const bridgeBlend = distToBridge < 26 ? 0.5 * (1 - Math.cos(Math.PI * (distToBridge / 26))) : 1.0;
+      let off = bridgeEndOff + (baseRunoffOff - bridgeEndOff) * bridgeBlend;
+
+      // Wrap East Pit-Straight barrier cleanly behind Pit Garages & Pit Plaza (x ≈ +32.2m)
+      let isPit = false;
+      if (side === -1 && Math.abs(c.x) < 25 && c.z > -62 && c.z < 68) {
+        let pitBlend = 1.0;
+        if (c.z < -40) pitBlend = 0.5 * (1 - Math.cos(Math.PI * ((c.z + 62) / 22)));
+        else if (c.z > 46) pitBlend = 0.5 * (1 - Math.cos(Math.PI * ((68 - c.z) / 22)));
+        off = off + (32.2 - off) * pitBlend;
+        isPit = pitBlend > 0.2;
+      }
+
+      const px = c.x + rxDir * side * off;
+      const pz = c.z + rzDir * side * off;
+      if (k > 0) {
+        accumArc += Math.hypot(px - poly[k - 1].x, pz - poly[k - 1].z);
+      }
+      poly[k] = {
+        x: px,
+        z: pz,
+        curv: perimCurv[idx],
+        isPit: isPit || (Math.abs(c.x) < 25 && c.z > -44 && c.z < 50),
+        arc: accumArc,
+      };
+    }
+
+    const totalPolyArc = accumArc;
+    const segCount = Math.max(2, Math.round(totalPolyArc / 5.2));
+    const samplePolyAtArc = (s: number): PerimNode => {
+      const clamped = Math.max(0, Math.min(totalPolyArc, s));
+      let lo = 0;
+      let hi = landCount - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (poly[mid].arc <= clamped) lo = mid;
+        else hi = mid;
+      }
+      const span = poly[hi].arc - poly[lo].arc;
+      const f = span > 1e-5 ? (clamped - poly[lo].arc) / span : 0;
+      return {
+        x: poly[lo].x + (poly[hi].x - poly[lo].x) * f,
+        z: poly[lo].z + (poly[hi].z - poly[lo].z) * f,
+        curv: poly[lo].curv + (poly[hi].curv - poly[lo].curv) * f,
+        isPit: poly[lo].isPit || poly[hi].isPit,
+        arc: clamped,
+      };
+    };
+
+    for (let m = 0; m < segCount; m++) {
+      const a = samplePolyAtArc((m / segCount) * totalPolyArc);
+      const b = samplePolyAtArc(((m + 1) / segCount) * totalPolyArc);
+      const mx = (a.x + b.x) * 0.5;
+      const mz = (a.z + b.z) * 0.5;
+      const my = groundHeightAt(mx, mz) - 0.05;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const segLen = Math.max(1.0, Math.hypot(dx, dz));
+      const railYaw = Math.atan2(dx, dz);
+      // Local +X (Jersey sponsor fascia, catch-fence overhang, W-beam face) maps to -(rxDir, rzDir) at railYaw
+      const barrierYaw = side > 0 ? railYaw : railYaw + Math.PI;
+      const curv = (a.curv + b.curv) * 0.5;
+      const isPit = a.isPit || b.isPit;
+
+      // Solid seamless Havok containment wall around entire grass perimeter
+      addBoxCol(`perimCol_${side}_${m}`, mx, my + 1.65, mz, 0.72, 4.2, segLen + 0.45, railYaw);
+
+      if (curv > 0.024 || isPit) {
+        guardrailInstances.push({ pos: new Vector3(mx, my, mz), yaw: barrierYaw });
+        if (curv > 0.032 || isPit) {
+          catchFenceInstances.push({ pos: new Vector3(mx, my + 1.05, mz), yaw: barrierYaw });
+        }
+      } else {
+        wBeamInstances.push({ pos: new Vector3(mx, my, mz), yaw: barrierYaw });
+      }
+    }
+  }
+
+  // Low-poly concrete safety barriers with embedded PATROCÍNIO & geometric decals generated via Blender CLI
+  importGlbMeshes(ASSET_MODELS_DIR, 'jersey_barrier_segment.glb', scene)
+    .then((result) => {
+      let bodyMesh: Mesh | null = null;
+      let sponsorMesh: Mesh | null = null;
+      for (const m of result.meshes) {
+        if (m.name.includes('Body')) bodyMesh = m as Mesh;
+        if (m.name.includes('Sponsor')) sponsorMesh = m as Mesh;
+      }
+      const templates: Mesh[] = [];
+      for (const tm of [bodyMesh, sponsorMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
+      }
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        if (bodyMesh && bodyMesh.material instanceof PBRMaterial) {
+          bodyMesh.material.albedoColor = Color3.FromHexString('#c7beb4');
+          bodyMesh.material.roughness = 0.92;
+          bodyMesh.material.metallic = 0.0;
+        }
+        for (const tm of templates) {
+          applyThinInstances(tm, guardrailInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
+        }
+      }
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load jersey_barrier_segment.glb from Blender:', err);
+      }
+    });
+
+  // Low-poly corrugated W-beam steel guardrails generated via Blender CLI
+  importGlbMeshes(ASSET_MODELS_DIR, 'guardrail_segment.glb', scene)
+    .then((result) => {
+      let beamMesh: Mesh | null = null;
+      let postsMesh: Mesh | null = null;
+      for (const m of result.meshes) {
+        if (m.name.includes('Beam')) beamMesh = m as Mesh;
+        if (m.name.includes('Posts')) postsMesh = m as Mesh;
+      }
+      const templates: Mesh[] = [];
+      for (const tm of [beamMesh, postsMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
+      }
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        for (const tm of templates) {
+          applyThinInstances(tm, wBeamInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
+        }
+      }
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load guardrail_segment.glb from Blender:', err);
+      }
+    });
+
+  // Modular low-poly 3D diamond-lattice catch-fence bays generated via Blender CLI
+  importGlbMeshes(ASSET_MODELS_DIR, 'catch_fence_segment.glb', scene)
+    .then((result) => {
+      let frameMesh: Mesh | null = null;
+      let latticeMesh: Mesh | null = null;
+      for (const m of result.meshes) {
+        if (m.name.includes('Frame')) frameMesh = m as Mesh;
+        if (m.name.includes('Lattice') || m.name.includes('Screen')) latticeMesh = m as Mesh;
+      }
+      const templates: Mesh[] = [];
+      for (const tm of [frameMesh, latticeMesh]) {
+        if (!tm) continue;
+        tm.computeWorldMatrix(true);
+        tm.bakeTransformIntoVertices(tm.computeWorldMatrix(true));
+        tm.parent = worldRoot;
+        tm.position.set(0, 0, 0);
+        tm.rotationQuaternion = null;
+        tm.rotation.set(0, 0, 0);
+        tm.scaling.set(1, 1, 1);
+        tm.isPickable = false;
+        templates.push(tm);
+      }
+      if (templates.length > 0) {
+        aplicarEstiloLowPoly(templates, {
+          isCarro: false,
+          gerarSombra: false,
+          receberSombra: true,
+          shadowGenerator: null,
+        });
+        for (const tm of templates) {
+          applyThinInstances(tm, catchFenceInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
+        }
+      }
+    })
+    .catch((err) => {
+      if (!scene.isDisposed) {
+        console.error('Failed to load catch_fence_segment.glb from Blender:', err);
+      }
+    });
+
+  const chevPostMesh = MeshBuilder.CreateCylinder(
+    'chevPosts',
+    { diameterTop: 0.1, diameterBottom: 0.13, height: 2.4, tessellation: 6 },
+    scene,
+  );
+  chevPostMesh.bakeTransformIntoVertices(Matrix.Translation(0, 1.2, 0));
+  chevPostMesh.material = steelMat;
+  applyThinInstances(chevPostMesh, chevronPostInstances, true, false);
+  chevPostMesh.receiveShadows = true;
+
+  const chevLeftTex = createChevronTexture(scene, maxAniso, 'left');
+  const chevLeftMat = new PBRMaterial('chevLeftMat', scene);
+  chevLeftMat.albedoTexture = chevLeftTex;
+  chevLeftMat.emissiveTexture = chevLeftTex;
+  chevLeftMat.emissiveColor = new Color3(0.34, 0.34, 0.34);
+  chevLeftMat.roughness = 0.4;
+  chevLeftMat.metallic = 0.05;
+
+  const chevRightTex = createChevronTexture(scene, maxAniso, 'right');
+  const chevRightMat = new PBRMaterial('chevRightMat', scene);
+  chevRightMat.albedoTexture = chevRightTex;
+  chevRightMat.emissiveTexture = chevRightTex;
+  chevRightMat.emissiveColor = new Color3(0.34, 0.34, 0.34);
+  chevRightMat.roughness = 0.4;
+  chevRightMat.metallic = 0.05;
+
+  const chevPanelLeftMesh = MeshBuilder.CreateBox(
+    'chevPanelsLeft',
+    { width: 1.56, height: 1.16, depth: 0.08 },
+    scene,
+  );
+  chevPanelLeftMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
+  chevPanelLeftMesh.material = chevLeftMat;
+  applyThinInstances(chevPanelLeftMesh, chevronLeftInstances, true, false);
+  chevPanelLeftMesh.receiveShadows = true;
+
+  const chevPanelRightMesh = MeshBuilder.CreateBox(
+    'chevPanelsRight',
+    { width: 1.56, height: 1.16, depth: 0.08 },
+    scene,
+  );
+  chevPanelRightMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
+  chevPanelRightMesh.material = chevRightMat;
+  applyThinInstances(chevPanelRightMesh, chevronRightInstances, true, false);
+  chevPanelRightMesh.receiveShadows = true;
+
+  destructibleWorld.bindChevronMeshes(
+    chevPostMesh,
+    chevPanelLeftMesh,
+    chevPanelRightMesh,
+    steelMat,
+    chevLeftMat,
+    chevRightMat,
+  );
+
+  destructibleWorld.registerDistPostTemplate(steelMat);
+  const addDistanceBoard = (x: number, z: number, rotY: number, label: string) => {
+    const grp = new TransformNode(`distBoard_${label}_${z}`, scene);
+    grp.parent = worldRoot;
+    const gy = groundHeightAt(x, z);
+    grp.position.set(x, gy, z);
+    grp.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
+    const pst = MeshBuilder.CreateCylinder(
+      `dPst_${label}_${z}`,
+      { diameterTop: 0.1, diameterBottom: 0.12, height: 2.4, tessellation: 6 },
+      scene,
+    );
+    pst.parent = grp;
+    pst.position.set(0, 1.2, 0);
+    pst.material = steelMat;
+    pst.receiveShadows = true;
+
+    const bMat = new PBRMaterial(`dMat_${label}_${z}`, scene);
+    bMat.albedoTexture = createDistanceBoardTexture(scene, label, maxAniso);
+    bMat.roughness = 0.42;
+    bMat.metallic = 0.05;
+    const brd = MeshBuilder.CreateBox(`dBrd_${label}_${z}`, { width: 0.95, height: 1.3, depth: 0.08 }, scene);
+    brd.parent = grp;
+    brd.position.set(0, 2.1, 0);
+    brd.material = bMat;
+    brd.receiveShadows = true;
+    destructibleWorld.registerProp({
+      kind: 'distBoard',
+      x,
+      y: gy,
+      z,
+      yaw: rotY,
+      instanceIndex: 0,
+      node: grp,
+      boardMat: bMat,
+    });
+  };
+
+  addDistanceBoard(-9.8, 115, Math.PI, '150');
+  addDistanceBoard(-9.8, 130, Math.PI, '100');
+  addDistanceBoard(-9.8, 145, Math.PI, '50');
+  if (northBridgeSample) {
+    for (const [dtBack, lbl] of [
+      [0.011, '150'],
+      [0.006, '100'],
+    ] as Array<[number, string]>) {
+      const tb = (northBridgeSample.t - dtBack + 1) % 1;
+      const bp = getCurvePointAt(tb);
+      const bt = getCurveTangentAt(tb);
+      addDistanceBoard(
+        bp.x + -bt.z * (halfW + 1.8),
+        bp.z + bt.x * (halfW + 1.8),
+        Math.atan2(-bt.x, -bt.z),
+        lbl,
+      );
+    }
+  }
+
+  // 14. Trackside Racing Flags & Reflective Highway Bollards
+  const flagPoleMesh = MeshBuilder.CreateCylinder(
+    'flagPoles',
+    { diameterTop: 0.07, diameterBottom: 0.1, height: 5.2, tessellation: 6 },
+    scene,
+  );
+  flagPoleMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.6, 0));
+  flagPoleMesh.material = aluminumMat;
+
+  const flagBannerMesh = MeshBuilder.CreateBox('flagBanners', { width: 0.04, height: 2.5, depth: 0.78 }, scene);
+  flagBannerMesh.bakeTransformIntoVertices(Matrix.Translation(0, 3.85, 0.42));
+  const flagMat = new PBRMaterial('flagMat', scene);
+  flagMat.albedoColor = Color3.White();
+  flagMat.roughness = 0.55;
+  flagMat.metallic = 0.02;
+  flagBannerMesh.material = flagMat;
+
+  const flagInst: Array<{ pos: Vector3; yaw: number; color: [number, number, number] }> = [];
+  for (let i = 0; i < 48; i++) {
+    const t = (0.02 + (i / 48) * 0.96) % 1;
+    const p = getCurvePointAt(t);
+    if (isBridgeCorridor(p.x, p.z)) continue;
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const fx = p.x + -tan.z * side * (halfW + 3.2);
+    const fz = p.z + tan.x * side * (halfW + 3.2);
+    const fy = groundHeightAt(fx, fz);
+    const col: [number, number, number] =
+      i % 3 === 0 ? [0.78, 0.12, 0.12] : i % 3 === 1 ? [0.92, 0.48, 0.04] : [0.92, 0.94, 0.96];
+    const flagYaw = Math.atan2(tan.x, tan.z);
+    const flagIdx = flagInst.length;
+    flagInst.push({ pos: new Vector3(fx, fy, fz), yaw: flagYaw, color: col });
+    destructibleWorld.registerProp({
+      kind: 'flag',
+      x: fx,
+      y: fy,
+      z: fz,
+      yaw: flagYaw,
+      instanceIndex: flagIdx,
+      color: col,
+    });
+  }
+  applyThinInstances(flagPoleMesh, flagInst, true, false);
+  applyThinInstances(flagBannerMesh, flagInst, true, false);
+  destructibleWorld.bindFlagMeshes(flagPoleMesh, flagBannerMesh, aluminumMat);
+
+  const bolMesh = MeshBuilder.CreateCylinder(
+    'bollards',
+    { diameterTop: 0.14, diameterBottom: 0.18, height: 0.95, tessellation: 6 },
+    scene,
+  );
+  bolMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.475, 0));
+  const bolMat = new PBRMaterial('bolMat', scene);
+  bolMat.albedoColor = Color3.FromHexString('#1e293b');
+  bolMat.roughness = 0.7;
+  bolMat.metallic = 0.1;
+  bolMesh.material = bolMat;
+
+  const bolCapMesh = MeshBuilder.CreateCylinder(
+    'bollardCaps',
+    { diameter: 0.15, height: 0.16, tessellation: 6 },
+    scene,
+  );
+  bolCapMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.8, 0));
+  bolCapMesh.material = bridgeAmberMat;
+
+  const bolInst: Array<{ pos: Vector3 }> = [];
+  for (let i = 0; i < 180; i++) {
+    const t = i / 180;
+    const p = getCurvePointAt(t);
+    if (isBridgeCorridor(p.x, p.z)) continue;
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const bx = p.x + -tan.z * side * (halfW + 1.15);
+    const bz = p.z + tan.x * side * (halfW + 1.15);
+    const by = groundHeightAt(bx, bz);
+    const bolIdx = bolInst.length;
+    bolInst.push({ pos: new Vector3(bx, by, bz) });
+    destructibleWorld.registerProp({
+      kind: 'bollard',
+      x: bx,
+      y: by,
+      z: bz,
+      yaw: 0,
+      instanceIndex: bolIdx,
+    });
+  }
+  applyThinInstances(bolMesh, bolInst, true, false);
+  applyThinInstances(bolCapMesh, bolInst, true, false);
+  destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
+
+  // 15. Streamlined 1970 Art-Deco "HEMI 426 DINER" & Vintage Gas Pumps (-22, z=-78)
+  const diner = new TransformNode('DinerStop', scene);
+  diner.parent = worldRoot;
+  const dinerY = groundHeightAt(-22, -78);
+  diner.position.set(-22, dinerY, -78);
+  diner.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
+
+  const apron = MeshBuilder.CreateBox('dinerApron', { width: 18, height: 0.5, depth: 16 }, scene);
+  apron.parent = diner;
+  apron.position.set(0, -0.08, 0);
+  apron.material = concreteMat;
+  apron.receiveShadows = true;
+
+  // Streamlined ribbed stainless steel diner body
+  const dinerMat = new PBRMaterial('dinerMat', scene);
+  dinerMat.albedoColor = Color3.FromHexString('#d8e0e8');
+  dinerMat.roughness = 0.28;
+  dinerMat.metallic = 0.65;
+
+  const dinerBody = MeshBuilder.CreateBox('dinerBody', { width: 12.0, height: 3.8, depth: 6.8 }, scene);
+  dinerBody.parent = diner;
+  dinerBody.position.set(0, 2.0, -3.8);
+  dinerBody.material = dinerMat;
+  addBoxCol('dinerBodyCol', -25.8, dinerY + 2.0, -78, 6.8, 4.2, 12.0);
+
+  // Ribbed stainless steel accent trim bands
+  const dinerRedMeshes: Mesh[] = [];
+  for (let yb = 0.5; yb <= 3.4; yb += 0.95) {
+    const strip = MeshBuilder.CreateBox(`dinerRib_${yb}`, { width: 12.1, height: 0.12, depth: 6.9 }, scene);
+    strip.parent = diner;
+    strip.position.set(0, yb, -3.8);
+    strip.material = redTrimMat;
+    dinerRedMeshes.push(strip);
+  }
+
+  // Glowing panoramic diner windows with warm interior booth lighting
+  const dinerWinMat = new PBRMaterial('dinerWinMat', scene);
+  dinerWinMat.albedoColor = Color3.FromHexString('#fef08a');
+  dinerWinMat.emissiveColor = Color3.FromHexString('#f59e0b');
+  dinerWinMat.roughness = 0.18;
+  dinerWinMat.metallic = 0.1;
+
+  const dinerWin = MeshBuilder.CreateBox('dinerWin', { width: 10.2, height: 1.5, depth: 0.18 }, scene);
+  dinerWin.parent = diner;
+  dinerWin.position.set(0, 2.0, -0.35);
+  dinerWin.material = dinerWinMat;
+
+  const dinerCanopy = MeshBuilder.CreateBox('dinerCanopy', { width: 14.2, height: 0.38, depth: 6.8 }, scene);
+  dinerCanopy.parent = diner;
+  dinerCanopy.position.set(0, 4.0, 2.4);
+  dinerCanopy.material = redTrimMat;
+  dinerRedMeshes.push(dinerCanopy);
+
+  // Canopy support columns
+  const dinerColMeshes: Mesh[] = [];
+  for (const cx of [-5.6, 5.6]) {
+    const col = MeshBuilder.CreateCylinder(`dinerCol_${cx}`, { diameter: 0.32, height: 4.0, tessellation: 10 }, scene);
+    col.parent = diner;
+    col.position.set(cx, 2.0, 2.4);
+    col.material = aluminumMat;
+    dinerColMeshes.push(col);
+    addCylCol(`dinerColPhys_${cx}`, -19.6, dinerY + 2.0, -78 - cx, 0.25, 4.0);
+  }
+  mergeStaticGroup('dinerColumns', dinerColMeshes, worldRoot, { receiveShadows: false });
+
+  // Dual vintage 1970s twin-globe gas pumps with price dials & hoses
+  const dinerGlowMeshes: Mesh[] = [];
+  for (const px of [-2.4, 2.4]) {
+    const pumpBase = MeshBuilder.CreateBox(`dinerPumpBase_${px}`, { width: 0.85, height: 1.8, depth: 0.65 }, scene);
+    pumpBase.parent = diner;
+    pumpBase.position.set(px, 1.0, 2.4);
+    pumpBase.material = redTrimMat;
+    dinerRedMeshes.push(pumpBase);
+
+    // Glowing glass brand globe atop pump (parented to diner so pumpBase merges cleanly)
+    const globe = MeshBuilder.CreateSphere(`dinerGlobe_${px}`, { diameter: 0.44, segments: 8 }, scene);
+    globe.parent = diner;
+    globe.position.set(px, 2.15, 2.4);
+    globe.material = bridgeAmberMat;
+    dinerGlowMeshes.push(globe);
+
+    const dial = MeshBuilder.CreateBox(`dinerDial_${px}`, { width: 0.55, height: 0.45, depth: 0.72 }, scene);
+    dial.parent = diner;
+    dial.position.set(px, 1.42, 2.4);
+    dial.material = bridgeAmberMat;
+    dinerGlowMeshes.push(dial);
+    addCylCol(`dinerPumpPhys_${px}`, -19.6, dinerY + 1.0, -78 - px, 0.55, 2.2);
+  }
+  mergeStaticGroup('dinerRedTrim', dinerRedMeshes, worldRoot, { receiveShadows: false });
+  mergeStaticGroup('dinerGlobeDials', dinerGlowMeshes, worldRoot, { receiveShadows: false });
+
+  const dinerSignTex = createSignTexture(
+    scene,
+    'dinerSignTex',
+    'HEMI 426 DINER',
+    'COMBUSTÍVEL 98 OCTANAS · LANCHES 24H',
+    '#991b1b',
+    maxAniso,
+  );
+  const dinerSignMat = new PBRMaterial('dinerSignMat', scene);
+  dinerSignMat.albedoTexture = dinerSignTex;
+  dinerSignMat.emissiveTexture = dinerSignTex;
+  dinerSignMat.emissiveColor = new Color3(0.55, 0.55, 0.55);
+  dinerSignMat.roughness = 0.32;
+  const dinerSign = MeshBuilder.CreateBox('dinerSign', { width: 8.2, height: 1.6, depth: 0.28 }, scene);
+  dinerSign.parent = diner;
+  dinerSign.position.set(0, 5.2, 2.4);
+  dinerSign.material = dinerSignMat;
+
+  // 16. Serra do Canyon Summit Overlook Timber Deck (x=240, z=526)
+  const overlook = new TransformNode('OverlookDeck', scene);
+  overlook.parent = worldRoot;
+  const overlookY = groundHeightAt(240, 526);
+  overlook.position.set(240, overlookY, 526);
+  const woodMat = new PBRMaterial('woodMat', scene);
+  woodMat.albedoColor = Color3.FromHexString('#5c3a24');
+  woodMat.roughness = 0.88;
+  woodMat.metallic = 0.02;
+
+  const overlookWoodMeshes: Mesh[] = [];
+  const deck = MeshBuilder.CreateBox('overlookDeck', { width: 15.0, height: 0.38, depth: 7.2 }, scene);
+  deck.parent = overlook;
+  deck.position.set(0, 0.2, 0);
+  deck.material = woodMat;
+  deck.receiveShadows = true;
+  overlookWoodMeshes.push(deck);
+
+  // Timber handrails & balusters
+  for (let rx = -6.8; rx <= 6.8; rx += 1.7) {
+    const rPost = MeshBuilder.CreateBox(`rPost_${rx}`, { width: 0.16, height: 1.25, depth: 0.16 }, scene);
+    rPost.parent = overlook;
+    rPost.position.set(rx, 0.9, 3.4);
+    rPost.material = woodMat;
+    overlookWoodMeshes.push(rPost);
+  }
+  const topRail = MeshBuilder.CreateBox('overlookRail', { width: 14.4, height: 0.14, depth: 0.18 }, scene);
+  topRail.parent = overlook;
+  topRail.position.set(0, 1.48, 3.4);
+  topRail.material = woodMat;
+  overlookWoodMeshes.push(topRail);
+
+  // Tourist coin observation telescope
+  const telescope = new TransformNode('telescope', scene);
+  telescope.parent = overlook;
+  telescope.position.set(0, 0.4, 2.8);
+
+  const scopePole = MeshBuilder.CreateCylinder('scopePole', { diameter: 0.16, height: 1.2, tessellation: 8 }, scene);
+  scopePole.parent = telescope;
+  scopePole.position.set(0, 0.6, 0);
+  scopePole.material = aluminumMat;
+
+  const scopeHead = MeshBuilder.CreateCylinder('scopeHead', { diameter: 0.22, height: 0.75, tessellation: 8 }, scene);
+  scopeHead.bakeTransformIntoVertices(Matrix.RotationX(Math.PI * 0.45));
+  scopeHead.parent = telescope;
+  scopeHead.position.set(0, 1.25, 0.15);
+  scopeHead.material = steelMat;
+
+  const miranteMat = new PBRMaterial('miranteMat', scene);
+  miranteMat.albedoTexture = createSignTexture(
+    scene,
+    'miranteTex',
+    'MIRANTE DO CANYON',
+    'PONTO PANORÂMICO 720m · VISTA DA BAÍA',
+    '#14532d',
+    maxAniso,
+  );
+  miranteMat.roughness = 0.4;
+  const miranteSign = MeshBuilder.CreateBox('miranteSign', { width: 6.8, height: 1.9, depth: 0.25 }, scene);
+  miranteSign.parent = overlook;
+  miranteSign.position.set(0, 2.6, -3.0);
+  miranteSign.material = miranteMat;
+
+  for (const sx of [-2.6, 2.6]) {
+    const sPost = MeshBuilder.CreateBox(`sPost_${sx}`, { width: 0.22, height: 2.8, depth: 0.22 }, scene);
+    sPost.parent = overlook;
+    sPost.position.set(sx, 1.5, -3.0);
+    sPost.material = woodMat;
+    overlookWoodMeshes.push(sPost);
+  }
+  mergeStaticGroup('overlookTimber', overlookWoodMeshes, worldRoot, { receiveShadows: true });
+  addBoxCol('overlookCol', 240, overlookY + 1.5, 526, 15.0, 4.5, 7.2);
+
+  // 17. Coastal Bay Wooden Pier, Moored Sailboat & Spiral Striped Lighthouse
+  const pier = new TransformNode('CoastalPier', scene);
+  pier.parent = worldRoot;
+  pier.position.set(422, WATER_LEVEL, -140);
+  const pierWoodMeshes: Mesh[] = [];
+  const pierDeck = MeshBuilder.CreateBox('pierDeck', { width: 26, height: 0.32, depth: 4.2 }, scene);
+  pierDeck.parent = pier;
+  pierDeck.position.set(11, 0.75, 0);
+  pierDeck.material = woodMat;
+  pierWoodMeshes.push(pierDeck);
+
+  for (let px = 0; px <= 22; px += 4.2) {
+    for (const pz of [-1.8, 1.8]) {
+      const piling = MeshBuilder.CreateCylinder(
+        `piling_${px}_${pz}`,
+        { diameterTop: 0.34, diameterBottom: 0.38, height: 3.4, tessellation: 8 },
+        scene,
+      );
+      piling.parent = pier;
+      piling.position.set(px, -0.4, pz);
+      piling.material = woodMat;
+      pierWoodMeshes.push(piling);
+    }
+  }
+  mergeStaticGroup('coastalPierTimber', pierWoodMeshes, worldRoot, { receiveShadows: false });
+
+  const dockLantern = MeshBuilder.CreateSphere('dockLantern', { diameter: 0.48, segments: 8 }, scene);
+  dockLantern.parent = pier;
+  dockLantern.position.set(23.5, 1.8, 1.6);
+  dockLantern.material = bridgeAmberMat;
+
+  // Moored Sailboat
+  const boat = new TransformNode('Sailboat', scene);
+  boat.parent = worldRoot;
+  boat.position.set(460, WATER_LEVEL, -124);
+  boat.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.45, 0, 0);
+  const whiteMat = new PBRMaterial('whiteBoatMat', scene);
+  whiteMat.albedoColor = Color3.FromHexString('#f1f5f9');
+  whiteMat.roughness = 0.38;
+  whiteMat.metallic = 0.08;
+
+  const hull = MeshBuilder.CreateBox('boatHull', { width: 2.8, height: 0.95, depth: 8.2 }, scene);
+  hull.parent = boat;
+  hull.position.set(0, 0.28, 0);
+  hull.material = whiteMat;
+
+  const boatStripe = MeshBuilder.CreateBox('boatStripe', { width: 2.88, height: 0.2, depth: 8.25 }, scene);
+  boatStripe.parent = boat;
+  boatStripe.position.set(0, 0.52, 0);
+  boatStripe.material = redTrimMat;
+
+  const cabin = MeshBuilder.CreateBox('boatCabin', { width: 1.8, height: 0.7, depth: 3.0 }, scene);
+  cabin.parent = boat;
+  cabin.position.set(0, 0.95, -0.4);
+  cabin.material = whiteMat;
+  mergeStaticGroup('boatBody', [hull, cabin], worldRoot, { receiveShadows: false });
+
+  const mast = MeshBuilder.CreateCylinder(
+    'boatMast',
+    { diameterTop: 0.12, diameterBottom: 0.18, height: 8.8, tessellation: 8 },
+    scene,
+  );
+  mast.parent = boat;
+  mast.position.set(0, 5.1, 0.2);
+  mast.material = aluminumMat;
+
+  const sailMat = new PBRMaterial('sailMat', scene);
+  sailMat.albedoColor = Color3.FromHexString('#fef3c7');
+  sailMat.roughness = 0.78;
+  sailMat.backFaceCulling = false;
+  const sailMesh = new Mesh('boatSail', scene);
+  sailMesh.parent = boat;
+  const sailVd = new VertexData();
+  sailVd.positions = [0, 1.8, 0.15, 0, 8.6, 0.15, 0, 2.0, -3.2];
+  sailVd.indices = [0, 1, 2];
+  const sailNorm: number[] = [];
+  VertexData.ComputeNormals(sailVd.positions, sailVd.indices, sailNorm, { useRightHandedSystem: true });
+  sailVd.normals = sailNorm;
+  sailVd.applyToMesh(sailMesh, false);
+  sailMesh.material = sailMat;
+
+  // Coastal Lighthouse (x=585, z=-195)
+  const lhBaseY = terrainSurfaceHeightAt(585, -195);
+  const lighthouse = new TransformNode('Lighthouse', scene);
+  lighthouse.parent = worldRoot;
+  lighthouse.position.set(585, lhBaseY, -195);
+
+  const lhStone = MeshBuilder.CreateCylinder('lhStone', { diameterTop: 6.8, diameterBottom: 8.8, height: 3.6, tessellation: 8 }, scene);
+  lhStone.parent = lighthouse;
+  lhStone.position.set(0, 0.6, 0);
+  lhStone.material = concreteMat;
+
+  const lhLower = MeshBuilder.CreateCylinder('lhLower', { diameterTop: 4.4, diameterBottom: 5.6, height: 6.8, tessellation: 14 }, scene);
+  lhLower.parent = lighthouse;
+  lhLower.position.set(0, 5.6, 0);
+  lhLower.material = whiteMat;
+
+  const lhBand = MeshBuilder.CreateCylinder('lhBand', { diameterTop: 3.6, diameterBottom: 4.4, height: 5.4, tessellation: 14 }, scene);
+  lhBand.parent = lighthouse;
+  lhBand.position.set(0, 11.6, 0);
+  lhBand.material = redTrimMat;
+
+  const lhUpper = MeshBuilder.CreateCylinder('lhUpper', { diameterTop: 3.1, diameterBottom: 3.6, height: 3.8, tessellation: 14 }, scene);
+  lhUpper.parent = lighthouse;
+  lhUpper.position.set(0, 16.2, 0);
+  lhUpper.material = whiteMat;
+  mergeStaticGroup('lhWhiteShaft', [lhLower, lhUpper], worldRoot, { receiveShadows: false });
+
+  const lhLantern = MeshBuilder.CreateCylinder('lhLantern', { diameter: 2.5, height: 2.2, tessellation: 12 }, scene);
+  lhLantern.parent = lighthouse;
+  lhLantern.position.set(0, 19.1, 0);
+  lhLantern.material = bridgeAmberMat;
+
+  const lhCap = MeshBuilder.CreateCylinder('lhCap', { diameterTop: 0, diameterBottom: 3.2, height: 1.8, tessellation: 12 }, scene);
+  lhCap.parent = lighthouse;
+  lhCap.position.set(0, 20.9, 0);
+  lhCap.material = redTrimMat;
+  mergeStaticGroup('lhRedParts', [lhBand, lhCap], worldRoot, { receiveShadows: false });
+  addCylCol('lighthouseCol', 585, lhBaseY + 6, -195, 4.0, 13);
+
+  // 18. ThinInstanced Low-Poly Rocks/Boulders, Bush Shrubs & Grass Tufts generated via Blender CLI
+  const boulderInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  let bAttempt = 0;
+  const maxBoulders = isMobile ? 120 : 180;
+  while (boulderInst.length < maxBoulders && bAttempt < 1400) {
+    bAttempt++;
+    const ang = bAttempt * 2.39996;
+    const rad = 28 + ((bAttempt * 67) % 500);
+    const bx = 165 + Math.cos(ang) * rad * 1.03;
+    const bz = 45 + Math.sin(ang) * rad * 0.96;
+    const by = terrainSurfaceHeightAt(bx, bz);
+    if (by < WATER_LEVEL + 0.35) continue;
+    if (isRestrictedPropZone(bx, bz, 12.6, 2.2)) continue;
+    const bs = 0.55 + ((bAttempt * 19) % 120) / 100;
+    boulderInst.push({
+      pos: new Vector3(bx, by - 0.12 * bs, bz),
+      yaw: bAttempt * 0.85,
+      scale: new Vector3(bs * 1.15, bs * 0.86, bs),
+      color: [0.88 + (bAttempt % 5) * 0.03, 0.89 + (bAttempt % 4) * 0.03, 0.90 + (bAttempt % 6) * 0.025],
+    });
+    addCylCol(`boulderCol_${bAttempt}`, bx, by + 0.6, bz, 1.05 * bs, 1.6);
+  }
+
+  for (let i = 0; i < 42; i++) {
+    const t = (i * 0.0238 + 0.03) % 1;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const distLat = halfW + 5.6 + (i % 3) * 1.6;
+    const bx = p.x + -tan.z * side * distLat;
+    const bz = p.z + tan.x * side * distLat;
+    const by = terrainSurfaceHeightAt(bx, bz);
+    if (
+      by > WATER_LEVEL + 0.4 &&
+      !isBridgeCorridor(bx, bz) &&
+      !isRestrictedPropZone(bx, bz, 12.6, 2.2)
+    ) {
+      const bs = 0.52 + (i % 4) * 0.22;
+      boulderInst.push({
+        pos: new Vector3(bx, by - 0.12 * bs, bz),
+        yaw: i * 0.92,
+        scale: new Vector3(bs * 1.25, bs * 0.90, bs * 1.05),
+        color: [0.88 + (i % 4) * 0.035, 0.89 + (i % 5) * 0.03, 0.90 + (i % 3) * 0.03],
+      });
+      addCylCol(`roadsideBoulderCol_${i}`, bx, by + 0.5, bz, 0.95 * bs, 1.4);
+    }
+  }
+  loadThinInstancedGlb(scene, worldRoot, 'rock_boulder.glb', () => boulderInst, {
+    shadowGenerator,
+    castShadows: false,
+    receiveShadows: true,
+  });
+
+  const shrubInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  let sAttempt = 0;
+  const maxShrubs = isMobile ? 280 : 480;
+
+  for (let z = -120; z <= 210; z += 15.0) {
+    const sz = z + ((sAttempt * 5) % 9) - 4.5;
+    const sx = -18.5 - (sAttempt % 4) * 4.2;
+    const sy = terrainSurfaceHeightAt(sx, sz);
+    if (sy > WATER_LEVEL + 0.35 && !isRestrictedPropZone(sx, sz, 12.5, 2.0)) {
+      const ss = 0.78 + (sAttempt % 4) * 0.14;
+      shrubInst.push({
+        pos: new Vector3(sx, sy - 0.06 * ss, sz),
+        yaw: sAttempt * 1.35,
+        scale: new Vector3(ss * 1.08, ss * 0.92, ss * 1.08),
+        color: [0.88 + (sAttempt % 5) * 0.04, 0.92 + (sAttempt % 4) * 0.035, 0.84 + (sAttempt % 3) * 0.04],
+      });
+    }
+    sAttempt++;
+  }
+
+  while (shrubInst.length < maxShrubs && sAttempt < 3800) {
+    sAttempt++;
+    const ang = sAttempt * 2.39996 + 0.8;
+    const rad = 20 + ((sAttempt * 43) % 535);
+    const sx = 165 + Math.cos(ang) * rad * 1.03;
+    const sz = 45 + Math.sin(ang) * rad * 0.97;
+    const sy = terrainSurfaceHeightAt(sx, sz);
+    if (sy < WATER_LEVEL + 0.45) continue;
+    if (isRestrictedPropZone(sx, sz, 12.5, 2.0)) continue;
+    const ss = 0.70 + ((sAttempt * 23) % 75) / 100;
+    shrubInst.push({
+      pos: new Vector3(sx, sy - 0.06 * ss, sz),
+      yaw: sAttempt * 1.3,
+      scale: new Vector3(ss * 1.08, ss * 0.90, ss * 1.08),
+      color: [0.86 + (sAttempt % 6) * 0.035, 0.90 + (sAttempt % 5) * 0.035, 0.82 + (sAttempt % 4) * 0.04],
+    });
+  }
+
+  for (let i = 0; i < 140; i++) {
+    const t = (i * 0.0071 + 0.015) % 1;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const distLat = halfW + curbW + gravelW + 2.0 + (i % 5) * 1.1;
+    const sx = p.x + -tan.z * side * distLat;
+    const sz = p.z + tan.x * side * distLat;
+    const sy = terrainSurfaceHeightAt(sx, sz);
+    if (
+      sy > WATER_LEVEL + 0.25 &&
+      !isBridgeCorridor(sx, sz) &&
+      !isRestrictedPropZone(sx, sz, 12.5, 2.0)
+    ) {
+      const ss = 0.62 + (i % 5) * 0.14;
+      shrubInst.push({
+        pos: new Vector3(sx, sy - 0.06 * ss, sz),
+        yaw: i * 1.25,
+        scale: new Vector3(ss * 1.06, ss * 0.88, ss * 1.06),
+        color: [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
+      });
+    }
+  }
+  loadThinInstancedGlb(scene, worldRoot, 'bush_shrub.glb', () => shrubInst, {
+    shadowGenerator,
+    castShadows: false,
+    receiveShadows: true,
+  });
+
+  const grassInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+  for (let z = -125; z <= 215; z += 6.4) {
+    for (let lx = -14.2; lx >= -32; lx -= 5.8) {
+      const jz = z + ((Math.abs(lx) * 7 + z * 3) % 5) - 2.5;
+      const jx = lx + ((z * 11) % 4) - 2.0;
+      if (isRestrictedPropZone(jx, jz, 11.6, 1.6)) continue;
+      const gy = terrainSurfaceHeightAt(jx, jz);
+      if (gy > WATER_LEVEL + 0.25) {
+        const gs = (0.85 + ((z * 13 + lx * 7) % 35) / 100) * 0.4;
+        grassInst.push({
+          pos: new Vector3(jx, gy - 0.01, jz),
+          yaw: (z * 1.7 + lx) % (Math.PI * 2),
+          scale: new Vector3(gs * 1.15, gs, gs * 1.15),
+          color: [0.90 + ((z * 3) % 5) * 0.035, 0.95 + ((z * 7) % 4) * 0.03, 0.85 + ((z * 5) % 3) * 0.04],
+        });
+      }
+    }
+    if (z < -36 || z > 42) {
+      const rx = 13.2 + ((z * 5) % 4) * 1.1;
+      const rz = z + ((z * 7) % 3) - 1.5;
+      if (isRestrictedPropZone(rx, rz, 11.6, 1.6)) continue;
+      const gy = terrainSurfaceHeightAt(rx, rz);
+      if (gy > WATER_LEVEL + 0.25) {
+        const gs = (0.80 + ((z * 17) % 30) / 100) * 0.4;
+        grassInst.push({
+          pos: new Vector3(rx, gy - 0.01, rz),
+          yaw: z * 1.4,
+          scale: new Vector3(gs * 1.15, gs, gs * 1.15),
+          color: [0.90 + ((z * 5) % 4) * 0.035, 0.94 + ((z * 3) % 4) * 0.03, 0.86 + ((z * 7) % 3) * 0.035],
+        });
+      }
+    }
+  }
+
+  const lateralGrassHeightAt = (px: number, pz: number, distLat: number): number => {
+    const innerBound = halfW + curbW + gravelW;
+    if (distLat <= innerBound) {
+      return groundHeightAt(px, pz) + 0.008;
+    }
+    const outerSpan = Math.max(0.01, vergeW);
+    const frac = Math.min(1, Math.max(0, (distLat - innerBound) / outerSpan));
+    const gy0 = groundHeightAt(px, pz) + 0.007;
+    const gy1 = terrainBedHeightAt(px, pz) + 0.002;
+    return gy0 + (gy1 - gy0) * frac;
+  };
+
+  const vergeGrassCount = isMobile ? 450 : 900;
+  for (let i = 0; i < vergeGrassCount; i++) {
+    const t = (i / vergeGrassCount + (i % 7) * 0.0006) % 1;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const distLat = halfW + curbW + 1.0 + (i % 6) * 0.56;
+    const gx = p.x + -tan.z * side * distLat;
+    const gz = p.z + tan.x * side * distLat;
+    if (isBridgeCorridor(gx, gz)) continue;
+    if (isRestrictedPropZone(gx, gz, 9.1, 1.2)) continue;
+    const gy = lateralGrassHeightAt(gx, gz, distLat);
+    if (gy < WATER_LEVEL + 0.2) continue;
+    const gs = (0.78 + ((i * 19) % 55) / 100) * 0.4;
+    grassInst.push({
+      pos: new Vector3(gx, gy - 0.01, gz),
+      yaw: i * 1.7,
+      scale: new Vector3(gs * 1.15, gs, gs * 1.15),
+      color: [0.88 + (i % 6) * 0.03, 0.93 + (i % 5) * 0.03, 0.84 + (i % 4) * 0.035],
+    });
+  }
+
+  const meadowCount = isMobile ? 160 : 300;
+  for (let m = 0; m < meadowCount; m++) {
+    const ang = m * 2.39996 + 1.2;
+    const rad = 24 + ((m * 37) % 520);
+    const mx = 165 + Math.cos(ang) * rad * 1.02;
+    const mz = 45 + Math.sin(ang) * rad * 0.98;
+    if (isBridgeCorridor(mx, mz)) continue;
+    if (isRestrictedPropZone(mx, mz, 12.0, 1.8)) continue;
+    const my = terrainSurfaceHeightAt(mx, mz);
+    if (my < WATER_LEVEL + 0.3) continue;
+    const ms = (0.82 + ((m * 23) % 55) / 100) * 0.4;
+    grassInst.push({
+      pos: new Vector3(mx, my - 0.01, mz),
+      yaw: m * 1.45,
+      scale: new Vector3(ms * 1.2, ms, ms * 1.2),
+      color: [0.89 + (m % 5) * 0.03, 0.94 + (m % 4) * 0.03, 0.85 + (m % 3) * 0.04],
+    });
+  }
+  loadThinInstancedGlb(scene, worldRoot, 'grass_tuft.glb', () => grassInst, {
+    shadowGenerator,
+    castShadows: false,
+    receiveShadows: true,
+  });
+
+  // Pequenas pedras angulares cinzas (#8c8881) próximas aos tufos de grama
+  const pebbleMesh = MeshBuilder.CreateIcoSphere(
+    'lowPolyGrassPebbles',
+    { radius: 0.5, subdivisions: 1 },
+    scene,
+  );
+  pebbleMesh.convertToFlatShadedMesh();
+  pebbleMesh.disableEdgesRendering();
+  pebbleMesh.parent = worldRoot;
+  pebbleMesh.receiveShadows = true;
+
+  const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
+  pebbleMat.wireframe = false;
+  pebbleMat.albedoColor = Color3.FromHexString('#8c8881');
+  pebbleMat.roughness = 0.92;
+  pebbleMat.metallic = 0.0;
+  pebbleMat.environmentIntensity = 0.4;
+  pebbleMesh.material = pebbleMat;
+
+  const pebbleInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+  const pebbleStride = isMobile ? 3 : 2;
+  for (let i = 0; i < grassInst.length; i += pebbleStride) {
+    const tuft = grassInst[i];
+    const clusterCount = i % 4 === 0 ? 2 : 1;
+    for (let k = 0; k < clusterCount; k++) {
+      const angle = (i * 2.17 + k * 2.41) % (Math.PI * 2);
+      const offsetDist = 0.42 + ((i * 13 + k * 7) % 10) * 0.075;
+      const px = tuft.pos.x + Math.cos(angle) * offsetDist;
+      const pz = tuft.pos.z + Math.sin(angle) * offsetDist;
+      if (isBridgeCorridor(px, pz)) continue;
+      if (isRestrictedPropZone(px, pz, 9.0, 1.2)) continue;
+
+      const dRoad = distToRoadFast(px, pz);
+      const py =
+        dRoad <= halfW + curbW + gravelW + vergeW
+          ? lateralGrassHeightAt(px, pz, dRoad)
+          : terrainSurfaceHeightAt(px, pz);
+      if (py < WATER_LEVEL + 0.2) continue;
+
+      const sx = 0.26 + ((i * 7 + k * 11) % 24) * 0.012;
+      const sy = sx * (0.52 + ((i + k) % 4) * 0.07);
+      const sz = sx * (0.78 + ((i * 3 + k) % 5) * 0.08);
+      pebbleInst.push({
+        pos: new Vector3(px, py + sy * 0.16, pz),
+        yaw: (i * 1.37 + k * 2.1) % (Math.PI * 2),
+        scale: new Vector3(sx, sy, sz),
+      });
+    }
+  }
+  applyThinInstances(pebbleMesh, pebbleInst, true);
+
+  // 19. Roadside Delineators (Flexible white highway guide posts with amber reflectors)
+  const delinPostMesh = MeshBuilder.CreateCylinder(
+    'delinPosts',
+    { diameter: 0.08, height: 1.1, tessellation: 6 },
+    scene,
+  );
+  delinPostMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.55, 0));
+  const delinMat = new PBRMaterial('delinMat', scene);
+  delinMat.albedoColor = Color3.FromHexString('#e2e8f0');
+  delinMat.roughness = 0.45;
+  delinMat.metallic = 0.1;
+  delinPostMesh.material = delinMat;
+
+  const delinRefMesh = MeshBuilder.CreateCylinder(
+    'delinReflectors',
+    { diameter: 0.086, height: 0.18, tessellation: 6 },
+    scene,
+  );
+  delinRefMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.88, 0));
+  const delinRefMat = new PBRMaterial('delinRefMat', scene);
+  delinRefMat.albedoColor = Color3.FromHexString('#fbbf24');
+  delinRefMat.emissiveColor = Color3.FromHexString('#f59e0b');
+  delinRefMat.roughness = 0.2;
+  delinRefMat.metallic = 0.1;
+  delinRefMesh.material = delinRefMat;
+
+  const delinInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const delinCount = 135;
+  for (let i = 0; i < delinCount; i++) {
+    const t = i / delinCount;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    if (isBridgeCorridor(p.x, p.z)) continue;
+    if (Math.abs(p.x) < 22 && p.z > -40 && p.z < 55) continue;
+    const side = i % 2 === 0 ? 1 : -1;
+    const rxDir = -tan.z;
+    const rzDir = tan.x;
+    const dx = p.x + rxDir * side * (halfW + 1.6);
+    const dz = p.z + rzDir * side * (halfW + 1.6);
+    const dy = groundHeightAt(dx, dz);
+    const delinIdx = delinInstances.length;
+    delinInstances.push({ pos: new Vector3(dx, dy, dz), yaw: 0 });
+    destructibleWorld.registerProp({
+      kind: 'delineator',
+      x: dx,
+      y: dy,
+      z: dz,
+      yaw: 0,
+      instanceIndex: delinIdx,
+    });
+  }
+  applyThinInstances(delinPostMesh, delinInstances, true, false);
+  applyThinInstances(delinRefMesh, delinInstances, true, false);
+  destructibleWorld.bindDelineatorMeshes(delinPostMesh, delinRefMesh, delinMat, delinRefMat);
+
+  const updateProximityCulling = (playerX: number, playerZ: number) => {
+    trackedPlayerX = playerX;
+    trackedPlayerZ = playerZ;
+    shadowPlayerX = playerX;
+    shadowPlayerZ = playerZ;
+    const nearPit = Math.abs(playerX - 20) < 75 && Math.abs(playerZ - 4) < 85;
+    if (nearPit !== pitLightsEnabled) {
+      pitLightsEnabled = nearPit;
+      for (let i = 0; i < pitLights.length; i++) {
+        pitLights[i].setEnabled(nearPit);
+      }
+    }
+    if (startSignalLight && startSignalLight.isEnabled()) {
+      const nearStart = Math.abs(playerX) < 90 && Math.abs(playerZ - 24) < 110;
+      if (!nearStart) {
+        startSignalLight.setEnabled(false);
+      }
+    }
+    if (shadowGenerator) {
+      for (let i = 0; i < shadowZones.length; i++) {
+        const zone = shadowZones[i];
+        const dx = playerX - zone.x;
+        const dz = playerZ - zone.z;
+        const inRange = dx * dx + dz * dz <= zone.radiusSq;
+        if (inRange !== zone.active) {
+          zone.active = inRange;
+          for (let m = 0; m < zone.meshes.length; m++) {
+            if (inRange) {
+              shadowGenerator.addShadowCaster(zone.meshes[m], false);
+            } else {
+              shadowGenerator.removeShadowCaster(zone.meshes[m], false);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  freezeStaticSubtree(worldRoot, { freezeMaterials: true, freezeBounds: true });
+  freezeStaticSubtree(colliderRoot, { freezeMaterials: false, freezeBounds: true });
+
+  const CELESTIAL_DIST = 2350;
+  let lastSkyGradientHour = -999;
+  const updateCelestialPositions = (state: DayNightState, camPos: Vector3) => {
+    const sunVis = state.sunDir.y > -0.14;
+    celestialBodies.sunMesh.isVisible = sunVis;
+    if (sunVis) {
+      celestialBodies.sunMesh.position.set(
+        camPos.x + state.sunDir.x * CELESTIAL_DIST,
+        camPos.y + state.sunDir.y * CELESTIAL_DIST,
+        camPos.z + state.sunDir.z * CELESTIAL_DIST,
+      );
+    }
+    const moonVis = state.moonDir.y > -0.14;
+    celestialBodies.moonMesh.isVisible = moonVis;
+    if (moonVis) {
+      celestialBodies.moonMesh.position.set(
+        camPos.x + state.moonDir.x * CELESTIAL_DIST,
+        camPos.y + state.moonDir.y * CELESTIAL_DIST,
+        camPos.z + state.moonDir.z * CELESTIAL_DIST,
+      );
+    }
+  };
+
+  const skyAtmosphere: SkyAtmosphereController = {
+    update: (state: DayNightState, camPos: Vector3, forceSkyRedraw = false) => {
+      const hourDiff = Math.abs(state.timeOfDay - lastSkyGradientHour);
+      const wrapDiff = Math.min(hourDiff, 24 - hourDiff);
+      if (forceSkyRedraw || lastSkyGradientHour < 0 || wrapDiff >= 0.015) {
+        skyResult.updateGradient(state);
+        lastSkyGradientHour = state.timeOfDay;
+      }
+
+      if (cloudsResult) {
+        cloudsResult.mat.diffuseColor.copyFrom(state.cloudDiffuse);
+        cloudsResult.mat.emissiveColor.copyFrom(state.cloudEmissive);
+      }
+
+      starsResult.mat.alpha = state.starAlpha;
+      starsResult.mesh.isVisible = state.starAlpha > 0.01;
+
+      celestialBodies.sunMat.emissiveIntensity = state.sunGlowIntensity;
+      celestialBodies.moonMat.emissiveIntensity = state.moonGlowIntensity;
+      bridgeAmberMat.emissiveIntensity = 0.5 + state.nightFactor * 2.5;
+
+      for (let i = 0; i < hazeMats.length; i++) {
+        hazeMats[i].setVector3('uSunDir', state.sunDir);
+        hazeMats[i].setColor3('uMistBaseColor', state.mistBase);
+        hazeMats[i].setColor3('uMistSunColor', state.mistSun);
+        hazeMats[i].setFloat('uAlphaScale', state.mistAlphaScale);
+      }
+
+      updateCelestialPositions(state, camPos);
+    },
+    updateCelestialPositions,
+  };
+
+  const initialSkyState = createEmptyDayNightState();
+  evaluateDayNightState(17.5, initialSkyState);
+  skyAtmosphere.update(initialSkyState, new Vector3(0, 2, -5), true);
+
+  return {
+    waterTex,
+    waterBumpTex,
+    skyMat,
+    hazeMats,
+    skyAtmosphere,
+    shadowCasters,
+    colliderCount,
+    destructibleWorld,
+    startGantryLights: {
+      setState: applyStartGantryState,
+      setChronoTimeMs: setStartChronoTimeMs,
+    },
+    updateProximityCulling,
+  };
+}
+
