@@ -1,5 +1,12 @@
 import { fetchBinaryWithRetry, getAssetUrl } from '../utils/assets';
 import type { NpcAudioSource } from './npcRacers';
+import engineWorkletCode from './engine-worklet.js?raw';
+import {
+  SYNTH_CAMERAS,
+  SYNTH_STEMS,
+  VEHICLE_SYNTH_CONFIGS,
+  type VehicleAudioProfile,
+} from './engineSynthPresets';
 
 type AudioAssetKey =
   | 'v8_on_840'
@@ -177,6 +184,25 @@ export class V8SoundEngine {
   private ambienceIrBuf: AudioBuffer | null = null;
   private npcVoices = new Map<number, NpcEngineVoice>();
 
+  // Live rawcommit-dev/engine-sound-synth AudioWorklet engine pipeline
+  private workletLoadedCtx: AudioContext | null = null;
+  private workletLoading = false;
+  private workletFailed = false;
+  private synthActive = false;
+  private synthNode: AudioWorkletNode | null = null;
+  private synthRpmParam: AudioParam | null = null;
+  private synthThrParam: AudioParam | null = null;
+  private synthStemGains: GainNode[] = [];
+  private synthBus: GainNode | null = null;
+  private synthCamLowpass: BiquadFilterNode | null = null;
+  private synthCamShelf: BiquadFilterNode | null = null;
+  private synthCabinModes: BiquadFilterNode[] = [];
+  private synthCompressor: DynamicsCompressorNode | null = null;
+  private synthMasterGain: GainNode | null = null;
+  private synthAmbienceSend: GainNode | null = null;
+  private lastSynthGear = 1;
+  private graphEpoch = 0;
+
   private backfireNoiseBuf: AudioBuffer | null = null;
   private tirePinkNoiseBuf: AudioBuffer | null = null;
   private scrapeNoiseBuf: AudioBuffer | null = null;
@@ -188,7 +214,7 @@ export class V8SoundEngine {
   private loopsActive = false;
   private enabled = false;
   private isInteriorCamera = false;
-  private vehicleProfile: 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'lancia_fulvia' = 'challenger';
+  private vehicleProfile: VehicleAudioProfile = 'challenger';
   private smoothedThrottle = 0;
   private prevThrottle = 0;
   private recentPeakThrottle = 0;
@@ -251,7 +277,9 @@ export class V8SoundEngine {
         this.spawnLoopGraph();
       }
       if (this.enabled && this.loopsActive) {
-        this.attachEngineBufferLoops();
+        if (this.workletFailed) {
+          this.attachEngineBufferLoops();
+        }
         this.attachAmbienceBufferLoops();
       }
       if (this.pendingStarter && this.enabled) {
@@ -526,7 +554,15 @@ export class V8SoundEngine {
   }
 
   private attachEngineBufferLoops() {
-    if (!this.ctx || !this.loopsActive || !this.v8OnMixGain || !this.v8OffMixGain) {
+    // Only spin up the multi-band WAV engine fallback if AudioWorklet synth is unavailable
+    if (
+      !this.workletFailed ||
+      this.synthActive ||
+      !this.ctx ||
+      !this.loopsActive ||
+      !this.v8OnMixGain ||
+      !this.v8OffMixGain
+    ) {
       return;
     }
     const ctx = this.ctx;
@@ -564,6 +600,185 @@ export class V8SoundEngine {
           this.v8OffChannels[i] = { source, gain };
         }
       }
+    }
+  }
+
+  private dbToLinear(db: number): number {
+    return Math.pow(10, db / 20);
+  }
+
+  private applySynthCameraMix() {
+    if (!this.ctx || !this.synthActive || !this.synthCamLowpass || !this.synthCamShelf) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
+    const camSpec = this.isInteriorCamera ? SYNTH_CAMERAS.interior : SYNTH_CAMERAS.exterior;
+
+    for (let i = 0; i < SYNTH_STEMS.length; i++) {
+      const stem = SYNTH_STEMS[i];
+      const stemGainNode = this.synthStemGains[i];
+      if (!stemGainNode) continue;
+      const paramDb = Number(cfg.params[`mix.${stem}`] ?? 0);
+      const camWeight = camSpec.stems[stem] ?? 1.0;
+      const g = this.dbToLinear(paramDb) * camWeight;
+      stemGainNode.gain.setTargetAtTime(g, now, 0.04);
+    }
+
+    const lpHz =
+      !this.isInteriorCamera && this.vehicleProfile === 'baja_buggy'
+        ? 14800
+        : camSpec.lp;
+    this.synthCamLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
+    this.synthCamShelf.gain.setTargetAtTime(camSpec.shelf, now, 0.06);
+
+    const boomGain = this.isInteriorCamera ? cfg.cabinBoomDb : 0;
+    for (let i = 0; i < this.synthCabinModes.length; i++) {
+      const modeFilter = this.synthCabinModes[i];
+      const freq = cfg.cabinModes[i] ?? 100;
+      modeFilter.frequency.setTargetAtTime(freq, now, 0.05);
+      modeFilter.Q.setTargetAtTime(5.5, now, 0.05);
+      modeFilter.gain.setTargetAtTime(i === 0 ? boomGain : boomGain * 0.78, now, 0.05);
+    }
+  }
+
+  private async initEngineWorkletGraph(epoch: number): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || !this.masterCompressor || !this.enabled || !this.loopsActive) return;
+    if (typeof AudioWorkletNode === 'undefined' || !ctx.audioWorklet) {
+      this.workletFailed = true;
+      this.attachEngineBufferLoops();
+      return;
+    }
+    if (this.workletLoading || this.synthActive) return;
+
+    this.workletLoading = true;
+    let blobUrl: string | null = null;
+    try {
+      if (this.workletLoadedCtx !== ctx) {
+        const blob = new Blob([engineWorkletCode], { type: 'application/javascript' });
+        blobUrl = URL.createObjectURL(blob);
+        await ctx.audioWorklet.addModule(blobUrl);
+        this.workletLoadedCtx = ctx;
+      }
+
+      if (
+        epoch !== this.graphEpoch ||
+        !this.enabled ||
+        !this.loopsActive ||
+        this.ctx !== ctx ||
+        !this.masterCompressor
+      ) {
+        return;
+      }
+
+      const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
+      const initialMappedRpm = Math.max(400, this.prevRpm * cfg.rpmScale + cfg.rpmOffset);
+
+      const node = new AudioWorkletNode(ctx, 'engine-synth', {
+        numberOfInputs: 0,
+        numberOfOutputs: SYNTH_STEMS.length,
+        outputChannelCount: SYNTH_STEMS.map(() => 2),
+        processorOptions: {
+          params: cfg.params,
+          rpm: initialMappedRpm,
+          throttle: this.smoothedThrottle,
+          gear: this.lastSynthGear,
+          report: false,
+          seed: ((Math.random() * 1e9) | 0) + 17,
+        },
+      });
+
+      const bus = ctx.createGain();
+      bus.gain.value = 1.0;
+
+      const stemGains: GainNode[] = [];
+      for (let i = 0; i < SYNTH_STEMS.length; i++) {
+        const g = ctx.createGain();
+        g.gain.value = 1.0;
+        node.connect(g, i);
+        g.connect(bus);
+        stemGains.push(g);
+      }
+
+      const camLowpass = ctx.createBiquadFilter();
+      camLowpass.type = 'lowpass';
+      camLowpass.frequency.value = this.isInteriorCamera ? 2250 : 16500;
+      camLowpass.Q.value = 0.55;
+
+      const camShelf = ctx.createBiquadFilter();
+      camShelf.type = 'lowshelf';
+      camShelf.frequency.value = 140;
+      camShelf.gain.value = this.isInteriorCamera ? 5.5 : 0;
+
+      bus.connect(camLowpass);
+      camLowpass.connect(camShelf);
+
+      let chain: AudioNode = camShelf;
+      const cabinModes: BiquadFilterNode[] = [];
+      for (let i = 0; i < 3; i++) {
+        const peak = ctx.createBiquadFilter();
+        peak.type = 'peaking';
+        peak.frequency.value = cfg.cabinModes[i] ?? 90;
+        peak.Q.value = 5.5;
+        peak.gain.value = 0;
+        chain.connect(peak);
+        chain = peak;
+        cabinModes.push(peak);
+      }
+
+      const synthCompressor = ctx.createDynamicsCompressor();
+      synthCompressor.threshold.value = -14;
+      synthCompressor.knee.value = 9;
+      synthCompressor.ratio.value = 3.2;
+      synthCompressor.attack.value = 0.004;
+      synthCompressor.release.value = 0.12;
+
+      const synthMasterGain = ctx.createGain();
+      synthMasterGain.gain.setValueAtTime(0.0, ctx.currentTime);
+
+      chain.connect(synthCompressor);
+      synthCompressor.connect(synthMasterGain);
+      synthMasterGain.connect(this.masterCompressor);
+
+      // Subtle open-track spatial reverb reflection send
+      let synthAmbienceSend: GainNode | null = null;
+      if (this.ambienceConvolver) {
+        synthAmbienceSend = ctx.createGain();
+        synthAmbienceSend.gain.value = 0.09;
+        synthMasterGain.connect(synthAmbienceSend);
+        synthAmbienceSend.connect(this.ambienceConvolver);
+      }
+
+      this.synthNode = node;
+      this.synthRpmParam = node.parameters.get('rpm') ?? null;
+      this.synthThrParam = node.parameters.get('throttle') ?? null;
+      this.synthStemGains = stemGains;
+      this.synthBus = bus;
+      this.synthCamLowpass = camLowpass;
+      this.synthCamShelf = camShelf;
+      this.synthCabinModes = cabinModes;
+      this.synthCompressor = synthCompressor;
+      this.synthMasterGain = synthMasterGain;
+      this.synthAmbienceSend = synthAmbienceSend;
+      this.synthActive = true;
+      this.workletFailed = false;
+
+      this.applySynthCameraMix();
+      synthMasterGain.gain.setTargetAtTime(0.54 * cfg.outputTrim, ctx.currentTime, 0.04);
+
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(0.0, ctx.currentTime, 0.03);
+      }
+    } catch {
+      this.workletFailed = true;
+      this.synthActive = false;
+      this.attachEngineBufferLoops();
+    } finally {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+      this.workletLoading = false;
     }
   }
 
@@ -871,15 +1086,46 @@ export class V8SoundEngine {
     this.pendingBackfireFlashes = [];
     this.loopsActive = true;
 
-    this.attachEngineBufferLoops();
+    const epoch = ++this.graphEpoch;
+    void this.initEngineWorkletGraph(epoch);
+    if (this.workletFailed) {
+      this.attachEngineBufferLoops();
+    }
     this.attachAmbienceBufferLoops();
   }
 
   private tearDownLoops() {
     this.loopsActive = false;
+    this.graphEpoch++;
+    this.synthActive = false;
+    this.workletLoading = false;
     try {
       const now = this.ctx ? this.ctx.currentTime : 0;
       const stopAt = now + 0.06;
+      if (this.synthMasterGain && this.ctx) {
+        this.synthMasterGain.gain.setTargetAtTime(0, now, 0.025);
+      }
+      if (this.synthNode) {
+        try {
+          this.synthNode.port.postMessage({ type: 'kill' });
+        } catch {
+          // ignore port post errors
+        }
+        this.synthNode.disconnect();
+      }
+      for (const sg of this.synthStemGains) {
+        sg.disconnect();
+      }
+      this.synthBus?.disconnect();
+      this.synthCamLowpass?.disconnect();
+      this.synthCamShelf?.disconnect();
+      for (const m of this.synthCabinModes) {
+        m.disconnect();
+      }
+      this.synthCompressor?.disconnect();
+      this.synthMasterGain?.disconnect();
+      this.synthAmbienceSend?.disconnect();
+
       if (this.masterGain && this.ctx) {
         this.masterGain.gain.setTargetAtTime(0, now, 0.03);
       }
@@ -926,6 +1172,17 @@ export class V8SoundEngine {
     } catch {
       // ignore stop errors
     }
+    this.synthNode = null;
+    this.synthRpmParam = null;
+    this.synthThrParam = null;
+    this.synthStemGains = [];
+    this.synthBus = null;
+    this.synthCamLowpass = null;
+    this.synthCamShelf = null;
+    this.synthCabinModes = [];
+    this.synthCompressor = null;
+    this.synthMasterGain = null;
+    this.synthAmbienceSend = null;
     this.npcVoices.clear();
     this.v8OnChannels.fill(null);
     this.v8OffChannels.fill(null);
@@ -1058,13 +1315,25 @@ export class V8SoundEngine {
     this.tearDownLoops();
   }
 
-  public setVehicleProfile(profile: 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'lancia_fulvia') {
+  public setVehicleProfile(profile: VehicleAudioProfile) {
     this.vehicleProfile = profile;
+    if (this.synthActive && this.synthNode) {
+      const cfg = VEHICLE_SYNTH_CONFIGS[profile];
+      try {
+        this.synthNode.port.postMessage({ type: 'params', params: cfg.params });
+      } catch {
+        // ignore worklet message errors
+      }
+      this.applySynthCameraMix();
+    }
     this.setCameraPerspective(this.isInteriorCamera);
   }
 
   public setCameraPerspective(isInterior: boolean) {
     this.isInteriorCamera = isInterior;
+    if (this.synthActive) {
+      this.applySynthCameraMix();
+    }
     if (!this.ctx || !this.loopsActive || !this.blockMidLowPeak || !this.perspectiveLowpass) {
       return;
     }
@@ -1291,10 +1560,36 @@ export class V8SoundEngine {
     intensity: number,
     emitVisual = true,
   ) {
-    if (!this.ctx || !this.backfireShaper || !this.enabled) return;
+    if (!this.ctx || !this.enabled) return;
+    const nowMs = performance.now();
+
+    if (this.synthActive && this.synthNode) {
+      try {
+        this.synthNode.port.postMessage({
+          type: 'trigger',
+          name: maxCount >= 2 ? 'backfire' : 'crackle',
+          value: Math.max(0.35, Math.min(1.3, intensity)),
+        });
+      } catch {
+        // ignore worklet trigger errors
+      }
+      if (emitVisual) {
+        const count = minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
+        let accDelayMs = 0;
+        for (let i = 0; i < count; i++) {
+          if (i > 0) accDelayMs += 72 + Math.random() * 68;
+          this.pendingBackfireFlashes.push({
+            fireAtMs: nowMs + accDelayMs,
+            intensity: Math.max(0.35, Math.min(1.25, intensity * (i === 0 ? 1 : 0.78))),
+          });
+        }
+      }
+      return;
+    }
+
+    if (!this.backfireShaper) return;
     const count = minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
     const nowAudio = this.ctx.currentTime;
-    const nowMs = performance.now();
     let accDelaySec = 0;
 
     const perspectiveScale = this.isInteriorCamera ? 0.62 : 1.0;
@@ -1422,111 +1717,145 @@ export class V8SoundEngine {
     const thrLoad = Math.max(0, Math.min(1, this.smoothedThrottle));
     const isEngineBraking = thrLoad < 0.08 && clampedRpm > 1400;
 
-    // Multi-RPM V8 crossfade across v8_on_* (load) and v8_off_* (engine braking) bands with continuous playbackRate pitch tracking
-    const lastBandIdx = V8_RPM_BANDS.length - 1;
-    let lowerIdx = 0;
-    let upperIdx = 0;
-    let wLow = 1.0;
-    let wHigh = 0.0;
+    // Multi-RPM V8 crossfade fallback (muted/inactive when live AudioWorklet EngineSynth is running)
+    const gearIndex = Math.max(0, Math.min(6, Math.round(gear || 0)));
+    if (this.synthActive && this.synthRpmParam && this.synthThrParam) {
+      const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
+      const limRpm = Number(cfg.params['engine.limiter']) || 6700;
+      const mappedRpm = clampedRpm * cfg.rpmScale + cfg.rpmOffset;
+      const targetSynthRpm =
+        clampedRpm >= 6340 && thrLoad > 0.65 ? limRpm + 25 : Math.max(400, mappedRpm);
 
-    if (clampedRpm <= V8_RPM_BANDS[0]) {
-      lowerIdx = 0;
-      upperIdx = 0;
-    } else if (clampedRpm >= V8_RPM_BANDS[lastBandIdx]) {
-      lowerIdx = lastBandIdx;
-      upperIdx = lastBandIdx;
-    } else {
-      for (let i = 0; i < lastBandIdx; i++) {
-        const bandLo = V8_RPM_BANDS[i];
-        const bandHi = V8_RPM_BANDS[i + 1];
-        if (clampedRpm >= bandLo && clampedRpm <= bandHi) {
-          lowerIdx = i;
-          upperIdx = i + 1;
-          const t = (clampedRpm - bandLo) / (bandHi - bandLo);
-          wLow = Math.cos(t * Math.PI * 0.5);
-          wHigh = Math.sin(t * Math.PI * 0.5);
-          break;
+      this.synthRpmParam.setTargetAtTime(targetSynthRpm, now, 0.015);
+      this.synthThrParam.setTargetAtTime(thrLoad, now, 0.018);
+
+      if (gearIndex !== this.lastSynthGear) {
+        this.lastSynthGear = gearIndex;
+        if (this.synthNode) {
+          try {
+            this.synthNode.port.postMessage({ type: 'gear', value: gearIndex });
+          } catch {
+            // ignore worklet port errors
+          }
         }
       }
-    }
 
-    const pitchScale =
-      this.vehicleProfile === 'baja_buggy'
-        ? 0.87
-        : this.vehicleProfile === 'lancia_fulvia'
-          ? 1.06
-          : this.vehicleProfile === 'porsche_911'
-            ? 1.02
-            : this.vehicleProfile === 'i30'
-              ? 0.96
-              : 0.9;
-    for (let i = 0; i < V8_RPM_BANDS.length; i++) {
-      const bandRpm = V8_RPM_BANDS[i];
-      const rate = Math.max(0.49, Math.min(1.7, (clampedRpm / bandRpm) * pitchScale));
-      const bandWeight =
-        lowerIdx === upperIdx
-          ? i === lowerIdx
-            ? 1.0
-            : 0.0
-          : i === lowerIdx
-            ? wLow
-            : i === upperIdx
-              ? wHigh
-              : 0.0;
-
-      const onCh = this.v8OnChannels[i];
-      if (onCh) {
-        onCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
-        onCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+      if (this.synthMasterGain) {
+        const synthLevel = (0.48 + thrLoad * 0.22 + rpmNorm * 0.1) * cfg.outputTrim;
+        this.synthMasterGain.gain.setTargetAtTime(synthLevel, now, 0.035);
       }
 
-      const offCh = this.v8OffChannels[i];
-      if (offCh) {
-        offCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
-        offCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+      // Camera perspective EQ sync (external chase vs interior/hood)
+      if (isInteriorCamera !== undefined && isInteriorCamera !== this.isInteriorCamera) {
+        this.setCameraPerspective(isInteriorCamera);
       }
+
+      this.masterGain.gain.setTargetAtTime(0.0, now, 0.03);
+    } else {
+      const lastBandIdx = V8_RPM_BANDS.length - 1;
+      let lowerIdx = 0;
+      let upperIdx = 0;
+      let wLow = 1.0;
+      let wHigh = 0.0;
+
+      if (clampedRpm <= V8_RPM_BANDS[0]) {
+        lowerIdx = 0;
+        upperIdx = 0;
+      } else if (clampedRpm >= V8_RPM_BANDS[lastBandIdx]) {
+        lowerIdx = lastBandIdx;
+        upperIdx = lastBandIdx;
+      } else {
+        for (let i = 0; i < lastBandIdx; i++) {
+          const bandLo = V8_RPM_BANDS[i];
+          const bandHi = V8_RPM_BANDS[i + 1];
+          if (clampedRpm >= bandLo && clampedRpm <= bandHi) {
+            lowerIdx = i;
+            upperIdx = i + 1;
+            const t = (clampedRpm - bandLo) / (bandHi - bandLo);
+            wLow = Math.cos(t * Math.PI * 0.5);
+            wHigh = Math.sin(t * Math.PI * 0.5);
+            break;
+          }
+        }
+      }
+
+      const pitchScale =
+        this.vehicleProfile === 'baja_buggy'
+          ? 0.87
+          : this.vehicleProfile === 'lancia_fulvia'
+            ? 1.06
+            : this.vehicleProfile === 'porsche_911'
+              ? 1.02
+              : this.vehicleProfile === 'i30'
+                ? 0.96
+                : 0.9;
+      for (let i = 0; i < V8_RPM_BANDS.length; i++) {
+        const bandRpm = V8_RPM_BANDS[i];
+        const rate = Math.max(0.49, Math.min(1.7, (clampedRpm / bandRpm) * pitchScale));
+        const bandWeight =
+          lowerIdx === upperIdx
+            ? i === lowerIdx
+              ? 1.0
+              : 0.0
+            : i === lowerIdx
+              ? wLow
+              : i === upperIdx
+                ? wHigh
+                : 0.0;
+
+        const onCh = this.v8OnChannels[i];
+        if (onCh) {
+          onCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
+          onCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+        }
+
+        const offCh = this.v8OffChannels[i];
+        if (offCh) {
+          offCh.source.playbackRate.setTargetAtTime(rate, now, 0.024);
+          offCh.gain.gain.setTargetAtTime(bandWeight, now, 0.03);
+        }
+      }
+
+      if (this.v8OnMixGain && this.v8OffMixGain) {
+        const idleWarmth =
+          clampedRpm < 1080 ? Math.max(0, (1080 - clampedRpm) / 260) * (1 - thrLoad) : 0;
+        const effectiveLoad = Math.max(thrLoad, idleWarmth * 0.32);
+        const onMix = Math.sin(effectiveLoad * Math.PI * 0.5);
+        const offMix =
+          Math.cos(effectiveLoad * Math.PI * 0.5) *
+          (0.92 + (isEngineBraking ? 0.14 : 0) + this.overrunBurble * 0.12);
+        this.v8OnMixGain.gain.setTargetAtTime(onMix, now, 0.03);
+        this.v8OffMixGain.gain.setTargetAtTime(offMix, now, 0.03);
+      }
+
+      // Real-time DSP: asymmetric cylinder-pressure drive increases sharply under throttle vs engine braking
+      const gearLoadNorm = Math.min(1.25, (Math.max(1, gearIndex) - 1) / 3);
+      const driveGain =
+        (0.78 + thrLoad * (1.28 + gearLoadNorm * 0.30) + rpmNorm * 0.16) *
+        (this.vehicleProfile === 'baja_buggy' ? 1.08 : 1.0);
+      this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
+
+      // Dynamic throttle-load lowpass filter (630 Hz off-throttle/decel up to 4680 Hz WOT)
+      const maxCutoff =
+        this.vehicleProfile === 'baja_buggy'
+          ? 4150
+          : this.vehicleProfile === 'lancia_fulvia'
+            ? 5050
+            : this.vehicleProfile === 'porsche_911'
+              ? 4950
+              : 4680;
+      const cutoff = 630 + Math.pow(thrLoad, 0.85) * (maxCutoff - 630);
+      this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
+      this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);
+
+      // Camera perspective EQ sync (external chase vs interior/hood)
+      if (isInteriorCamera !== undefined && isInteriorCamera !== this.isInteriorCamera) {
+        this.setCameraPerspective(isInteriorCamera);
+      }
+
+      const masterVol = this.workletFailed ? 0.34 + thrLoad * 0.24 + rpmNorm * 0.12 : 0.0;
+      this.masterGain.gain.setTargetAtTime(masterVol, now, 0.04);
     }
-
-    if (this.v8OnMixGain && this.v8OffMixGain) {
-      const idleWarmth =
-        clampedRpm < 1080 ? Math.max(0, (1080 - clampedRpm) / 260) * (1 - thrLoad) : 0;
-      const effectiveLoad = Math.max(thrLoad, idleWarmth * 0.32);
-      const onMix = Math.sin(effectiveLoad * Math.PI * 0.5);
-      const offMix =
-        Math.cos(effectiveLoad * Math.PI * 0.5) *
-        (0.92 + (isEngineBraking ? 0.14 : 0) + this.overrunBurble * 0.12);
-      this.v8OnMixGain.gain.setTargetAtTime(onMix, now, 0.03);
-      this.v8OffMixGain.gain.setTargetAtTime(offMix, now, 0.03);
-    }
-
-    // Real-time DSP: asymmetric cylinder-pressure drive increases sharply under throttle vs engine braking
-    const gearIndex = Math.max(1, Math.min(6, Math.abs(Math.round(gear || 1))));
-    const gearLoadNorm = Math.min(1.25, (gearIndex - 1) / 3);
-    const driveGain =
-      (0.78 + thrLoad * (1.28 + gearLoadNorm * 0.30) + rpmNorm * 0.16) *
-      (this.vehicleProfile === 'baja_buggy' ? 1.08 : 1.0);
-    this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
-
-    // Dynamic throttle-load lowpass filter (630 Hz off-throttle/decel up to 4680 Hz WOT)
-    const maxCutoff =
-      this.vehicleProfile === 'baja_buggy'
-        ? 4150
-        : this.vehicleProfile === 'lancia_fulvia'
-          ? 5050
-          : this.vehicleProfile === 'porsche_911'
-            ? 4950
-            : 4680;
-    const cutoff = 630 + Math.pow(thrLoad, 0.85) * (maxCutoff - 630);
-    this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
-    this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);
-
-    // Camera perspective EQ sync (external chase vs interior/hood)
-    if (isInteriorCamera !== undefined && isInteriorCamera !== this.isInteriorCamera) {
-      this.setCameraPerspective(isInteriorCamera);
-    }
-
-    const masterVol = 0.34 + thrLoad * 0.24 + rpmNorm * 0.12;
-    this.masterGain.gain.setTargetAtTime(masterVol, now, 0.04);
 
     // Asphalt tire rolling hum
     if (this.roadChannel) {
@@ -1730,6 +2059,26 @@ export class V8SoundEngine {
     const nowMs = performance.now();
     if (nowMs - this.lastBarkAtMs < 240) return;
     this.lastBarkAtMs = nowMs;
+    if (this.synthActive && this.synthNode) {
+      const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
+      try {
+        this.synthNode.port.postMessage({
+          type: 'trigger',
+          name: 'shift',
+          value: this.lastSynthGear,
+        });
+        if (cfg.params['turbo.enabled'] && this.prevRpm > 3200) {
+          this.synthNode.port.postMessage({
+            type: 'trigger',
+            name: 'bov',
+            value: 0.72,
+          });
+        }
+      } catch {
+        // ignore worklet trigger errors
+      }
+      return;
+    }
     this.playBufferOneShot('upshift_bark', 0.26, 0.85 + Math.random() * 0.10);
   }
 

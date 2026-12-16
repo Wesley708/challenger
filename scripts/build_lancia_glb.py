@@ -497,6 +497,12 @@ def compact_glb_resources(gltf: dict, bin_data: bytes) -> Tuple[dict, bytes]:
 
 
 def main() -> None:
+    if not os.path.exists(SRC_GLB_PATH):
+        from build_lancia_lowpoly import build_lowpoly_lancia_glb
+
+        build_lowpoly_lancia_glb(OUT_GLB_PATH)
+        return
+
     with open(SRC_GLB_PATH, "rb") as f:
         magic, version, _ = struct.unpack("<4sII", f.read(12))
         assert magic == b"glTF" and version == 2

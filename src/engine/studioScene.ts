@@ -1439,15 +1439,13 @@ export class ChallengerStudioScene {
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
 
-    if (carId !== 'porsche_911' && carId !== 'lancia_fulvia') {
-      aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
-        isCarro: true,
-        gerarSombra: false,
-        receberSombra: false,
-        shadowGenerator: null,
-        preserveEmissive: true,
-      });
-    }
+    aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
+      isCarro: true,
+      gerarSombra: false,
+      receberSombra: false,
+      shadowGenerator: null,
+      preserveEmissive: true,
+    });
 
     if (carId === 'baja_buggy') {
       const BAJA_BRIGHTNESS_BOOST = 1.3;
@@ -1476,7 +1474,7 @@ export class ChallengerStudioScene {
       if (typeof mesh.disableEdgesRendering === 'function') {
         mesh.disableEdgesRendering();
       }
-      if (carId !== 'porsche_911' && carId !== 'lancia_fulvia' && mesh instanceof Mesh) {
+      if (mesh instanceof Mesh) {
         try {
           mesh.convertToFlatShadedMesh();
         } catch {

@@ -5,9 +5,6 @@ import {
   DynamicTexture,
   Effect,
   Engine,
-  Material,
-  MaterialDefines,
-  MaterialPluginBase,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -21,7 +18,6 @@ import {
   Quaternion,
   RawCubeTexture,
   Scene,
-  ShaderLanguage,
   ShaderMaterial,
   ShadowGenerator,
   StandardMaterial,
@@ -1857,7 +1853,7 @@ function createPalmFrondTexture(scene: Scene, maxAniso: number): DynamicTexture 
 
 /**
  * Clean Stylized Low-Poly Racing Asphalt Texture:
- * - Matte dark slate-grey (#383a42) without photographic pebble grain
+ * - Smooth matte medium slate-grey (#848994) matching low-poly style without noisy grain
  * - Subtle smooth longitudinal rubber tire grooves along the racing lanes
  * - Crisp solid white edge boundary lines and dashed center line
  */
@@ -1870,8 +1866,8 @@ function createLowPolyAsphaltTexture(
   const albedo = new DynamicTexture('asphaltTex', { width: size, height: size }, scene, true);
   const ctx = albedo.getContext() as unknown as CanvasRenderingContext2D;
 
-  // Base fosca cinza-asfalto 20% mais clara (#656b79)
-  ctx.fillStyle = '#656b79';
+  // Base fosca cinza-asfalto low-poly com escuridão reduzida em 20% (#848994)
+  ctx.fillStyle = '#848994';
   ctx.fillRect(0, 0, size, size);
 
   // Faixas longitudinais sutis de desgaste de pneu ao longo das duas pistas
@@ -1879,9 +1875,9 @@ function createLowPolyAsphaltTexture(
     const cx = laneU * size;
     const halfW = size * 0.048;
     const gTrack = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
-    gTrack.addColorStop(0, 'rgba(68, 73, 84, 0.0)');
-    gTrack.addColorStop(0.5, 'rgba(68, 73, 84, 0.36)');
-    gTrack.addColorStop(1, 'rgba(68, 73, 84, 0.0)');
+    gTrack.addColorStop(0, 'rgba(104, 109, 120, 0.0)');
+    gTrack.addColorStop(0.5, 'rgba(104, 109, 120, 0.28)');
+    gTrack.addColorStop(1, 'rgba(104, 109, 120, 0.0)');
     ctx.fillStyle = gTrack;
     ctx.fillRect(cx - halfW, 0, halfW * 2, size);
   }
@@ -1905,148 +1901,6 @@ function createLowPolyAsphaltTexture(
   albedo.update(true);
 
   return albedo;
-}
-
-/**
- * Procedural PBR Asphalt Shader Plugin:
- * Adds seamless world-space tarmac aggregate micro-grain, subtle patching variation,
- * mineral sun sparkle, micro-bump normal perturbation, curb-edge grounding, and
- * tire-polished racing-line specular sheen while preserving full PBR shadows & day/night.
- */
-class AsphaltSurfaceShaderPlugin extends MaterialPluginBase {
-  constructor(material: Material) {
-    super(material, 'AsphaltSurfaceShader', 200, { ASPHALT_SHADER: false }, true, true);
-    this._bindsMaterialValuesOnly = true;
-    this._enable(true);
-  }
-
-  public override getClassName(): string {
-    return 'AsphaltSurfaceShaderPlugin';
-  }
-
-  public override isCompatible(shaderLanguage: ShaderLanguage): boolean {
-    return shaderLanguage === ShaderLanguage.GLSL;
-  }
-
-  public override prepareDefines(defines: MaterialDefines): void {
-    (defines as MaterialDefines & { ASPHALT_SHADER: boolean }).ASPHALT_SHADER = true;
-  }
-
-  public override getCustomCode(shaderType: string, shaderLanguage = ShaderLanguage.GLSL) {
-    if (shaderLanguage !== ShaderLanguage.GLSL || shaderType !== 'fragment') {
-      return null;
-    }
-
-    return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `
-        #ifdef ASPHALT_SHADER
-          float asphaltHash21(vec2 p) {
-            p = mod(p, 289.0);
-            p = fract(p * vec2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-          }
-
-          float asphaltNoise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            float a = asphaltHash21(i);
-            float b = asphaltHash21(i + vec2(1.0, 0.0));
-            float c = asphaltHash21(i + vec2(0.0, 1.0));
-            float d = asphaltHash21(i + vec2(1.0, 1.0));
-            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-          }
-
-          float asphaltFbm2(vec2 p) {
-            float v = 0.0;
-            v += 0.65 * asphaltNoise(p);
-            v += 0.35 * asphaltNoise(p * 2.13 + vec2(17.1, 31.7));
-            return v;
-          }
-
-          float asphaltHeight(vec2 wp, float fineFade, float midFade) {
-            float h = (asphaltNoise(wp * 2.8) - 0.5) * 0.55 * midFade;
-            h += (asphaltNoise(wp * 11.5) - 0.5) * 0.45 * fineFade;
-            return h;
-          }
-
-          vec2 asphaltMicroGrad(vec2 wp, float fineFade, float midFade) {
-            float eps = 0.035;
-            float h0 = asphaltHeight(wp, fineFade, midFade);
-            float hx = asphaltHeight(wp + vec2(eps, 0.0), fineFade, midFade);
-            float hz = asphaltHeight(wp + vec2(0.0, eps), fineFade, midFade);
-            return vec2(h0 - hx, h0 - hz) / eps;
-          }
-        #endif
-      `,
-      CUSTOM_FRAGMENT_UPDATE_ALPHA: `
-        #ifdef ASPHALT_SHADER
-          float aspCamDist = length(vEyePosition.xyz - vPositionW);
-          float aspFineFade = 1.0 - smoothstep(14.0, 58.0, aspCamDist);
-          float aspMidFade = 1.0 - smoothstep(42.0, 165.0, aspCamDist);
-          float aspLuma = dot(surfaceAlbedo, vec3(0.299, 0.587, 0.114));
-          float aspPaintMask = smoothstep(0.32, 0.58, aspLuma);
-          float aspLaneU = 0.5;
-          #ifdef ALBEDO
-            aspLaneU = vAlbedoUV.x;
-          #endif
-          float aspEdgeAO = smoothstep(0.0, 0.045, aspLaneU) * smoothstep(1.0, 0.955, aspLaneU);
-
-          float aspMacro = asphaltFbm2(vPositionW.xz * 0.072);
-          float aspMed = asphaltNoise(vPositionW.xz * 2.8);
-          float aspFine = asphaltHash21(floor(vPositionW.xz * 26.0));
-          float aspSparkle = smoothstep(0.955, 0.998, asphaltHash21(floor(vPositionW.xz * 34.0))) * aspFineFade;
-
-          float aspTone = mix(0.93, 1.08, aspMacro);
-          float aspDetail = 1.0 + (aspMed - 0.5) * 0.12 * aspMidFade + (aspFine - 0.5) * 0.14 * aspFineFade;
-          vec3 aspTarmac = surfaceAlbedo * aspTone * aspDetail;
-          aspTarmac *= mix(0.92, 1.0, aspEdgeAO);
-          aspTarmac += vec3(0.026, 0.027, 0.029) * aspSparkle;
-
-          vec3 aspPaint = surfaceAlbedo * (1.0 - (1.0 - aspFine) * 0.06 * aspFineFade);
-          surfaceAlbedo = mix(aspTarmac, aspPaint, aspPaintMask);
-        #endif
-      `,
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
-        #ifdef ASPHALT_SHADER
-          vec2 aspGrad = asphaltMicroGrad(vPositionW.xz, aspFineFade, aspMidFade);
-          float aspBumpAmp = mix(0.075, 0.018, aspPaintMask);
-          normalW = normalize(normalW + vec3(aspGrad.x, 0.0, aspGrad.y) * aspBumpAmp);
-        #endif
-      `,
-      CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: `
-        #ifdef ASPHALT_SHADER
-          float aspMR_dist = length(vEyePosition.xyz - vPositionW);
-          float aspMR_fine = 1.0 - smoothstep(14.0, 58.0, aspMR_dist);
-          float aspMR_mid = 1.0 - smoothstep(42.0, 165.0, aspMR_dist);
-          float aspMR_luma = dot(surfaceAlbedo, vec3(0.299, 0.587, 0.114));
-          float aspMR_paint = smoothstep(0.32, 0.58, aspMR_luma);
-          float aspMR_u = 0.5;
-          #ifdef ALBEDO
-            aspMR_u = vAlbedoUV.x;
-          #endif
-          float dTrack1 = (aspMR_u - 0.21) / 0.065;
-          float dTrack2 = (aspMR_u - 0.34) / 0.065;
-          float dTrack3 = (aspMR_u - 0.66) / 0.065;
-          float dTrack4 = (aspMR_u - 0.79) / 0.065;
-          float aspMR_tracks =
-            exp(-(dTrack1 * dTrack1)) +
-            exp(-(dTrack2 * dTrack2)) +
-            exp(-(dTrack3 * dTrack3)) +
-            exp(-(dTrack4 * dTrack4));
-          aspMR_tracks = clamp(aspMR_tracks, 0.0, 1.0);
-          float aspMR_grain = asphaltNoise(vPositionW.xz * 2.8);
-          float aspMR_fineGrain = asphaltHash21(floor(vPositionW.xz * 26.0));
-          float aspMR_rough = metallicRoughness.g;
-          aspMR_rough -= aspMR_tracks * 0.12;
-          aspMR_rough += (aspMR_grain - 0.5) * 0.10 * aspMR_mid + (aspMR_fineGrain - 0.5) * 0.10 * aspMR_fine;
-          aspMR_rough = mix(aspMR_rough, 0.48, aspMR_paint * 0.85);
-          metallicRoughness.g = clamp(aspMR_rough, 0.40, 0.92);
-        #endif
-      `,
-    };
-  }
 }
 
 /**
@@ -3922,16 +3776,15 @@ export function buildDrivingWorld(
   roadMat.wireframe = false;
   roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
   roadMat.albedoColor = Color3.White();
-  roadMat.roughness = 0.70;
+  roadMat.roughness = 0.84;
   roadMat.metallic = 0.0;
-  roadMat.environmentIntensity = 0.52;
-  roadMat.specularIntensity = 0.46;
+  roadMat.environmentIntensity = 0.50;
+  roadMat.specularIntensity = 0.28;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
   roadMat.maxSimultaneousLights = 4;
   roadMat.backFaceCulling = false;
   roadMat.zOffset = -2;
-  new AsphaltSurfaceShaderPlugin(roadMat);
   roadMesh.material = roadMat;
   roadMesh.receiveShadows = true;
 

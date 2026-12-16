@@ -110,6 +110,12 @@ def node_local_mat(node: dict) -> List[float]:
 
 
 def main() -> None:
+    if not os.path.exists(SRC_GLB_PATH):
+        from build_porsche_lowpoly import build_lowpoly_porsche_glb
+
+        build_lowpoly_porsche_glb(OUT_GLB_PATH)
+        return
+
     with open(SRC_GLB_PATH, "rb") as f:
         magic, version, _ = struct.unpack("<4sII", f.read(12))
         assert magic == b"glTF" and version == 2

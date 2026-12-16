@@ -1221,9 +1221,9 @@ def build_body_and_panels(mats, root):
         win_pts = [
             Vector((sign * (p_df["hw_crown"] - 0.045), DOOR_FRONT_Y, p_df["z_belt"] + 0.004)) - hinge,
             Vector((sign * (p_db["hw_crown"] - 0.045), BPILLAR_Y - 0.01, p_db["z_belt"] + 0.004)) - hinge,
-            Vector((sign * 0.580, BPILLAR_Y - 0.01, 1.372)) - hinge,
-            Vector((sign * 0.580, -0.225, 1.354)) - hinge,
-            Vector((sign * 0.716, DOOR_FRONT_Y, 0.987)) - hinge,
+            Vector((sign * 0.580, BPILLAR_Y - 0.01, 1.320)) - hinge,
+            Vector((sign * 0.580, -0.225, 1.302)) - hinge,
+            Vector((sign * 0.716, DOOR_FRONT_Y, 0.977)) - hinge,
         ]
         gv = [gbm.verts.new(pt) for pt in win_pts]
         add_clean_quad(gbm, gv[0], gv[1], gv[2], gv[4], 0, flip=(sign < 0))
@@ -1365,15 +1365,15 @@ def build_body_and_panels(mats, root):
     # Compact Hot Hatch Roofline, 54° A-Pillars & Integrated C/D-Pillars
     # -----------------------------------------------------------------------
     rbm = bmesh.new()
-    # True hot-hatch roof holding height back to y=1.48 before steep hatch glass
+    # True hot-hatch roof holding height back to y=1.48 (~11% sleeker greenhouse above beltline)
     roof_rows_cfg = [
-        (-0.225, 0.580, 1.384, 1.354),
-        (0.060, 0.582, 1.410, 1.378),
-        (0.340, 0.578, 1.408, 1.374),
-        (0.660, 0.568, 1.396, 1.362),
-        (0.960, 0.556, 1.374, 1.340),
-        (1.240, 0.538, 1.344, 1.310),
-        (1.480, 0.514, 1.308, 1.274),
+        (-0.225, 0.580, 1.332, 1.302),
+        (0.060, 0.582, 1.358, 1.326),
+        (0.340, 0.578, 1.356, 1.322),
+        (0.660, 0.568, 1.344, 1.310),
+        (0.960, 0.556, 1.322, 1.288),
+        (1.240, 0.538, 1.292, 1.258),
+        (1.480, 0.514, 1.256, 1.222),
     ]
     xs_u = [-1.0, -0.90, -0.45, 0.0, 0.45, 0.90, 1.0]
     rgrid = []
@@ -1394,7 +1394,7 @@ def build_body_and_panels(mats, root):
     for sign in (1.0, -1.0):
         flip = sign < 0
         v_top_out = rgrid[0][-1] if sign > 0 else rgrid[0][0]
-        v_top_in = rbm.verts.new(Vector((sign * 0.542, -0.225, 1.356)))
+        v_top_in = rbm.verts.new(Vector((sign * 0.542, -0.225, 1.304)))
         v_cowl_out = rbm.verts.new(Vector((sign * 0.748, -0.875, 0.900)))
         v_cowl_in = rbm.verts.new(Vector((sign * 0.706, -0.875, 0.904)))
         add_clean_quad(rbm, v_cowl_out, v_cowl_in, v_top_in, v_top_out, 0, flip=(sign > 0))
@@ -1418,8 +1418,8 @@ def build_body_and_panels(mats, root):
         v_d_bot_out = rbm.verts.new(Vector((sign * p_tail["hw_crown"], tail_sweep_y(p_tail["hw_crown"]), p_tail["z_belt"] - 0.016)))
         v_d_bot_in = rbm.verts.new(Vector((sign * 0.555, tail_sweep_y(0.555) - 0.088, 0.946)))
 
-        v_upper_arch = rbm.verts.new(Vector((sign * 0.580, 1.18, 1.244)))
-        v_mid_d = rbm.verts.new(Vector((sign * 0.582, 1.48, 1.162)))
+        v_upper_arch = rbm.verts.new(Vector((sign * 0.580, 1.18, 1.202)))
+        v_mid_d = rbm.verts.new(Vector((sign * 0.582, 1.48, 1.130)))
         add_clean_tri(rbm, v_roof_96, v_upper_arch, v_roof_124, 0, flip=flip)
         add_clean_quad(rbm, v_roof_124, v_upper_arch, v_mid_d, v_roof_148, 0, flip=flip)
         # Ascending rear quarter shoulder kick cleanly framing lower edge of vigia glass
@@ -1439,12 +1439,12 @@ def build_body_and_panels(mats, root):
     # Gloss-Black Roof Shark-Fin Antenna seated cleanly on compact roof
     ant_bm = bmesh.new()
     fin = [
-        Vector((-0.022, 1.12, 1.356)),
-        Vector((0.022, 1.12, 1.356)),
-        Vector((0.022, 1.30, 1.334)),
-        Vector((-0.022, 1.30, 1.334)),
-        Vector((-0.007, 1.28, 1.416)),
-        Vector((0.007, 1.28, 1.416)),
+        Vector((-0.022, 1.12, 1.304)),
+        Vector((0.022, 1.12, 1.304)),
+        Vector((0.022, 1.30, 1.282)),
+        Vector((-0.022, 1.30, 1.282)),
+        Vector((-0.007, 1.28, 1.364)),
+        Vector((0.007, 1.28, 1.364)),
     ]
     av = [ant_bm.verts.new(v) for v in fin]
     ant_bm.faces.new((av[0], av[1], av[5], av[4]))
@@ -1464,11 +1464,11 @@ def build_body_and_panels(mats, root):
         wg_bm.verts.new(Vector((0.708, -0.875, 0.904))),
     ]
     ws_top = [
-        wg_bm.verts.new(Vector((-0.544, -0.225, 1.356))),
-        wg_bm.verts.new(Vector((-0.272, -0.246, 1.374))),
-        wg_bm.verts.new(Vector((0.0, -0.256, 1.384))),
-        wg_bm.verts.new(Vector((0.272, -0.246, 1.374))),
-        wg_bm.verts.new(Vector((0.544, -0.225, 1.356))),
+        wg_bm.verts.new(Vector((-0.544, -0.225, 1.304))),
+        wg_bm.verts.new(Vector((-0.272, -0.246, 1.322))),
+        wg_bm.verts.new(Vector((0.0, -0.256, 1.332))),
+        wg_bm.verts.new(Vector((0.272, -0.246, 1.322))),
+        wg_bm.verts.new(Vector((0.544, -0.225, 1.304))),
     ]
     for j in range(4):
         add_clean_quad(wg_bm, ws_bot[j], ws_bot[j + 1], ws_top[j + 1], ws_top[j], 0)
@@ -1479,14 +1479,14 @@ def build_body_and_panels(mats, root):
         flip = sign < 0
         v_q_cowl = wg_bm.verts.new(Vector((sign * 0.746, -0.875, 0.900)))
         v_q_door = wg_bm.verts.new(Vector((sign * (p_df_g["hw_crown"] - 0.045), DOOR_FRONT_Y, p_df_g["z_belt"] + 0.004)))
-        v_q_ap = wg_bm.verts.new(Vector((sign * 0.716, DOOR_FRONT_Y, 0.987)))
+        v_q_ap = wg_bm.verts.new(Vector((sign * 0.716, DOOR_FRONT_Y, 0.977)))
         add_clean_tri(wg_bm, v_q_cowl, v_q_door, v_q_ap, 0, flip=flip)
 
     # Steep continuous rear hatch glass (y=1.480 -> tailgate crease matching v_glass_bot 1-to-1)
     hg_top = [
-        wg_bm.verts.new(Vector((-0.514, 1.480, 1.274))),
-        wg_bm.verts.new(Vector((0.0, 1.480, 1.308))),
-        wg_bm.verts.new(Vector((0.514, 1.480, 1.274))),
+        wg_bm.verts.new(Vector((-0.514, 1.480, 1.222))),
+        wg_bm.verts.new(Vector((0.0, 1.480, 1.256))),
+        wg_bm.verts.new(Vector((0.514, 1.480, 1.222))),
     ]
     hg_bot = [
         wg_bm.verts.new(Vector((-0.555, tail_sweep_y(0.555) - 0.088, 0.946))),
@@ -1507,9 +1507,9 @@ def build_body_and_panels(mats, root):
         v_rb1 = wg_bm.verts.new(Vector((sign * (p_088["hw_crown"] - 0.040), DOOR_REAR_Y, p_088["z_belt"] + 0.006)))
         v_rb_kink = wg_bm.verts.new(Vector((sign * (p_100["hw_crown"] - 0.048), 1.00, p_100["z_belt"] + 0.024)))
         v_rb2 = wg_bm.verts.new(Vector((sign * (p_130["hw_crown"] - 0.088), 1.30, p_130["z_belt"] + 0.088)))
-        v_rt2 = wg_bm.verts.new(Vector((sign * 0.580, 1.18, 1.244)))
-        v_rt1 = wg_bm.verts.new(Vector((sign * 0.556, 0.96, 1.340)))
-        v_rt0 = wg_bm.verts.new(Vector((sign * 0.580, BPILLAR_Y, 1.374)))
+        v_rt2 = wg_bm.verts.new(Vector((sign * 0.580, 1.18, 1.202)))
+        v_rt1 = wg_bm.verts.new(Vector((sign * 0.556, 0.96, 1.288)))
+        v_rt0 = wg_bm.verts.new(Vector((sign * 0.580, BPILLAR_Y, 1.322)))
         add_clean_quad(wg_bm, v_rb0, v_rb1, v_rt1, v_rt0, 0, flip=flip)
         add_clean_quad(wg_bm, v_rb1, v_rb_kink, v_rt2, v_rt1, 0, flip=flip)
         add_clean_tri(wg_bm, v_rb_kink, v_rb2, v_rt2, 0, flip=flip)
@@ -1569,11 +1569,11 @@ def build_body_and_panels(mats, root):
         "Trim_Windshield",
         [
             (-0.708, -0.875, 0.904),
-            (-0.544, -0.225, 1.356),
-            (-0.272, -0.246, 1.374),
-            (0.0, -0.256, 1.384),
-            (0.272, -0.246, 1.374),
-            (0.544, -0.225, 1.356),
+            (-0.544, -0.225, 1.304),
+            (-0.272, -0.246, 1.322),
+            (0.0, -0.256, 1.332),
+            (0.272, -0.246, 1.322),
+            (0.544, -0.225, 1.304),
             (0.708, -0.875, 0.904),
         ],
         radius=0.007,
@@ -1583,9 +1583,9 @@ def build_body_and_panels(mats, root):
         "Trim_RearHatchGlass",
         [
             (-0.555, tail_sweep_y(0.555) - 0.088, 0.946),
-            (-0.514, 1.480, 1.274),
-            (0.0, 1.480, 1.308),
-            (0.514, 1.480, 1.274),
+            (-0.514, 1.480, 1.222),
+            (0.0, 1.480, 1.256),
+            (0.514, 1.480, 1.222),
             (0.555, tail_sweep_y(0.555) - 0.088, 0.946),
         ],
         radius=0.008,
@@ -1602,11 +1602,11 @@ def build_body_and_panels(mats, root):
             f"Trim_WindowFrame_{s_name}",
             [
                 (sign * 0.748, -0.875, 0.900),
-                (sign * 0.716, DOOR_FRONT_Y, 0.987),
-                (sign * 0.580, -0.225, 1.354),
-                (sign * 0.580, BPILLAR_Y, 1.374),
-                (sign * 0.556, 0.96, 1.340),
-                (sign * 0.580, 1.18, 1.244),
+                (sign * 0.716, DOOR_FRONT_Y, 0.977),
+                (sign * 0.580, -0.225, 1.302),
+                (sign * 0.580, BPILLAR_Y, 1.322),
+                (sign * 0.556, 0.96, 1.288),
+                (sign * 0.580, 1.18, 1.202),
                 (sign * (p_130["hw_crown"] - 0.088), 1.30, p_130["z_belt"] + 0.088),
                 (sign * (p_100["hw_crown"] - 0.048), 1.00, p_100["z_belt"] + 0.024),
                 (sign * (p_088["hw_crown"] - 0.040), DOOR_REAR_Y, p_088["z_belt"] + 0.006),
@@ -1642,7 +1642,7 @@ def build_body_and_panels(mats, root):
         build_flush_pillar(
             bp_bm,
             BPILLAR_Y - 0.048, BPILLAR_Y + 0.048, p_bp["hw_crown"] - 0.042, p_bp["z_belt"] - 0.002,
-            BPILLAR_Y - 0.042, BPILLAR_Y + 0.042, 0.580, 1.374,
+            BPILLAR_Y - 0.042, BPILLAR_Y + 0.042, 0.580, 1.322,
         )
         bmesh.ops.recalc_face_normals(bp_bm, faces=bp_bm.faces)
         link_mesh(f"Trim_BPillar_{s_name}", bp_bm, mats["gloss_black"], parent=body_group)
@@ -1652,13 +1652,13 @@ def build_body_and_panels(mats, root):
         build_flush_pillar(
             cp_bm,
             0.935, 0.985, p_100["hw_crown"] - 0.044, p_100["z_belt"] + 0.016,
-            0.945, 0.995, 0.558, 1.338,
+            0.945, 0.995, 0.558, 1.286,
         )
         # Sleek gloss-black triangular rear vigia corner finisher tucked cleanly at rear of quarter window
         vg_f = [
             cp_bm.verts.new(Vector((sign * (p_130["hw_crown"] - 0.088), 1.30, p_130["z_belt"] + 0.088))),
             cp_bm.verts.new(Vector((sign * (p_130["hw_crown"] - 0.068), 1.32, p_130["z_belt"] + 0.078))),
-            cp_bm.verts.new(Vector((sign * 0.580, 1.18, 1.244))),
+            cp_bm.verts.new(Vector((sign * 0.580, 1.18, 1.202))),
         ]
         vg_in = [cp_bm.verts.new(Vector((v.co.x - sign * 0.012, v.co.y, v.co.z))) for v in vg_f]
         add_clean_tri(cp_bm, vg_f[0], vg_f[1], vg_f[2], 0, flip=flip)
@@ -1717,8 +1717,8 @@ def build_body_and_panels(mats, root):
         center_notch = -0.024 * (1.0 - smoothstep(0.0, 0.14, abs(x)))
         y_lead = 1.442 + 0.024 * u * u
         y_trail = 1.768 - 0.044 * u * u + center_notch
-        z_lead = 1.306 - 0.036 * u * u
-        z_trail = 1.334 - 0.038 * u * u - 0.008 * (1.0 - smoothstep(0.0, 0.14, abs(x)))
+        z_lead = 1.254 - 0.036 * u * u
+        z_trail = 1.282 - 0.038 * u * u - 0.008 * (1.0 - smoothstep(0.0, 0.14, abs(x)))
         gurney = 0.011 * smoothstep(0.08, 0.42, abs(x))
         prof = [
             (y_lead, z_lead - 0.012),
@@ -1740,10 +1740,10 @@ def build_body_and_panels(mats, root):
 
     # Center trapezoidal triangular-brake-lamp housing pod under spoiler notch
     pod_f = [
-        sp_bm.verts.new(Vector((-0.058, 1.724, 1.320))),
-        sp_bm.verts.new(Vector((0.058, 1.724, 1.320))),
-        sp_bm.verts.new(Vector((0.018, 1.710, 1.264))),
-        sp_bm.verts.new(Vector((-0.018, 1.710, 1.264))),
+        sp_bm.verts.new(Vector((-0.058, 1.724, 1.268))),
+        sp_bm.verts.new(Vector((0.058, 1.724, 1.268))),
+        sp_bm.verts.new(Vector((0.018, 1.710, 1.212))),
+        sp_bm.verts.new(Vector((-0.018, 1.710, 1.212))),
     ]
     pod_b = [sp_bm.verts.new(Vector((v.co.x * 0.96, v.co.y - 0.065, v.co.z))) for v in pod_f]
     add_clean_quad(sp_bm, pod_f[0], pod_f[1], pod_f[2], pod_f[3], 0)
@@ -1756,9 +1756,9 @@ def build_body_and_panels(mats, root):
     for sign in (1.0, -1.0):
         flip = sign < 0
         fin_slices = [
-            (sign * 0.495, sign * 0.556, 1.468, 1.718, 1.292),
-            (sign * 0.508, sign * 0.550, 1.564, 1.682, 1.182),
-            (sign * 0.532, sign * 0.558, 1.658, 1.692, 1.068),
+            (sign * 0.495, sign * 0.556, 1.468, 1.718, 1.240),
+            (sign * 0.508, sign * 0.550, 1.564, 1.682, 1.146),
+            (sign * 0.532, sign * 0.558, 1.658, 1.692, 1.046),
         ]
         f_rings = []
         for xi, xo, yf, ya, zv in fin_slices:
@@ -1782,9 +1782,9 @@ def build_body_and_panels(mats, root):
     # Iconic i30 N inverted-triangle red LED Third Brake Light recessed inside spoiler center pod
     brk3_bm = bmesh.new()
     tri_f = [
-        brk3_bm.verts.new(Vector((-0.044, 1.727, 1.314))),
-        brk3_bm.verts.new(Vector((0.044, 1.727, 1.314))),
-        brk3_bm.verts.new(Vector((0.0, 1.714, 1.270))),
+        brk3_bm.verts.new(Vector((-0.044, 1.727, 1.262))),
+        brk3_bm.verts.new(Vector((0.044, 1.727, 1.262))),
+        brk3_bm.verts.new(Vector((0.0, 1.714, 1.218))),
     ]
     tri_b = [brk3_bm.verts.new(Vector((v.co.x, v.co.y - 0.014, v.co.z))) for v in tri_f]
     add_clean_tri(brk3_bm, tri_f[0], tri_f[1], tri_f[2], 0)
@@ -3194,10 +3194,10 @@ def build_interior(mats, root):
     add_liner_box((1.04, 0.03, 0.52), (0.0, 1.78, 0.64))
 
     hl_stations = [
-        (-0.20, 0.50, 1.346, 1.324),
-        (0.34, 0.51, 1.374, 1.344),
-        (0.96, 0.49, 1.340, 1.310),
-        (1.42, 0.45, 1.274, 1.246),
+        (-0.20, 0.50, 1.294, 1.272),
+        (0.34, 0.51, 1.322, 1.292),
+        (0.96, 0.49, 1.288, 1.258),
+        (1.42, 0.45, 1.222, 1.194),
     ]
     hl_rows = []
     for hy, hw, zc, ze in hl_stations:
