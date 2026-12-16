@@ -1,6 +1,5 @@
 import {
   DynamicTexture,
-  GlowLayer,
   Material,
   Matrix,
   Mesh,
@@ -118,8 +117,6 @@ export class WheelMotionBlurSystem {
   public attach(
     ctrl: ChallengerMechanicsController,
     prefix: string,
-    glowLayer: GlowLayer | null,
-    playerGlowExcludedMeshes: Mesh[],
   ): void {
     this.ensureResources();
     this.clearDiscs();
@@ -192,8 +189,6 @@ export class WheelMotionBlurSystem {
       disc.isVisible = false;
 
       this.discs.push({ mesh: disc, isFront: w.isFront, sideSign: sign });
-      glowLayer?.addExcludedMesh(disc);
-      playerGlowExcludedMeshes.push(disc);
     }
   }
 

@@ -155,6 +155,9 @@ const INTERNAL_CAR_SHADOW_PARENTS = new Set([
 ]);
 
 export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boolean {
+  if (!mesh.isVisible || !mesh.isEnabled()) {
+    return false;
+  }
   const clean = stripPrefix(mesh.name || '', prefix);
   const lower = clean.toLowerCase();
   if (
@@ -164,6 +167,21 @@ export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boole
     lower.includes('reverse') ||
     lower.includes('lugnuts') ||
     lower.includes('bigrotor') ||
+    lower.includes('brakerotor') ||
+    lower.includes('caliper') ||
+    lower.includes('deepdishbarrel') ||
+    lower.includes('blackspokes') ||
+    lower.includes('chromebarrel') ||
+    lower.includes('chromespokes') ||
+    lower.includes('darkinserts') ||
+    lower.includes('tailpanel') ||
+    lower.includes('taillens') ||
+    lower.includes('taillight') ||
+    lower.includes('reardiffuser') ||
+    lower.includes('exhaust_reardual') ||
+    lower.includes('grille') ||
+    lower.includes('mirror') ||
+    lower.includes('doorhandle') ||
     lower.includes('creaselines') ||
     lower.includes('blobshadow') ||
     lower.includes('headlightbeam') ||
@@ -181,7 +199,6 @@ export function isCarShadowCasterMesh(mesh: AbstractMesh, prefix: string): boole
 
   if (
     lower.includes('mudtire') ||
-    lower.includes('beadlockrim') ||
     lower.includes('rearengine') ||
     lower.includes('exhaust_headers') ||
     lower.includes('cabin_seats')

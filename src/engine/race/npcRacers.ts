@@ -1517,8 +1517,8 @@ export class NpcRacerManager {
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
         Boolean(shadowGenerator) &&
-        Math.abs(spec.startX) <= 34 &&
-        Math.abs(spec.startZ) <= 34;
+        Math.abs(spec.startX) <= 20 &&
+        Math.abs(spec.startZ) <= 20;
       for (const mesh of root.getChildMeshes(false)) {
         if (isCarShadowCasterMesh(mesh, prefix)) {
           npcShadowCasters.push(mesh);
@@ -1580,7 +1580,7 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       const dx = Math.abs(npc.controller.pos.x - playerX);
       const dz = Math.abs(npc.controller.pos.z - playerZ);
-      const inRange = npc.runtimeEnabled && dx <= 34 && dz <= 34;
+      const inRange = npc.runtimeEnabled && dx <= 20 && dz <= 20;
       if (inRange !== npc.inShadowRange) {
         npc.inShadowRange = inRange;
         for (let m = 0; m < npc.shadowCasters.length; m++) {

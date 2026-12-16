@@ -2,9 +2,75 @@ import { AbstractMesh, GlowLayer, Material, Mesh, PBRMaterial, Scene } from '@ba
 
 export function shouldGlowMesh(mesh: AbstractMesh): boolean {
   if (!(mesh instanceof Mesh)) return false;
+  if (mesh.infiniteDistance) return false;
+
   const lower = (mesh.name || '').toLowerCase();
+  const matLower = (mesh.material?.name || '').toLowerCase();
   if (
     lower.includes('creaselines') ||
+    lower.includes('outline') ||
+    lower.includes('blobshadow') ||
+    lower.includes('headlightbeam') ||
+    lower.includes('headlightcone') ||
+    lower.includes('headlightflare') ||
+    lower.includes('glass') ||
+    lower.includes('window') ||
+    lower.includes('windshield') ||
+    lower.includes('vidro') ||
+    matLower.includes('glass') ||
+    matLower.includes('window') ||
+    matLower.includes('vidro') ||
+    lower.includes('skydome') ||
+    lower.includes('skynightstars') ||
+    lower.includes('haze') ||
+    lower.includes('cloud') ||
+    lower.includes('smoke') ||
+    lower.includes('speedline') ||
+    lower.includes('motionblur') ||
+    lower.includes('flame') ||
+    lower.includes('collisionspark') ||
+    lower.includes('skid')
+  ) {
+    return false;
+  }
+
+  if (
+    lower.includes('headlightlamps') ||
+    lower.includes('taillightlamps') ||
+    lower.includes('thirdbrake') ||
+    lower.includes('markerlamps') ||
+    lower.includes('rearsidemarkers') ||
+    lower.includes('sigred') ||
+    lower.includes('siggreen') ||
+    lower.includes('gantry_led') ||
+    lower.includes('gantry_panel') ||
+    lower.includes('podlens') ||
+    lower.includes('lampbulb') ||
+    lower.includes('bulb') ||
+    lower.includes('delinreflectors') ||
+    lower.includes('bridgebeacons') ||
+    lower.includes('towerbeacon') ||
+    lower.includes('lhlantern') ||
+    lower.includes('dinerwin') ||
+    lower.includes('dinersign') ||
+    lower.includes('dinerglobe') ||
+    lower.includes('dinerdial') ||
+    lower.includes('destructsparks') ||
+    lower.includes('_ledf') ||
+    lower.includes('_ledb') ||
+    lower.includes('_chronof') ||
+    lower.includes('_chronob') ||
+    lower.includes('_signf') ||
+    lower.includes('_signb') ||
+    lower.includes('towersign') ||
+    lower.includes('chevpanel') ||
+    lower.includes('celestialsun') ||
+    lower.includes('celestialmoon')
+  ) {
+    return true;
+  }
+
+  if (
     lower.includes('road') ||
     lower.includes('terrain') ||
     lower.includes('ground') ||
@@ -37,38 +103,7 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     }
   }
 
-  return (
-    lower.includes('headlightlamps') ||
-    lower.includes('taillightlamps') ||
-    lower.includes('thirdbrake') ||
-    lower.includes('markerlamps') ||
-    lower.includes('rearsidemarkers') ||
-    lower.includes('sigred') ||
-    lower.includes('siggreen') ||
-    lower.includes('gantry_led') ||
-    lower.includes('podlens') ||
-    lower.includes('lampbulb') ||
-    lower.includes('bulb') ||
-    lower.includes('delinreflectors') ||
-    lower.includes('bridgebeacons') ||
-    lower.includes('towerbeacon') ||
-    lower.includes('lhlantern') ||
-    lower.includes('dinerwin') ||
-    lower.includes('dinersign') ||
-    lower.includes('dinerglobe') ||
-    lower.includes('dinerdial') ||
-    lower.includes('destructsparks') ||
-    lower.includes('_ledf') ||
-    lower.includes('_ledb') ||
-    lower.includes('_chronof') ||
-    lower.includes('_chronob') ||
-    lower.includes('_signf') ||
-    lower.includes('_signb') ||
-    lower.includes('towersign') ||
-    lower.includes('chevpanel') ||
-    lower.includes('celestialsun') ||
-    lower.includes('celestialmoon')
-  );
+  return false;
 }
 
 export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
@@ -100,7 +135,9 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     lower.includes('motionblur') ||
     lower.includes('flame') ||
     lower.includes('collisionspark') ||
-    lower.includes('skid')
+    lower.includes('skid') ||
+    lower.includes('horizongroundmesh') ||
+    lower.includes('pebble')
   ) {
     return true;
   }

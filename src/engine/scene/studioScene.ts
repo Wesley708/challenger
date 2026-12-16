@@ -503,15 +503,13 @@ export class ChallengerStudioScene {
       this.keyLight.orthoBottom = -shadowHalfSpan;
 
       if (!this.isSoftwareGl) {
-        const shadowMapSize = this.isMobile ? 1024 : 2048;
+        const shadowMapSize = this.isMobile ? 768 : 1024;
         const shadowTexelSize = (shadowHalfSpan * 2) / shadowMapSize;
         this.shadowGenerator = new ShadowGenerator(shadowMapSize, this.keyLight);
         this.shadowGenerator.usePercentageCloserFiltering = true;
-        this.shadowGenerator.filteringQuality = this.isMobile
-          ? ShadowGenerator.QUALITY_MEDIUM
-          : ShadowGenerator.QUALITY_HIGH;
+        this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
         this.shadowGenerator.bias = 0.0005;
-        this.shadowGenerator.normalBias = 0.025;
+        this.shadowGenerator.normalBias = 0.028;
         this.shadowGenerator.setDarkness(0.0);
 
         const shadowMap = this.shadowGenerator.getShadowMap();
@@ -622,14 +620,13 @@ export class ChallengerStudioScene {
       // 3. Peripheral high-speed wind streaks (> 115 km/h)
       this.speedLinesSystem = new SpeedLinesSystem(this.scene);
 
-      // --- 5 & 6. GLOW LAYER + PÓS-PROCESSAMENTO ---
-      if (this.useFxaaPipeline) {
+      // --- 5 & 6. GLOW LAYER LEVE + MSAA NATIVO (sem render target RGBA16F nem passes extras) ---
+      if (!this.isSoftwareGl && !this.isMobile) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
-        const maxSamples = this.engine.getCaps().maxMSAASamples ?? 1;
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureRatio: this.isMobile ? 0.35 : 0.5,
-          blurKernelSize: this.isMobile ? 10 : 14,
-          mainTextureSamples: !this.isMobile && maxSamples >= 2 ? 2 : 1,
+          mainTextureFixedSize: 256,
+          blurKernelSize: 10,
+          mainTextureSamples: 1,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
@@ -1503,8 +1500,8 @@ export class ChallengerStudioScene {
         this.shadowGenerator.addShadowCaster(mesh, false);
         this.playerCastMeshes.push(mesh);
       }
-      if (shouldExcludeFromGlowLayer(mesh)) {
-        this.glowLayer?.addExcludedMesh(mesh);
+      if (this.glowLayer && shouldExcludeFromGlowLayer(mesh)) {
+        this.glowLayer.addExcludedMesh(mesh);
         this.playerGlowExcludedMeshes.push(mesh);
       }
     }
@@ -1526,7 +1523,7 @@ export class ChallengerStudioScene {
       this.contactShadow.scaling.set(cw / 2.78, 1, ch / 5.6);
     }
 
-    this.wheelMotionBlur.attach(ctrl, prefix, this.glowLayer, this.playerGlowExcludedMeshes);
+    this.wheelMotionBlur.attach(ctrl, prefix);
     return ctrl;
   }
 

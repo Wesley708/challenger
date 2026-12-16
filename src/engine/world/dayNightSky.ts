@@ -412,7 +412,7 @@ function makeDayNightNightKeyframe(hour: number): DayNightKeyframeData {
     hour,
     clearColor: Color3.FromHexString('#080d1b'),
     fogColor: Color3.FromHexString('#080d1b'),
-    fogDensity: 0.00135,
+    fogDensity: 0.00095,
     envIntensity: 0.098,
     hemiDiffuse: Color3.FromHexString('#263556'),
     hemiGround: Color3.FromHexString('#0c121e'),
@@ -441,7 +441,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 5.25,
     clearColor: Color3.FromHexString('#b37673'),
     fogColor: Color3.FromHexString('#b37673'),
-    fogDensity: 0.0014,
+    fogDensity: 0.00095,
     envIntensity: 0.29,
     hemiDiffuse: Color3.FromHexString('#6c78b3'),
     hemiGround: Color3.FromHexString('#2b2436'),
@@ -465,7 +465,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 6.5,
     clearColor: Color3.FromHexString('#cf8c7e'),
     fogColor: Color3.FromHexString('#cf8c7e'),
-    fogDensity: 0.00135,
+    fogDensity: 0.00095,
     envIntensity: 0.34,
     hemiDiffuse: Color3.FromHexString('#7d8ac4'),
     hemiGround: Color3.FromHexString('#342c3e'),
@@ -489,7 +489,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 12.0,
     clearColor: Color3.FromHexString('#7aa6d1'),
     fogColor: Color3.FromHexString('#80a9d1'),
-    fogDensity: 0.00085,
+    fogDensity: 0.00075,
     envIntensity: 0.342,
     hemiDiffuse: Color3.FromHexString('#8badcb'),
     hemiGround: Color3.FromHexString('#424039'),
@@ -513,7 +513,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 17.5,
     clearColor: new Color3(0.819, 0.549, 0.378),
     fogColor: Color3.FromHexString('#d18c60'),
-    fogDensity: 0.0014,
+    fogDensity: 0.0009,
     envIntensity: 0.308,
     hemiDiffuse: Color3.FromHexString('#7e609f'),
     hemiGround: Color3.FromHexString('#302132'),
@@ -537,7 +537,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 18.75,
     clearColor: Color3.FromHexString('#8c5250'),
     fogColor: Color3.FromHexString('#955850'),
-    fogDensity: 0.00145,
+    fogDensity: 0.00095,
     envIntensity: 0.261,
     hemiDiffuse: Color3.FromHexString('#68518c'),
     hemiGround: Color3.FromHexString('#251d31'),
@@ -561,7 +561,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     hour: 20.0,
     clearColor: Color3.FromHexString('#171b2d'),
     fogColor: Color3.FromHexString('#171b2d'),
-    fogDensity: 0.00155,
+    fogDensity: 0.001,
     envIntensity: 0.118,
     hemiDiffuse: Color3.FromHexString('#2c3452'),
     hemiGround: Color3.FromHexString('#0f121b'),
@@ -1432,8 +1432,8 @@ function registerValleyHazeShaders() {
 
       // Soft vertical valley mist envelope peaking in lower foothills, fading to zero at top & bottom
       float v = clamp(vUv.y, 0.0, 1.0);
-      float bottomFade = smoothstep(0.0, 0.22, v);
-      float topFade = 1.0 - smoothstep(0.32, 0.98, v);
+      float bottomFade = smoothstep(0.0, 0.34, v);
+      float topFade = 1.0 - smoothstep(0.36, 0.98, v);
       float heightProfile = bottomFade * topFade;
 
       // Drifting organic mist banks across horizontal angle (wrapping smoothly around ring)

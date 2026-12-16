@@ -357,6 +357,49 @@ export function buildDrivingWorld(
   terrainMesh.material = terrainMat;
   terrainMesh.receiveShadows = true;
 
+  // Continuous low-poly outer ground skirt extending beneath all distant mountain tiers (128 tris, shared terrainMat)
+  const horizonRingSegs = 64;
+  const horizonInnerHalfX = 620;
+  const horizonInnerHalfZ = 670;
+  const horizonOuterRadius = 1600;
+  const hPos: number[] = [];
+  const hNorm: number[] = [];
+  const hUvs: number[] = [];
+  const hIdx: number[] = [];
+  for (let i = 0; i <= horizonRingSegs; i++) {
+    const u = i / horizonRingSegs;
+    const ang = u * Math.PI * 2;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const scaleInner = 1 / Math.max(Math.abs(ca) / horizonInnerHalfX, Math.abs(sa) / horizonInnerHalfZ);
+    const ix = 165 + ca * scaleInner;
+    const iz = 45 + sa * scaleInner;
+    const ox = 165 + ca * horizonOuterRadius;
+    const oz = 45 + sa * horizonOuterRadius;
+    hPos.push(ix, 4.0, iz, ox, 2.0, oz);
+    hNorm.push(0, 1, 0, 0, 1, 0);
+    hUvs.push(u, 0, u, 1);
+  }
+  for (let i = 0; i < horizonRingSegs; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    hIdx.push(a, b, c, b, d, c);
+  }
+  const horizonGroundMesh = new Mesh('horizonGroundMesh', scene);
+  horizonGroundMesh.parent = worldRoot;
+  const hVd = new VertexData();
+  hVd.positions = hPos;
+  hVd.normals = hNorm;
+  hVd.uvs = hUvs;
+  hVd.indices = hIdx;
+  hVd.applyToMesh(horizonGroundMesh, false);
+  horizonGroundMesh.disableEdgesRendering();
+  horizonGroundMesh.material = terrainMat;
+  horizonGroundMesh.receiveShadows = false;
+  horizonGroundMesh.isPickable = false;
+
   // 2b. Sculpted Faceted Low-Poly Alpine Mountain Ranges (4 distinct ridge/spur variants, layered across 3 horizon tiers)
   const distToRoadExact = (px: number, pz: number): number => {
     let minSq = Infinity;
@@ -666,7 +709,7 @@ export function buildDrivingWorld(
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.24;
     mat.maxSimultaneousLights = 4;
-    mat.fogEnabled = false;
+    mat.fogEnabled = true;
     mat.backFaceCulling = true;
     mesh.material = mat;
     return mesh;
@@ -721,7 +764,7 @@ export function buildDrivingWorld(
     const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
 
     mountainVariantBuckets[variantIdx].push({
-      pos: new Vector3(mx, -4, mz),
+      pos: new Vector3(mx, -2.0, mz),
       yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
       scale: new Vector3(wScale, hScale, wScale * 0.94),
       color,
@@ -730,14 +773,13 @@ export function buildDrivingWorld(
 
   for (let v = 0; v < mountainVariants.length; v++) {
     const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
-    applyThinInstances(mMesh, mountainVariantBuckets[v], true);
-    freezeStaticSubtree(mMesh, { freezeMaterials: true, freezeBounds: false });
+    applyThinInstances(mMesh, mountainVariantBuckets[v]);
   }
 
-  // 2c. Layered Airy Sky-Blue Valley Atmospheric Mist Rings nestled between mountain tiers
+  // 2c. Layered Airy Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 700, height: 76, y: 13, alpha: 0.16, warmBias: 0.08, phase: 0.4 },
-    { name: 'valleyHazeFar', radius: 1030, height: 100, y: 21, alpha: 0.24, warmBias: 0.14, phase: 2.8 },
+    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: 0.09, warmBias: 0.06, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: 0.14, warmBias: 0.11, phase: 2.8 },
   ];
   const hazeMats: ShaderMaterial[] = [];
   for (const spec of hazeLayerSpecs) {
@@ -832,7 +874,7 @@ export function buildDrivingWorld(
   waterMat.specularIntensity = 0.75;
   waterMat.environmentIntensity = 0.45;
   waterMesh.material = waterMat;
-  waterMesh.receiveShadows = true;
+  waterMesh.receiveShadows = false;
 
   // 4. Paved Pit Plaza Pad on the Garage Side (x = -33 to -9, never crossing under east track/gravel)
   const plaza = MeshBuilder.CreateGround('plazaPad', { width: 24, height: 72, subdivisions: 1 }, scene);
@@ -1662,7 +1704,7 @@ export function buildDrivingWorld(
 
     const cableBase = MeshBuilder.CreateCylinder('bridgeCables', { diameter: 0.12, height: 1, tessellation: 6 }, scene);
     cableBase.material = steelMat;
-    applyThinInstances(cableBase, cableInstances);
+    applyThinInstances(cableBase, cableInstances, true);
 
     const strutBase = MeshBuilder.CreateBox(
       'bridgeStruts',
@@ -1670,11 +1712,11 @@ export function buildDrivingWorld(
       scene,
     );
     strutBase.material = steelMat;
-    applyThinInstances(strutBase, strutInstances);
+    applyThinInstances(strutBase, strutInstances, true);
 
     const beaconBase = MeshBuilder.CreateBox('bridgeBeacons', { width: 1.8, height: 0.22, depth: 0.26 }, scene);
     beaconBase.material = bridgeAmberMat;
-    applyThinInstances(beaconBase, beaconInstances);
+    applyThinInstances(beaconBase, beaconInstances, true);
 
     const archMat = new PBRMaterial('bridgeArchMat', scene);
     archMat.albedoColor = Color3.FromHexString('#b91c1c');
@@ -1711,7 +1753,7 @@ export function buildDrivingWorld(
         bridgeMid.x,
         bridgeMid.z,
         155,
-        [cableBase, strutBase, archMerged, deckMerged],
+        [archMerged, deckMerged],
         true,
       );
     }
@@ -2349,9 +2391,13 @@ export function buildDrivingWorld(
       localPos?: Vector3;
       localYaw?: number;
       shadowGen?: ShadowGenerator | null;
+      castShadows?: boolean;
+      receiveShadows?: boolean;
       onMeshesReady?: (meshes: AbstractMesh[]) => void;
     },
   ) => {
+    const castShadows = options.castShadows ?? true;
+    const receiveShadows = options.receiveShadows ?? true;
     importGlbMeshes(ASSET_MODELS_DIR, fileName, scene)
       .then((result) => {
         const rootMesh = result.meshes[0];
@@ -2375,18 +2421,18 @@ export function buildDrivingWorld(
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
-          receberSombra: true,
-          shadowGenerator: options.shadowGen ?? null,
+          gerarSombra: castShadows,
+          receberSombra: receiveShadows,
+          shadowGenerator: castShadows ? (options.shadowGen ?? null) : null,
         });
         options.onMeshesReady?.(result.meshes);
 
         tempOrigin.computeWorldMatrix(true);
         holder.computeWorldMatrix(true);
         const consolidated = consolidateGlbMeshesByMaterial(prefix, result.meshes, worldRoot, {
-          receiveShadows: true,
-          castShadows: true,
-          shadowGenerator: options.shadowGen ?? null,
+          receiveShadows,
+          castShadows,
+          shadowGenerator: castShadows ? (options.shadowGen ?? null) : null,
         });
 
         const thinMeshes = new Set<Mesh>(consolidated);
@@ -2415,7 +2461,7 @@ export function buildDrivingWorld(
             m.scaling.set(1, 1, 1);
           }
           m.isPickable = false;
-          m.receiveShadows = true;
+          m.receiveShadows = receiveShadows;
           m.doNotSyncBoundingInfo = false;
           applyThinInstances(m, grandstandTransforms, true);
           freezeStaticSubtree(m, { freezeMaterials: true, freezeBounds: false });
@@ -2451,7 +2497,8 @@ export function buildDrivingWorld(
   loadGrandstandThinPart('gsFence', 'grandstand_fence.glb', {
     localPos: new Vector3(0, 1.07, -5.7),
     localYaw: Math.PI / 2,
-    shadowGen: shadowGenerator,
+    castShadows: false,
+    receiveShadows: false,
   });
 
   addBoxCol('grandstandCol', 18.5, groundHeightAt(18.5, 22) + 3, 22, 32.2, 9, 11.2, Math.PI * 0.5);
@@ -2647,14 +2694,14 @@ export function buildDrivingWorld(
         }
         aplicarEstiloLowPoly(result.meshes, {
           isCarro: false,
-          gerarSombra: true,
-          receberSombra: true,
-          shadowGenerator,
+          gerarSombra: false,
+          receberSombra: false,
+          shadowGenerator: null,
         });
         consolidateGlbMeshesByMaterial('pitWallFence', result.meshes, worldRoot, {
-          receiveShadows: true,
-          castShadows: true,
-          shadowGenerator,
+          receiveShadows: false,
+          castShadows: false,
+          shadowGenerator: null,
         });
         freezeStaticSubtree(pitWall, { freezeMaterials: false, freezeBounds: true });
       }
@@ -2723,13 +2770,13 @@ export function buildDrivingWorld(
           aplicarEstiloLowPoly(result.meshes, {
             isCarro: false,
             gerarSombra: false,
-            receberSombra: true,
-            shadowGenerator,
+            receberSombra: false,
+            shadowGenerator: null,
           });
           consolidateGlbMeshesByMaterial(seg.name, result.meshes, worldRoot, {
-            receiveShadows: true,
+            receiveShadows: false,
             castShadows: false,
-            shadowGenerator,
+            shadowGenerator: null,
           });
           freezeStaticSubtree(wFenceHolder, { freezeMaterials: false, freezeBounds: true });
         }
@@ -2779,7 +2826,7 @@ export function buildDrivingWorld(
     }
   }
   tireMesh.receiveShadows = true;
-  applyThinInstances(tireMesh, tireInstances);
+  applyThinInstances(tireMesh, tireInstances, true);
   registerShadowZone(0, 10, 92, [tireMesh], true);
   addBoxCol('tireRowEast', 10.4, 1.5, 9, 1.1, 4, 58);
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
@@ -2985,7 +3032,7 @@ export function buildDrivingWorld(
   loadThinInstancedGlb(scene, worldRoot, 'rock_cluster.glb', () => outcropInstances, {
     shadowGenerator,
     castShadows: false,
-    receiveShadows: true,
+    receiveShadows: false,
   });
 
   // 12. ThinInstanced Low-Poly Pine & Broadleaf Forests generated via Blender CLI
@@ -3430,7 +3477,6 @@ export function buildDrivingWorld(
         }
         for (const tm of templates) {
           applyThinInstances(tm, guardrailInstances, true);
-          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -3471,7 +3517,6 @@ export function buildDrivingWorld(
         });
         for (const tm of templates) {
           applyThinInstances(tm, wBeamInstances, true);
-          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -3507,12 +3552,11 @@ export function buildDrivingWorld(
         aplicarEstiloLowPoly(templates, {
           isCarro: false,
           gerarSombra: false,
-          receberSombra: true,
+          receberSombra: false,
           shadowGenerator: null,
         });
         for (const tm of templates) {
           applyThinInstances(tm, catchFenceInstances, true);
-          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -4078,7 +4122,7 @@ export function buildDrivingWorld(
   loadThinInstancedGlb(scene, worldRoot, 'rock_boulder.glb', () => boulderInst, {
     shadowGenerator,
     castShadows: false,
-    receiveShadows: true,
+    receiveShadows: false,
   });
 
   const shrubInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
@@ -4145,7 +4189,7 @@ export function buildDrivingWorld(
   loadThinInstancedGlb(scene, worldRoot, 'bush_shrub.glb', () => shrubInst, {
     shadowGenerator,
     castShadows: false,
-    receiveShadows: true,
+    receiveShadows: false,
   });
 
   const grassInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
@@ -4237,7 +4281,7 @@ export function buildDrivingWorld(
   loadThinInstancedGlb(scene, worldRoot, 'grass_tuft.glb', () => grassInst, {
     shadowGenerator,
     castShadows: false,
-    receiveShadows: true,
+    receiveShadows: false,
   });
 
   // Pequenas pedras angulares cinzas (#8c8881) próximas aos tufos de grama
@@ -4249,7 +4293,7 @@ export function buildDrivingWorld(
   pebbleMesh.convertToFlatShadedMesh();
   pebbleMesh.disableEdgesRendering();
   pebbleMesh.parent = worldRoot;
-  pebbleMesh.receiveShadows = true;
+  pebbleMesh.receiveShadows = false;
 
   const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
   pebbleMat.wireframe = false;
