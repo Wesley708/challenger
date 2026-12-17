@@ -3,6 +3,7 @@ import {
   Car,
   CircleHelp,
   Home,
+  Map as MapIcon,
   Moon,
   Play,
   Settings,
@@ -12,6 +13,8 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CAR_SPECS, type CarModelId } from '../../engine/vehicles/carMechanics';
+import { MAPS, MAP_IDS, getActiveMapId } from '../../engine/world/mapDefs';
+import { CircuitsPanel } from './CircuitsPanel';
 import { GaragePanel } from './GaragePanel';
 import { HowToPanel } from './HowToPanel';
 import { RivalsPanel } from './RivalsPanel';
@@ -35,6 +38,7 @@ export interface GameMenuProps {
 
 const NAV_ITEMS: { id: MenuPanel; label: string; icon: React.ReactNode }[] = [
   { id: 'home', label: 'Início', icon: <Home /> },
+  { id: 'circuits', label: 'Circuitos', icon: <MapIcon /> },
   { id: 'garage', label: 'Garagem', icon: <Car /> },
   { id: 'settings', label: 'Ajustes', icon: <Settings /> },
   { id: 'rivals', label: 'Rivais', icon: <Users /> },
@@ -56,6 +60,7 @@ export function GameMenu({
   const spec = CAR_SPECS[selectedCarId];
   const { timeStr, isNight } = settings.formatTimeOfDay(settings.currentTime);
   const effectiveVolume = settings.audioOn ? settings.volume : 0;
+  const activeMap = MAPS[getActiveMapId()] ?? MAPS.coast;
 
   return (
     <div
@@ -66,7 +71,7 @@ export function GameMenu({
     >
       <div className="ch-menu-scrim" aria-hidden="true" />
 
-      <div className="ch-menu-shell">
+      <div className={`ch-menu-shell${panel === 'circuits' ? ' is-wide' : ''}`}>
         <header className="ch-brand-row">
           <div className="ch-brand">
             <span className="ch-brand-mark" aria-hidden="true">
@@ -78,6 +83,13 @@ export function GameMenu({
             </div>
           </div>
           <div className="ch-brand-meta">
+            <span
+              className="ch-chip is-gold ch-brand-circuit"
+              title={`Circuito ativo: ${activeMap.name} · ${activeMap.subtitle}`}
+            >
+              <MapIcon size={13} aria-hidden="true" />
+              <span className="ch-brand-circuit-name">{activeMap.name}</span>
+            </span>
             <span className="ch-chip" title="Horário do dia na pista">
               {isNight ? <Moon size={13} /> : <Sun size={13} />} {timeStr}
             </span>
@@ -106,12 +118,16 @@ export function GameMenu({
         <main className="ch-panel" key={panel}>
           {panel === 'home' && (
             <div className="ch-hero">
-              <span className="ch-kicker">Corrida rápida · 3 voltas · 4 rivais</span>
+              <span className="ch-kicker">
+                <MapIcon size={12} aria-hidden="true" />
+                Circuito: {activeMap.name} · 3 voltas · 4 rivais
+              </span>
               <h1 className="ch-hero-title">Challenger</h1>
               <p className="ch-hero-sub">
                 {' '}
                 Muscle, hatch, buggy, clássico ou super-SUV: escolha o carro, encare quatro rivais de IA
-                e dispute cada curva entre o pôr do sol e a madrugada.
+                e dispute cada curva entre o pôr do sol e a madrugada. Circuito atual:{' '}
+                <b>{activeMap.name}</b>.
               </p>
 
               <div className="ch-car-strip">
@@ -145,12 +161,28 @@ export function GameMenu({
                 <Play />
                 <span className="ch-btn-xl-text">
                   JOGAR
-                  <span className="ch-btn-xl-sub">Corrida rápida · largada na grade</span>
+                  <span className="ch-btn-xl-sub">
+                    Corrida rápida · {activeMap.name} · largada na grade
+                  </span>
                 </span>
                 <Kbd tone="dark">Enter</Kbd>
               </button>
 
               <div className="ch-quick-grid">
+                <button
+                  type="button"
+                  className="ch-quick-card"
+                  onClick={() => onPanelChange('circuits')}
+                  title={`Circuito atual: ${activeMap.name}`}
+                >
+                  <span className="ch-quick-icon">
+                    <MapIcon />
+                  </span>
+                  <span className="ch-quick-text">
+                    <span className="ch-quick-title">Circuitos</span>
+                    <span className="ch-quick-desc">{MAP_IDS.length} circuitos disponíveis</span>
+                  </span>
+                </button>
                 <button type="button" className="ch-quick-card" onClick={() => onPanelChange('garage')}>
                   <span className="ch-quick-icon">
                     <Car />
@@ -190,6 +222,8 @@ export function GameMenu({
               </div>
             </div>
           )}
+
+          {panel === 'circuits' && <CircuitsPanel />}
 
           {panel === 'garage' && (
             <GaragePanel

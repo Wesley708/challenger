@@ -1,5 +1,5 @@
 import React from 'react';
-import { CircleHelp, Flag, Gauge, Sparkles, Trophy, Users, Zap } from 'lucide-react';
+import { CircleHelp, Flag, Gauge, Map as MapIcon, Sparkles, Trophy, Users, Zap } from 'lucide-react';
 import { ControlsTable } from './ui';
 
 export function HowToPanel({ onPlay }: { onPlay: () => void }) {
@@ -85,6 +85,15 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
               </span>
               <span>
                 <b>Rivais:</b> 8 presets oficiais de IA + painel de tuning para calibrar a dificuldade.
+              </span>
+            </li>
+            <li className="ch-howto-step">
+              <span className="ch-howto-num">
+                <MapIcon size={11} />
+              </span>
+              <span>
+                <b>Circuitos:</b> 2 traçados — Costa da Serra e Cânion Vermelho. Troque no painel{' '}
+                <b>Circuitos</b> do menu; a pista e o cenário recarregam ao aplicar.
               </span>
             </li>
             <li className="ch-howto-step">

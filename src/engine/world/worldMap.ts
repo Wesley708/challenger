@@ -40,8 +40,17 @@ import {
 } from './dayNightSky';
 import { StreetLampLights, type StreetLampSite } from './streetLampLights';
 import { DestructibleWorldManager } from './destructibleProps';
+import { getActiveMapDef } from './mapDefs';
+import { buildDesertScenery } from './desert';
+import {
+  buildDesertFlora,
+  buildDesertHorizonMesas,
+  buildHairpinMesa,
+  createDesertTerrainTexture,
+} from './desertTheme';
 import {
   clearCurbSurfaces,
+  FINISH_T,
   getBridgeSpineSamples,
   getCircuitLength,
   getCurvePointAt,
@@ -138,6 +147,11 @@ export interface WorldBuildResult {
   destructibleWorld: DestructibleWorldManager;
   startGantryLights: StartGantryLightsController;
   updateProximityCulling: (playerX: number, playerZ: number) => void;
+  /**
+   * Optional per-frame hook for desert dynamic scenery (METADE B / desertScenery.ts).
+   * Called from studioScene's update loop when present.
+   */
+  updateDesertScenery?: (dt: number, elapsed: number) => void;
 }
 
 export function buildDrivingWorld(
@@ -148,6 +162,10 @@ export function buildDrivingWorld(
   shadowGenerator: ShadowGenerator | null = null,
 ): WorldBuildResult {
   clearCurbSurfaces();
+  const activeMap = getActiveMapDef();
+  const isDesert = activeMap.theme === 'desert';
+  /** Oasis (desert) / bay (coast) rectangle used for water + prop exclusion */
+  const waterArea = activeMap.water;
   if (import.meta.env.DEV) {
     // Dev-only handle used by tooling to inspect the live scene.
     (globalThis as unknown as { __dbgScene?: Scene }).__dbgScene = scene;
@@ -210,6 +228,12 @@ export function buildDrivingWorld(
     colliderCount++;
   };
 
+  // Desert-only per-frame updaters (METADE B can push callbacks here during its integration hook).
+  const desertDynamicUpdaters: Array<(dt: number, elapsed: number) => void> = [];
+  const updateDesertScenery = (dt: number, elapsed: number) => {
+    for (let i = 0; i < desertDynamicUpdaters.length; i++) desertDynamicUpdaters[i](dt, elapsed);
+  };
+
   // 1. Céu gradiente dinâmico Dia/Noite + estrelas noturnas + nuvens 3D facetadas + Sol e Lua low-poly
   // skyDome, nuvens e estrelas NÃO devem ter parent (parent = null) para infiniteDistance funcionar no Babylon.js.
   const skyResult = criarCeuPorDoSol(scene);
@@ -260,8 +284,11 @@ export function buildDrivingWorld(
   ): boolean => {
     if (distToRoadFast(px, pz) < roadClearance) return true;
     if (isOverBridgeDeck(px, pz)) return true;
-    // Coastal arch bridge corridor & abutment slopes
-    if (px > 498 - structMargin && px < 542 + structMargin && pz > -234 - structMargin && pz < -46 + structMargin) {
+    // Coastal arch bridge corridor & abutment slopes (coast only)
+    if (
+      !isDesert &&
+      px > 498 - structMargin && px < 542 + structMargin && pz > -234 - structMargin && pz < -46 + structMargin
+    ) {
       return true;
     }
     // Start/finish pit plaza (plazaPad x:[-33,-9], z:[-34,38]), pit walls, control tower, pit garages & grandstand (x:[9,31.5], z:[-20,39])
@@ -272,13 +299,24 @@ export function buildDrivingWorld(
     if (px > -30.5 - structMargin && px < -13.5 + structMargin && pz > -87.5 - structMargin && pz < -68.5 + structMargin) {
       return true;
     }
-    // Serra do Canyon Overlook timber deck (240, 526), footprint 15.0 x 7.2
-    if (px > 232.0 - structMargin && px < 248.0 + structMargin && pz > 522.0 - structMargin && pz < 530.0 + structMargin) {
+    // Serra do Canyon Overlook timber deck (240, 526), footprint 15.0 x 7.2 (coast only)
+    if (
+      !isDesert &&
+      px > 232.0 - structMargin && px < 248.0 + structMargin && pz > 522.0 - structMargin && pz < 530.0 + structMargin
+    ) {
       return true;
     }
-    // Coastal Lighthouse headland base (585, -195)
-    if (Math.hypot(px - 585, pz + 195) < 5.5 + structMargin) {
+    // Coastal Lighthouse headland base (585, -195) (coast only)
+    if (!isDesert && Math.hypot(px - 585, pz + 195) < 5.5 + structMargin) {
       return true;
+    }
+    if (isDesert) {
+      // Desert oasis (lake + palm shore) — keep props/vegetation off the water & shore ring
+      const odx = (px - waterArea.x) / (waterArea.width * 0.5 + 7 + structMargin);
+      const odz = (pz - waterArea.z) / (waterArea.depth * 0.5 + 7 + structMargin);
+      if (odx * odx + odz * odz < 1) return true;
+      // Sandstone mesa enclosed by the hairpin (T4)
+      if (Math.hypot(px - 241, pz + 231) < 34 + structMargin) return true;
     }
     return false;
   };
@@ -466,7 +504,9 @@ export function buildDrivingWorld(
     return tex;
   };
 
-  const grassTerrainTexture = createGrassTerrainTexture();
+  const grassTerrainTexture = isDesert
+    ? createDesertTerrainTexture(scene, maxAniso)
+    : createGrassTerrainTexture();
   const terrainMat = new PBRMaterial('terrainMat', scene);
   terrainMat.wireframe = false;
   terrainMat.albedoColor = Color3.White();
@@ -534,373 +574,378 @@ export function buildDrivingWorld(
     return Math.sqrt(minSq);
   };
 
-  interface AlpinePeakSpec {
-    x: number;
-    z: number;
-    h: number;
-    rx: number;
-    rz: number;
-    rot: number;
-    ribAngles: number[];
-    ribStrength: number;
-    slopeExp: number;
-  }
-
-  interface AlpineRidgeVariant {
-    peaks: AlpinePeakSpec[];
-    ridgeLinks: Array<[number, number, number]>; // [peakIdxA, peakIdxB, saddleWidth]
-    seed: number;
-  }
-
-  const mountainVariants: AlpineRidgeVariant[] = [
-    // Variant 0: Grand central alpine massif flanked by twin shoulder summits
-    {
-      seed: 17,
-      peaks: [
-        { x: -128, z: 14, h: 66, rx: 112, rz: 92, rot: 0.25, ribAngles: [-2.4, -0.7, 1.1, 2.5], ribStrength: 0.34, slopeExp: 1.24 },
-        { x: -8, z: -10, h: 96, rx: 132, rz: 108, rot: -0.18, ribAngles: [-2.1, -0.55, 0.95, 2.25], ribStrength: 0.38, slopeExp: 1.22 },
-        { x: 122, z: 12, h: 74, rx: 118, rz: 96, rot: 0.14, ribAngles: [-2.5, -0.85, 0.7, 2.0], ribStrength: 0.34, slopeExp: 1.25 },
-      ],
-      ridgeLinks: [
-        [0, 1, 74],
-        [1, 2, 76],
-      ],
-    },
-    // Variant 1: Twin scenic horns separated by a sweeping glacial col
-    {
-      seed: 43,
-      peaks: [
-        { x: -94, z: -6, h: 92, rx: 124, rz: 102, rot: -0.22, ribAngles: [-2.6, -1.0, 0.45, 1.9], ribStrength: 0.36, slopeExp: 1.21 },
-        { x: 6, z: 18, h: 52, rx: 98, rz: 86, rot: 0.12, ribAngles: [-2.2, -0.4, 1.5, 2.7], ribStrength: 0.28, slopeExp: 1.32 },
-        { x: 102, z: -8, h: 86, rx: 122, rz: 100, rot: 0.28, ribAngles: [-2.3, -0.7, 0.85, 2.45], ribStrength: 0.36, slopeExp: 1.22 },
-      ],
-      ridgeLinks: [
-        [0, 1, 72],
-        [1, 2, 72],
-      ],
-    },
-    // Variant 2: Sweeping asymmetric crest stepping down along terraced arêtes
-    {
-      seed: 79,
-      peaks: [
-        { x: -136, z: 18, h: 58, rx: 108, rz: 90, rot: -0.1, ribAngles: [-2.4, -0.8, 0.9, 2.3], ribStrength: 0.32, slopeExp: 1.28 },
-        { x: -34, z: -12, h: 100, rx: 136, rz: 108, rot: 0.2, ribAngles: [-2.55, -0.95, 0.55, 1.95], ribStrength: 0.38, slopeExp: 1.20 },
-        { x: 84, z: 6, h: 78, rx: 118, rz: 98, rot: -0.24, ribAngles: [-2.15, -0.5, 1.15, 2.55], ribStrength: 0.34, slopeExp: 1.24 },
-        { x: 158, z: 22, h: 48, rx: 94, rz: 80, rot: 0.15, ribAngles: [-2.3, -0.6, 1.2, 2.6], ribStrength: 0.28, slopeExp: 1.34 },
-      ],
-      ridgeLinks: [
-        [0, 1, 72],
-        [1, 2, 78],
-        [2, 3, 66],
-      ],
-    },
-    // Variant 3: Layered triplet with rugged foothill spurs facing the valley
-    {
-      seed: 113,
-      peaks: [
-        { x: -116, z: -14, h: 80, rx: 118, rz: 98, rot: 0.18, ribAngles: [-2.5, -0.85, 0.75, 2.25], ribStrength: 0.35, slopeExp: 1.23 },
-        { x: 14, z: 10, h: 90, rx: 128, rz: 104, rot: -0.14, ribAngles: [-2.25, -0.6, 0.95, 2.45], ribStrength: 0.37, slopeExp: 1.22 },
-        { x: 128, z: -10, h: 70, rx: 114, rz: 94, rot: 0.22, ribAngles: [-2.6, -0.9, 0.65, 2.1], ribStrength: 0.33, slopeExp: 1.26 },
-        { x: -42, z: -48, h: 42, rx: 86, rz: 66, rot: -0.32, ribAngles: [-2.4, -0.75, 0.9, 2.35], ribStrength: 0.30, slopeExp: 1.30 },
-      ],
-      ridgeLinks: [
-        [0, 1, 76],
-        [1, 2, 74],
-        [1, 3, 58],
-      ],
-    },
-  ];
-
-  const mtnLinFoothill = Color3.FromHexString('#4c5c34').toLinearSpace();
-  const mtnLinMeadowRock = Color3.FromHexString('#67614c').toLinearSpace();
-  const mtnLinMidRock = Color3.FromHexString('#695d62').toLinearSpace();
-  const mtnLinCliffSlate = Color3.FromHexString('#574e5e').toLinearSpace();
-  const mtnLinUpperCrag = Color3.FromHexString('#8b7a78').toLinearSpace();
-  const mtnLinSnowDust = Color3.FromHexString('#bda9a2').toLinearSpace();
-  const mtnLinSnowCap = Color3.FromHexString('#ecddd1').toLinearSpace();
-
-  const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
-    const spanX = 468;
-    const spanZ = 256;
-    const cols = 22;
-    const rows = 12;
-    const cellX = spanX / cols;
-    const cellZ = spanZ / rows;
-    const stride = cols + 1;
-
-    const hash2 = (a: number, b: number, salt: number): number => {
-      const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
-      return n - Math.floor(n);
-    };
-
-    const smax = (a: number, b: number, k: number): number => {
-      const h = Math.max(k - Math.abs(a - b), 0) / k;
-      return Math.max(a, b) + h * h * k * 0.25;
-    };
-
-    const evalHeight = (px: number, pz: number): number => {
-      let elev = 0;
-
-      for (let p = 0; p < spec.peaks.length; p++) {
-        const pk = spec.peaks[p];
-        const dx0 = px - pk.x;
-        const dz0 = pz - pk.z;
-        const cosR = Math.cos(pk.rot);
-        const sinR = Math.sin(pk.rot);
-        const dx = dx0 * cosR - dz0 * sinR;
-        const dz = dx0 * sinR + dz0 * cosR;
-        const r = Math.hypot(dx / pk.rx, dz / pk.rz);
-        if (r >= 1.35) continue;
-
-        const ang = Math.atan2(dz, dx);
-        let rib = 0;
-        for (let k = 0; k < pk.ribAngles.length; k++) {
-          const dAng = Math.abs(Math.atan2(Math.sin(ang - pk.ribAngles[k]), Math.cos(ang - pk.ribAngles[k])));
-          const angularCone = Math.max(0, 1 - dAng / 0.88);
-          rib = Math.max(rib, Math.pow(angularCone, 1.35));
-        }
-
-        const radialScale = 0.74 + pk.ribStrength * rib;
-        const u = r / radialScale;
-        if (u < 1) {
-          const hPeak = pk.h * Math.pow(Math.max(0, 1 - u), pk.slopeExp);
-          elev = smax(elev, hPeak, 9.5);
-        }
-      }
-
-      for (let l = 0; l < spec.ridgeLinks.length; l++) {
-        const [idxA, idxB, saddleW] = spec.ridgeLinks[l];
-        const a = spec.peaks[idxA];
-        const b = spec.peaks[idxB];
-        const abx = b.x - a.x;
-        const abz = b.z - a.z;
-        const abLenSq = abx * abx + abz * abz;
-        const t = abLenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - a.x) * abx + (pz - a.z) * abz) / abLenSq)) : 0;
-        const cx = a.x + abx * t;
-        const cz = a.z + abz * t;
-        const dSeg = Math.hypot(px - cx, pz - cz);
-        const uSeg = dSeg / saddleW;
-        if (uSeg < 1) {
-          const sag = 1 - 0.34 * Math.sin(t * Math.PI);
-          const ridgeH = (a.h * (1 - t) + b.h * t) * 0.62 * sag * Math.pow(1 - uSeg, 1.42);
-          elev = smax(elev, ridgeH, 11.0);
-        }
-      }
-
-      const ex = Math.max(0, Math.min(1, (spanX * 0.5 - Math.abs(px)) / 42));
-      const ez = Math.max(0, Math.min(1, (spanZ * 0.5 - Math.abs(pz)) / 34));
-      const skirtFade = ex * ex * (3 - 2 * ex) * ez * ez * (3 - 2 * ez);
-      return elev * skirtFade - 5.5;
-    };
-
-    const gridX = new Float32Array((cols + 1) * (rows + 1));
-    const gridY = new Float32Array((cols + 1) * (rows + 1));
-    const gridZ = new Float32Array((cols + 1) * (rows + 1));
-    let maxVariantH = 1;
-
-    for (let iz = 0; iz <= rows; iz++) {
-      for (let ix = 0; ix <= cols; ix++) {
-        const idx = iz * stride + ix;
-        const isEdgeX = ix === 0 || ix === cols;
-        const isEdgeZ = iz === 0 || iz === rows;
-        const jx = isEdgeX ? 0 : (hash2(ix, iz, spec.seed) - 0.5) * cellX * 0.52;
-        const jz = isEdgeZ ? 0 : (hash2(ix, iz, spec.seed + 19) - 0.5) * cellZ * 0.52;
-        const vx = -spanX * 0.5 + ix * cellX + jx;
-        const vz = -spanZ * 0.5 + iz * cellZ + jz;
-        const vy = evalHeight(vx, vz);
-        gridX[idx] = vx;
-        gridY[idx] = vy;
-        gridZ[idx] = vz;
-        if (vy > maxVariantH) maxVariantH = vy;
-      }
+  // Coast-only alpine ranges. Desert builds layered sandstone mesas instead (desertScenery.ts).
+  if (!isDesert) {
+    interface AlpinePeakSpec {
+      x: number;
+      z: number;
+      h: number;
+      rx: number;
+      rz: number;
+      rot: number;
+      ribAngles: number[];
+      ribStrength: number;
+      slopeExp: number;
     }
 
-    const pos: number[] = [];
-    const norm: number[] = [];
-    const colsOut: number[] = [];
-    const indices: number[] = [];
-    let vertCursor = 0;
+    interface AlpineRidgeVariant {
+      peaks: AlpinePeakSpec[];
+      ridgeLinks: Array<[number, number, number]>; // [peakIdxA, peakIdxB, saddleWidth]
+      seed: number;
+    }
 
-    const cTmp = new Color3();
-    const cRock = new Color3();
-    const mixColor = (a: Color3, b: Color3, t: number, out: Color3) => {
-      const k = Math.max(0, Math.min(1, t));
-      out.r = a.r + (b.r - a.r) * k;
-      out.g = a.g + (b.g - a.g) * k;
-      out.b = a.b + (b.b - a.b) * k;
-    };
+    const mountainVariants: AlpineRidgeVariant[] = [
+      // Variant 0: Grand central alpine massif flanked by twin shoulder summits
+      {
+        seed: 17,
+        peaks: [
+          { x: -128, z: 14, h: 66, rx: 112, rz: 92, rot: 0.25, ribAngles: [-2.4, -0.7, 1.1, 2.5], ribStrength: 0.34, slopeExp: 1.24 },
+          { x: -8, z: -10, h: 96, rx: 132, rz: 108, rot: -0.18, ribAngles: [-2.1, -0.55, 0.95, 2.25], ribStrength: 0.38, slopeExp: 1.22 },
+          { x: 122, z: 12, h: 74, rx: 118, rz: 96, rot: 0.14, ribAngles: [-2.5, -0.85, 0.7, 2.0], ribStrength: 0.34, slopeExp: 1.25 },
+        ],
+        ridgeLinks: [
+          [0, 1, 74],
+          [1, 2, 76],
+        ],
+      },
+      // Variant 1: Twin scenic horns separated by a sweeping glacial col
+      {
+        seed: 43,
+        peaks: [
+          { x: -94, z: -6, h: 92, rx: 124, rz: 102, rot: -0.22, ribAngles: [-2.6, -1.0, 0.45, 1.9], ribStrength: 0.36, slopeExp: 1.21 },
+          { x: 6, z: 18, h: 52, rx: 98, rz: 86, rot: 0.12, ribAngles: [-2.2, -0.4, 1.5, 2.7], ribStrength: 0.28, slopeExp: 1.32 },
+          { x: 102, z: -8, h: 86, rx: 122, rz: 100, rot: 0.28, ribAngles: [-2.3, -0.7, 0.85, 2.45], ribStrength: 0.36, slopeExp: 1.22 },
+        ],
+        ridgeLinks: [
+          [0, 1, 72],
+          [1, 2, 72],
+        ],
+      },
+      // Variant 2: Sweeping asymmetric crest stepping down along terraced arêtes
+      {
+        seed: 79,
+        peaks: [
+          { x: -136, z: 18, h: 58, rx: 108, rz: 90, rot: -0.1, ribAngles: [-2.4, -0.8, 0.9, 2.3], ribStrength: 0.32, slopeExp: 1.28 },
+          { x: -34, z: -12, h: 100, rx: 136, rz: 108, rot: 0.2, ribAngles: [-2.55, -0.95, 0.55, 1.95], ribStrength: 0.38, slopeExp: 1.20 },
+          { x: 84, z: 6, h: 78, rx: 118, rz: 98, rot: -0.24, ribAngles: [-2.15, -0.5, 1.15, 2.55], ribStrength: 0.34, slopeExp: 1.24 },
+          { x: 158, z: 22, h: 48, rx: 94, rz: 80, rot: 0.15, ribAngles: [-2.3, -0.6, 1.2, 2.6], ribStrength: 0.28, slopeExp: 1.34 },
+        ],
+        ridgeLinks: [
+          [0, 1, 72],
+          [1, 2, 78],
+          [2, 3, 66],
+        ],
+      },
+      // Variant 3: Layered triplet with rugged foothill spurs facing the valley
+      {
+        seed: 113,
+        peaks: [
+          { x: -116, z: -14, h: 80, rx: 118, rz: 98, rot: 0.18, ribAngles: [-2.5, -0.85, 0.75, 2.25], ribStrength: 0.35, slopeExp: 1.23 },
+          { x: 14, z: 10, h: 90, rx: 128, rz: 104, rot: -0.14, ribAngles: [-2.25, -0.6, 0.95, 2.45], ribStrength: 0.37, slopeExp: 1.22 },
+          { x: 128, z: -10, h: 70, rx: 114, rz: 94, rot: 0.22, ribAngles: [-2.6, -0.9, 0.65, 2.1], ribStrength: 0.33, slopeExp: 1.26 },
+          { x: -42, z: -48, h: 42, rx: 86, rz: 66, rot: -0.32, ribAngles: [-2.4, -0.75, 0.9, 2.35], ribStrength: 0.30, slopeExp: 1.30 },
+        ],
+        ridgeLinks: [
+          [0, 1, 76],
+          [1, 2, 74],
+          [1, 3, 58],
+        ],
+      },
+    ];
 
-    const pushTriangle = (ia: number, ib: number, ic: number, triId: number) => {
-      const ax = gridX[ia];
-      const ay = gridY[ia];
-      const az = gridZ[ia];
-      const bx = gridX[ib];
-      const by = gridY[ib];
-      const bz = gridZ[ib];
-      const cx = gridX[ic];
-      const cy = gridY[ic];
-      const cz = gridZ[ic];
+    const mtnLinFoothill = Color3.FromHexString('#4c5c34').toLinearSpace();
+    const mtnLinMeadowRock = Color3.FromHexString('#67614c').toLinearSpace();
+    const mtnLinMidRock = Color3.FromHexString('#695d62').toLinearSpace();
+    const mtnLinCliffSlate = Color3.FromHexString('#574e5e').toLinearSpace();
+    const mtnLinUpperCrag = Color3.FromHexString('#8b7a78').toLinearSpace();
+    const mtnLinSnowDust = Color3.FromHexString('#bda9a2').toLinearSpace();
+    const mtnLinSnowCap = Color3.FromHexString('#ecddd1').toLinearSpace();
 
-      // Exact clockwise RHS flat normal matching Babylon _getFlattenedNormals: (p1 - p2) x (p3 - p2)
-      const p12x = ax - bx;
-      const p12y = ay - by;
-      const p12z = az - bz;
-      const p32x = cx - bx;
-      const p32y = cy - by;
-      const p32z = cz - bz;
-      let nx = p12y * p32z - p12z * p32y;
-      let ny = p12z * p32x - p12x * p32z;
-      let nz = p12x * p32y - p12y * p32x;
-      const nLen = Math.hypot(nx, ny, nz) || 1;
-      nx /= nLen;
-      ny /= nLen;
-      nz /= nLen;
+    const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
+      const spanX = 468;
+      const spanZ = 256;
+      const cols = 22;
+      const rows = 12;
+      const cellX = spanX / cols;
+      const cellZ = spanZ / rows;
+      const stride = cols + 1;
 
-      const midY = (ay + by + cy) / 3;
-      const hRatio = Math.max(0, Math.min(1, midY / maxVariantH));
-      const steepness = Math.max(0, Math.min(1, 1 - ny));
-      const facetJitter = hash2(triId, variantIdx, spec.seed + 53) - 0.5;
+      const hash2 = (a: number, b: number, salt: number): number => {
+        const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
+        return n - Math.floor(n);
+      };
 
-      if (hRatio < 0.22) {
-        mixColor(mtnLinFoothill, mtnLinMeadowRock, hRatio / 0.22, cTmp);
-      } else if (hRatio < 0.56) {
-        mixColor(mtnLinMeadowRock, mtnLinMidRock, (hRatio - 0.22) / 0.34, cTmp);
-      } else {
-        mixColor(mtnLinMidRock, mtnLinUpperCrag, (hRatio - 0.56) / 0.44, cTmp);
+      const smax = (a: number, b: number, k: number): number => {
+        const h = Math.max(k - Math.abs(a - b), 0) / k;
+        return Math.max(a, b) + h * h * k * 0.25;
+      };
+
+      const evalHeight = (px: number, pz: number): number => {
+        let elev = 0;
+
+        for (let p = 0; p < spec.peaks.length; p++) {
+          const pk = spec.peaks[p];
+          const dx0 = px - pk.x;
+          const dz0 = pz - pk.z;
+          const cosR = Math.cos(pk.rot);
+          const sinR = Math.sin(pk.rot);
+          const dx = dx0 * cosR - dz0 * sinR;
+          const dz = dx0 * sinR + dz0 * cosR;
+          const r = Math.hypot(dx / pk.rx, dz / pk.rz);
+          if (r >= 1.35) continue;
+
+          const ang = Math.atan2(dz, dx);
+          let rib = 0;
+          for (let k = 0; k < pk.ribAngles.length; k++) {
+            const dAng = Math.abs(Math.atan2(Math.sin(ang - pk.ribAngles[k]), Math.cos(ang - pk.ribAngles[k])));
+            const angularCone = Math.max(0, 1 - dAng / 0.88);
+            rib = Math.max(rib, Math.pow(angularCone, 1.35));
+          }
+
+          const radialScale = 0.74 + pk.ribStrength * rib;
+          const u = r / radialScale;
+          if (u < 1) {
+            const hPeak = pk.h * Math.pow(Math.max(0, 1 - u), pk.slopeExp);
+            elev = smax(elev, hPeak, 9.5);
+          }
+        }
+
+        for (let l = 0; l < spec.ridgeLinks.length; l++) {
+          const [idxA, idxB, saddleW] = spec.ridgeLinks[l];
+          const a = spec.peaks[idxA];
+          const b = spec.peaks[idxB];
+          const abx = b.x - a.x;
+          const abz = b.z - a.z;
+          const abLenSq = abx * abx + abz * abz;
+          const t = abLenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - a.x) * abx + (pz - a.z) * abz) / abLenSq)) : 0;
+          const cx = a.x + abx * t;
+          const cz = a.z + abz * t;
+          const dSeg = Math.hypot(px - cx, pz - cz);
+          const uSeg = dSeg / saddleW;
+          if (uSeg < 1) {
+            const sag = 1 - 0.34 * Math.sin(t * Math.PI);
+            const ridgeH = (a.h * (1 - t) + b.h * t) * 0.62 * sag * Math.pow(1 - uSeg, 1.42);
+            elev = smax(elev, ridgeH, 11.0);
+          }
+        }
+
+        const ex = Math.max(0, Math.min(1, (spanX * 0.5 - Math.abs(px)) / 42));
+        const ez = Math.max(0, Math.min(1, (spanZ * 0.5 - Math.abs(pz)) / 34));
+        const skirtFade = ex * ex * (3 - 2 * ex) * ez * ez * (3 - 2 * ez);
+        return elev * skirtFade - 5.5;
+      };
+
+      const gridX = new Float32Array((cols + 1) * (rows + 1));
+      const gridY = new Float32Array((cols + 1) * (rows + 1));
+      const gridZ = new Float32Array((cols + 1) * (rows + 1));
+      let maxVariantH = 1;
+
+      for (let iz = 0; iz <= rows; iz++) {
+        for (let ix = 0; ix <= cols; ix++) {
+          const idx = iz * stride + ix;
+          const isEdgeX = ix === 0 || ix === cols;
+          const isEdgeZ = iz === 0 || iz === rows;
+          const jx = isEdgeX ? 0 : (hash2(ix, iz, spec.seed) - 0.5) * cellX * 0.52;
+          const jz = isEdgeZ ? 0 : (hash2(ix, iz, spec.seed + 19) - 0.5) * cellZ * 0.52;
+          const vx = -spanX * 0.5 + ix * cellX + jx;
+          const vz = -spanZ * 0.5 + iz * cellZ + jz;
+          const vy = evalHeight(vx, vz);
+          gridX[idx] = vx;
+          gridY[idx] = vy;
+          gridZ[idx] = vz;
+          if (vy > maxVariantH) maxVariantH = vy;
+        }
       }
 
-      // Steeper faces expose cooler twilight slate crag stone
-      const cliffBlend = Math.max(0, Math.min(0.82, (steepness - 0.16) * 2.1));
-      mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
-      mixColor(cTmp, cRock, cliffBlend, cTmp);
+      const pos: number[] = [];
+      const norm: number[] = [];
+      const colsOut: number[] = [];
+      const indices: number[] = [];
+      let vertCursor = 0;
 
-      // Gentle alpine summit snow cap along high ridge crests & non-vertical summit facets
-      const snowScore = hRatio - steepness * 0.26 + facetJitter * 0.045;
-      if (snowScore > 0.63) {
-        mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - 0.63) / 0.10), cTmp);
-      } else if (snowScore > 0.54) {
-        mixColor(cTmp, mtnLinSnowDust, ((snowScore - 0.54) / 0.09) * 0.65, cTmp);
-      }
+      const cTmp = new Color3();
+      const cRock = new Color3();
+      const mixColor = (a: Color3, b: Color3, t: number, out: Color3) => {
+        const k = Math.max(0, Math.min(1, t));
+        out.r = a.r + (b.r - a.r) * k;
+        out.g = a.g + (b.g - a.g) * k;
+        out.b = a.b + (b.b - a.b) * k;
+      };
 
-      const facetScale = 1 + facetJitter * 0.07;
-      const r = Math.max(0, Math.min(1, cTmp.r * facetScale));
-      const g = Math.max(0, Math.min(1, cTmp.g * facetScale));
-      const b = Math.max(0, Math.min(1, cTmp.b * facetScale));
+      const pushTriangle = (ia: number, ib: number, ic: number, triId: number) => {
+        const ax = gridX[ia];
+        const ay = gridY[ia];
+        const az = gridZ[ia];
+        const bx = gridX[ib];
+        const by = gridY[ib];
+        const bz = gridZ[ib];
+        const cx = gridX[ic];
+        const cy = gridY[ic];
+        const cz = gridZ[ic];
 
-      pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-      norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-      colsOut.push(r, g, b, 1, r, g, b, 1, r, g, b, 1);
-      indices.push(vertCursor, vertCursor + 1, vertCursor + 2);
-      vertCursor += 3;
-    };
+        // Exact clockwise RHS flat normal matching Babylon _getFlattenedNormals: (p1 - p2) x (p3 - p2)
+        const p12x = ax - bx;
+        const p12y = ay - by;
+        const p12z = az - bz;
+        const p32x = cx - bx;
+        const p32y = cy - by;
+        const p32z = cz - bz;
+        let nx = p12y * p32z - p12z * p32y;
+        let ny = p12z * p32x - p12x * p32z;
+        let nz = p12x * p32y - p12y * p32x;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        nz /= nLen;
 
-    let triId = 0;
-    for (let iz = 0; iz < rows; iz++) {
-      for (let ix = 0; ix < cols; ix++) {
-        const a = iz * stride + ix;
-        const b = a + 1;
-        const c = a + stride;
-        const d = c + 1;
-        // Align diagonal along the ridge contour (smaller elevation delta) for razor-sharp facets
-        if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
-          pushTriangle(a, b, d, triId++);
-          pushTriangle(a, d, c, triId++);
+        const midY = (ay + by + cy) / 3;
+        const hRatio = Math.max(0, Math.min(1, midY / maxVariantH));
+        const steepness = Math.max(0, Math.min(1, 1 - ny));
+        const facetJitter = hash2(triId, variantIdx, spec.seed + 53) - 0.5;
+
+        if (hRatio < 0.22) {
+          mixColor(mtnLinFoothill, mtnLinMeadowRock, hRatio / 0.22, cTmp);
+        } else if (hRatio < 0.56) {
+          mixColor(mtnLinMeadowRock, mtnLinMidRock, (hRatio - 0.22) / 0.34, cTmp);
         } else {
-          pushTriangle(a, b, c, triId++);
-          pushTriangle(b, d, c, triId++);
+          mixColor(mtnLinMidRock, mtnLinUpperCrag, (hRatio - 0.56) / 0.44, cTmp);
+        }
+
+        // Steeper faces expose cooler twilight slate crag stone
+        const cliffBlend = Math.max(0, Math.min(0.82, (steepness - 0.16) * 2.1));
+        mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
+        mixColor(cTmp, cRock, cliffBlend, cTmp);
+
+        // Gentle alpine summit snow cap along high ridge crests & non-vertical summit facets
+        const snowScore = hRatio - steepness * 0.26 + facetJitter * 0.045;
+        if (snowScore > 0.63) {
+          mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - 0.63) / 0.10), cTmp);
+        } else if (snowScore > 0.54) {
+          mixColor(cTmp, mtnLinSnowDust, ((snowScore - 0.54) / 0.09) * 0.65, cTmp);
+        }
+
+        const facetScale = 1 + facetJitter * 0.07;
+        const r = Math.max(0, Math.min(1, cTmp.r * facetScale));
+        const g = Math.max(0, Math.min(1, cTmp.g * facetScale));
+        const b = Math.max(0, Math.min(1, cTmp.b * facetScale));
+
+        pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+        norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+        colsOut.push(r, g, b, 1, r, g, b, 1, r, g, b, 1);
+        indices.push(vertCursor, vertCursor + 1, vertCursor + 2);
+        vertCursor += 3;
+      };
+
+      let triId = 0;
+      for (let iz = 0; iz < rows; iz++) {
+        for (let ix = 0; ix < cols; ix++) {
+          const a = iz * stride + ix;
+          const b = a + 1;
+          const c = a + stride;
+          const d = c + 1;
+          // Align diagonal along the ridge contour (smaller elevation delta) for razor-sharp facets
+          if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
+            pushTriangle(a, b, d, triId++);
+            pushTriangle(a, d, c, triId++);
+          } else {
+            pushTriangle(a, b, c, triId++);
+            pushTriangle(b, d, c, triId++);
+          }
         }
       }
+
+      const mesh = new Mesh(`mountainRangeVar_${variantIdx}`, scene);
+      const vd = new VertexData();
+      vd.positions = pos;
+      vd.normals = norm;
+      vd.colors = colsOut;
+      vd.indices = indices;
+      vd.applyToMesh(mesh, false);
+      mesh.parent = worldRoot;
+      mesh.isPickable = false;
+      mesh.receiveShadows = false;
+      mesh.disableEdgesRendering();
+
+      const mat = new PBRMaterial(`mountainRangeMat_${variantIdx}`, scene);
+      mat.albedoColor = Color3.White();
+      mat.roughness = 0.94;
+      mat.metallic = 0.0;
+      mat.environmentIntensity = 0.24;
+      mat.maxSimultaneousLights = 4;
+      mat.fogEnabled = true;
+      mat.backFaceCulling = true;
+      mesh.material = mat;
+      return mesh;
+    };
+
+    const mountainVariantBuckets: Array<
+      Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>
+    > = mountainVariants.map(() => []);
+    const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
+    const mountainCount = 98;
+    for (let i = 0; i < mountainCount; i++) {
+      const tier = i < 42 ? 0 : i < 72 ? 1 : 2;
+      const tierIdx = tier === 0 ? i : tier === 1 ? i - 42 : i - 72;
+      const tierTotal = tier === 0 ? 42 : tier === 1 ? 30 : mountainCount - 72;
+      const ang = (tierIdx / tierTotal) * Math.PI * 2 + tier * 0.095;
+      const variantIdx = (i + tier * 2) % mountainVariants.length;
+
+      const wScale =
+        tier === 0
+          ? 0.86 + (i % 4) * 0.06
+          : tier === 1
+            ? 1.06 + (i % 4) * 0.07
+            : 1.32 + (i % 3) * 0.10;
+      const hScale =
+        tier === 0
+          ? 0.78 + ((i * 7) % 5) * 0.05
+          : tier === 1
+            ? 0.98 + ((i * 7) % 5) * 0.06
+            : 1.18 + ((i * 5) % 4) * 0.07;
+      let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
+      let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
+      let mx = 165 + Math.cos(ang) * radX;
+      let mz = 45 + Math.sin(ang) * radZ;
+
+      const minClearance = 195 * wScale + 36;
+      let guard = 0;
+      while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
+        radX += 36;
+        radZ += 36;
+        mx = 165 + Math.cos(ang) * radX;
+        mz = 45 + Math.sin(ang) * radZ;
+        guard++;
+      }
+
+      const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
+      const color: [number, number, number] =
+        tier === 2
+          ? [0.90 + sunFacing * 0.08, 0.74 + sunFacing * 0.06, 0.76]
+          : tier === 1
+            ? [0.95 + sunFacing * 0.07, 0.84 + sunFacing * 0.06, 0.82]
+            : [1.00 + sunFacing * 0.06, 0.94 + sunFacing * 0.05, 0.90];
+      const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
+
+      mountainVariantBuckets[variantIdx].push({
+        pos: new Vector3(mx, -2.0, mz),
+        yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
+        scale: new Vector3(wScale, hScale, wScale * 0.94),
+        color,
+      });
     }
 
-    const mesh = new Mesh(`mountainRangeVar_${variantIdx}`, scene);
-    const vd = new VertexData();
-    vd.positions = pos;
-    vd.normals = norm;
-    vd.colors = colsOut;
-    vd.indices = indices;
-    vd.applyToMesh(mesh, false);
-    mesh.parent = worldRoot;
-    mesh.isPickable = false;
-    mesh.receiveShadows = false;
-    mesh.disableEdgesRendering();
-
-    const mat = new PBRMaterial(`mountainRangeMat_${variantIdx}`, scene);
-    mat.albedoColor = Color3.White();
-    mat.roughness = 0.94;
-    mat.metallic = 0.0;
-    mat.environmentIntensity = 0.24;
-    mat.maxSimultaneousLights = 4;
-    mat.fogEnabled = true;
-    mat.backFaceCulling = true;
-    mesh.material = mat;
-    return mesh;
-  };
-
-  const mountainVariantBuckets: Array<
-    Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>
-  > = mountainVariants.map(() => []);
-  const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
-  const mountainCount = 98;
-  for (let i = 0; i < mountainCount; i++) {
-    const tier = i < 42 ? 0 : i < 72 ? 1 : 2;
-    const tierIdx = tier === 0 ? i : tier === 1 ? i - 42 : i - 72;
-    const tierTotal = tier === 0 ? 42 : tier === 1 ? 30 : mountainCount - 72;
-    const ang = (tierIdx / tierTotal) * Math.PI * 2 + tier * 0.095;
-    const variantIdx = (i + tier * 2) % mountainVariants.length;
-
-    const wScale =
-      tier === 0
-        ? 0.86 + (i % 4) * 0.06
-        : tier === 1
-          ? 1.06 + (i % 4) * 0.07
-          : 1.32 + (i % 3) * 0.10;
-    const hScale =
-      tier === 0
-        ? 0.78 + ((i * 7) % 5) * 0.05
-        : tier === 1
-          ? 0.98 + ((i * 7) % 5) * 0.06
-          : 1.18 + ((i * 5) % 4) * 0.07;
-    let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
-    let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
-    let mx = 165 + Math.cos(ang) * radX;
-    let mz = 45 + Math.sin(ang) * radZ;
-
-    const minClearance = 195 * wScale + 36;
-    let guard = 0;
-    while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
-      radX += 36;
-      radZ += 36;
-      mx = 165 + Math.cos(ang) * radX;
-      mz = 45 + Math.sin(ang) * radZ;
-      guard++;
+    for (let v = 0; v < mountainVariants.length; v++) {
+      const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
+      applyThinInstances(mMesh, mountainVariantBuckets[v]);
     }
-
-    const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
-    const color: [number, number, number] =
-      tier === 2
-        ? [0.90 + sunFacing * 0.08, 0.74 + sunFacing * 0.06, 0.76]
-        : tier === 1
-          ? [0.95 + sunFacing * 0.07, 0.84 + sunFacing * 0.06, 0.82]
-          : [1.00 + sunFacing * 0.06, 0.94 + sunFacing * 0.05, 0.90];
-    const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
-
-    mountainVariantBuckets[variantIdx].push({
-      pos: new Vector3(mx, -2.0, mz),
-      yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
-      scale: new Vector3(wScale, hScale, wScale * 0.94),
-      color,
-    });
-  }
-
-  for (let v = 0; v < mountainVariants.length; v++) {
-    const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
-    applyThinInstances(mMesh, mountainVariantBuckets[v]);
+  } else {
+    buildDesertHorizonMesas({ scene, worldRoot, isMobile, distToRoadExact });
   }
 
   // 2c. Layered Airy Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: 0.09, warmBias: 0.06, phase: 0.4 },
-    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: 0.14, warmBias: 0.11, phase: 2.8 },
+    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: 0.09, warmBias: isDesert ? 0.3 : 0.06, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: 0.14, warmBias: isDesert ? 0.42 : 0.11, phase: 2.8 },
   ];
   const hazeMats: ShaderMaterial[] = [];
   for (const spec of hazeLayerSpecs) {
@@ -929,13 +974,14 @@ export function buildDrivingWorld(
     hazeMats.push(hazeMat);
   }
 
-  // 3. Stylized Low-Poly Flat-Shaded Coastal Bay Water with Faceted Wave Geometry & Caustic Sparkle
+  // 3. Stylized Low-Poly Flat-Shaded Water with Faceted Wave Geometry & Caustic Sparkle
+  //    coast: the coastal bay channel under the arch bridge — desert: the infield oasis lake
   const waterTex = createWaterTexture(scene, maxAniso);
   const waterBumpTex = createWaterBumpTexture(scene, maxAniso);
-  const waterCols = isMobile ? 28 : 42;
-  const waterRows = isMobile ? 18 : 26;
-  const waterW = 380;
-  const waterD = 225;
+  const waterCols = isDesert ? (isMobile ? 17 : 26) : isMobile ? 28 : 42;
+  const waterRows = isDesert ? (isMobile ? 12 : 17) : isMobile ? 18 : 26;
+  const waterW = isDesert ? waterArea.width : 380;
+  const waterD = isDesert ? waterArea.depth : 225;
   const wPos: number[] = [];
   const wUvs: number[] = [];
   const wIdx: number[] = [];
@@ -983,13 +1029,13 @@ export function buildDrivingWorld(
   waterMesh.disableEdgesRendering();
 
   waterMesh.parent = worldRoot;
-  waterMesh.position.set(520, WATER_LEVEL, -140);
+  waterMesh.position.set(isDesert ? waterArea.x : 520, WATER_LEVEL, isDesert ? waterArea.z : -140);
   const waterMat = new PBRMaterial('waterMat', scene);
   waterMat.wireframe = false;
   waterMat.albedoTexture = waterTex;
   waterMat.bumpTexture = waterBumpTex;
   waterMat.bumpTexture.level = 0.72;
-  waterMat.albedoColor = Color3.FromHexString('#95b9c7');
+  waterMat.albedoColor = Color3.FromHexString(isDesert ? '#6ea894' : '#95b9c7');
   waterMat.roughness = 0.24;
   waterMat.metallic = 0.12;
   waterMat.specularIntensity = 0.75;
@@ -2645,15 +2691,25 @@ export function buildDrivingWorld(
     return { t: bestT, x: p.x, z: p.z, yaw: Math.atan2(tan.x, tan.z), tan };
   };
 
-  buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', 'LARGADA · CIRCUITO 3.7 KM', '#7f1d1d', true);
-  const summitPose = findNearestCurvePose(235, 505);
-  buildGantry('gantrySummit', summitPose.x, summitPose.z, summitPose.yaw, 'SETOR 1 · SERRA DO CANYON', 'SWITCHBACKS · ALTITUDE 720m', '#14532d');
-  const southPose = findNearestCurvePose(22, -428);
-  buildGantry('gantrySouth', southPose.x, southPose.z, southPose.yaw, 'SETOR 2 · CURVAS DO SUL', 'TRECHO TÉCNICO · RETORNO', '#7c2d12');
-
+  buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', activeMap.startBannerSubtitle, '#7f1d1d', true);
   const northBridgeSample = spine.length > 0 ? spine[spine.length - 1] : null;
-  if (northBridgeSample) {
-    buildGantry('gantryBridge', northBridgeSample.x, northBridgeSample.z, Math.atan2(northBridgeSample.tanX, northBridgeSample.tanZ), 'SETOR 3 · PONTE DA BAÍA', 'VIA COSTEIRA SUL', '#1e3a8a');
+  if (isDesert) {
+    // Desert sector gantries are defined by lap progress in mapDefs.ts (coast uses landmark poses below)
+    activeMap.sectors.forEach((sec, idx) => {
+      const t = (FINISH_T + sec.progress) % 1;
+      const pt = getCurvePointAt(t);
+      const tg = getCurveTangentAt(t);
+      buildGantry(`gantrySector${idx}`, pt.x, pt.z, Math.atan2(tg.x, tg.z), sec.title, sec.subtitle, sec.color);
+    });
+  } else {
+    const summitPose = findNearestCurvePose(235, 505);
+    buildGantry('gantrySummit', summitPose.x, summitPose.z, summitPose.yaw, 'SETOR 1 · SERRA DO CANYON', 'SWITCHBACKS · ALTITUDE 720m', '#14532d');
+    const southPose = findNearestCurvePose(22, -428);
+    buildGantry('gantrySouth', southPose.x, southPose.z, southPose.yaw, 'SETOR 2 · CURVAS DO SUL', 'TRECHO TÉCNICO · RETORNO', '#7c2d12');
+
+    if (northBridgeSample) {
+      buildGantry('gantryBridge', northBridgeSample.x, northBridgeSample.z, Math.atan2(northBridgeSample.tanX, northBridgeSample.tanZ), 'SETOR 3 · PONTE DA BAÍA', 'VIA COSTEIRA SUL', '#1e3a8a');
+    }
   }
 
   // 8b. Checkered Start/Finish Line & Grid Markings
@@ -3352,7 +3408,8 @@ export function buildDrivingWorld(
 
   const outcropInstances: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let oAttempt = 0;
-  while (outcropInstances.length < 110 && oAttempt < 1100) {
+  const outcropTarget = isDesert ? (isMobile ? 130 : 176) : 110;
+  while (outcropInstances.length < outcropTarget && oAttempt < 1600) {
     oAttempt++;
     const ba = oAttempt * 2.39996 + 0.7;
     const brad = 48 + ((oAttempt * 71) % 525);
@@ -3367,7 +3424,9 @@ export function buildDrivingWorld(
       pos: new Vector3(bx, by - 0.10 * bsc, bz),
       yaw: oAttempt * 1.3,
       scale: new Vector3(bsc * 1.32, bsc * 1.08, bsc * 1.18),
-      color: [0.90 + (oAttempt % 4) * 0.035, 0.90 + (oAttempt % 3) * 0.03, 0.91 + (oAttempt % 5) * 0.02],
+      color: isDesert
+        ? [1.0 + (oAttempt % 4) * 0.02, 0.7 + (oAttempt % 3) * 0.035, 0.52 + (oAttempt % 5) * 0.028]
+        : [0.90 + (oAttempt % 4) * 0.035, 0.90 + (oAttempt % 3) * 0.03, 0.91 + (oAttempt % 5) * 0.02],
     });
     if (distToRoadFast(bx, bz) < 42) {
       addCylCol(`outcropCol_${oAttempt}`, bx, by + 1.2 * bsc, bz, 1.8 * bsc, 2.8 * bsc);
@@ -3381,117 +3440,120 @@ export function buildDrivingWorld(
 
   // 12. ThinInstanced Low-Poly Pine & Broadleaf Forests generated via Blender CLI
   const barkTex = createPineBarkTextures(scene, maxAniso);
-  const treeCount = isMobile ? 420 : 720;
+  // Coast-only forests: the desert replaces pines/broadleaf groves with saguaros, agaves & dry moitas.
+  if (!isDesert) {
+    const treeCount = isMobile ? 420 : 720;
 
-  const pineTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
-  const pineCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
-  const leafyTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
-  const leafyCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+    const pineTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+    const pineCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+    const leafyTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
+    const leafyCanopyInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
 
-  let treeId = 0;
-  const addTreeInstance = (tx: number, tz: number, baseScale: number) => {
-    const ty = terrainSurfaceHeightAt(tx, tz);
-    if (ty < WATER_LEVEL + 0.65) return;
-    if (isRestrictedPropZone(tx, tz, 15.4, 3.2)) return;
+    let treeId = 0;
+    const addTreeInstance = (tx: number, tz: number, baseScale: number) => {
+      const ty = terrainSurfaceHeightAt(tx, tz);
+      if (ty < WATER_LEVEL + 0.65) return;
+      if (isRestrictedPropZone(tx, tz, 15.4, 3.2)) return;
 
-    treeId++;
-    const sc = baseScale * 1.14;
-    const pos = new Vector3(tx, ty - 0.16, tz);
-    const yaw = (treeId * 1.1) % (Math.PI * 2);
-    const hueTint = 0.88 + (treeId % 6) * 0.035;
-    const color: [number, number, number] = [
-      hueTint * (0.96 + (treeId % 3) * 0.04),
-      hueTint * (1.02 + ((treeId + 1) % 3) * 0.03),
-      hueTint * (0.92 + (treeId % 4) * 0.03),
-    ];
+      treeId++;
+      const sc = baseScale * 1.14;
+      const pos = new Vector3(tx, ty - 0.16, tz);
+      const yaw = (treeId * 1.1) % (Math.PI * 2);
+      const hueTint = 0.88 + (treeId % 6) * 0.035;
+      const color: [number, number, number] = [
+        hueTint * (0.96 + (treeId % 3) * 0.04),
+        hueTint * (1.02 + ((treeId + 1) % 3) * 0.03),
+        hueTint * (0.92 + (treeId % 4) * 0.03),
+      ];
 
-    const isPine = treeId % 10 < 7;
-    if (isPine) {
-      // Redução de 35% na escala vertical e geral para ficar na proporção dos postes (~6.5m) e arquibancada (~9.1m)
-      const pineSc = sc * 0.41;
-      const pineScale = new Vector3(pineSc, pineSc * (0.95 + ((treeId * 13) % 24) / 100), pineSc);
-      pineTrunkInst.push({ pos, yaw, scale: pineScale });
-      pineCanopyInst.push({ pos, yaw, scale: pineScale, color });
-      if (distToRoadFast(tx, tz) < 22) {
-        addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * pineSc, 6.0);
+      const isPine = treeId % 10 < 7;
+      if (isPine) {
+        // Redução de 35% na escala vertical e geral para ficar na proporção dos postes (~6.5m) e arquibancada (~9.1m)
+        const pineSc = sc * 0.41;
+        const pineScale = new Vector3(pineSc, pineSc * (0.95 + ((treeId * 13) % 24) / 100), pineSc);
+        pineTrunkInst.push({ pos, yaw, scale: pineScale });
+        pineCanopyInst.push({ pos, yaw, scale: pineScale, color });
+        if (distToRoadFast(tx, tz) < 22) {
+          addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * pineSc, 6.0);
+        }
+      } else {
+        // Escala proporcional aos pinheiros (~7-9m) e postes (~6.5m) para evitar copas gigantes
+        const leafySc = sc * 0.48;
+        const leafyScale = new Vector3(leafySc, leafySc * (0.92 + ((treeId * 13) % 26) / 100), leafySc);
+        leafyTrunkInst.push({ pos, yaw, scale: leafyScale });
+        leafyCanopyInst.push({ pos, yaw, scale: leafyScale, color });
+        if (distToRoadFast(tx, tz) < 22) {
+          addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * leafySc, 6.0);
+        }
       }
-    } else {
-      // Escala proporcional aos pinheiros (~7-9m) e postes (~6.5m) para evitar copas gigantes
-      const leafySc = sc * 0.48;
-      const leafyScale = new Vector3(leafySc, leafySc * (0.92 + ((treeId * 13) % 26) / 100), leafySc);
-      leafyTrunkInst.push({ pos, yaw, scale: leafyScale });
-      leafyCanopyInst.push({ pos, yaw, scale: leafyScale, color });
-      if (distToRoadFast(tx, tz) < 22) {
-        addCylCol(`pineCol_${treeId}`, tx, ty + 3.0, tz, 0.55 * leafySc, 6.0);
+    };
+
+    // 12a. Dedicated Trackside Forest Corridors framing the Start-Finish Straight
+    for (let z = -125; z <= 215; z += 11.5) {
+      const jz = z + ((treeId * 7) % 7) - 3.5;
+      addTreeInstance(-22 + ((treeId * 11) % 6) - 3, jz, 0.95 + (treeId % 4) * 0.10);
+      addTreeInstance(-36 + ((treeId * 13) % 8) - 4, jz + 4, 1.05 + (treeId % 3) * 0.12);
+      addTreeInstance(-54 + ((treeId * 17) % 12) - 6, jz - 3, 1.15 + (treeId % 4) * 0.10);
+      addTreeInstance(-82 + ((treeId * 19) % 16) - 8, jz + 2, 1.25 + (treeId % 3) * 0.14);
+    }
+
+    for (let z = -125; z <= 215; z += 12.5) {
+      const jz = z + ((treeId * 5) % 7) - 3.5;
+      if (z < -38 || z > 48) {
+        addTreeInstance(24 + ((treeId * 9) % 8) - 4, jz, 0.95 + (treeId % 3) * 0.10);
       }
+      addTreeInstance(42 + ((treeId * 11) % 8) - 4, jz, 1.05 + (treeId % 4) * 0.12);
+      addTreeInstance(64 + ((treeId * 13) % 12) - 6, jz + 4, 1.18 + (treeId % 3) * 0.12);
+      addTreeInstance(90 + ((treeId * 17) % 16) - 8, jz - 3, 1.26 + (treeId % 4) * 0.14);
     }
-  };
 
-  // 12a. Dedicated Trackside Forest Corridors framing the Start-Finish Straight
-  for (let z = -125; z <= 215; z += 11.5) {
-    const jz = z + ((treeId * 7) % 7) - 3.5;
-    addTreeInstance(-22 + ((treeId * 11) % 6) - 3, jz, 0.95 + (treeId % 4) * 0.10);
-    addTreeInstance(-36 + ((treeId * 13) % 8) - 4, jz + 4, 1.05 + (treeId % 3) * 0.12);
-    addTreeInstance(-54 + ((treeId * 17) % 12) - 6, jz - 3, 1.15 + (treeId % 4) * 0.10);
-    addTreeInstance(-82 + ((treeId * 19) % 16) - 8, jz + 2, 1.25 + (treeId % 3) * 0.14);
-  }
+    // 12b. Broad Circuit Forest Distribution (Mountains, Switchbacks, Canyon Rim, Embankments)
+    let attempt = 0;
+    while (pineTrunkInst.length + leafyTrunkInst.length < treeCount && attempt < 8500) {
+      attempt++;
+      const a = attempt * 2.39996;
+      const rad = 28 + ((attempt * 47) % 565);
+      const tx = 165 + Math.cos(a) * rad * 1.04;
+      const tz = 45 + Math.sin(a) * rad * 0.98;
 
-  for (let z = -125; z <= 215; z += 12.5) {
-    const jz = z + ((treeId * 5) % 7) - 3.5;
-    if (z < -38 || z > 48) {
-      addTreeInstance(24 + ((treeId * 9) % 8) - 4, jz, 0.95 + (treeId % 3) * 0.10);
+      const grove = fbm3(tx * 0.0075 + 1.2, 0.5, tz * 0.0075 - 2.1, 2);
+      if (grove < 0.28 && attempt % 3 !== 0) continue;
+
+      const sc = 0.88 + ((attempt * 19) % 52) / 100;
+      addTreeInstance(tx, tz, sc);
     }
-    addTreeInstance(42 + ((treeId * 11) % 8) - 4, jz, 1.05 + (treeId % 4) * 0.12);
-    addTreeInstance(64 + ((treeId * 13) % 12) - 6, jz + 4, 1.18 + (treeId % 3) * 0.12);
-    addTreeInstance(90 + ((treeId * 17) % 16) - 8, jz - 3, 1.26 + (treeId % 4) * 0.14);
+
+    loadThinInstancedGlb(
+      scene,
+      worldRoot,
+      'pine_tree.glb',
+      (name) => {
+        if (name.includes('Trunk')) return pineTrunkInst;
+        if (name.includes('Canopy')) return pineCanopyInst;
+        return null;
+      },
+      {
+        shadowGenerator: null,
+        castShadows: false,
+        receiveShadows: false,
+      },
+    );
+    loadThinInstancedGlb(
+      scene,
+      worldRoot,
+      'leafy_tree.glb',
+      (name) => {
+        if (name.includes('Trunk')) return leafyTrunkInst;
+        if (name.includes('Canopy')) return leafyCanopyInst;
+        return null;
+      },
+      {
+        shadowGenerator: null,
+        castShadows: false,
+        receiveShadows: false,
+      },
+    );
   }
-
-  // 12b. Broad Circuit Forest Distribution (Mountains, Switchbacks, Canyon Rim, Embankments)
-  let attempt = 0;
-  while (pineTrunkInst.length + leafyTrunkInst.length < treeCount && attempt < 8500) {
-    attempt++;
-    const a = attempt * 2.39996;
-    const rad = 28 + ((attempt * 47) % 565);
-    const tx = 165 + Math.cos(a) * rad * 1.04;
-    const tz = 45 + Math.sin(a) * rad * 0.98;
-
-    const grove = fbm3(tx * 0.0075 + 1.2, 0.5, tz * 0.0075 - 2.1, 2);
-    if (grove < 0.28 && attempt % 3 !== 0) continue;
-
-    const sc = 0.88 + ((attempt * 19) % 52) / 100;
-    addTreeInstance(tx, tz, sc);
-  }
-
-  loadThinInstancedGlb(
-    scene,
-    worldRoot,
-    'pine_tree.glb',
-    (name) => {
-      if (name.includes('Trunk')) return pineTrunkInst;
-      if (name.includes('Canopy')) return pineCanopyInst;
-      return null;
-    },
-    {
-      shadowGenerator: null,
-      castShadows: false,
-      receiveShadows: false,
-    },
-  );
-  loadThinInstancedGlb(
-    scene,
-    worldRoot,
-    'leafy_tree.glb',
-    (name) => {
-      if (name.includes('Trunk')) return leafyTrunkInst;
-      if (name.includes('Canopy')) return leafyCanopyInst;
-      return null;
-    },
-    {
-      shadowGenerator: null,
-      castShadows: false,
-      receiveShadows: false,
-    },
-  );
 
   // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds
   const palmTrunkMesh = MeshBuilder.CreateCylinder(
@@ -3554,8 +3616,18 @@ export function buildDrivingWorld(
   let pAttempt = 0;
   while (palmTrunkInst.length < 48 && pAttempt < 600) {
     pAttempt++;
-    const px = pAttempt < 6 ? -34 - (pAttempt % 3) * 7 : 365 + ((pAttempt * 41) % 240);
-    const pz = pAttempt < 6 ? -65 - pAttempt * 9 : -255 + ((pAttempt * 59) % 235);
+    let px: number;
+    let pz: number;
+    if (isDesert) {
+      // Desert: date palms framing the oasis lake shore (ring outside the water + shore exclusion)
+      const ring = 1.2 + ((pAttempt * 17) % 44) / 100;
+      const ang = pAttempt * 2.39996 + 0.4;
+      px = waterArea.x + Math.cos(ang) * (waterArea.width * 0.5 + 1.5) * ring;
+      pz = waterArea.z + Math.sin(ang) * (waterArea.depth * 0.5 + 1.5) * ring;
+    } else {
+      px = pAttempt < 6 ? -34 - (pAttempt % 3) * 7 : 365 + ((pAttempt * 41) % 240);
+      pz = pAttempt < 6 ? -65 - pAttempt * 9 : -255 + ((pAttempt * 59) % 235);
+    }
     const py = terrainSurfaceHeightAt(px, pz);
     if (py < WATER_LEVEL + 0.15 || py > 4.2) continue;
     if (isRestrictedPropZone(px, pz, 14.5, 3.0)) continue;
@@ -4229,209 +4301,212 @@ export function buildDrivingWorld(
   dinerSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
   dinerSignBack.material = dinerSignMat;
 
-  // 16. Serra do Canyon Summit Overlook Timber Deck (x=240, z=526)
-  const overlook = new TransformNode('OverlookDeck', scene);
-  overlook.parent = worldRoot;
-  const overlookY = groundHeightAt(240, 526);
-  overlook.position.set(240, overlookY, 526);
-  const woodMat = new PBRMaterial('woodMat', scene);
-  woodMat.albedoColor = Color3.FromHexString('#5c3a24');
-  woodMat.roughness = 0.88;
-  woodMat.metallic = 0.02;
+  // Coast-only landmarks: summit overlook + bay pier/boat/lighthouse (desert has its own landmarks in desertScenery.ts)
+  if (!isDesert) {
+    // 16. Serra do Canyon Summit Overlook Timber Deck (x=240, z=526)
+    const overlook = new TransformNode('OverlookDeck', scene);
+    overlook.parent = worldRoot;
+    const overlookY = groundHeightAt(240, 526);
+    overlook.position.set(240, overlookY, 526);
+    const woodMat = new PBRMaterial('woodMat', scene);
+    woodMat.albedoColor = Color3.FromHexString('#5c3a24');
+    woodMat.roughness = 0.88;
+    woodMat.metallic = 0.02;
 
-  const overlookWoodMeshes: Mesh[] = [];
-  const deck = MeshBuilder.CreateBox('overlookDeck', { width: 15.0, height: 0.38, depth: 7.2 }, scene);
-  deck.parent = overlook;
-  deck.position.set(0, 0.2, 0);
-  deck.material = woodMat;
-  deck.receiveShadows = true;
-  overlookWoodMeshes.push(deck);
+    const overlookWoodMeshes: Mesh[] = [];
+    const deck = MeshBuilder.CreateBox('overlookDeck', { width: 15.0, height: 0.38, depth: 7.2 }, scene);
+    deck.parent = overlook;
+    deck.position.set(0, 0.2, 0);
+    deck.material = woodMat;
+    deck.receiveShadows = true;
+    overlookWoodMeshes.push(deck);
 
-  // Timber handrails & balusters
-  for (let rx = -6.8; rx <= 6.8; rx += 1.7) {
-    const rPost = MeshBuilder.CreateBox(`rPost_${rx}`, { width: 0.16, height: 1.25, depth: 0.16 }, scene);
-    rPost.parent = overlook;
-    rPost.position.set(rx, 0.9, 3.4);
-    rPost.material = woodMat;
-    overlookWoodMeshes.push(rPost);
-  }
-  const topRail = MeshBuilder.CreateBox('overlookRail', { width: 14.4, height: 0.14, depth: 0.18 }, scene);
-  topRail.parent = overlook;
-  topRail.position.set(0, 1.48, 3.4);
-  topRail.material = woodMat;
-  overlookWoodMeshes.push(topRail);
-
-  // Tourist coin observation telescope
-  const telescope = new TransformNode('telescope', scene);
-  telescope.parent = overlook;
-  telescope.position.set(0, 0.4, 2.8);
-
-  const scopePole = MeshBuilder.CreateCylinder('scopePole', { diameter: 0.16, height: 1.2, tessellation: 8 }, scene);
-  scopePole.parent = telescope;
-  scopePole.position.set(0, 0.6, 0);
-  scopePole.material = aluminumMat;
-
-  const scopeHead = MeshBuilder.CreateCylinder('scopeHead', { diameter: 0.22, height: 0.75, tessellation: 8 }, scene);
-  scopeHead.bakeTransformIntoVertices(Matrix.RotationX(Math.PI * 0.45));
-  scopeHead.parent = telescope;
-  scopeHead.position.set(0, 1.25, 0.15);
-  scopeHead.material = steelMat;
-
-  const miranteMat = new PBRMaterial('miranteMat', scene);
-  miranteMat.albedoTexture = createSignTexture(
-    scene,
-    'miranteTex',
-    'MIRANTE DO CANYON',
-    'PONTO PANORÂMICO 720m · VISTA DA BAÍA',
-    '#14532d',
-    maxAniso,
-  );
-  miranteMat.roughness = 0.4;
-  const miranteSign = MeshBuilder.CreateBox('miranteSign', { width: 6.8, height: 1.9, depth: 0.25 }, scene);
-  miranteSign.parent = overlook;
-  miranteSign.position.set(0, 2.6, -3.0);
-  miranteSign.material = miranteMat;
-  // Back face twin rotated 180° so the lettering reads correctly from both sides
-  const miranteSignBack = MeshBuilder.CreateBox('miranteSignBack', { width: 6.8, height: 1.9, depth: 0.21 }, scene);
-  miranteSignBack.parent = overlook;
-  miranteSignBack.position.set(0, 2.6, -3.0);
-  miranteSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
-  miranteSignBack.material = miranteMat;
-
-  for (const sx of [-2.6, 2.6]) {
-    const sPost = MeshBuilder.CreateBox(`sPost_${sx}`, { width: 0.22, height: 2.8, depth: 0.22 }, scene);
-    sPost.parent = overlook;
-    sPost.position.set(sx, 1.5, -3.0);
-    sPost.material = woodMat;
-    overlookWoodMeshes.push(sPost);
-  }
-  mergeStaticGroup('overlookTimber', overlookWoodMeshes, worldRoot, { receiveShadows: true });
-  addBoxCol('overlookCol', 240, overlookY + 1.5, 526, 15.0, 4.5, 7.2);
-
-  // 17. Coastal Bay Wooden Pier, Moored Sailboat & Spiral Striped Lighthouse
-  const pier = new TransformNode('CoastalPier', scene);
-  pier.parent = worldRoot;
-  pier.position.set(422, WATER_LEVEL, -140);
-  const pierWoodMeshes: Mesh[] = [];
-  const pierDeck = MeshBuilder.CreateBox('pierDeck', { width: 26, height: 0.32, depth: 4.2 }, scene);
-  pierDeck.parent = pier;
-  pierDeck.position.set(11, 0.75, 0);
-  pierDeck.material = woodMat;
-  pierWoodMeshes.push(pierDeck);
-
-  for (let px = 0; px <= 22; px += 4.2) {
-    for (const pz of [-1.8, 1.8]) {
-      const piling = MeshBuilder.CreateCylinder(
-        `piling_${px}_${pz}`,
-        { diameterTop: 0.34, diameterBottom: 0.38, height: 3.4, tessellation: 8 },
-        scene,
-      );
-      piling.parent = pier;
-      piling.position.set(px, -0.4, pz);
-      piling.material = woodMat;
-      pierWoodMeshes.push(piling);
+    // Timber handrails & balusters
+    for (let rx = -6.8; rx <= 6.8; rx += 1.7) {
+      const rPost = MeshBuilder.CreateBox(`rPost_${rx}`, { width: 0.16, height: 1.25, depth: 0.16 }, scene);
+      rPost.parent = overlook;
+      rPost.position.set(rx, 0.9, 3.4);
+      rPost.material = woodMat;
+      overlookWoodMeshes.push(rPost);
     }
+    const topRail = MeshBuilder.CreateBox('overlookRail', { width: 14.4, height: 0.14, depth: 0.18 }, scene);
+    topRail.parent = overlook;
+    topRail.position.set(0, 1.48, 3.4);
+    topRail.material = woodMat;
+    overlookWoodMeshes.push(topRail);
+
+    // Tourist coin observation telescope
+    const telescope = new TransformNode('telescope', scene);
+    telescope.parent = overlook;
+    telescope.position.set(0, 0.4, 2.8);
+
+    const scopePole = MeshBuilder.CreateCylinder('scopePole', { diameter: 0.16, height: 1.2, tessellation: 8 }, scene);
+    scopePole.parent = telescope;
+    scopePole.position.set(0, 0.6, 0);
+    scopePole.material = aluminumMat;
+
+    const scopeHead = MeshBuilder.CreateCylinder('scopeHead', { diameter: 0.22, height: 0.75, tessellation: 8 }, scene);
+    scopeHead.bakeTransformIntoVertices(Matrix.RotationX(Math.PI * 0.45));
+    scopeHead.parent = telescope;
+    scopeHead.position.set(0, 1.25, 0.15);
+    scopeHead.material = steelMat;
+
+    const miranteMat = new PBRMaterial('miranteMat', scene);
+    miranteMat.albedoTexture = createSignTexture(
+      scene,
+      'miranteTex',
+      'MIRANTE DO CANYON',
+      'PONTO PANORÂMICO 720m · VISTA DA BAÍA',
+      '#14532d',
+      maxAniso,
+    );
+    miranteMat.roughness = 0.4;
+    const miranteSign = MeshBuilder.CreateBox('miranteSign', { width: 6.8, height: 1.9, depth: 0.25 }, scene);
+    miranteSign.parent = overlook;
+    miranteSign.position.set(0, 2.6, -3.0);
+    miranteSign.material = miranteMat;
+    // Back face twin rotated 180° so the lettering reads correctly from both sides
+    const miranteSignBack = MeshBuilder.CreateBox('miranteSignBack', { width: 6.8, height: 1.9, depth: 0.21 }, scene);
+    miranteSignBack.parent = overlook;
+    miranteSignBack.position.set(0, 2.6, -3.0);
+    miranteSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+    miranteSignBack.material = miranteMat;
+
+    for (const sx of [-2.6, 2.6]) {
+      const sPost = MeshBuilder.CreateBox(`sPost_${sx}`, { width: 0.22, height: 2.8, depth: 0.22 }, scene);
+      sPost.parent = overlook;
+      sPost.position.set(sx, 1.5, -3.0);
+      sPost.material = woodMat;
+      overlookWoodMeshes.push(sPost);
+    }
+    mergeStaticGroup('overlookTimber', overlookWoodMeshes, worldRoot, { receiveShadows: true });
+    addBoxCol('overlookCol', 240, overlookY + 1.5, 526, 15.0, 4.5, 7.2);
+
+    // 17. Coastal Bay Wooden Pier, Moored Sailboat & Spiral Striped Lighthouse
+    const pier = new TransformNode('CoastalPier', scene);
+    pier.parent = worldRoot;
+    pier.position.set(422, WATER_LEVEL, -140);
+    const pierWoodMeshes: Mesh[] = [];
+    const pierDeck = MeshBuilder.CreateBox('pierDeck', { width: 26, height: 0.32, depth: 4.2 }, scene);
+    pierDeck.parent = pier;
+    pierDeck.position.set(11, 0.75, 0);
+    pierDeck.material = woodMat;
+    pierWoodMeshes.push(pierDeck);
+
+    for (let px = 0; px <= 22; px += 4.2) {
+      for (const pz of [-1.8, 1.8]) {
+        const piling = MeshBuilder.CreateCylinder(
+          `piling_${px}_${pz}`,
+          { diameterTop: 0.34, diameterBottom: 0.38, height: 3.4, tessellation: 8 },
+          scene,
+        );
+        piling.parent = pier;
+        piling.position.set(px, -0.4, pz);
+        piling.material = woodMat;
+        pierWoodMeshes.push(piling);
+      }
+    }
+    mergeStaticGroup('coastalPierTimber', pierWoodMeshes, worldRoot, { receiveShadows: false });
+
+    const dockLantern = MeshBuilder.CreateSphere('dockLantern', { diameter: 0.48, segments: 8 }, scene);
+    dockLantern.parent = pier;
+    dockLantern.position.set(23.5, 1.8, 1.6);
+    dockLantern.material = bridgeAmberMat;
+
+    // Moored Sailboat
+    const boat = new TransformNode('Sailboat', scene);
+    boat.parent = worldRoot;
+    boat.position.set(460, WATER_LEVEL, -124);
+    boat.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.45, 0, 0);
+    const whiteMat = new PBRMaterial('whiteBoatMat', scene);
+    whiteMat.albedoColor = Color3.FromHexString('#f1f5f9');
+    whiteMat.roughness = 0.38;
+    whiteMat.metallic = 0.08;
+
+    const hull = MeshBuilder.CreateBox('boatHull', { width: 2.8, height: 0.95, depth: 8.2 }, scene);
+    hull.parent = boat;
+    hull.position.set(0, 0.28, 0);
+    hull.material = whiteMat;
+
+    const boatStripe = MeshBuilder.CreateBox('boatStripe', { width: 2.88, height: 0.2, depth: 8.25 }, scene);
+    boatStripe.parent = boat;
+    boatStripe.position.set(0, 0.52, 0);
+    boatStripe.material = redTrimMat;
+
+    const cabin = MeshBuilder.CreateBox('boatCabin', { width: 1.8, height: 0.7, depth: 3.0 }, scene);
+    cabin.parent = boat;
+    cabin.position.set(0, 0.95, -0.4);
+    cabin.material = whiteMat;
+    mergeStaticGroup('boatBody', [hull, cabin], worldRoot, { receiveShadows: false });
+
+    const mast = MeshBuilder.CreateCylinder(
+      'boatMast',
+      { diameterTop: 0.12, diameterBottom: 0.18, height: 8.8, tessellation: 8 },
+      scene,
+    );
+    mast.parent = boat;
+    mast.position.set(0, 5.1, 0.2);
+    mast.material = aluminumMat;
+
+    const sailMat = new PBRMaterial('sailMat', scene);
+    sailMat.albedoColor = Color3.FromHexString('#fef3c7');
+    sailMat.roughness = 0.78;
+    sailMat.backFaceCulling = false;
+    const sailMesh = new Mesh('boatSail', scene);
+    sailMesh.parent = boat;
+    const sailVd = new VertexData();
+    sailVd.positions = [0, 1.8, 0.15, 0, 8.6, 0.15, 0, 2.0, -3.2];
+    sailVd.indices = [0, 1, 2];
+    const sailNorm: number[] = [];
+    VertexData.ComputeNormals(sailVd.positions, sailVd.indices, sailNorm, { useRightHandedSystem: true });
+    sailVd.normals = sailNorm;
+    sailVd.applyToMesh(sailMesh, false);
+    sailMesh.material = sailMat;
+
+    // Coastal Lighthouse (x=585, z=-195)
+    const lhBaseY = terrainSurfaceHeightAt(585, -195);
+    const lighthouse = new TransformNode('Lighthouse', scene);
+    lighthouse.parent = worldRoot;
+    lighthouse.position.set(585, lhBaseY, -195);
+
+    const lhStone = MeshBuilder.CreateCylinder('lhStone', { diameterTop: 6.8, diameterBottom: 8.8, height: 3.6, tessellation: 8 }, scene);
+    lhStone.parent = lighthouse;
+    lhStone.position.set(0, 0.6, 0);
+    lhStone.material = concreteMat;
+
+    const lhLower = MeshBuilder.CreateCylinder('lhLower', { diameterTop: 4.4, diameterBottom: 5.6, height: 6.8, tessellation: 14 }, scene);
+    lhLower.parent = lighthouse;
+    lhLower.position.set(0, 5.6, 0);
+    lhLower.material = whiteMat;
+
+    const lhBand = MeshBuilder.CreateCylinder('lhBand', { diameterTop: 3.6, diameterBottom: 4.4, height: 5.4, tessellation: 14 }, scene);
+    lhBand.parent = lighthouse;
+    lhBand.position.set(0, 11.6, 0);
+    lhBand.material = redTrimMat;
+
+    const lhUpper = MeshBuilder.CreateCylinder('lhUpper', { diameterTop: 3.1, diameterBottom: 3.6, height: 3.8, tessellation: 14 }, scene);
+    lhUpper.parent = lighthouse;
+    lhUpper.position.set(0, 16.2, 0);
+    lhUpper.material = whiteMat;
+    mergeStaticGroup('lhWhiteShaft', [lhLower, lhUpper], worldRoot, { receiveShadows: false });
+
+    const lhLantern = MeshBuilder.CreateCylinder('lhLantern', { diameter: 2.5, height: 2.2, tessellation: 12 }, scene);
+    lhLantern.parent = lighthouse;
+    lhLantern.position.set(0, 19.1, 0);
+    lhLantern.material = bridgeAmberMat;
+
+    const lhCap = MeshBuilder.CreateCylinder('lhCap', { diameterTop: 0, diameterBottom: 3.2, height: 1.8, tessellation: 12 }, scene);
+    lhCap.parent = lighthouse;
+    lhCap.position.set(0, 20.9, 0);
+    lhCap.material = redTrimMat;
+    mergeStaticGroup('lhRedParts', [lhBand, lhCap], worldRoot, { receiveShadows: false });
+    addCylCol('lighthouseCol', 585, lhBaseY + 6, -195, 4.0, 13);
   }
-  mergeStaticGroup('coastalPierTimber', pierWoodMeshes, worldRoot, { receiveShadows: false });
-
-  const dockLantern = MeshBuilder.CreateSphere('dockLantern', { diameter: 0.48, segments: 8 }, scene);
-  dockLantern.parent = pier;
-  dockLantern.position.set(23.5, 1.8, 1.6);
-  dockLantern.material = bridgeAmberMat;
-
-  // Moored Sailboat
-  const boat = new TransformNode('Sailboat', scene);
-  boat.parent = worldRoot;
-  boat.position.set(460, WATER_LEVEL, -124);
-  boat.rotationQuaternion = Quaternion.RotationYawPitchRoll(0.45, 0, 0);
-  const whiteMat = new PBRMaterial('whiteBoatMat', scene);
-  whiteMat.albedoColor = Color3.FromHexString('#f1f5f9');
-  whiteMat.roughness = 0.38;
-  whiteMat.metallic = 0.08;
-
-  const hull = MeshBuilder.CreateBox('boatHull', { width: 2.8, height: 0.95, depth: 8.2 }, scene);
-  hull.parent = boat;
-  hull.position.set(0, 0.28, 0);
-  hull.material = whiteMat;
-
-  const boatStripe = MeshBuilder.CreateBox('boatStripe', { width: 2.88, height: 0.2, depth: 8.25 }, scene);
-  boatStripe.parent = boat;
-  boatStripe.position.set(0, 0.52, 0);
-  boatStripe.material = redTrimMat;
-
-  const cabin = MeshBuilder.CreateBox('boatCabin', { width: 1.8, height: 0.7, depth: 3.0 }, scene);
-  cabin.parent = boat;
-  cabin.position.set(0, 0.95, -0.4);
-  cabin.material = whiteMat;
-  mergeStaticGroup('boatBody', [hull, cabin], worldRoot, { receiveShadows: false });
-
-  const mast = MeshBuilder.CreateCylinder(
-    'boatMast',
-    { diameterTop: 0.12, diameterBottom: 0.18, height: 8.8, tessellation: 8 },
-    scene,
-  );
-  mast.parent = boat;
-  mast.position.set(0, 5.1, 0.2);
-  mast.material = aluminumMat;
-
-  const sailMat = new PBRMaterial('sailMat', scene);
-  sailMat.albedoColor = Color3.FromHexString('#fef3c7');
-  sailMat.roughness = 0.78;
-  sailMat.backFaceCulling = false;
-  const sailMesh = new Mesh('boatSail', scene);
-  sailMesh.parent = boat;
-  const sailVd = new VertexData();
-  sailVd.positions = [0, 1.8, 0.15, 0, 8.6, 0.15, 0, 2.0, -3.2];
-  sailVd.indices = [0, 1, 2];
-  const sailNorm: number[] = [];
-  VertexData.ComputeNormals(sailVd.positions, sailVd.indices, sailNorm, { useRightHandedSystem: true });
-  sailVd.normals = sailNorm;
-  sailVd.applyToMesh(sailMesh, false);
-  sailMesh.material = sailMat;
-
-  // Coastal Lighthouse (x=585, z=-195)
-  const lhBaseY = terrainSurfaceHeightAt(585, -195);
-  const lighthouse = new TransformNode('Lighthouse', scene);
-  lighthouse.parent = worldRoot;
-  lighthouse.position.set(585, lhBaseY, -195);
-
-  const lhStone = MeshBuilder.CreateCylinder('lhStone', { diameterTop: 6.8, diameterBottom: 8.8, height: 3.6, tessellation: 8 }, scene);
-  lhStone.parent = lighthouse;
-  lhStone.position.set(0, 0.6, 0);
-  lhStone.material = concreteMat;
-
-  const lhLower = MeshBuilder.CreateCylinder('lhLower', { diameterTop: 4.4, diameterBottom: 5.6, height: 6.8, tessellation: 14 }, scene);
-  lhLower.parent = lighthouse;
-  lhLower.position.set(0, 5.6, 0);
-  lhLower.material = whiteMat;
-
-  const lhBand = MeshBuilder.CreateCylinder('lhBand', { diameterTop: 3.6, diameterBottom: 4.4, height: 5.4, tessellation: 14 }, scene);
-  lhBand.parent = lighthouse;
-  lhBand.position.set(0, 11.6, 0);
-  lhBand.material = redTrimMat;
-
-  const lhUpper = MeshBuilder.CreateCylinder('lhUpper', { diameterTop: 3.1, diameterBottom: 3.6, height: 3.8, tessellation: 14 }, scene);
-  lhUpper.parent = lighthouse;
-  lhUpper.position.set(0, 16.2, 0);
-  lhUpper.material = whiteMat;
-  mergeStaticGroup('lhWhiteShaft', [lhLower, lhUpper], worldRoot, { receiveShadows: false });
-
-  const lhLantern = MeshBuilder.CreateCylinder('lhLantern', { diameter: 2.5, height: 2.2, tessellation: 12 }, scene);
-  lhLantern.parent = lighthouse;
-  lhLantern.position.set(0, 19.1, 0);
-  lhLantern.material = bridgeAmberMat;
-
-  const lhCap = MeshBuilder.CreateCylinder('lhCap', { diameterTop: 0, diameterBottom: 3.2, height: 1.8, tessellation: 12 }, scene);
-  lhCap.parent = lighthouse;
-  lhCap.position.set(0, 20.9, 0);
-  lhCap.material = redTrimMat;
-  mergeStaticGroup('lhRedParts', [lhBand, lhCap], worldRoot, { receiveShadows: false });
-  addCylCol('lighthouseCol', 585, lhBaseY + 6, -195, 4.0, 13);
 
   // 18. ThinInstanced Low-Poly Rocks/Boulders, Bush Shrubs & Grass Tufts generated via Blender CLI
   const boulderInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let bAttempt = 0;
-  const maxBoulders = isMobile ? 120 : 180;
+  const maxBoulders = isDesert ? (isMobile ? 150 : 230) : isMobile ? 120 : 180;
   while (boulderInst.length < maxBoulders && bAttempt < 1400) {
     bAttempt++;
     const ang = bAttempt * 2.39996;
@@ -4446,7 +4521,9 @@ export function buildDrivingWorld(
       pos: new Vector3(bx, by - 0.12 * bs, bz),
       yaw: bAttempt * 0.85,
       scale: new Vector3(bs * 1.15, bs * 0.86, bs),
-      color: [0.88 + (bAttempt % 5) * 0.03, 0.89 + (bAttempt % 4) * 0.03, 0.90 + (bAttempt % 6) * 0.025],
+      color: isDesert
+        ? [1.0 + (bAttempt % 5) * 0.03, 0.7 + (bAttempt % 4) * 0.035, 0.52 + (bAttempt % 6) * 0.03]
+        : [0.88 + (bAttempt % 5) * 0.03, 0.89 + (bAttempt % 4) * 0.03, 0.90 + (bAttempt % 6) * 0.025],
     });
     addCylCol(`boulderCol_${bAttempt}`, bx, by + 0.6, bz, 1.05 * bs, 1.6);
   }
@@ -4470,7 +4547,9 @@ export function buildDrivingWorld(
         pos: new Vector3(bx, by - 0.12 * bs, bz),
         yaw: i * 0.92,
         scale: new Vector3(bs * 1.25, bs * 0.90, bs * 1.05),
-        color: [0.88 + (i % 4) * 0.035, 0.89 + (i % 5) * 0.03, 0.90 + (i % 3) * 0.03],
+        color: isDesert
+          ? [1.0 + (i % 4) * 0.035, 0.71 + (i % 5) * 0.035, 0.53 + (i % 3) * 0.03]
+          : [0.88 + (i % 4) * 0.035, 0.89 + (i % 5) * 0.03, 0.90 + (i % 3) * 0.03],
       });
       addCylCol(`roadsideBoulderCol_${i}`, bx, by + 0.5, bz, 0.95 * bs, 1.4);
     }
@@ -4483,7 +4562,7 @@ export function buildDrivingWorld(
 
   const shrubInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let sAttempt = 0;
-  const maxShrubs = isMobile ? 280 : 480;
+  const maxShrubs = isDesert ? (isMobile ? 160 : 250) : isMobile ? 280 : 480;
 
   for (let z = -120; z <= 210; z += 15.0) {
     const sz = z + ((sAttempt * 5) % 9) - 4.5;
@@ -4495,7 +4574,9 @@ export function buildDrivingWorld(
         pos: new Vector3(sx, sy - 0.06 * ss, sz),
         yaw: sAttempt * 1.35,
         scale: new Vector3(ss * 1.08, ss * 0.92, ss * 1.08),
-        color: [0.88 + (sAttempt % 5) * 0.04, 0.92 + (sAttempt % 4) * 0.035, 0.84 + (sAttempt % 3) * 0.04],
+        color: isDesert
+          ? [1.02 + (sAttempt % 5) * 0.04, 0.86 + (sAttempt % 4) * 0.04, 0.58 + (sAttempt % 3) * 0.04]
+          : [0.88 + (sAttempt % 5) * 0.04, 0.92 + (sAttempt % 4) * 0.035, 0.84 + (sAttempt % 3) * 0.04],
       });
     }
     sAttempt++;
@@ -4515,11 +4596,13 @@ export function buildDrivingWorld(
       pos: new Vector3(sx, sy - 0.06 * ss, sz),
       yaw: sAttempt * 1.3,
       scale: new Vector3(ss * 1.08, ss * 0.90, ss * 1.08),
-      color: [0.86 + (sAttempt % 6) * 0.035, 0.90 + (sAttempt % 5) * 0.035, 0.82 + (sAttempt % 4) * 0.04],
+      color: isDesert
+        ? [1.0 + (sAttempt % 6) * 0.035, 0.84 + (sAttempt % 5) * 0.04, 0.56 + (sAttempt % 4) * 0.04]
+        : [0.86 + (sAttempt % 6) * 0.035, 0.90 + (sAttempt % 5) * 0.035, 0.82 + (sAttempt % 4) * 0.04],
     });
   }
 
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < (isDesert ? 80 : 140); i++) {
     const t = (i * 0.0071 + 0.015) % 1;
     const p = getCurvePointAt(t);
     const tan = getCurveTangentAt(t);
@@ -4538,7 +4621,9 @@ export function buildDrivingWorld(
         pos: new Vector3(sx, sy - 0.06 * ss, sz),
         yaw: i * 1.25,
         scale: new Vector3(ss * 1.06, ss * 0.88, ss * 1.06),
-        color: [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
+        color: isDesert
+          ? [1.0 + (i % 5) * 0.04, 0.85 + (i % 4) * 0.04, 0.58 + (i % 3) * 0.035]
+          : [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
       });
     }
   }
@@ -4625,8 +4710,9 @@ export function buildDrivingWorld(
   };
 
   // Foliage palette (sRGB): base deep green from the pine/grass set, tip sunlit grass green
-  const grassClumpBase = grassSrgbToLinear('#43743a');
-  const grassClumpTip = grassSrgbToLinear('#8bc157');
+  // Desert: dry straw/olive tufts (#7a6a35 → #cdb46a); coast keeps the lush green palette
+  const grassClumpBase = grassSrgbToLinear(isDesert ? '#7a6a35' : '#43743a');
+  const grassClumpTip = grassSrgbToLinear(isDesert ? '#cdb46a' : '#8bc157');
 
   const buildGrassMoitaMesh = (
     name: string,
@@ -4756,7 +4842,7 @@ export function buildDrivingWorld(
   ];
 
   // 1) Roadside verge (between the paved runoff and the corridor edge): dense moitas
-  const vergeMoitaCount = isMobile ? 640 : 1700;
+  const vergeMoitaCount = isDesert ? (isMobile ? 220 : 560) : isMobile ? 640 : 1700;
   for (let i = 0; i < vergeMoitaCount; i++) {
     const t = (i / vergeMoitaCount + (grassHash(i, 3) - 0.5) * 0.0009 + 1) % 1;
     const p = getCurvePointAt(t);
@@ -4776,7 +4862,7 @@ export function buildDrivingWorld(
   }
 
   // 2) Embankment band either side of the road (between corridor edge and the open terrain)
-  const bankMoitaCount = isMobile ? 640 : 1600;
+  const bankMoitaCount = isDesert ? (isMobile ? 200 : 520) : isMobile ? 640 : 1600;
   for (let i = 0; i < bankMoitaCount; i++) {
     const t = (i / bankMoitaCount + (grassHash(i, 37) - 0.5) * 0.0012 + 1) % 1;
     const p = getCurvePointAt(t);
@@ -4796,7 +4882,7 @@ export function buildDrivingWorld(
   }
 
   // 3) Open fields: patchy moitas clustered by a low-frequency field, clean lawn between patches
-  const meadowMoitaCount = isMobile ? 320 : 780;
+  const meadowMoitaCount = isDesert ? (isMobile ? 110 : 260) : isMobile ? 320 : 780;
   for (let m = 0; m < meadowMoitaCount; m++) {
     const ang = m * 2.39996 + 1.2;
     const rad = 30 + ((m * 37) % 515);
@@ -4866,7 +4952,7 @@ export function buildDrivingWorld(
 
   const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
   pebbleMat.wireframe = false;
-  pebbleMat.albedoColor = Color3.FromHexString('#8b939d').toLinearSpace();
+  pebbleMat.albedoColor = Color3.FromHexString(isDesert ? '#b3714f' : '#8b939d').toLinearSpace();
   pebbleMat.roughness = 0.92;
   pebbleMat.metallic = 0.0;
   pebbleMat.environmentIntensity = 0.4;
@@ -4900,6 +4986,52 @@ export function buildDrivingWorld(
     }
   }
   applyThinInstances(pebbleMesh, pebbleInst, true);
+
+  if (isDesert) {
+    // Desert theme foundations (owned by MAPA-1, see desertTheme.ts): saguaros/agaves, sandstone
+    // mesa enclosed by the hairpin, oasis palms come from section 12b. Phase-2 landscapes (METADE B,
+    // desertScenery.ts) are integrated below at the marked hook.
+    const hairpinMesaY = terrainSurfaceHeightAt(241, -231);
+    buildHairpinMesa({
+      scene,
+      worldRoot,
+      isMobile,
+      distToRoadExact,
+      centerX: 241,
+      centerZ: -231,
+      baseY: hairpinMesaY,
+    });
+    addCylCol('hairpinMesaCol', 241, hairpinMesaY + 9, -231, 27, 19);
+    buildDesertFlora({
+      scene,
+      worldRoot,
+      isMobile,
+      terrainSurfaceHeightAt,
+      distToRoadFast,
+      isRestrictedPropZone,
+      addCylCol,
+      oasis: waterArea,
+      waterLevel: WATER_LEVEL,
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // METADE B — paisagens e diversão do Cânion Vermelho (src/engine/world/desert/):
+    // mesas monumentais, Arco do Cânion, parque eólico animado, Posto/Diner 66 com neon,
+    // balões de ar quente, postes com fios, saguaros heróis, placas e redemoinhos.
+    // O handle de sombras entra direto em `shadowCasters` (studioScene registra no
+    // ShadowGenerator) e o update anima pás/balões/neon/poeira via `desertDynamicUpdaters`
+    // → WorldBuildResult.updateDesertScenery(dt, elapsed), chamado no loop do studioScene.
+    // Nota: a subárvore `desertSceneryRoot` é excluída do freezeStaticSubtree (nós dinâmicos).
+    // ─────────────────────────────────────────────────────────────────────────
+    const desertScenery = buildDesertScenery(scene, worldRoot, {
+      shadowGenerator: null,
+      isMobile,
+    });
+    for (let i = 0; i < desertScenery.shadowCasters.length; i++) {
+      shadowCasters.push(desertScenery.shadowCasters[i]);
+    }
+    desertDynamicUpdaters.push(desertScenery.update);
+  }
 
   // 19. Roadside Delineators (Flexible white highway guide posts with amber reflectors)
   const delinPostMesh = MeshBuilder.CreateCylinder(
@@ -5093,6 +5225,7 @@ export function buildDrivingWorld(
       setChronoTimeMs: setStartChronoTimeMs,
     },
     updateProximityCulling,
+    updateDesertScenery,
   };
 }
 

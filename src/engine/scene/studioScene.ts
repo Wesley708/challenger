@@ -270,6 +270,8 @@ export class ChallengerStudioScene {
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
   private worldProximityCull: ((playerX: number, playerZ: number) => void) | null = null;
+  /** Mapa deserto (METADE B): hook opcional de atualização por frame do cenário temático */
+  private updateDesertScenery: ((dt: number, elapsed: number) => void) | null = null;
   private prevPlayerX = 0;
   private prevPlayerZ = 0;
   private soundEngine = new V8SoundEngine();
@@ -665,6 +667,7 @@ export class ChallengerStudioScene {
       this.destructibleWorld = world.destructibleWorld;
       this.startGantryLights = world.startGantryLights;
       this.worldProximityCull = world.updateProximityCulling;
+      this.updateDesertScenery = world.updateDesertScenery ?? null;
       this.startGantryLights.setState('ready', 0, false, {
         lapTimeMs: 0,
         totalRaceMs: 0,
@@ -1472,6 +1475,7 @@ export class ChallengerStudioScene {
 
     // Animate sunset sky clouds & dual-layer water shimmer
     this.elapsedSec += dt;
+    this.updateDesertScenery?.(dt, this.elapsedSec);
     if (this.skyMat) {
       this.skyMat.setFloat('uTime', this.elapsedSec);
     }

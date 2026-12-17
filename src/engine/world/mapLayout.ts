@@ -1,8 +1,15 @@
+import { MAPS, getActiveMapDef, type MapId } from './mapDefs';
+
 export interface Vec3 {
   x: number;
   y: number;
   z: number;
 }
+
+// Active circuit definition (resolved once at module load: override > localStorage > 'coast').
+const ACTIVE_MAP = getActiveMapDef();
+const ACTIVE_MAP_ID: MapId = ACTIVE_MAP.id;
+const IS_DESERT_TERRAIN = ACTIVE_MAP.theme === 'desert';
 
 export const MAP_BOUNDS = {
   minX: -360,
@@ -10,40 +17,14 @@ export const MAP_BOUNDS = {
   minZ: -540,
   maxZ: 630,
 };
+Object.assign(MAP_BOUNDS, ACTIVE_MAP.bounds);
 
 export const ROAD_WIDTH = 14.5;
 export const WATER_LEVEL = -1.0;
 
-// ~3.7 km Multi-Corner Scenic Sunset Canyon & Coastal Highway Circuit (car spawns at 0,0,0 facing +Z)
-const CIRCUIT_POINTS: Vec3[] = [
-  { x: 0, y: 0, z: -135 },
-  { x: 0, y: 0, z: 0 },
-  { x: 0, y: 0, z: 155 },
-  { x: -42, y: 0, z: 270 },   // Sweeping Turn 1 Left
-  { x: -168, y: 0, z: 305 },  // West Chicane
-  { x: -238, y: 0, z: 408 },  // NW Hairpin
-  { x: -145, y: 0, z: 498 },  // NW Ridge Climb
-  { x: -12, y: 0, z: 445 },   // Fast Canyon S-Bend
-  { x: 98, y: 0, z: 522 },    // Serra Summit Entry
-  { x: 235, y: 0, z: 505 },   // Serra Summit Apex (Mirante)
-  { x: 318, y: 0, z: 405 },   // Downhill Switchback Right
-  { x: 242, y: 0, z: 302 },   // Canyon Hairpin Left
-  { x: 388, y: 0, z: 258 },   // Double-Apex Sweeper
-  { x: 518, y: 0, z: 326 },   // East Ridge Hairpin
-  { x: 568, y: 0, z: 195 },   // Coastal Descent
-  { x: 486, y: 0, z: 82 },    // Coastal S-Bend Entry
-  { x: 534, y: 0, z: -10 },   // Bridge Approach Curve
-  { x: 522, y: 0, z: -56 },   // Coastal Arch Bridge North Entrance
-  { x: 518, y: 0, z: -140 },  // Coastal Arch Bridge Center over Bay Channel
-  { x: 514, y: 0, z: -224 },  // Coastal Arch Bridge South Exit
-  { x: 462, y: 0, z: -335 },  // Fast South Sweeper
-  { x: 322, y: 0, z: -372 },  // South Chicane Entry
-  { x: 235, y: 0, z: -285 },  // Technical South Apex
-  { x: 135, y: 0, z: -398 },  // South Hairpin
-  { x: 22, y: 0, z: -428 },   // Long Carousel
-  { x: -105, y: 0, z: -345 }, // West South-Loop Apex
-  { x: -52, y: 0, z: -225 },  // Final Sweeper onto Pit Straight
-];
+// Control points come from mapDefs.ts (coast: ~3.7 km Costa da Serra, desert: ~3.35 km Cânion Vermelho).
+// Both circuits start at (0,-135) heading +Z so car spawn (0,0,0) and the pit complex are shared.
+const CIRCUIT_POINTS: Vec3[] = ACTIVE_MAP.circuitPoints.map((p) => ({ x: p.x, y: 0, z: p.z }));
 
 function catmullCentripetal(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: number, tension = 0.45): Vec3 {
   const t2 = t * t;
@@ -310,6 +291,8 @@ export interface BridgeCurveSample {
 }
 
 const BRIDGE_SPINE: BridgeCurveSample[] = (() => {
+  // Only coast ("Costa da Serra") has the arched bay bridge; desert ("Cânion Vermelho") has no bridge.
+  if (!ACTIVE_MAP.hasBridge) return [];
   const samples: BridgeCurveSample[] = [];
   const total = 720;
   for (let i = 0; i < total; i++) {
@@ -337,7 +320,7 @@ export function getBridgeSpineSamples(): BridgeCurveSample[] {
 }
 
 export function isBridgeCorridor(x: number, z: number): boolean {
-  return x > 450 && z >= -232 && z <= -48;
+  return ACTIVE_MAP.hasBridge && x > 450 && z >= -232 && z <= -48;
 }
 
 function getBridgeCenterXAtZ(z: number): number | null {
@@ -372,10 +355,7 @@ export interface MiniMapData {
 
 export function getMiniMapData(): MiniMapData {
   const samples = getSpacedCurvePoints(320);
-  const minX = -295;
-  const maxX = 625;
-  const minZ = -485;
-  const maxZ = 580;
+  const { minX, maxX, minZ, maxZ, bayPath } = ACTIVE_MAP.minimap;
 
   const d =
     samples
@@ -390,8 +370,6 @@ export function getMiniMapData(): MiniMapData {
   const finishSvgY = -finishPt.z;
   const halfGate = 24;
 
-  const bayPath = 'M 380 68 Q 505 52 625 68 L 625 212 Q 505 228 380 208 Q 345 140 380 68 Z';
-
   return {
     svgPath: d,
     viewBox: `${minX} ${-maxZ} ${maxX - minX} ${maxZ - minZ}`,
@@ -405,7 +383,105 @@ export function getMiniMapData(): MiniMapData {
   };
 }
 
+// ————————————————————————————————————————————————————————————————————————————
+// DESERT TERRAIN BED ("Cânion Vermelho")
+// Soft dune ridges (up to ~7 m) kept off the track corridor by a smooth, bilinear
+// distance-to-track field (crack-free: continuous everywhere), an oasis basin at the
+// infield lake, and 10–18 m stratified canyon walls along the map margins.
+// ————————————————————————————————————————————————————————————————————————————
+const DESERT_OASIS = ACTIVE_MAP.water;
+const DESERT_FIELD = { cell: 20, minX: -420, maxX: 720, minZ: -580, maxZ: 680 };
+let desertFieldData: Float32Array | null = null;
+let desertFieldW = 0;
+let desertFieldH = 0;
+
+function buildDesertRoadField(): void {
+  const { cell, minX, minZ, maxX, maxZ } = DESERT_FIELD;
+  const w = Math.ceil((maxX - minX) / cell) + 1;
+  const h = Math.ceil((maxZ - minZ) / cell) + 1;
+  const data = new Float32Array(w * h);
+  const wp = TRACK_WAYPOINTS;
+  const n = wp.length;
+  for (let iz = 0; iz < h; iz++) {
+    const z = minZ + iz * cell;
+    for (let ix = 0; ix < w; ix++) {
+      const x = minX + ix * cell;
+      let best = Infinity;
+      for (let i = 0; i < n; i++) {
+        const dx = x - wp[i].x;
+        const dz = z - wp[i].z;
+        const sq = dx * dx + dz * dz;
+        if (sq < best) best = sq;
+      }
+      data[iz * w + ix] = Math.min(90, Math.sqrt(best));
+    }
+  }
+  desertFieldData = data;
+  desertFieldW = w;
+  desertFieldH = h;
+}
+
+if (IS_DESERT_TERRAIN) buildDesertRoadField();
+
+function desertRoadDistSmooth(x: number, z: number): number {
+  const data = desertFieldData;
+  if (!data) return 90;
+  const { cell, minX, minZ, maxX, maxZ } = DESERT_FIELD;
+  const fx = Math.max(0, Math.min(desertFieldW - 1.001, (Math.min(maxX, Math.max(minX, x)) - minX) / cell));
+  const fz = Math.max(0, Math.min(desertFieldH - 1.001, (Math.min(maxZ, Math.max(minZ, z)) - minZ) / cell));
+  const ix = Math.floor(fx);
+  const iz = Math.floor(fz);
+  const tx = fx - ix;
+  const tz = fz - iz;
+  const a = data[iz * desertFieldW + ix];
+  const b = data[iz * desertFieldW + ix + 1];
+  const c = data[(iz + 1) * desertFieldW + ix];
+  const d = data[(iz + 1) * desertFieldW + ix + 1];
+  return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+}
+
+function terrainBedHeightDesert(x: number, z: number): number {
+  const dRoad = desertRoadDistSmooth(x, z);
+  const dampT = Math.max(0, Math.min(1, (dRoad - 21) / 36));
+  const damp = dampT * dampT * (3 - 2 * dampT);
+
+  // Oasis basin: cosine bowl dipping ~3.2 m below the plain so the water plane (WATER_LEVEL)
+  // forms an organic lake inside the 120 x 78 m water rectangle.
+  const odx = (x - DESERT_OASIS.x) / (DESERT_OASIS.width * 0.48);
+  const odz = (z - DESERT_OASIS.z) / (DESERT_OASIS.depth * 0.48);
+  const ou = Math.hypot(odx, odz);
+  const oasisFadeT = Math.max(0, Math.min(1, (ou - 0.95) / 0.75));
+  const oasisFade = oasisFadeT * oasisFadeT * (3 - 2 * oasisFadeT);
+  const oasisSmooth = ou < 1 ? 0.5 * (1 + Math.cos(Math.PI * ou)) : 0;
+
+  // Overlapping asymmetric dune ridges: rounded crest, sharper trough (pow of cos)
+  const dune = (ph: number) => Math.pow(0.5 + 0.5 * Math.cos(ph), 1.6);
+  let dunes = 0;
+  dunes += 3.3 * dune(x * 0.0245 + z * 0.0075 + 0.7 * Math.sin(z * 0.0165));
+  dunes += 2.1 * dune(z * 0.0295 - x * 0.0105 + 1.9 + 0.55 * Math.sin(x * 0.019));
+  dunes += 1.15 * dune((x + z) * 0.0215 + 2.7);
+  dunes += 0.55 * dune(x * 0.052 - z * 0.041 + 0.4);
+  let h = dunes * damp * oasisFade;
+  h -= 3.2 * oasisSmooth;
+
+  // Canyon walls at the map margins (10–18 m, stratified)
+  const outX = x < -300 ? -300 - x : x > 655 ? x - 655 : 0;
+  const outZ = z < -470 ? -470 - z : z > 605 ? z - 605 : 0;
+  const edgeDist = Math.max(0, outX, outZ);
+  if (edgeDist > 0) {
+    const rise = Math.min(1, edgeDist / 55);
+    const sr = rise * rise * (3 - 2 * rise);
+    const strata = 0.5 + 0.5 * Math.sin(edgeDist * 0.16 + Math.sin(x * 0.02) * 1.4 + Math.cos(z * 0.017) * 1.2);
+    const undulation =
+      Math.sin(x * 0.023) * Math.cos(z * 0.027) * 3.6 +
+      Math.sin(x * 0.055 + z * 0.045) * 1.6;
+    h += sr * (11.0 + strata * 3.2 + Math.max(0, undulation) * 0.55);
+  }
+  return h;
+}
+
 export function terrainBedHeightAt(x: number, z: number): number {
+  if (IS_DESERT_TERRAIN) return terrainBedHeightDesert(x, z);
   let h = 0;
 
   // 1. North-West Canyon Climb

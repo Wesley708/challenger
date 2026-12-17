@@ -3,6 +3,7 @@ import {
   Car,
   ChevronLeft,
   Home,
+  Map as MapIcon,
   Pause,
   Play,
   RotateCcw,
@@ -11,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { MAPS, getActiveMapId } from '../../engine/world/mapDefs';
 import { RivalsPanel } from './RivalsPanel';
 import { SettingsPanel } from './SettingsPanel';
 import type { NpcBindings, SettingsBindings } from './types';
@@ -63,6 +65,7 @@ export function PauseMenu({
   if (!visible) return null;
 
   const { timeStr, isNight } = settings.formatTimeOfDay(settings.currentTime);
+  const activeMap = MAPS[getActiveMapId()] ?? MAPS.coast;
 
   return (
     <div className="ch-ui ch-overlay" role="presentation">
@@ -113,11 +116,14 @@ export function PauseMenu({
         <div className="ch-modal-body">
           {view === 'main' && (
             <div className="ch-stack">
-              <div className="ch-row is-between" style={{ gap: 8 }}>
+              <div className="ch-row is-wrap" style={{ gap: 8 }}>
                 <span className="ch-chip is-gold">
                   <Car size={12} /> {carName}
                 </span>
-                <span className="ch-chip">
+                <span className="ch-chip" title={`Circuito ativo: ${activeMap.name}`}>
+                  <MapIcon size={12} /> {activeMap.name}
+                </span>
+                <span className="ch-chip" style={{ marginLeft: 'auto' }}>
                   {isNight ? 'Noite' : 'Dia'} · {timeStr}
                 </span>
               </div>

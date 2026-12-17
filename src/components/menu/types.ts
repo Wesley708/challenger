@@ -10,7 +10,7 @@ import type {
 import type { CameraPreset } from '../../engine/scene/studioScene';
 import type { NpcTuningConfig } from '../../engine/race/npcRacers';
 
-export type MenuPanel = 'home' | 'garage' | 'settings' | 'rivals' | 'howto';
+export type MenuPanel = 'home' | 'circuits' | 'garage' | 'settings' | 'rivals' | 'howto';
 
 /** Ajustes compartilhados entre o menu principal e o menu de pausa. */
 export interface SettingsBindings {

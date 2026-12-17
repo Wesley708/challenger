@@ -239,12 +239,25 @@ export function freezeStaticSubtree(
   const freezeMaterials = options?.freezeMaterials ?? true;
   const freezeBounds = options?.freezeBounds ?? true;
 
+  // Subárvores com animação própria por frame (pás de turbina, balões, redemoinhos, neon do
+  // cenário do deserto) não podem ter matriz/materiais congelados — o update() os movimenta.
+  const isDynamicSubtree = (node: BabylonNode): boolean => {
+    let cur: BabylonNode | null = node;
+    while (cur) {
+      const n = (cur.name || '').toLowerCase();
+      if (n.startsWith('desertscenery')) return true;
+      cur = cur.parent as BabylonNode | null;
+    }
+    return false;
+  };
+
   const visitNode = (node: BabylonNode) => {
     const lower = (node.name || '').toLowerCase();
     if (
       lower.startsWith('distboard_') ||
       lower.startsWith('dpst_') ||
-      lower.startsWith('dbrd_')
+      lower.startsWith('dbrd_') ||
+      isDynamicSubtree(node)
     ) {
       return;
     }

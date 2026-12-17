@@ -154,7 +154,26 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   // Sistema de telas: menu principal (inicial) → corrida → pausa → chegada
   const [inMenu, setInMenu] = useState(true);
-  const [menuPanel, setMenuPanel] = useState<MenuPanel>('home');
+  const [menuPanel, setMenuPanel] = useState<MenuPanel>(() => {
+    try {
+      // Após aplicar um circuito o menu recarrega e reabre no painel 'circuits'
+      return typeof window !== 'undefined' &&
+        window.sessionStorage.getItem('challenger_menu_panel_after_reload') === 'circuits'
+        ? 'circuits'
+        : 'home';
+    } catch {
+      return 'home';
+    }
+  });
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem('challenger_menu_panel_after_reload') === 'circuits') {
+        window.sessionStorage.removeItem('challenger_menu_panel_after_reload');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFps, setShowFps] = useState(() => {
     try {
