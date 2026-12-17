@@ -10,6 +10,7 @@ export interface Vec3 {
 const ACTIVE_MAP = getActiveMapDef();
 const ACTIVE_MAP_ID: MapId = ACTIVE_MAP.id;
 const IS_DESERT_TERRAIN = ACTIVE_MAP.theme === 'desert';
+const IS_ALPINE_TERRAIN = ACTIVE_MAP.theme === 'alpine';
 
 export const MAP_BOUNDS = {
   minX: -360,
@@ -421,7 +422,7 @@ function buildDesertRoadField(): void {
   desertFieldH = h;
 }
 
-if (IS_DESERT_TERRAIN) buildDesertRoadField();
+if (IS_DESERT_TERRAIN || IS_ALPINE_TERRAIN) buildDesertRoadField();
 
 function desertRoadDistSmooth(x: number, z: number): number {
   const data = desertFieldData;
@@ -480,8 +481,56 @@ function terrainBedHeightDesert(x: number, z: number): number {
   return h;
 }
 
+// ————————————————————————————————————————————————————————————————————————————
+// ALPINE TERRAIN BED ("Pico Glacial")
+// Snowy valley swells (up to ~8 m) kept off the track corridor by the same smooth
+// distance field as the desert, a frozen-lake basin at (240, 70), and 12–22 m
+// alpine ridge walls along the outer margins (outside the circuit bbox + margin).
+// ————————————————————————————————————————————————————————————————————————————
+const ALPINE_LAKE = ACTIVE_MAP.water;
+
+function terrainBedHeightAlpine(x: number, z: number): number {
+  const dRoad = desertRoadDistSmooth(x, z);
+  const dampT = Math.max(0, Math.min(1, (dRoad - 21) / 36));
+  const damp = dampT * dampT * (3 - 2 * dampT);
+
+  // Frozen lake basin: cosine bowl dipping ~3.2 m below the plain so the ice plane (WATER_LEVEL)
+  // forms an organic frozen lake inside the 130 x 80 m water rectangle.
+  const odx = (x - ALPINE_LAKE.x) / (ALPINE_LAKE.width * 0.48);
+  const odz = (z - ALPINE_LAKE.z) / (ALPINE_LAKE.depth * 0.48);
+  const ou = Math.hypot(odx, odz);
+  const lakeFadeT = Math.max(0, Math.min(1, (ou - 0.95) / 0.75));
+  const lakeFade = lakeFadeT * lakeFadeT * (3 - 2 * lakeFadeT);
+  const lakeSmooth = ou < 1 ? 0.5 * (1 + Math.cos(Math.PI * ou)) : 0;
+
+  // Rounded snowy swells / valley humps (max ~7.8 m)
+  const swell = (ph: number) => 0.5 + 0.5 * Math.cos(ph);
+  let hills = 0;
+  hills += 3.1 * swell(x * 0.0215 + z * 0.0085 + 0.9 * Math.sin(z * 0.014));
+  hills += 2.2 * swell(z * 0.0265 - x * 0.0115 + 1.7 + 0.5 * Math.sin(x * 0.017));
+  hills += 1.5 * swell((x + z) * 0.0235 + 2.3);
+  hills += 0.8 * swell(x * 0.049 - z * 0.039 + 0.6);
+  let h = hills * damp * lakeFade;
+  h -= 3.2 * lakeSmooth;
+
+  // Alpine ridge walls at the outer margins (12–22 m)
+  const outX = x < -390 ? -390 - x : x > 645 ? x - 645 : 0;
+  const outZ = z < -470 ? -470 - z : z > 600 ? z - 600 : 0;
+  const edgeDist = Math.max(0, outX, outZ);
+  if (edgeDist > 0) {
+    const rise = Math.min(1, edgeDist / 55);
+    const sr = rise * rise * (3 - 2 * rise);
+    const und =
+      Math.sin(x * 0.021) * Math.cos(z * 0.025) * 4.4 +
+      Math.sin(x * 0.052 + z * 0.043) * 2.0;
+    h += sr * (13.5 + Math.max(0, und));
+  }
+  return h;
+}
+
 export function terrainBedHeightAt(x: number, z: number): number {
   if (IS_DESERT_TERRAIN) return terrainBedHeightDesert(x, z);
+  if (IS_ALPINE_TERRAIN) return terrainBedHeightAlpine(x, z);
   let h = 0;
 
   // 1. North-West Canyon Climb

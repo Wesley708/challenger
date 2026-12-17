@@ -14,7 +14,7 @@
 // arc-length tables, waypoints, road grid and terrain functions in-place at module
 // load so every importer keeps sharing the same arrays/refs.
 
-export type MapId = 'coast' | 'desert';
+export type MapId = 'coast' | 'desert' | 'alpine';
 
 export interface Vec3 {
   x: number;
@@ -35,7 +35,7 @@ export interface MapBounds {
 }
 
 export interface MapWaterDef {
-  kind: 'bay' | 'oasis';
+  kind: 'bay' | 'oasis' | 'lake';
   x: number;
   z: number;
   width: number;
@@ -55,7 +55,7 @@ export interface MapDef {
   name: string;
   subtitle: string;
   description: string;
-  theme: 'coast' | 'desert';
+  theme: 'coast' | 'desert' | 'alpine';
   /** Catmull-Rom control points of the closed circuit (first point = start straight entry, heading +Z) */
   circuitPoints: Vec3[];
   /** Playable bounds (car clamp + menu previews) */
@@ -80,7 +80,7 @@ export interface MapDef {
 
 export const MAP_STORAGE_KEY = 'challenger_map_v1';
 export const DEFAULT_MAP_ID: MapId = 'coast';
-export const MAP_IDS: ReadonlyArray<MapId> = ['coast', 'desert'];
+export const MAP_IDS: ReadonlyArray<MapId> = ['coast', 'desert', 'alpine'];
 
 const COAST_CIRCUIT: MapCircuitPoint[] = [
   { x: 0, z: -135 },
@@ -150,6 +150,41 @@ const DESERT_CIRCUIT: MapCircuitPoint[] = [
   { x: 0, z: -225 },    // ~335 m final straight back to (0,-135)
 ];
 
+// "Pico Glacial" — 27 control points, ~3.64 km alpine winter circuit (clockwise, counter-clockwise?)
+// "Pico Glacial" — 27 control points, ~3.64 km alpine winter circuit (clockwise).
+// Shares the start/finish straight (x = 0, z -135..+155, heading +Z) with the other maps.
+// Features: double-apex sweeper T1, valley esses, mountain hairpin (Pico), fast S-bends descent,
+// SE sweeper, south esses, SW mountain hook and final sweeper onto the pit straight.
+const ALPINE_CIRCUIT: MapCircuitPoint[] = [
+  { x: 0, z: -135 },   // Reta de largada compartilhada (x = 0, z -135 -> +155, heading +Z)
+  { x: 0, z: 0 },
+  { x: 0, z: 155 },
+  { x: 38, z: 250 },   // T1 — sweeper direito de dupla ápice (subida do vale)
+  { x: 137, z: 328 },
+  { x: 216, z: 318 },
+  { x: 331, z: 400 },   // Esses do vale
+  { x: 463, z: 355 },
+  { x: 498, z: 379 },   // Entrada do hairpin de montanha
+  { x: 482, z: 524 },   // Hairpin do Pico (180° em volta do rochedo)
+  { x: 524, z: 558 },
+  { x: 603, z: 516 },
+  { x: 548, z: 232 },   // Descida leste — S-bends rápidos
+  { x: 594, z: 151 },
+  { x: 546, z: -20 },
+  { x: 579, z: -90 },
+  { x: 519, z: -245 },
+  { x: 505, z: -362 },   // T4 — sweeper sudeste
+  { x: 348, z: -431 },
+  { x: 219, z: -373 },   // Esses do sul
+  { x: 127, z: -403 },
+  { x: -29, z: -306 },   // Emenda técnica para a curva SW
+  { x: -224, z: -423 },   // SW — gancho de montanha
+  { x: -334, z: -363 },
+  { x: -352, z: -288 },
+  { x: -286, z: -212 },
+  { x: -35, z: -221 },   // Curva final para a reta de largada
+];
+
 export const MAPS: Record<MapId, MapDef> = {
   coast: {
     id: 'coast',
@@ -193,10 +228,32 @@ export const MAPS: Record<MapId, MapDef> = {
     ],
     ui: { accent: '#c2693f', accentSoft: '#e8b072', sky: '#f4b26d', chip: 'DESÉRTICO' },
   },
+  alpine: {
+    id: 'alpine',
+    name: 'Pico Glacial',
+    subtitle: 'Neve, lago congelado e chalés nos Alpes',
+    description:
+      'Um circuito alpino de inverno: picos glaciais cobertos de neve, lago congelado com patinação e chalés de telhado branco sob o alpenglow rosado. Esses de montanha, hairpins e sweepers gelados para ~3,5 km de adrenalina no frio.',
+    theme: 'alpine',
+    circuitPoints: ALPINE_CIRCUIT.map((p) => ({ x: p.x, y: 0, z: p.z })),
+    bounds: { minX: -360, maxX: 690, minZ: -540, maxZ: 630 },
+    minimap: {
+      minX: -295,
+      maxX: 625,
+      minZ: -485,
+      maxZ: 580,
+      bayPath: 'M 120 -260 Q 195 -300 270 -260 Q 305 -215 270 -170 Q 195 -130 120 -170 Q 85 -215 120 -260 Z',
+    },
+    hasBridge: false,
+    water: { kind: 'lake', x: 195, z: 215, width: 130, depth: 80 },
+    startBannerSubtitle: 'LARGADA · CIRCUITO 3.5 KM',
+    sectors: [],
+    ui: { accent: '#4a86b8', accentSoft: '#bfe0f5', sky: '#f2b6c4', chip: 'ALPINO' },
+  },
 };
 
 export function isValidMapId(value: unknown): value is MapId {
-  return value === 'coast' || value === 'desert';
+  return value === 'coast' || value === 'desert' || value === 'alpine';
 }
 
 function readOverride(): MapId | null {

@@ -18,6 +18,7 @@ import {
   Vector4,
   VertexData,
 } from '@babylonjs/core';
+import { getActiveMapId } from './mapDefs';
 
 export interface DayNightState {
   timeOfDay: number;
@@ -1125,6 +1126,64 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
   const moonElev = out.moonDir.y;
   const moonGlowFade = smoothstep01((moonElev + 0.15) / 0.07);
   out.moonGlowIntensity = (0.45 + out.nightFactor * 1.05) * moonGlowFade;
+
+  // Per-map atmosphere tint: "Pico Glacial" (alpine) gets a cleaner, more saturated crystal-blue
+  // sky by day and a rosy/lilac alpenglow at sunrise/sunset. Coast & desert keep the base keyframes.
+  if (getActiveMapId() === 'alpine') applyAlpineAtmosphereTint(out);
+}
+
+function tintColorMix(c: Color3, r: number, g: number, b: number, w: number): void {
+  if (w <= 0) return;
+  const k = Math.max(0, Math.min(1, w));
+  c.r = Math.max(0, Math.min(1, c.r + (r - c.r) * k));
+  c.g = Math.max(0, Math.min(1, c.g + (g - c.g) * k));
+  c.b = Math.max(0, Math.min(1, c.b + (b - c.b) * k));
+}
+
+function applyAlpineAtmosphereTint(out: DayNightState): void {
+  const sunElev = out.sunDir.y;
+  const night = out.nightFactor;
+  const sm = (t: number) => {
+    const c = t < 0 ? 0 : t > 1 ? 1 : t;
+    return c * c * (3 - 2 * c);
+  };
+  // crisp cold daylight (weak at dawn/dusk)
+  const dayW = sm((sunElev - 0.14) / 0.34) * (1 - night);
+  // low-sun alpenglow (peaks around sun elevation ~0.1, fades into twilight/night)
+  const lowSun = 1 - sm(Math.abs(sunElev - 0.1) / 0.3);
+  const sunsetW = lowSun * (1 - sm((night - 0.3) / 0.55));
+
+  if (dayW > 0.001) {
+    const w = dayW * 0.6;
+    tintColorMix(out.skyTop, 0.03, 0.21, 0.62, w);
+    tintColorMix(out.skyUpper, 0.06, 0.32, 0.78, w);
+    tintColorMix(out.skyMid, 0.18, 0.49, 0.88, w);
+    tintColorMix(out.skyHorizon, 0.62, 0.8, 0.94, w);
+    tintColorMix(out.skyBelow, 0.47, 0.66, 0.82, w);
+    tintColorMix(out.clearColor, 0.42, 0.66, 0.89, w);
+    tintColorMix(out.fogColor, 0.56, 0.72, 0.88, w);
+    tintColorMix(out.cloudDiffuse, 0.99, 0.995, 1.0, w * 0.8);
+    tintColorMix(out.mistBase, 0.38, 0.58, 0.78, w * 0.7);
+    tintColorMix(out.mistSun, 0.78, 0.87, 0.96, w * 0.7);
+    // thin crisp mountain air
+    out.fogDensity *= 1 - 0.16 * dayW;
+  }
+  if (sunsetW > 0.001) {
+    const w = sunsetW * 0.66;
+    // alpenglow: rose/peach horizon, rose-lilac mid sky, violet zenith
+    tintColorMix(out.skyTop, 0.16, 0.11, 0.34, w);
+    tintColorMix(out.skyUpper, 0.3, 0.18, 0.45, w);
+    tintColorMix(out.skyMid, 0.82, 0.4, 0.56, w);
+    tintColorMix(out.skyHorizon, 1.0, 0.68, 0.68, w);
+    tintColorMix(out.skyBelow, 0.9, 0.62, 0.68, w);
+    tintColorMix(out.clearColor, 0.88, 0.57, 0.66, w);
+    tintColorMix(out.fogColor, 0.82, 0.56, 0.66, w);
+    tintColorMix(out.cloudDiffuse, 1.0, 0.78, 0.82, w);
+    tintColorMix(out.cloudEmissive, 0.46, 0.27, 0.38, w);
+    tintColorMix(out.mistBase, 0.8, 0.56, 0.68, w);
+    tintColorMix(out.mistSun, 1.0, 0.74, 0.68, w);
+    tintColorMix(out.hemiDiffuse, 0.62, 0.46, 0.74, w * 0.35);
+  }
 }
 
 interface SkySceneLinks {

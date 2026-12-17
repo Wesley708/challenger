@@ -17,9 +17,15 @@ const APPLY_DELAY_MS = 850;
 /* --------------------------------------------------------------------------
    Chips de características (derivados do MapDef com base local por id)
    -------------------------------------------------------------------------- */
-const LOCAL_CHIPS: Record<MapId, string[]> = {
+const LOCAL_CHIPS: Partial<Record<MapId, string[]>> = {
   coast: ['Ponte arqueada', 'Serra e baía'],
   desert: ['Mesas vermelhas', 'Oásis', 'Paisagens por reta'],
+};
+
+const THEME_TAGS: Record<MapId, string> = {
+  coast: 'COSTEIRO',
+  desert: 'DESÉRTICO',
+  alpine: 'ALPINO',
 };
 
 function chipsFor(def: MapDef): string[] {
@@ -31,10 +37,19 @@ function chipsFor(def: MapDef): string[] {
   if (def.hasBridge) features.push('Ponte arqueada');
   if (def.water?.kind === 'oasis') features.push('Oásis');
   if (def.water?.kind === 'bay') features.push('Serra e baía');
-  const base = LOCAL_CHIPS[def.id]?.length ? LOCAL_CHIPS[def.id] : features;
+  if (def.theme === 'alpine') {
+    features.push('Neve e Gelo');
+    if (def.water?.kind === 'lake') features.push('Lago Congelado');
+    else if (/lago congelado/i.test(def.description)) features.push('Lago Congelado');
+    if (/telef[ée]rico|g[oô]ndola/i.test(def.description) || def.theme === 'alpine') {
+      features.push('Teleférico');
+    }
+    if (/chal[ée]s?/i.test(def.description)) features.push('Chalés');
+  }
+  const base = LOCAL_CHIPS[def.id]?.length ? LOCAL_CHIPS[def.id]! : features;
   const chips = [kmChip, ...base];
   // Remove duplicatas preservando a ordem
-  return chips.filter((chip, i) => chips.indexOf(chip) === i).slice(0, 4);
+  return chips.filter((chip, i) => chips.indexOf(chip) === i).slice(0, 5);
 }
 
 /* --------------------------------------------------------------------------
@@ -395,8 +410,235 @@ function DesertArt() {
   );
 }
 
+function SnowPine({ x, y, s = 1 }: { x: number; y: number; s?: number }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${s})`}>
+      <rect x="-1.6" y="-6" width="3.2" height="8" fill="#1a2a3a" />
+      <path d="M 0 -42 L 13 -18 L 7 -19 L 17 0 L -17 0 L -7 -19 L -13 -18 Z" fill="#14364d" />
+      <path
+        d="M 0 -42 L 8.5 -25 L 4 -26.5 L 0 -30 L -4 -26.5 L -8.5 -25 Z"
+        fill="#eef7ff"
+        opacity="0.92"
+      />
+      <path
+        d="M 0 -24 L 12 -4 L 5 -6 L 3 -2 L -3 -2 L -5 -6 L -12 -4 Z"
+        fill="#dcecfb"
+        opacity="0.55"
+      />
+    </g>
+  );
+}
+
+function AlpineArt() {
+  return (
+    <svg viewBox="0 0 400 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="chalpine-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#0d2140" />
+          <stop offset="30%" stopColor="#2f4f78" />
+          <stop offset="56%" stopColor="#7d7fa6" />
+          <stop offset="76%" stopColor="#d98ea0" />
+          <stop offset="100%" stopColor="#ffd7b5" />
+        </linearGradient>
+        <radialGradient id="chalpine-sun" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#fff6e6" />
+          <stop offset="48%" stopColor="#ffd0b0" />
+          <stop offset="100%" stopColor="#ff9f7a" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="chalpine-peak-lit" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f4faff" />
+          <stop offset="58%" stopColor="#cfe2f4" />
+          <stop offset="100%" stopColor="#9db9d8" />
+        </linearGradient>
+        <linearGradient id="chalpine-peak-shade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#b7cde5" />
+          <stop offset="55%" stopColor="#7f9bbb" />
+          <stop offset="100%" stopColor="#4f6a8b" />
+        </linearGradient>
+        <linearGradient id="chalpine-rock" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3d5677" />
+          <stop offset="100%" stopColor="#1b2e47" />
+        </linearGradient>
+        <linearGradient id="chalpine-ice" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#e2f4ff" />
+          <stop offset="42%" stopColor="#96c8e6" />
+          <stop offset="100%" stopColor="#3b6d96" />
+        </linearGradient>
+        <linearGradient id="chalpine-snow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#c2d8ee" />
+        </linearGradient>
+        <linearGradient id="chalpine-roof" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#d7e7f6" />
+        </linearGradient>
+        <radialGradient id="chalpine-window" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#ffe7ad" />
+          <stop offset="50%" stopColor="#ffbf5e" stopOpacity="0.85" />
+          <stop offset="100%" stopColor="#ff9d3c" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      {/* céu alpino: azul-gelo no topo, alpenglow rosado no horizonte */}
+      <rect width="400" height="180" fill="url(#chalpine-sky)" />
+      <circle cx="292" cy="94" r="64" fill="url(#chalpine-sun)" opacity="0.9" />
+      <circle cx="292" cy="94" r="20" fill="#fff1db" />
+
+      {/* cirros rosados */}
+      <path d="M 34 48 H 132" stroke="#f7c3c4" strokeOpacity="0.4" strokeWidth="2" strokeLinecap="round" />
+      <path d="M 196 36 H 252" stroke="#f7c3c4" strokeOpacity="0.28" strokeWidth="2" strokeLinecap="round" />
+      <path d="M 300 24 H 360" stroke="#f7c3c4" strokeOpacity="0.22" strokeWidth="2" strokeLinecap="round" />
+
+      {/* picos distantes */}
+      <path
+        d="M 0 124 L 34 88 L 58 102 L 96 66 L 128 98 L 172 78 L 212 112 L 262 84 L 312 114 L 358 92 L 400 112 L 400 142 L 0 142 Z"
+        fill="#6d84a4"
+        opacity="0.78"
+      />
+      <path
+        d="M 34 88 L 44 98 L 37 101 L 32 96 Z M 96 66 L 110 84 L 100 88 L 93 79 L 88 83 Z M 172 78 L 183 90 L 175 93 L 169 85 Z M 262 84 L 276 98 L 265 101 L 258 93 Z M 358 92 L 368 102 L 361 105 L 355 99 Z"
+        fill="#e3eefb"
+        opacity="0.85"
+      />
+
+      {/* pico principal — Pico Glacial */}
+      <path d="M 62 142 L 140 34 L 204 142 Z" fill="url(#chalpine-peak-lit)" />
+      <path d="M 140 34 L 204 142 L 128 142 L 140 96 Z" fill="url(#chalpine-peak-shade)" />
+      <path d="M 140 34 L 128 142 L 108 142 L 128 92 Z" fill="#e9f4ff" opacity="0.6" />
+      <path d="M 140 34 L 152 66 L 140 78 L 130 62 Z" fill="#ffffff" opacity="0.85" />
+      <path d="M 112 142 L 130 108 L 140 120 L 150 102 L 168 142 Z" fill="url(#chalpine-rock)" opacity="0.9" />
+      <path d="M 130 108 L 140 120 L 150 102" stroke="#cfe2f4" strokeOpacity="0.55" strokeWidth="1.4" fill="none" />
+
+      {/* pico secundário (direita) */}
+      <path d="M 196 142 L 252 56 L 304 142 Z" fill="#dcebfa" />
+      <path d="M 252 56 L 304 142 L 240 142 L 250 100 Z" fill="#8dabc9" />
+      <path d="M 252 56 L 260 78 L 250 86 L 242 74 Z" fill="#ffffff" opacity="0.8" />
+      <path d="M 244 142 L 252 118 L 262 128 L 270 112 L 282 142 Z" fill="url(#chalpine-rock)" opacity="0.82" />
+
+      {/* cumeeira nevada */}
+      <path
+        d="M 0 140 Q 52 128 104 136 Q 158 144 214 134 Q 270 124 330 136 Q 368 143 400 134 L 400 180 L 0 180 Z"
+        fill="url(#chalpine-snow)"
+      />
+
+      {/* lago congelado */}
+      <ellipse cx="262" cy="160" rx="92" ry="19" fill="url(#chalpine-ice)" />
+      <ellipse cx="262" cy="160" rx="92" ry="19" fill="none" stroke="#eaf7ff" strokeOpacity="0.55" strokeWidth="1.2" />
+      <path
+        d="M 202 155 L 238 160 L 224 164 M 252 150 L 286 158 L 306 155 M 268 168 L 302 162 M 232 170 L 258 172"
+        stroke="#ffffff"
+        strokeOpacity="0.45"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <path
+        d="M 286 146 Q 318 144 344 150"
+        stroke="#ffe1c4"
+        strokeOpacity="0.5"
+        strokeWidth="2"
+        strokeLinecap="round"
+        fill="none"
+      />
+
+      {/* teleférico */}
+      <path
+        d="M 20 120 Q 168 88 332 40"
+        stroke="#0d1a2c"
+        strokeWidth="1.7"
+        fill="none"
+        strokeLinecap="round"
+      />
+      <path d="M 20 123 Q 168 91 332 43" stroke="#0d1a2c" strokeOpacity="0.35" strokeWidth="1" fill="none" />
+      {/* cabine 1 */}
+      <g>
+        <line x1="118" y1="96" x2="118" y2="104" stroke="#0d1a2c" strokeWidth="1.4" />
+        <rect x="111" y="100" width="14" height="3" rx="1.5" fill="#0d1a2c" />
+        <rect x="109" y="103" width="18" height="13" rx="3.5" fill="#b23a3f" />
+        <rect x="109" y="112" width="18" height="4" rx="2" fill="#8f2a30" />
+        <rect x="112" y="106" width="12" height="5" rx="1.4" fill="#ffe3a6" />
+      </g>
+      {/* cabine 2 */}
+      <g>
+        <line x1="240" y1="64" x2="240" y2="72" stroke="#0d1a2c" strokeWidth="1.4" />
+        <rect x="233" y="68" width="14" height="3" rx="1.5" fill="#0d1a2c" />
+        <rect x="231" y="71" width="18" height="13" rx="3.5" fill="#24506b" />
+        <rect x="231" y="80" width="18" height="4" rx="2" fill="#183b52" />
+        <rect x="234" y="74" width="12" height="5" rx="1.4" fill="#ffe3a6" />
+      </g>
+
+      {/* chalé com janela quente */}
+      <g>
+        <circle cx="72" cy="158" r="19" fill="url(#chalpine-window)" opacity="0.85" />
+        <rect x="94" y="120" width="8" height="20" fill="#3b2a2b" />
+        <rect x="92.5" y="117.5" width="11" height="4.5" rx="1.5" fill="#f2f8ff" />
+        <path
+          d="M 100 114 Q 105 108 101 103 Q 108 107 104 113"
+          stroke="#d9e3ee"
+          strokeOpacity="0.45"
+          strokeWidth="2"
+          strokeLinecap="round"
+          fill="none"
+        />
+        <rect x="42" y="146" width="66" height="28" fill="#4a2f24" />
+        <rect x="42" y="146" width="16" height="28" fill="#38221b" />
+        <path d="M 34 148 L 75 126 L 116 148 Z" fill="url(#chalpine-roof)" />
+        <path
+          d="M 34 148 L 75 126 L 116 148 L 110 151 L 75 132 L 40 151 Z"
+          fill="#9fb9d5"
+          opacity="0.45"
+        />
+        <rect x="66" y="154" width="12" height="12" rx="1.5" fill="#ffd27a" />
+        <rect x="71.4" y="154" width="1.2" height="12" fill="#7a4a20" />
+        <rect x="66" y="159.4" width="12" height="1.2" fill="#7a4a20" />
+        <rect x="88" y="156" width="9" height="18" rx="1" fill="#2a1a15" />
+        <path d="M 44 174 H 108" stroke="#b9d2e8" strokeOpacity="0.5" strokeWidth="1.5" />
+      </g>
+
+      {/* pinheiros nevados */}
+      <SnowPine x={24} y={172} s={0.72} />
+      <SnowPine x={132} y={166} s={0.62} />
+      <SnowPine x={338} y={172} s={0.95} />
+      <SnowPine x={368} y={172} s={0.72} />
+      <SnowPine x={388} y={170} s={0.5} />
+
+      {/* neve acumulada na frente */}
+      <path
+        d="M 0 170 Q 70 160 150 168 Q 240 176 320 168 Q 366 163 400 168 L 400 180 L 0 180 Z"
+        fill="#ffffff"
+        opacity="0.9"
+      />
+      <path
+        d="M 0 175 Q 90 168 190 174 Q 300 180 400 172 L 400 180 L 0 180 Z"
+        fill="#a9c6e2"
+        opacity="0.45"
+      />
+
+      {/* flocos de neve */}
+      <g fill="#ffffff">
+        <circle cx="54" cy="34" r="1.4" opacity="0.8" />
+        <circle cx="88" cy="56" r="1" opacity="0.55" />
+        <circle cx="162" cy="26" r="1.2" opacity="0.65" />
+        <circle cx="206" cy="58" r="1.5" opacity="0.7" />
+        <circle cx="236" cy="28" r="1" opacity="0.5" />
+        <circle cx="272" cy="48" r="1.3" opacity="0.65" />
+        <circle cx="326" cy="28" r="1.1" opacity="0.55" />
+        <circle cx="350" cy="62" r="1.4" opacity="0.7" />
+        <circle cx="374" cy="82" r="1" opacity="0.5" />
+        <circle cx="18" cy="72" r="1.2" opacity="0.55" />
+        <circle cx="188" cy="96" r="1" opacity="0.45" />
+        <circle cx="316" cy="96" r="1.2" opacity="0.5" />
+        <circle cx="60" cy="96" r="1.1" opacity="0.45" />
+        <circle cx="288" cy="16" r="0.9" opacity="0.5" />
+      </g>
+    </svg>
+  );
+}
+
 function MapArt({ id }: { id: MapId }) {
-  return id === 'desert' ? <DesertArt /> : <CoastArt />;
+  if (id === 'alpine') return <AlpineArt />;
+  if (id === 'desert') return <DesertArt />;
+  return <CoastArt />;
 }
 
 /* --------------------------------------------------------------------------
@@ -463,7 +705,8 @@ export function CircuitsPanel({ onApplyingChange }: CircuitsPanelProps) {
             Circuitos <em>· {MAP_IDS.length} traçados</em>
           </h2>
           <p className="ch-panel-desc">
-            Escolha onde correr. Trocar de circuito salva a preferência e recarrega a pista e o cenário.
+            Escolha entre {MAP_IDS.length} circuitos onde correr. Trocar de circuito salva a preferência
+            e recarrega a pista e o cenário.
           </p>
         </div>
         <span className="ch-chip is-gold" title="Circuito ativo no jogo">
@@ -477,7 +720,7 @@ export function CircuitsPanel({ onApplyingChange }: CircuitsPanelProps) {
           if (!def) return null;
           const isActive = id === activeId;
           const chips = chipsFor(def);
-          const tag = def.ui?.chip ?? (def.theme === 'desert' ? 'DESÉRTICO' : 'COSTEIRO');
+          const tag = def.ui?.chip ?? THEME_TAGS[id] ?? 'CIRCUITO';
           const titleId = `ch-circuit-title-${id}`;
           const descId = `ch-circuit-desc-${id}`;
           const isApplyingThis = applying === id;

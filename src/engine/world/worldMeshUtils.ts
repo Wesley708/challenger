@@ -245,7 +245,7 @@ export function freezeStaticSubtree(
     let cur: BabylonNode | null = node;
     while (cur) {
       const n = (cur.name || '').toLowerCase();
-      if (n.startsWith('desertscenery')) return true;
+      if (n.startsWith('desertscenery') || n.startsWith('alpinescenery')) return true;
       cur = cur.parent as BabylonNode | null;
     }
     return false;

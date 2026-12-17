@@ -1,6 +1,13 @@
 import React from 'react';
 import { CircleHelp, Flag, Gauge, Map as MapIcon, Sparkles, Trophy, Users, Zap } from 'lucide-react';
+import { MAPS, MAP_IDS } from '../../engine/world/mapDefs';
 import { ControlsTable } from './ui';
+
+const CIRCUIT_NAMES = MAP_IDS.map((id) => MAPS[id]?.name).filter(Boolean);
+const CIRCUIT_LIST =
+  CIRCUIT_NAMES.length > 1
+    ? `${CIRCUIT_NAMES.slice(0, -1).join(', ')} e ${CIRCUIT_NAMES[CIRCUIT_NAMES.length - 1]}`
+    : (CIRCUIT_NAMES[0] ?? '');
 
 export function HowToPanel({ onPlay }: { onPlay: () => void }) {
   return (
@@ -92,7 +99,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
                 <MapIcon size={11} />
               </span>
               <span>
-                <b>Circuitos:</b> 2 traçados — Costa da Serra e Cânion Vermelho. Troque no painel{' '}
+                <b>Circuitos:</b> {MAP_IDS.length} traçados — {CIRCUIT_LIST}. Troque no painel{' '}
                 <b>Circuitos</b> do menu; a pista e o cenário recarregam ao aplicar.
               </span>
             </li>

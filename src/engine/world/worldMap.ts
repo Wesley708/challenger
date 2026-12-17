@@ -49,6 +49,12 @@ import {
   createDesertTerrainTexture,
 } from './desertTheme';
 import {
+  buildAlpineFlora,
+  createAlpineTerrainTexture,
+  createDummyAlpineWaterTextures,
+  createFrozenLakeTextures,
+} from './alpineTheme';
+import {
   clearCurbSurfaces,
   FINISH_T,
   getBridgeSpineSamples,
@@ -164,6 +170,9 @@ export function buildDrivingWorld(
   clearCurbSurfaces();
   const activeMap = getActiveMapDef();
   const isDesert = activeMap.theme === 'desert';
+  const isAlpine = activeMap.theme === 'alpine';
+  /** Coast-only features (bridge, piers, overlook, diner, pines) are skipped on desert/alpine. */
+  const isCoast = !isDesert && !isAlpine;
   /** Oasis (desert) / bay (coast) rectangle used for water + prop exclusion */
   const waterArea = activeMap.water;
   if (import.meta.env.DEV) {
@@ -228,10 +237,13 @@ export function buildDrivingWorld(
     colliderCount++;
   };
 
-  // Desert-only per-frame updaters (METADE B can push callbacks here during its integration hook).
-  const desertDynamicUpdaters: Array<(dt: number, elapsed: number) => void> = [];
+  // Per-frame dynamic-scenery updaters for the active themed map (desert: METADE B, alpine: ALPES-2).
+  // Both share the same WorldBuildResult.updateDesertScenery hook consumed by studioScene's loop.
+  const dynamicSceneryUpdaters: Array<(dt: number, elapsed: number) => void> = [];
+  const desertDynamicUpdaters = dynamicSceneryUpdaters;
+  const alpineDynamicUpdaters = dynamicSceneryUpdaters;
   const updateDesertScenery = (dt: number, elapsed: number) => {
-    for (let i = 0; i < desertDynamicUpdaters.length; i++) desertDynamicUpdaters[i](dt, elapsed);
+    for (let i = 0; i < dynamicSceneryUpdaters.length; i++) dynamicSceneryUpdaters[i](dt, elapsed);
   };
 
   // 1. Céu gradiente dinâmico Dia/Noite + estrelas noturnas + nuvens 3D facetadas + Sol e Lua low-poly
@@ -286,7 +298,7 @@ export function buildDrivingWorld(
     if (isOverBridgeDeck(px, pz)) return true;
     // Coastal arch bridge corridor & abutment slopes (coast only)
     if (
-      !isDesert &&
+      isCoast &&
       px > 498 - structMargin && px < 542 + structMargin && pz > -234 - structMargin && pz < -46 + structMargin
     ) {
       return true;
@@ -301,22 +313,22 @@ export function buildDrivingWorld(
     }
     // Serra do Canyon Overlook timber deck (240, 526), footprint 15.0 x 7.2 (coast only)
     if (
-      !isDesert &&
+      isCoast &&
       px > 232.0 - structMargin && px < 248.0 + structMargin && pz > 522.0 - structMargin && pz < 530.0 + structMargin
     ) {
       return true;
     }
     // Coastal Lighthouse headland base (585, -195) (coast only)
-    if (!isDesert && Math.hypot(px - 585, pz + 195) < 5.5 + structMargin) {
+    if (isCoast && Math.hypot(px - 585, pz + 195) < 5.5 + structMargin) {
       return true;
     }
-    if (isDesert) {
-      // Desert oasis (lake + palm shore) — keep props/vegetation off the water & shore ring
+    if (isDesert || isAlpine) {
+      // Lake shore exclusion (desert oasis / alpine frozen lake) — keep props & vegetation off water + shore ring
       const odx = (px - waterArea.x) / (waterArea.width * 0.5 + 7 + structMargin);
       const odz = (pz - waterArea.z) / (waterArea.depth * 0.5 + 7 + structMargin);
       if (odx * odx + odz * odz < 1) return true;
-      // Sandstone mesa enclosed by the hairpin (T4)
-      if (Math.hypot(px - 241, pz + 231) < 34 + structMargin) return true;
+      // Sandstone mesa enclosed by the desert hairpin (T4) — desert only
+      if (isDesert && Math.hypot(px - 241, pz + 231) < 34 + structMargin) return true;
     }
     return false;
   };
@@ -506,7 +518,9 @@ export function buildDrivingWorld(
 
   const grassTerrainTexture = isDesert
     ? createDesertTerrainTexture(scene, maxAniso)
-    : createGrassTerrainTexture();
+    : isAlpine
+      ? createAlpineTerrainTexture(scene, maxAniso)
+      : createGrassTerrainTexture();
   const terrainMat = new PBRMaterial('terrainMat', scene);
   terrainMat.wireframe = false;
   terrainMat.albedoColor = Color3.White();
@@ -653,13 +667,15 @@ export function buildDrivingWorld(
       },
     ];
 
-    const mtnLinFoothill = Color3.FromHexString('#4c5c34').toLinearSpace();
-    const mtnLinMeadowRock = Color3.FromHexString('#67614c').toLinearSpace();
-    const mtnLinMidRock = Color3.FromHexString('#695d62').toLinearSpace();
-    const mtnLinCliffSlate = Color3.FromHexString('#574e5e').toLinearSpace();
-    const mtnLinUpperCrag = Color3.FromHexString('#8b7a78').toLinearSpace();
-    const mtnLinSnowDust = Color3.FromHexString('#bda9a2').toLinearSpace();
-    const mtnLinSnowCap = Color3.FromHexString('#ecddd1').toLinearSpace();
+    // Coast: mossy green foothills + warm dusk rock with a soft snow cap.
+    // Alpine ("Pico Glacial"): frosty blue-slate rock, icy foothills and generous snow.
+    const mtnLinFoothill = Color3.FromHexString(isAlpine ? '#8fa4ba' : '#4c5c34').toLinearSpace();
+    const mtnLinMeadowRock = Color3.FromHexString(isAlpine ? '#6f8096' : '#67614c').toLinearSpace();
+    const mtnLinMidRock = Color3.FromHexString(isAlpine ? '#586a82' : '#695d62').toLinearSpace();
+    const mtnLinCliffSlate = Color3.FromHexString(isAlpine ? '#3b4a60' : '#574e5e').toLinearSpace();
+    const mtnLinUpperCrag = Color3.FromHexString(isAlpine ? '#9fb2c8' : '#8b7a78').toLinearSpace();
+    const mtnLinSnowDust = Color3.FromHexString(isAlpine ? '#d3e3f2' : '#bda9a2').toLinearSpace();
+    const mtnLinSnowCap = Color3.FromHexString(isAlpine ? '#f4f9fe' : '#ecddd1').toLinearSpace();
 
     const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
       const spanX = 468;
@@ -816,12 +832,17 @@ export function buildDrivingWorld(
         mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
         mixColor(cTmp, cRock, cliffBlend, cTmp);
 
-        // Gentle alpine summit snow cap along high ridge crests & non-vertical summit facets
-        const snowScore = hRatio - steepness * 0.26 + facetJitter * 0.045;
-        if (snowScore > 0.63) {
-          mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - 0.63) / 0.10), cTmp);
-        } else if (snowScore > 0.54) {
-          mixColor(cTmp, mtnLinSnowDust, ((snowScore - 0.54) / 0.09) * 0.65, cTmp);
+        // Snow caps. Coast: gentle dusting on the highest crests. Alpine: thick snowline covering
+        // the upper slopes and most non-vertical faces (buttresses & gullies stay slate rock).
+        const snowScore = isAlpine
+          ? hRatio * 1.12 - steepness * 0.36 + facetJitter * 0.055
+          : hRatio - steepness * 0.26 + facetJitter * 0.045;
+        const snowFull = isAlpine ? 0.44 : 0.63;
+        const snowDust = isAlpine ? 0.34 : 0.54;
+        if (snowScore > snowFull) {
+          mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - snowFull) / (isAlpine ? 0.07 : 0.10)), cTmp);
+        } else if (snowScore > snowDust) {
+          mixColor(cTmp, mtnLinSnowDust, ((snowScore - snowDust) / (snowFull - snowDust)) * (isAlpine ? 0.85 : 0.65), cTmp);
         }
 
         const facetScale = 1 + facetJitter * 0.07;
@@ -896,12 +917,13 @@ export function buildDrivingWorld(
           : tier === 1
             ? 1.06 + (i % 4) * 0.07
             : 1.32 + (i % 3) * 0.10;
+      const alpineHBoost = isAlpine ? 1.14 : 1;
       const hScale =
-        tier === 0
+        (tier === 0
           ? 0.78 + ((i * 7) % 5) * 0.05
           : tier === 1
             ? 0.98 + ((i * 7) % 5) * 0.06
-            : 1.18 + ((i * 5) % 4) * 0.07;
+            : 1.18 + ((i * 5) % 4) * 0.07) * alpineHBoost;
       let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
       let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
       let mx = 165 + Math.cos(ang) * radX;
@@ -918,8 +940,13 @@ export function buildDrivingWorld(
       }
 
       const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
-      const color: [number, number, number] =
-        tier === 2
+      const color: [number, number, number] = isAlpine
+        ? tier === 2
+          ? [0.80 + sunFacing * 0.10, 0.88 + sunFacing * 0.08, 1.00]
+          : tier === 1
+            ? [0.88 + sunFacing * 0.09, 0.94 + sunFacing * 0.07, 1.00]
+            : [0.94 + sunFacing * 0.07, 0.98 + sunFacing * 0.06, 1.02]
+        : tier === 2
           ? [0.90 + sunFacing * 0.08, 0.74 + sunFacing * 0.06, 0.76]
           : tier === 1
             ? [0.95 + sunFacing * 0.07, 0.84 + sunFacing * 0.06, 0.82]
@@ -944,8 +971,8 @@ export function buildDrivingWorld(
 
   // 2c. Layered Airy Valley Atmospheric Mist Rings nestled between mountain tiers
   const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: 0.09, warmBias: isDesert ? 0.3 : 0.06, phase: 0.4 },
-    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: 0.14, warmBias: isDesert ? 0.42 : 0.11, phase: 2.8 },
+    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: isAlpine ? 0.07 : 0.09, warmBias: isDesert ? 0.3 : isAlpine ? 0.0 : 0.06, phase: 0.4 },
+    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: isAlpine ? 0.1 : 0.14, warmBias: isDesert ? 0.42 : isAlpine ? 0.02 : 0.11, phase: 2.8 },
   ];
   const hazeMats: ShaderMaterial[] = [];
   for (const spec of hazeLayerSpecs) {
@@ -976,12 +1003,14 @@ export function buildDrivingWorld(
 
   // 3. Stylized Low-Poly Flat-Shaded Water with Faceted Wave Geometry & Caustic Sparkle
   //    coast: the coastal bay channel under the arch bridge — desert: the infield oasis lake
-  const waterTex = createWaterTexture(scene, maxAniso);
-  const waterBumpTex = createWaterBumpTexture(scene, maxAniso);
-  const waterCols = isDesert ? (isMobile ? 17 : 26) : isMobile ? 28 : 42;
-  const waterRows = isDesert ? (isMobile ? 12 : 17) : isMobile ? 18 : 26;
-  const waterW = isDesert ? waterArea.width : 380;
-  const waterD = isDesert ? waterArea.depth : 225;
+  const alpineIceTextures = isAlpine ? createFrozenLakeTextures(scene, maxAniso) : null;
+  const alpineDummyWater = isAlpine ? createDummyAlpineWaterTextures(scene) : null;
+  const waterTex = alpineDummyWater ? alpineDummyWater.waterTex : createWaterTexture(scene, maxAniso);
+  const waterBumpTex = alpineDummyWater ? alpineDummyWater.waterBumpTex : createWaterBumpTexture(scene, maxAniso);
+  const waterCols = isAlpine ? (isMobile ? 14 : 20) : isDesert ? (isMobile ? 17 : 26) : isMobile ? 28 : 42;
+  const waterRows = isAlpine ? (isMobile ? 10 : 14) : isDesert ? (isMobile ? 12 : 17) : isMobile ? 18 : 26;
+  const waterW = isDesert || isAlpine ? waterArea.width : 380;
+  const waterD = isDesert || isAlpine ? waterArea.depth : 225;
   const wPos: number[] = [];
   const wUvs: number[] = [];
   const wIdx: number[] = [];
@@ -995,9 +1024,13 @@ export function buildDrivingWorld(
       const jz = isBorder ? 0 : (Math.cos(ix * 31.7 + iz * 13.9) * 0.32 * waterD) / waterRows;
       const wx = (ux - 0.5) * waterW + jx;
       const wz = (vz - 0.5) * waterD + jz;
-      const wy = isBorder
-        ? 0
-        : Math.sin(wx * 0.14 + wz * 0.09) * 0.075 + Math.cos(wx * 0.23 - wz * 0.17) * 0.055;
+      const wy = isAlpine
+        ? isBorder
+          ? 0
+          : Math.sin(wx * 0.1 + wz * 0.07) * 0.03 + Math.cos(wx * 0.17 - wz * 0.12) * 0.022
+        : isBorder
+          ? 0
+          : Math.sin(wx * 0.14 + wz * 0.09) * 0.075 + Math.cos(wx * 0.23 - wz * 0.17) * 0.055;
       wPos.push(wx, wy, wz);
       wUvs.push(ux, vz);
     }
@@ -1029,17 +1062,27 @@ export function buildDrivingWorld(
   waterMesh.disableEdgesRendering();
 
   waterMesh.parent = worldRoot;
-  waterMesh.position.set(isDesert ? waterArea.x : 520, WATER_LEVEL, isDesert ? waterArea.z : -140);
+  waterMesh.position.set(
+    isDesert || isAlpine ? waterArea.x : 520,
+    WATER_LEVEL,
+    isDesert || isAlpine ? waterArea.z : -140,
+  );
   const waterMat = new PBRMaterial('waterMat', scene);
   waterMat.wireframe = false;
-  waterMat.albedoTexture = waterTex;
-  waterMat.bumpTexture = waterBumpTex;
-  waterMat.bumpTexture.level = 0.72;
-  waterMat.albedoColor = Color3.FromHexString(isDesert ? '#6ea894' : '#95b9c7');
-  waterMat.roughness = 0.24;
-  waterMat.metallic = 0.12;
-  waterMat.specularIntensity = 0.75;
-  waterMat.environmentIntensity = 0.45;
+  waterMat.albedoTexture = alpineIceTextures ? alpineIceTextures.albedo : waterTex;
+  waterMat.bumpTexture = alpineIceTextures ? alpineIceTextures.bump : waterBumpTex;
+  waterMat.bumpTexture.level = isAlpine ? 0.35 : 0.72;
+  waterMat.albedoColor = Color3.FromHexString(isAlpine ? '#ffffff' : isDesert ? '#6ea894' : '#95b9c7');
+  waterMat.roughness = isAlpine ? 0.2 : 0.24;
+  waterMat.metallic = isAlpine ? 0.08 : 0.12;
+  waterMat.specularIntensity = isAlpine ? 0.9 : 0.75;
+  waterMat.environmentIntensity = isAlpine ? 0.6 : 0.45;
+  if (isAlpine) {
+    // glossy wind-polished ice: thin clear-coat sheen instead of animated water
+    waterMat.clearCoat.isEnabled = true;
+    waterMat.clearCoat.intensity = 0.55;
+    waterMat.clearCoat.roughness = 0.16;
+  }
   waterMesh.material = waterMat;
   waterMesh.receiveShadows = false;
 
@@ -1687,7 +1730,7 @@ export function buildDrivingWorld(
 
   // Shared high-detail architectural materials
   const concreteMat = new PBRMaterial('concreteMat', scene);
-  concreteMat.albedoColor = Color3.FromHexString('#4b5563');
+  concreteMat.albedoColor = Color3.FromHexString(isAlpine ? '#586780' : '#4b5563');
   concreteMat.roughness = 0.78;
   concreteMat.metallic = 0.12;
 
@@ -2693,8 +2736,8 @@ export function buildDrivingWorld(
 
   buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', activeMap.startBannerSubtitle, '#7f1d1d', true);
   const northBridgeSample = spine.length > 0 ? spine[spine.length - 1] : null;
-  if (isDesert) {
-    // Desert sector gantries are defined by lap progress in mapDefs.ts (coast uses landmark poses below)
+  if (activeMap.sectors.length > 0) {
+    // Sector gantries are defined by lap progress in mapDefs.ts (desert & alpine; coast uses landmark poses below)
     activeMap.sectors.forEach((sec, idx) => {
       const t = (FINISH_T + sec.progress) % 1;
       const pt = getCurvePointAt(t);
@@ -3426,7 +3469,9 @@ export function buildDrivingWorld(
       scale: new Vector3(bsc * 1.32, bsc * 1.08, bsc * 1.18),
       color: isDesert
         ? [1.0 + (oAttempt % 4) * 0.02, 0.7 + (oAttempt % 3) * 0.035, 0.52 + (oAttempt % 5) * 0.028]
-        : [0.90 + (oAttempt % 4) * 0.035, 0.90 + (oAttempt % 3) * 0.03, 0.91 + (oAttempt % 5) * 0.02],
+        : isAlpine
+          ? [0.72 + (oAttempt % 4) * 0.03, 0.80 + (oAttempt % 3) * 0.03, 0.94 + (oAttempt % 5) * 0.02]
+          : [0.90 + (oAttempt % 4) * 0.035, 0.90 + (oAttempt % 3) * 0.03, 0.91 + (oAttempt % 5) * 0.02],
     });
     if (distToRoadFast(bx, bz) < 42) {
       addCylCol(`outcropCol_${oAttempt}`, bx, by + 1.2 * bsc, bz, 1.8 * bsc, 2.8 * bsc);
@@ -3440,8 +3485,20 @@ export function buildDrivingWorld(
 
   // 12. ThinInstanced Low-Poly Pine & Broadleaf Forests generated via Blender CLI
   const barkTex = createPineBarkTextures(scene, maxAniso);
-  // Coast-only forests: the desert replaces pines/broadleaf groves with saguaros, agaves & dry moitas.
-  if (!isDesert) {
+  // Coast: pine/broadleaf GLB forests. Alpine: procedural snow pines + snowy boulders (alpineTheme.ts).
+  // Desert: saguaros, agaves & dry moitas (desertTheme.ts).
+  if (isAlpine) {
+    buildAlpineFlora({
+      scene,
+      worldRoot,
+      isMobile,
+      terrainSurfaceHeightAt,
+      distToRoadFast,
+      isRestrictedPropZone,
+      addCylCol,
+      lake: waterArea,
+    });
+  } else if (!isDesert) {
     const treeCount = isMobile ? 420 : 720;
 
     const pineTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
@@ -3555,7 +3612,8 @@ export function buildDrivingWorld(
     );
   }
 
-  // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds
+  // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds (coast + desert oasis; none in alpine)
+  if (!isAlpine) {
   const palmTrunkMesh = MeshBuilder.CreateCylinder(
     'palmTrunks',
     { diameterTop: 0.26, diameterBottom: 0.54, height: 7.0, tessellation: 8 },
@@ -3650,6 +3708,7 @@ export function buildDrivingWorld(
   palmCrownMesh.parent = worldRoot;
   palmCrownMesh.receiveShadows = false;
   applyThinInstances(palmCrownMesh, palmCrownInst, true);
+  }
 
   // 13. Full-Circuit Formula 1 Perimeter Containment Barriers, Catch-Fencing & Corner Chevrons
   // Placed outside the gravel + grass runoff (~6.5m beyond asphalt edge) on BOTH sides of the entire circuit
@@ -4187,6 +4246,8 @@ export function buildDrivingWorld(
   destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
 
   // 15. Streamlined 1970 Art-Deco "HEMI 426 DINER" & Vintage Gas Pumps (-22, z=-78)
+  // Removed on alpine ("Pico Glacial"); kept on coast and desert.
+  if (!isAlpine) {
   const diner = new TransformNode('DinerStop', scene);
   diner.parent = worldRoot;
   const dinerY = groundHeightAt(-22, -78);
@@ -4300,9 +4361,11 @@ export function buildDrivingWorld(
   dinerSignBack.position.set(0, 5.2, 2.4);
   dinerSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
   dinerSignBack.material = dinerSignMat;
+  }
 
-  // Coast-only landmarks: summit overlook + bay pier/boat/lighthouse (desert has its own landmarks in desertScenery.ts)
-  if (!isDesert) {
+  // Coast-only landmarks: summit overlook + bay pier/boat/lighthouse
+  // (desert has its own landmarks in desertTheme/desert; alpine scenery comes from ALPES-2)
+  if (isCoast) {
     // 16. Serra do Canyon Summit Overlook Timber Deck (x=240, z=526)
     const overlook = new TransformNode('OverlookDeck', scene);
     overlook.parent = worldRoot;
@@ -4523,7 +4586,9 @@ export function buildDrivingWorld(
       scale: new Vector3(bs * 1.15, bs * 0.86, bs),
       color: isDesert
         ? [1.0 + (bAttempt % 5) * 0.03, 0.7 + (bAttempt % 4) * 0.035, 0.52 + (bAttempt % 6) * 0.03]
-        : [0.88 + (bAttempt % 5) * 0.03, 0.89 + (bAttempt % 4) * 0.03, 0.90 + (bAttempt % 6) * 0.025],
+        : isAlpine
+          ? [0.70 + (bAttempt % 5) * 0.03, 0.78 + (bAttempt % 4) * 0.03, 0.92 + (bAttempt % 6) * 0.025]
+          : [0.88 + (bAttempt % 5) * 0.03, 0.89 + (bAttempt % 4) * 0.03, 0.90 + (bAttempt % 6) * 0.025],
     });
     addCylCol(`boulderCol_${bAttempt}`, bx, by + 0.6, bz, 1.05 * bs, 1.6);
   }
@@ -4549,7 +4614,9 @@ export function buildDrivingWorld(
         scale: new Vector3(bs * 1.25, bs * 0.90, bs * 1.05),
         color: isDesert
           ? [1.0 + (i % 4) * 0.035, 0.71 + (i % 5) * 0.035, 0.53 + (i % 3) * 0.03]
-          : [0.88 + (i % 4) * 0.035, 0.89 + (i % 5) * 0.03, 0.90 + (i % 3) * 0.03],
+          : isAlpine
+            ? [0.70 + (i % 4) * 0.035, 0.78 + (i % 5) * 0.03, 0.92 + (i % 3) * 0.03]
+            : [0.88 + (i % 4) * 0.035, 0.89 + (i % 5) * 0.03, 0.90 + (i % 3) * 0.03],
       });
       addCylCol(`roadsideBoulderCol_${i}`, bx, by + 0.5, bz, 0.95 * bs, 1.4);
     }
@@ -4562,7 +4629,7 @@ export function buildDrivingWorld(
 
   const shrubInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let sAttempt = 0;
-  const maxShrubs = isDesert ? (isMobile ? 160 : 250) : isMobile ? 280 : 480;
+  const maxShrubs = isDesert ? (isMobile ? 160 : 250) : isAlpine ? (isMobile ? 70 : 130) : isMobile ? 280 : 480;
 
   for (let z = -120; z <= 210; z += 15.0) {
     const sz = z + ((sAttempt * 5) % 9) - 4.5;
@@ -4576,7 +4643,9 @@ export function buildDrivingWorld(
         scale: new Vector3(ss * 1.08, ss * 0.92, ss * 1.08),
         color: isDesert
           ? [1.02 + (sAttempt % 5) * 0.04, 0.86 + (sAttempt % 4) * 0.04, 0.58 + (sAttempt % 3) * 0.04]
-          : [0.88 + (sAttempt % 5) * 0.04, 0.92 + (sAttempt % 4) * 0.035, 0.84 + (sAttempt % 3) * 0.04],
+          : isAlpine
+            ? [0.66 + (sAttempt % 5) * 0.04, 0.64 + (sAttempt % 4) * 0.035, 0.56 + (sAttempt % 3) * 0.04]
+            : [0.88 + (sAttempt % 5) * 0.04, 0.92 + (sAttempt % 4) * 0.035, 0.84 + (sAttempt % 3) * 0.04],
       });
     }
     sAttempt++;
@@ -4598,11 +4667,13 @@ export function buildDrivingWorld(
       scale: new Vector3(ss * 1.08, ss * 0.90, ss * 1.08),
       color: isDesert
         ? [1.0 + (sAttempt % 6) * 0.035, 0.84 + (sAttempt % 5) * 0.04, 0.56 + (sAttempt % 4) * 0.04]
-        : [0.86 + (sAttempt % 6) * 0.035, 0.90 + (sAttempt % 5) * 0.035, 0.82 + (sAttempt % 4) * 0.04],
+        : isAlpine
+          ? [0.64 + (sAttempt % 6) * 0.035, 0.62 + (sAttempt % 5) * 0.035, 0.55 + (sAttempt % 4) * 0.04]
+          : [0.86 + (sAttempt % 6) * 0.035, 0.90 + (sAttempt % 5) * 0.035, 0.82 + (sAttempt % 4) * 0.04],
     });
   }
 
-  for (let i = 0; i < (isDesert ? 80 : 140); i++) {
+  for (let i = 0; i < (isDesert ? 80 : isAlpine ? 50 : 140); i++) {
     const t = (i * 0.0071 + 0.015) % 1;
     const p = getCurvePointAt(t);
     const tan = getCurveTangentAt(t);
@@ -4623,7 +4694,9 @@ export function buildDrivingWorld(
         scale: new Vector3(ss * 1.06, ss * 0.88, ss * 1.06),
         color: isDesert
           ? [1.0 + (i % 5) * 0.04, 0.85 + (i % 4) * 0.04, 0.58 + (i % 3) * 0.035]
-          : [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
+          : isAlpine
+            ? [0.64 + (i % 5) * 0.035, 0.62 + (i % 4) * 0.03, 0.55 + (i % 3) * 0.04]
+            : [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
       });
     }
   }
@@ -4711,8 +4784,8 @@ export function buildDrivingWorld(
 
   // Foliage palette (sRGB): base deep green from the pine/grass set, tip sunlit grass green
   // Desert: dry straw/olive tufts (#7a6a35 → #cdb46a); coast keeps the lush green palette
-  const grassClumpBase = grassSrgbToLinear(isDesert ? '#7a6a35' : '#43743a');
-  const grassClumpTip = grassSrgbToLinear(isDesert ? '#cdb46a' : '#8bc157');
+  const grassClumpBase = grassSrgbToLinear(isDesert ? '#7a6a35' : isAlpine ? '#6d6a52' : '#43743a');
+  const grassClumpTip = grassSrgbToLinear(isDesert ? '#cdb46a' : isAlpine ? '#c2bda0' : '#8bc157');
 
   const buildGrassMoitaMesh = (
     name: string,
@@ -4842,7 +4915,7 @@ export function buildDrivingWorld(
   ];
 
   // 1) Roadside verge (between the paved runoff and the corridor edge): dense moitas
-  const vergeMoitaCount = isDesert ? (isMobile ? 220 : 560) : isMobile ? 640 : 1700;
+  const vergeMoitaCount = isDesert ? (isMobile ? 220 : 560) : isAlpine ? (isMobile ? 90 : 260) : isMobile ? 640 : 1700;
   for (let i = 0; i < vergeMoitaCount; i++) {
     const t = (i / vergeMoitaCount + (grassHash(i, 3) - 0.5) * 0.0009 + 1) % 1;
     const p = getCurvePointAt(t);
@@ -4862,7 +4935,7 @@ export function buildDrivingWorld(
   }
 
   // 2) Embankment band either side of the road (between corridor edge and the open terrain)
-  const bankMoitaCount = isDesert ? (isMobile ? 200 : 520) : isMobile ? 640 : 1600;
+  const bankMoitaCount = isDesert ? (isMobile ? 200 : 520) : isAlpine ? (isMobile ? 70 : 200) : isMobile ? 640 : 1600;
   for (let i = 0; i < bankMoitaCount; i++) {
     const t = (i / bankMoitaCount + (grassHash(i, 37) - 0.5) * 0.0012 + 1) % 1;
     const p = getCurvePointAt(t);
@@ -4882,7 +4955,7 @@ export function buildDrivingWorld(
   }
 
   // 3) Open fields: patchy moitas clustered by a low-frequency field, clean lawn between patches
-  const meadowMoitaCount = isDesert ? (isMobile ? 110 : 260) : isMobile ? 320 : 780;
+  const meadowMoitaCount = isDesert ? (isMobile ? 110 : 260) : isAlpine ? (isMobile ? 40 : 110) : isMobile ? 320 : 780;
   for (let m = 0; m < meadowMoitaCount; m++) {
     const ang = m * 2.39996 + 1.2;
     const rad = 30 + ((m * 37) % 515);
@@ -4952,7 +5025,7 @@ export function buildDrivingWorld(
 
   const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
   pebbleMat.wireframe = false;
-  pebbleMat.albedoColor = Color3.FromHexString(isDesert ? '#b3714f' : '#8b939d').toLinearSpace();
+  pebbleMat.albedoColor = Color3.FromHexString(isDesert ? '#b3714f' : isAlpine ? '#9aa7b8' : '#8b939d').toLinearSpace();
   pebbleMat.roughness = 0.92;
   pebbleMat.metallic = 0.0;
   pebbleMat.environmentIntensity = 0.4;
@@ -5031,6 +5104,25 @@ export function buildDrivingWorld(
       shadowCasters.push(desertScenery.shadowCasters[i]);
     }
     desertDynamicUpdaters.push(desertScenery.update);
+  }
+
+  if (isAlpine) {
+    // ─────────────────────────────────────────────────────────────────────────
+    // INTEGRAÇÃO ALPES-2 — cenário/paisagens do "Pico Glacial" (src/engine/world/alpine/):
+    // chalés com janelas quentes, teleférico, lago congelado detalhado (patinação, trenó,
+    // bancos de neve), neve caindo, bonecos de neve, placas, etc.
+    // Contrato: buildAlpineScenery(scene, worldRoot, { shadowGenerator, isMobile })
+    //   → { shadowCasters: Mesh[]; update(dt, elapsed): void }
+    // Subárvore raiz: 'alpineSceneryRoot' (prefixo 'alpinescenery' é ignorado pelo freezeStaticSubtree).
+    // Sombras: empurrar para `shadowCasters` ou usar registerShadowZone(x, z, raio, [meshes], true).
+    // Animação: alpineDynamicUpdaters.push(scenery.update) → WorldBuildResult.updateDesertScenery(dt, elapsed)
+    // (chamado no loop do studioScene).
+    // Contexto disponível aqui: scene, worldRoot, isMobile, shadowGenerator, shadowCasters,
+    // waterArea (lago congelado 130x80 em (240,70)), terrainSurfaceHeightAt(x,z), distToRoadFast(x,z),
+    // distToRoadExact(x,z), isRestrictedPropZone(x,z,clearance,margin), addBoxCol, addCylCol,
+    // registerShadowZone, getCurvePointAt/getCurveTangentAt, FINISH_T.
+    // Obs.: ALPES-1 NÃO importa './alpine' aqui — a costura final é da coordenação.
+    // ─────────────────────────────────────────────────────────────────────────
   }
 
   // 19. Roadside Delineators (Flexible white highway guide posts with amber reflectors)
