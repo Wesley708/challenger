@@ -1,8 +1,12 @@
 node_modules/
 build/
 dist/
+dist_portico/
+scratch/
 coverage/
 .DS_Store
 *.log
+*.blend1
+__pycache__/
 .env*
 !.env.example

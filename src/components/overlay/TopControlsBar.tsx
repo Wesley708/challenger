@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Car,
   ChevronLeft,
   ChevronRight,
   Maximize,
   Minimize,
+  Monitor,
   Moon,
   Pause,
   Play,
@@ -17,6 +18,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { CAR_SPECS, type CarModelId } from '../../engine/vehicles/carMechanics';
+import {
+  GRAPHICS_QUALITY_OPTIONS,
+  GRAPHICS_QUALITY_PRESETS,
+  type GraphicsQualityId,
+  type ResolvedGraphicsQuality,
+} from '../../engine/scene/graphicsQuality';
 
 export interface TopControlsBarProps {
   compactHud: boolean;
@@ -46,9 +53,14 @@ export interface TopControlsBarProps {
   onTogglePause: () => void;
   showFps: boolean;
   fps: number;
+  graphicsQuality: GraphicsQualityId;
+  resolvedGraphicsQuality: ResolvedGraphicsQuality | null;
+  graphicsOpen: boolean;
+  onToggleGraphics: () => void;
+  onChangeGraphicsQuality: (quality: GraphicsQualityId) => void;
 }
 
-export function TopControlsBar({
+export const TopControlsBar = React.memo(function TopControlsBar({
   compactHud,
   currentTime,
   timePickerOpen,
@@ -76,9 +88,57 @@ export function TopControlsBar({
   onTogglePause,
   showFps,
   fps,
+  graphicsQuality,
+  resolvedGraphicsQuality,
+  graphicsOpen,
+  onToggleGraphics,
+  onChangeGraphicsQuality,
 }: TopControlsBarProps) {
   const { timeStr, isNight } = formatTimeOfDay(currentTime);
   const spec = CAR_SPECS[selectedCarId];
+  const resolvedId: ResolvedGraphicsQuality =
+    resolvedGraphicsQuality ?? (graphicsQuality === 'auto' ? 'high' : graphicsQuality);
+  const activePresetLabel = GRAPHICS_QUALITY_PRESETS[resolvedId].shortLabel;
+  const activePresetFullLabel = GRAPHICS_QUALITY_PRESETS[resolvedId].label;
+  const graphicsButtonText =
+    graphicsQuality === 'auto' ? `AUTO·${activePresetLabel}` : activePresetLabel;
+  const graphicsButtonFullText =
+    graphicsQuality === 'auto'
+      ? `Automático (${activePresetFullLabel})`
+      : GRAPHICS_QUALITY_PRESETS[resolvedId].label;
+
+  const timeWrapRef = useRef<HTMLDivElement | null>(null);
+  const graphicsWrapRef = useRef<HTMLDivElement | null>(null);
+
+  // Fecha os popovers ao clicar/tocar fora deles (o painel de pausa e o canvas ficam limpos).
+  useEffect(() => {
+    if (!timePickerOpen && !graphicsOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (timePickerOpen && timeWrapRef.current && !timeWrapRef.current.contains(target)) {
+        onToggleTimePicker();
+      }
+      if (graphicsOpen && graphicsWrapRef.current && !graphicsWrapRef.current.contains(target)) {
+        onToggleGraphics();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [timePickerOpen, graphicsOpen, onToggleTimePicker, onToggleGraphics]);
+
+  // Esc fecha o popover de horário sem pausar a corrida (mesmo comportamento do popover de gráficos).
+  useEffect(() => {
+    if (!timePickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' && e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onToggleTimePicker();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [timePickerOpen, onToggleTimePicker]);
 
   return (
     <div
@@ -86,26 +146,50 @@ export function TopControlsBar({
         compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
       }`}
     >
-      <div className={`flex items-center ${compactHud ? 'gap-1.5' : 'gap-2.5 sm:gap-3'}`}>
+      <div className={`flex items-center ${compactHud ? 'gap-1' : 'gap-2.5 sm:gap-3'}`}>
         {/* Time of Day Button & Popover */}
-        <div className="relative">
+        <div ref={timeWrapRef} className="relative shrink-0">
           <button
             type="button"
             onClick={onToggleTimePicker}
-            aria-label="Ajustar horário do dia"
-            title="Horário do dia (Q / E)"
-            className="h-11 sm:h-12 px-3.5 rounded-2xl border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center gap-2 text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer"
+            aria-label={`Horário do dia: ${timeStr} — ajustar (Q / E)`}
+            aria-haspopup="dialog"
+            aria-expanded={timePickerOpen}
+            title={`Horário do dia: ${timeStr} (Q / E)`}
+            className={`${
+              compactHud
+                ? 'h-9 px-2.5 rounded-xl gap-1.5'
+                : 'h-11 sm:h-12 px-3.5 gap-2 rounded-2xl'
+            } border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer ${
+              timePickerOpen ? 'bg-[#1e293b]/80 border-amber-300/70' : ''
+            }`}
           >
             {isNight ? (
-              <Moon className="w-4 h-4 text-sky-300" strokeWidth={2.2} />
+              <Moon
+                className={`${compactHud ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-sky-300`}
+                strokeWidth={2.2}
+              />
             ) : (
-              <Sun className="w-4 h-4 text-amber-400" strokeWidth={2.2} />
+              <Sun
+                className={`${compactHud ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-amber-400`}
+                strokeWidth={2.2}
+              />
             )}
-            <span className="font-display text-xs sm:text-sm font-bold tracking-wider">{timeStr}</span>
+            <span
+              className={`font-display font-bold tracking-wider tabular-nums ${
+                compactHud ? 'text-[11px]' : 'text-xs sm:text-sm'
+              }`}
+            >
+              {timeStr}
+            </span>
           </button>
 
           {timePickerOpen && (
-            <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-white/25 bg-[#0b0f17]/95 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl z-30 space-y-3.5 text-left">
+            <div
+              role="dialog"
+              aria-label="Ciclo dia e noite"
+              className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] overflow-y-auto rounded-2xl border border-white/25 bg-[#0b0f17]/95 p-3.5 sm:p-4 shadow-[0_20px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl z-30 space-y-3.5 text-left [scrollbar-width:thin]"
+            >
               <div className="flex items-center justify-between">
                 <span className="font-display text-xs font-bold uppercase tracking-wider text-white/80">Ciclo Dia / Noite</span>
                 <span className="font-display text-xs font-bold text-amber-300">{timeStr}</span>
@@ -119,6 +203,7 @@ export function TopControlsBar({
                   max={24}
                   step={0.05}
                   value={currentTime}
+                  aria-label="Horário do dia (00:00 a 24:00)"
                   onChange={(e) => onSetTime(parseFloat(e.target.value))}
                   className="w-full accent-amber-400 cursor-pointer"
                 />
@@ -143,6 +228,8 @@ export function TopControlsBar({
                     key={item.hour}
                     type="button"
                     onClick={() => onSetTime(item.hour)}
+                    aria-label={item.label}
+                    title={item.label}
                     className="rounded-lg border border-white/15 bg-white/5 hover:bg-white/15 py-1.5 px-1 font-display text-[10px] font-bold text-white/90 text-center transition-colors cursor-pointer"
                   >
                     {item.label.split(' ')[0]}
@@ -171,6 +258,91 @@ export function TopControlsBar({
           )}
         </div>
 
+        {/* Graphics Quality Button & Popover */}
+        <div ref={graphicsWrapRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={onToggleGraphics}
+            aria-label={`Qualidade gráfica: ${graphicsButtonFullText} (tecla G)`}
+            aria-haspopup="dialog"
+            aria-expanded={graphicsOpen}
+            title={`Gráficos: ${graphicsButtonFullText} — Desempenho / Equilibrado / Alto / Ultra (G)`}
+            className={`${
+              compactHud
+                ? 'w-9 h-9 rounded-xl justify-center'
+                : 'h-11 sm:h-12 px-3.5 rounded-2xl gap-2'
+            } border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer ${
+              graphicsOpen ? 'bg-[#1e293b]/80 border-cyan-300/70' : ''
+            }`}
+          >
+            <Monitor
+              className={`${compactHud ? 'w-4 h-4' : 'w-4 h-4'} text-cyan-300`}
+              strokeWidth={2.2}
+            />
+            {compactHud ? (
+              <span className="sr-only">{graphicsButtonText}</span>
+            ) : (
+              <span className="font-display text-xs sm:text-sm font-bold tracking-wider">
+                {graphicsButtonText}
+              </span>
+            )}
+          </button>
+
+          {graphicsOpen && (
+            <div
+              role="dialog"
+              aria-label="Qualidade gráfica"
+              className="absolute left-0 top-full mt-2 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-5.5rem)] overflow-y-auto rounded-2xl border border-white/25 bg-[#0b0f17]/95 p-3.5 sm:p-4 shadow-[0_20px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl z-30 space-y-2 text-left [scrollbar-width:thin]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-display text-xs font-bold uppercase tracking-wider text-white/80">
+                  Qualidade Gráfica
+                </span>
+                <span className="font-display text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
+                  {activePresetLabel}
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {GRAPHICS_QUALITY_OPTIONS.map((option) => {
+                  const active = graphicsQuality === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => onChangeGraphicsQuality(option.id)}
+                      aria-pressed={active}
+                      className={`w-full text-left rounded-xl border px-3 py-1.5 sm:py-2 transition-colors cursor-pointer ${
+                        active
+                          ? 'border-cyan-300/80 bg-cyan-400/20 shadow-[0_0_14px_rgba(34,211,238,0.25)]'
+                          : 'border-white/10 bg-white/5 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold text-white">
+                          {option.label}
+                          {option.id === 'auto' && resolvedGraphicsQuality
+                            ? ` (${GRAPHICS_QUALITY_PRESETS[resolvedGraphicsQuality].label})`
+                            : ''}
+                        </span>
+                        {active && (
+                          <span className="text-[9px] font-display font-bold uppercase tracking-wider text-cyan-200">
+                            ativo
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] leading-snug text-white/55 mt-0.5">{option.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-white/45 leading-snug pt-1 border-t border-white/10">
+                Tecla <span className="font-bold text-white/75">G</span> alterna. A resolução se ajusta
+                sozinha para segurar o FPS.
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Car Switcher */}
         <div className="relative">
           <button
@@ -180,8 +352,8 @@ export function TopControlsBar({
             aria-label={`Trocar carro (${spec.shortName})`}
             title={`Trocar carro: ${spec.name}`}
             className={`${
-              compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } relative rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer disabled:opacity-60`}
+              compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+            } relative shrink-0 rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer disabled:opacity-60`}
           >
             <Car className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
             <span
@@ -211,8 +383,8 @@ export function TopControlsBar({
           aria-expanded={npcOpen}
           title="NPCs & Rivais (Q)"
           className={`${
-            compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-          } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+            compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+          } shrink-0 rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
             npcOpen
               ? 'border-white bg-white/35 shadow-[0_0_18px_rgba(255,255,255,0.55),inset_0_1px_1px_rgba(255,255,255,0.65)]'
               : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
@@ -229,8 +401,8 @@ export function TopControlsBar({
           aria-expanded={tuningOpen}
           title="Dirigibilidade (E)"
           className={`${
-            compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-          } rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
+            compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+          } shrink-0 rounded-full border flex items-center justify-center text-white active:scale-95 transition-all cursor-pointer ${
             tuningOpen
               ? 'border-cyan-300 bg-cyan-400/35 shadow-[0_0_18px_rgba(34,211,238,0.55),inset_0_1px_1px_rgba(255,255,255,0.55)]'
               : 'border-white/45 bg-[#0f172a]/55 hover:bg-[#1e293b]/70 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)]'
@@ -246,8 +418,8 @@ export function TopControlsBar({
           aria-label="Alternar câmera"
           title="Câmera (C)"
           className={`${
-            compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-          } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
+            compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+          } shrink-0 rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
         >
           <Video className={compactHud ? 'w-4 h-4 fill-white' : 'w-5 h-5 fill-white'} strokeWidth={1.8} />
         </button>
@@ -265,8 +437,8 @@ export function TopControlsBar({
                 : 'Som desativado (Scroll para aumentar 0–100)'
             }
             className={`${
-              compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-            } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
+              compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+            } shrink-0 rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
           >
             {!audioOn || volume === 0 ? (
               <VolumeX className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
@@ -299,8 +471,8 @@ export function TopControlsBar({
           aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
           title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
           className={`${
-            compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-          } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
+            compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+          } shrink-0 rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
         >
           {isFullscreen ? (
             <Minimize className={compactHud ? 'w-4 h-4' : 'w-5 h-5'} strokeWidth={2.2} />
@@ -316,8 +488,8 @@ export function TopControlsBar({
           aria-label={paused ? 'Retomar corrida' : 'Pausar corrida'}
           title={paused ? 'Retomar (Esc)' : 'Pausar (Esc)'}
           className={`${
-            compactHud ? 'w-10 h-10' : 'w-11 h-11 sm:w-12 sm:h-12'
-          } rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
+            compactHud ? 'w-9 h-9' : 'w-11 h-11 sm:w-12 sm:h-12'
+          } shrink-0 rounded-full border border-white/45 bg-[#0f172a]/55 shadow-[0_4px_16px_rgba(0,0,0,0.34),inset_0_1px_1px_rgba(255,255,255,0.42)] flex items-center justify-center text-white hover:bg-[#1e293b]/70 active:scale-95 transition-all cursor-pointer`}
         >
           {paused ? (
             <Play
@@ -365,4 +537,4 @@ export function TopControlsBar({
       )}
     </div>
   );
-}
+});

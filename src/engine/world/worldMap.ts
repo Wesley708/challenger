@@ -3,6 +3,7 @@ import {
   Color3,
   Curve3,
   DynamicTexture,
+  Material,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -37,6 +38,7 @@ import {
   type SkyAtmosphereController,
   SUN_DIR,
 } from './dayNightSky';
+import { StreetLampLights, type StreetLampSite } from './streetLampLights';
 import { DestructibleWorldManager } from './destructibleProps';
 import {
   clearCurbSurfaces,
@@ -73,11 +75,9 @@ import {
   createLowPolyAsphaltTexture,
   createPalmFrondTexture,
   createPineBarkTextures,
-  createPitBoxWallTexture,
   createPlazaTexture,
   createSignTexture,
   createSkidMarkTexture,
-  createSponsorBannerTexture,
   createWaterBumpTexture,
   createWaterTexture,
   drawStartBannerPanel,
@@ -132,6 +132,7 @@ export interface WorldBuildResult {
   skyMat: ShaderMaterial | null;
   hazeMats: ShaderMaterial[];
   skyAtmosphere: SkyAtmosphereController;
+  streetLampLights: StreetLampLights;
   shadowCasters: Mesh[];
   colliderCount: number;
   destructibleWorld: DestructibleWorldManager;
@@ -147,6 +148,10 @@ export function buildDrivingWorld(
   shadowGenerator: ShadowGenerator | null = null,
 ): WorldBuildResult {
   clearCurbSurfaces();
+  if (import.meta.env.DEV) {
+    // Dev-only handle used by tooling to inspect the live scene.
+    (globalThis as unknown as { __dbgScene?: Scene }).__dbgScene = scene;
+  }
   const worldRoot = new TransformNode('DrivingWorld', scene);
   const colliderRoot = new TransformNode('StaticColliders', scene);
   const destructibleWorld = new DestructibleWorldManager(scene, worldRoot);
@@ -278,17 +283,35 @@ export function buildDrivingWorld(
     return false;
   };
 
-  // Unified terrain surface height helper matching terrainMesh vertices for grounded prop placement
-  const terrainSurfaceHeightAt = (px: number, pz: number): number => {
-    let y = terrainBedHeightAt(px, pz);
+  // Road-corridor cross-section shared by the terrain mesh vertices and grounded prop placement.
+  // The coarse terrain grid (~5.7 m cells) cannot follow the paved corridor exactly, so inside the
+  // corridor the terrain is kept strictly below the visible ribbon (asphalt / curbs / gravel / grass
+  // verge) and then blended into the natural terrain bed over a wide grass embankment — this
+  // guarantees terrain triangles can never poke through the road surface.
+  const CORRIDOR_PAVE_EDGE = ROAD_WIDTH * 0.5 + 1.08 + 2.2; // asphalt half + curb + gravel = 10.53 m
+  const CORRIDOR_VERGE_OUT = CORRIDOR_PAVE_EDGE + 3.4; // + roadside grass verge = 13.93 m
+  const CORRIDOR_BLEND_OUT = CORRIDOR_VERGE_OUT + 14.0;
+  const terrainProfileAt = (px: number, pz: number): number => {
+    const bedY = terrainBedHeightAt(px, pz);
     const dRoad = distToRoadFast(px, pz);
-    if (!isBridgeCorridor(px, pz) && dRoad < 15.0) {
-      const roadH = groundHeightAt(px, pz);
-      const roadBlend = Math.min(1, Math.max(0, (15.0 - dRoad) / 8.0));
-      y = y * (1 - roadBlend) + roadH * roadBlend;
+    if (isBridgeCorridor(px, pz) || dRoad >= CORRIDOR_BLEND_OUT) return bedY;
+    const roadH = groundHeightAt(px, pz);
+    if (dRoad <= CORRIDOR_PAVE_EDGE) {
+      return roadH - 0.24;
     }
-    return y;
+    if (dRoad <= CORRIDOR_VERGE_OUT) {
+      const f = (dRoad - CORRIDOR_PAVE_EDGE) / (CORRIDOR_VERGE_OUT - CORRIDOR_PAVE_EDGE);
+      const rimTop = roadH + 0.007 + (bedY + 0.002 - (roadH + 0.007)) * f;
+      return rimTop - 0.14;
+    }
+    const t = (dRoad - CORRIDOR_VERGE_OUT) / (CORRIDOR_BLEND_OUT - CORRIDOR_VERGE_OUT);
+    const s = t * t * (3 - 2 * t);
+    const rimH = bedY + 0.002 - 0.16;
+    return rimH + (bedY - rimH) * s;
   };
+
+  // Unified terrain surface height helper matching terrainMesh vertices for grounded prop placement
+  const terrainSurfaceHeightAt = (px: number, pz: number): number => terrainProfileAt(px, pz);
 
   // 2. Unified Low-Poly Grass Terrain (1260m x 1360m) matching trackside verges seamlessly
   const terrainW = 1260;
@@ -309,17 +332,7 @@ export function buildDrivingWorld(
       const ux = ix / segX;
       const x = 165 + (ux - 0.5) * terrainW;
 
-      let y = terrainBedHeightAt(x, z);
-      const dRoad = distToRoadFast(x, z);
-      if (!isBridgeCorridor(x, z) && dRoad < 15.0) {
-        const roadH = groundHeightAt(x, z);
-        const roadBlend = Math.min(1, Math.max(0, (15.0 - dRoad) / 8.0));
-        y = y * (1 - roadBlend) + roadH * roadBlend;
-        if (dRoad < 11.2) {
-          y -= 0.085 * Math.min(1, (11.2 - dRoad) / 3.2);
-        }
-      }
-
+      const y = terrainProfileAt(x, z);
       tPositions.push(x, y, z);
       tUvs.push(ux, vz);
     }
@@ -347,9 +360,117 @@ export function buildDrivingWorld(
   terrainMesh.convertToFlatShadedMesh();
   terrainMesh.disableEdgesRendering();
 
+  // Procedural low-poly grass albedo: clean flat-coloured triangle facets instead of photographic
+  // speckle. One 30 m tile holds a 12x12 grid of triangle pairs (~2.5 m facets, same language as
+  // the faceted terrain mesh). Each facet gets one flat colour from the world foliage palette; the
+  // green family is chosen by a periodic macro-patch field (large lush/light/deep areas that wrap
+  // across the tile) and a small per-facet luminance jitter keeps individual triangles legible.
+  const createGrassTerrainTexture = (): DynamicTexture => {
+    const size = 512;
+    const tex = new DynamicTexture('terrainGrassAlbedo', { width: size, height: size }, scene, true);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    let seed = 0x5eed1234;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    // sRGB palette sampled from the low-poly foliage set (bush #66a544, grass #5a9042, pine #3f6b3b)
+    const lush: [number, number, number] = [79, 127, 51]; // #4f7f33 dominant field green
+    const deep: [number, number, number] = [62, 109, 45]; // #3e6d2d richer/deeper patches
+    const light: [number, number, number] = [92, 143, 59]; // #5c8f3b sunlit patches
+    const dry: [number, number, number] = [103, 142, 58]; // #678e3a sparse warmer patches
+    // Periodic value-noise field (wraps on the tile edges) driving the large clean colour patches
+    const np = 6;
+    const pgrid = new Float32Array(np * np);
+    for (let i = 0; i < pgrid.length; i++) pgrid[i] = rnd();
+    const pval = (u: number, v: number): number => {
+      const x = u * np;
+      const y = v * np;
+      const x0 = Math.floor(x);
+      const y0 = Math.floor(y);
+      const fx = x - x0;
+      const fy = y - y0;
+      const sx = fx * fx * (3 - 2 * fx);
+      const sy = fy * fy * (3 - 2 * fy);
+      const g = (ix: number, iy: number) =>
+        pgrid[(((iy % np) + np) % np) * np + (((ix % np) + np) % np)];
+      const a = g(x0, y0);
+      const b = g(x0 + 1, y0);
+      const c = g(x0, y0 + 1);
+      const d = g(x0 + 1, y0 + 1);
+      return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+    };
+    // Flat fill + same-colour 1px stroke closes anti-aliasing hairlines between adjacent facets.
+    const paintTri = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      col: [number, number, number],
+    ) => {
+      const style = `rgb(${Math.round(col[0])},${Math.round(col[1])},${Math.round(col[2])})`;
+      ctx.fillStyle = style;
+      ctx.strokeStyle = style;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+    const cells = 12;
+    const cs = size / cells;
+    for (let gy = 0; gy < cells; gy++) {
+      for (let gx = 0; gx < cells; gx++) {
+        const x0 = gx * cs;
+        const y0 = gy * cs;
+        // Alternating diagonals → classic irregular low-poly triangulation
+        const tris: Array<[number, number, number, number, number, number]> =
+          (gx + gy) % 2 === 0
+            ? [
+                [x0, y0, x0 + cs, y0, x0, y0 + cs],
+                [x0 + cs, y0, x0 + cs, y0 + cs, x0, y0 + cs],
+              ]
+            : [
+                [x0, y0, x0 + cs, y0, x0 + cs, y0 + cs],
+                [x0, y0, x0 + cs, y0 + cs, x0, y0 + cs],
+              ];
+        for (let t = 0; t < 2; t++) {
+          const tr = tris[t];
+          const cu = (tr[0] + tr[2] + tr[4]) / 3 / size;
+          const cv = (tr[1] + tr[3] + tr[5]) / 3 / size;
+          const patch = pval(cu, cv);
+          let base = lush;
+          if (patch < 0.42) base = deep;
+          else if (patch > 0.78) base = dry;
+          else if (patch > 0.58) base = light;
+          const jitter = 0.92 + rnd() * 0.14;
+          paintTri(tr[0], tr[1], tr[2], tr[3], tr[4], tr[5], [
+            Math.min(255, base[0] * jitter),
+            Math.min(255, base[1] * jitter),
+            Math.min(255, base[2] * jitter),
+          ]);
+        }
+      }
+    }
+    tex.update(true);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 42;
+    tex.vScale = 45;
+    tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+    return tex;
+  };
+
+  const grassTerrainTexture = createGrassTerrainTexture();
   const terrainMat = new PBRMaterial('terrainMat', scene);
   terrainMat.wireframe = false;
-  terrainMat.albedoColor = Color3.FromHexString('#3f6329');
+  terrainMat.albedoColor = Color3.White();
+  terrainMat.albedoTexture = grassTerrainTexture;
   terrainMat.roughness = 0.95;
   terrainMat.metallic = 0.0;
   terrainMat.environmentIntensity = 0.4;
@@ -1018,8 +1139,14 @@ export function buildDrivingWorld(
       girx, groundHeightAt(girx, girz) + 0.012, girz,
       grx, groundHeightAt(grx, grz) + 0.008, grz,
     );
-    const gCoord = (accumDist / totalLen) * 120;
-    gravelUvs.push(0, gCoord, 1, gCoord, 0, gCoord, 1, gCoord);
+    // World-space UVs (identical mapping to terrainMesh) so the low-poly grass facets run
+    // seamlessly from the runoff strip into the verge and the open terrain.
+    gravelUvs.push(
+      (gilx - (165 - terrainW * 0.5)) / terrainW, (gilz - (45 - terrainD * 0.5)) / terrainD,
+      (glx - (165 - terrainW * 0.5)) / terrainW, (glz - (45 - terrainD * 0.5)) / terrainD,
+      (girx - (165 - terrainW * 0.5)) / terrainW, (girz - (45 - terrainD * 0.5)) / terrainD,
+      (grx - (165 - terrainW * 0.5)) / terrainW, (grz - (45 - terrainD * 0.5)) / terrainD,
+    );
 
     // Soft Roadside Verge Ribbon (seamlessly blends roadside grass into surrounding terrain)
     const vlx = curr.x - rxDir * (halfW + curbW + gravelW + vergeW);
@@ -1033,27 +1160,37 @@ export function buildDrivingWorld(
       grx, groundHeightAt(grx, grz) + 0.007, grz,
       vrx, terrainBedHeightAt(vrx, vrz) + 0.002, vrz,
     );
-    const vVergeCoord = (accumDist / totalLen) * 90;
-    vergeUvs.push(0, vVergeCoord, 1, vVergeCoord, 0, vVergeCoord, 1, vVergeCoord);
+    vergeUvs.push(
+      (glx - (165 - terrainW * 0.5)) / terrainW, (glz - (45 - terrainD * 0.5)) / terrainD,
+      (vlx - (165 - terrainW * 0.5)) / terrainW, (vlz - (45 - terrainD * 0.5)) / terrainD,
+      (grx - (165 - terrainW * 0.5)) / terrainW, (grz - (45 - terrainD * 0.5)) / terrainD,
+      (vrx - (165 - terrainW * 0.5)) / terrainW, (vrz - (45 - terrainD * 0.5)) / terrainD,
+    );
 
     if (i < segments) {
       // Road Indices
       const b = i * 2;
       roadIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
 
-      // Gravel Indices (both left and right strips wound clockwise from above for +Y normals)
-      const gb = i * 4;
-      gravelIndices.push(
-        gb, gb + 1, gb + 4, gb + 1, gb + 5, gb + 4,
-        gb + 2, gb + 6, gb + 3, gb + 3, gb + 6, gb + 7,
-      );
+      // On the arch bridge the slab/deck meshes themselves cover the shoulders — skip the
+      // gravel/verge ribbons there so they never drop down to the sea bed as green skirts.
+      const nextPt = pts[(i + 1) % segments];
+      const onBridgeSeg = isBridgeCorridor(curr.x, curr.z) || isBridgeCorridor(nextPt.x, nextPt.z);
+      if (!onBridgeSeg) {
+        // Gravel Indices (both left and right strips wound clockwise from above for +Y normals)
+        const gb = i * 4;
+        gravelIndices.push(
+          gb, gb + 1, gb + 4, gb + 1, gb + 5, gb + 4,
+          gb + 2, gb + 6, gb + 3, gb + 3, gb + 6, gb + 7,
+        );
 
-      // Verge Indices (both left and right strips wound clockwise from above for +Y normals)
-      const vb = i * 4;
-      vergeIndices.push(
-        vb, vb + 1, vb + 4, vb + 1, vb + 5, vb + 4,
-        vb + 2, vb + 6, vb + 3, vb + 3, vb + 6, vb + 7,
-      );
+        // Verge Indices (both left and right strips wound clockwise from above for +Y normals)
+        const vb = i * 4;
+        vergeIndices.push(
+          vb, vb + 1, vb + 4, vb + 1, vb + 5, vb + 4,
+          vb + 2, vb + 6, vb + 3, vb + 3, vb + 6, vb + 7,
+        );
+      }
     }
   }
 
@@ -1460,10 +1597,13 @@ export function buildDrivingWorld(
   gravelMesh.convertToFlatShadedMesh();
   gravelMesh.disableEdgesRendering();
 
-  // Gramado lateral limpo em estilo low poly unificado com o terreno (#3f6329, roughness = 0.95)
+  // Gramado lateral: mesma textura low-poly do terreno (UV em coordenadas de mundo, facetas
+  // contínuas do acostamento até o campo). Albedo branco: a cor vem da textura (sRGB), não de
+  // albedoColor — em PBRMaterial albedoColor é linear e o antigo #3f6329 virava verde-menta pastel.
   const gravelMat = new PBRMaterial('gravelMat', scene);
   gravelMat.wireframe = false;
-  gravelMat.albedoColor = Color3.FromHexString('#3f6329');
+  gravelMat.albedoColor = Color3.White();
+  gravelMat.albedoTexture = grassTerrainTexture;
   gravelMat.roughness = 0.95;
   gravelMat.metallic = 0.0;
   gravelMat.environmentIntensity = 0.4;
@@ -1488,7 +1628,8 @@ export function buildDrivingWorld(
   vergeMesh.disableEdgesRendering();
 
   const vergeMat = new PBRMaterial('vergeMat', scene);
-  vergeMat.albedoColor = Color3.FromHexString('#3f6329');
+  vergeMat.albedoColor = Color3.White();
+  vergeMat.albedoTexture = grassTerrainTexture;
   vergeMat.roughness = 0.95;
   vergeMat.metallic = 0.0;
   vergeMat.environmentIntensity = 0.4;
@@ -1833,43 +1974,51 @@ export function buildDrivingWorld(
       for (let idx = 0; idx < startPodMats.length; idx++) {
         const m = startPodMats[idx];
         if (phase === 'countdown' && idx < litRedCount) {
-          m.albedoColor = Color3.FromHexString('#ff2020');
-          m.emissiveColor = Color3.FromHexString('#ff1414');
-          m.emissiveIntensity = 5.4;
+          // Aceso: vermelho saturado e nítido, sem glow estourado
+          m.albedoColor = Color3.FromHexString('#4a0606');
+          m.emissiveColor = Color3.FromHexString('#ff1010');
+          m.emissiveIntensity = 1.0;
         } else if (phase === 'racing' && isGreen) {
-          m.albedoColor = Color3.FromHexString('#22ff66');
-          m.emissiveColor = Color3.FromHexString('#10ff60');
-          m.emissiveIntensity = 5.6;
+          m.albedoColor = Color3.FromHexString('#04300f');
+          m.emissiveColor = Color3.FromHexString('#0cff44');
+          m.emissiveIntensity = 1.0;
         } else if (phase === 'ready') {
-          m.albedoColor = Color3.FromHexString('#1e2028');
-          m.emissiveColor = Color3.FromHexString('#5c1212');
-          m.emissiveIntensity = 0.22;
+          // Apagado no grid: lente escura, apenas um resíduo âmbar quase imperceptível
+          m.albedoColor = Color3.FromHexString('#101318');
+          m.emissiveColor = Color3.FromHexString('#240808');
+          m.emissiveIntensity = 0.16;
         } else {
-          m.albedoColor = Color3.FromHexString('#16181f');
-          m.emissiveColor = Color3.FromHexString('#090b10');
+          // Apagado durante o countdown / após o verde
+          m.albedoColor = Color3.FromHexString('#090b0f');
+          m.emissiveColor = Color3.FromHexString('#140606');
           m.emissiveIntensity = 0.06;
         }
       }
 
       if (startSigRedMat) {
         if (phase === 'countdown') {
-          startSigRedMat.emissiveColor = Color3.FromHexString('#ff1e1e');
-          startSigRedMat.emissiveIntensity = 5.0;
+          startSigRedMat.albedoColor = Color3.FromHexString('#3a0707');
+          startSigRedMat.emissiveColor = Color3.FromHexString('#ff0a0a');
+          startSigRedMat.emissiveIntensity = 1.6;
         } else if (phase === 'ready') {
-          startSigRedMat.emissiveColor = Color3.FromHexString('#b91c1c');
-          startSigRedMat.emissiveIntensity = 0.9;
+          startSigRedMat.albedoColor = Color3.FromHexString('#1f0a0a');
+          startSigRedMat.emissiveColor = Color3.FromHexString('#9c1717');
+          startSigRedMat.emissiveIntensity = 0.55;
         } else {
-          startSigRedMat.emissiveColor = Color3.FromHexString('#2a0b0b');
+          startSigRedMat.albedoColor = Color3.FromHexString('#141010');
+          startSigRedMat.emissiveColor = Color3.FromHexString('#1e0808');
           startSigRedMat.emissiveIntensity = 0.08;
         }
       }
 
       if (startSigGreenMat) {
-        if (phase === 'racing') {
-          startSigGreenMat.emissiveColor = Color3.FromHexString('#14ff66');
-          startSigGreenMat.emissiveIntensity = isGreen ? 5.4 : 1.6;
+        if (phase === 'racing' && isGreen) {
+          startSigGreenMat.albedoColor = Color3.FromHexString('#063010');
+          startSigGreenMat.emissiveColor = Color3.FromHexString('#0cff4c');
+          startSigGreenMat.emissiveIntensity = 1.6;
         } else {
-          startSigGreenMat.emissiveColor = Color3.FromHexString('#092413');
+          startSigGreenMat.albedoColor = Color3.FromHexString('#0e1510');
+          startSigGreenMat.emissiveColor = Color3.FromHexString('#0a1e11');
           startSigGreenMat.emissiveIntensity = 0.08;
         }
       }
@@ -1923,7 +2072,7 @@ export function buildDrivingWorld(
       const tdX = trackedPlayerX - 15.5;
       const tdZ = trackedPlayerZ + 4;
       const nearTower = tdX * tdX + tdZ * tdZ < 175 * 175;
-      const towerInterval = nearTower ? 100 : 750;
+      const towerInterval = nearTower ? 250 : 1500;
       if (lightChanged || gantryStateBuf.raceFinished || nowMs - lastScreenDrawMs >= towerInterval) {
         lastScreenPhase = phase;
         lastScreenLitRed = litRedCount;
@@ -1937,6 +2086,7 @@ export function buildDrivingWorld(
       }
     }
 
+    const elapsed = performance.now();
     for (let i = 0; i < sectorScoreboards.length; i++) {
       const sb = sectorScoreboards[i];
       const sbMetaChanged =
@@ -1946,19 +2096,19 @@ export function buildDrivingWorld(
         gantryStateBuf.lap !== sb.lastLap ||
         gantryStateBuf.position !== sb.lastPos ||
         gantryStateBuf.raceFinished !== sb.lastFinished;
-      if (!lightChanged && !gantryStateBuf.raceFinished && !sbMetaChanged) continue;
       const sdx = trackedPlayerX - sb.x;
       const sdz = trackedPlayerZ - sb.z;
       const nearSector = sdx * sdx + sdz * sdz < 175 * 175;
-      const sectorInterval = nearSector ? 160 : 900;
-      if (lightChanged || gantryStateBuf.raceFinished || nowMs - sb.lastDrawMs >= sectorInterval) {
+      if (!nearSector && !sbMetaChanged && !lightChanged) continue;
+      const sectorInterval = nearSector ? 300 : 1800;
+      if (sbMetaChanged || lightChanged || gantryStateBuf.raceFinished || elapsed - sb.lastDrawMs >= sectorInterval) {
         sb.lastPhase = phase;
         sb.lastLitRed = litRedCount;
         sb.lastGreen = isGreen;
         sb.lastLap = gantryStateBuf.lap;
         sb.lastPos = gantryStateBuf.position;
         sb.lastFinished = gantryStateBuf.raceFinished;
-        sb.lastDrawMs = nowMs;
+        sb.lastDrawMs = elapsed;
         drawTimingScoreboard(sb.tex, sb.title, gantryStateBuf, sb.accent);
       }
     }
@@ -1970,6 +2120,80 @@ export function buildDrivingWorld(
     if (formatted === lastStartChronoStr) return;
     lastStartChronoStr = formatted;
     drawStartChronoPanel(startChronoTex, formatted);
+  };
+
+  const createSmallCheckerTexture = (texName: string) => {
+    const tex = new DynamicTexture(texName, { width: 256, height: 128 }, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
+    const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+    const cols = 8;
+    const rows = 4;
+    const cw = 256 / cols;
+    const ch = 128 / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#f4f6fa' : '#0c1018';
+        ctx.fillRect(c * cw, r * ch, cw + 0.5, ch + 0.5);
+      }
+    }
+    tex.update(false);
+    tex.anisotropicFilteringLevel = maxAniso;
+    return tex;
+  };
+
+  const configureGantryMaterial = (mat: PBRMaterial, matNameLower: string) => {
+    mat.maxSimultaneousLights = 3;
+    mat.clearCoat.isEnabled = false;
+    mat.backFaceCulling = true;
+    mat.environmentIntensity = 0.75;
+    if (matNameLower.includes('ledstrip')) {
+      mat.albedoColor = Color3.FromHexString('#0b2430');
+      mat.emissiveColor = Color3.FromHexString('#3ec2ff');
+      mat.emissiveIntensity = 2.1;
+      mat.roughness = 0.35;
+      mat.metallic = 0.0;
+      mat.environmentIntensity = 0.25;
+    } else if (matNameLower.includes('flood')) {
+      mat.albedoColor = Color3.FromHexString('#3a3422');
+      mat.emissiveColor = Color3.FromHexString('#ffe7b0');
+      mat.emissiveIntensity = 2.3;
+      mat.roughness = 0.4;
+      mat.metallic = 0.0;
+      mat.environmentIntensity = 0.25;
+    } else if (matNameLower.includes('sigred') || matNameLower.includes('siggreen')) {
+      mat.albedoColor = Color3.FromHexString('#121416');
+      mat.roughness = 0.35;
+      mat.metallic = 0.0;
+      mat.environmentIntensity = 0.22;
+      mat.emissiveIntensity = 0.2;
+    } else if (matNameLower.includes('darksteel')) {
+      mat.albedoColor = Color3.FromHexString('#202631');
+      mat.roughness = 0.5;
+      mat.metallic = 0.45;
+      mat.environmentIntensity = 0.8;
+      mat.emissiveColor = Color3.FromHexString('#18212e');
+      mat.emissiveIntensity = 0.42;
+    } else if (matNameLower.includes('steel')) {
+      mat.albedoColor = Color3.FromHexString('#b7c0cc');
+      mat.roughness = 0.4;
+      mat.metallic = 0.5;
+      mat.environmentIntensity = 1.0;
+      mat.emissiveColor = Color3.FromHexString('#1d2836');
+      mat.emissiveIntensity = 0.45;
+    } else if (matNameLower.includes('concrete')) {
+      mat.albedoColor = Color3.FromHexString('#9aa0a8');
+      mat.roughness = 0.9;
+      mat.metallic = 0.02;
+      mat.environmentIntensity = 0.5;
+      mat.emissiveColor = Color3.FromHexString('#1c2026');
+      mat.emissiveIntensity = 0.35;
+    } else if (matNameLower.includes('flag')) {
+      mat.albedoColor = Color3.FromHexString('#e8ebf0');
+      mat.roughness = 0.75;
+      mat.metallic = 0.0;
+      mat.environmentIntensity = 0.5;
+      mat.emissiveColor = Color3.FromHexString('#1a1e26');
+      mat.emissiveIntensity = 0.3;
+    }
   };
 
   const buildGantry = (
@@ -1987,6 +2211,7 @@ export function buildDrivingWorld(
     const gy = groundHeightAt(x, z);
     g.position.set(x, gy, z);
     g.rotationQuaternion = Quaternion.RotationYawPitchRoll(rotY, 0, 0);
+    const alwaysActiveMeshes: AbstractMesh[] = [];
 
     // Pillar Havok static colliders matching Blender tower positions (x = +/-9.2m)
     for (const sx of [-9.2, 9.2]) {
@@ -2002,118 +2227,78 @@ export function buildDrivingWorld(
 
     gantryContainerPromise
       .then((container) => {
+        if (scene.isDisposed) return;
         const inst = container.instantiateModelsToScene((srcName) => `${name}_${srcName}`, false);
         const root = inst.rootNodes[0] as TransformNode | undefined;
-        if (root) {
-          root.parent = g;
-          root.position.set(0, 0, 0);
-          const gantryMeshes: Mesh[] = [];
-          for (const m of root.getChildMeshes()) {
-            if (
-              m.name.includes('Gantry_LEDs') ||
-              m.material?.name?.includes('Gantry_LED') ||
-              m.name.includes('Gantry_Panel') ||
-              m.material?.name?.includes('Gantry_Panel')
-            ) {
-              m.isVisible = false;
-              m.setEnabled(false);
-              continue;
-            }
-            if (m instanceof Mesh) {
-              if (m.name.includes('Gantry_DarkSteel') || m.name.includes('Gantry_Steel')) {
-                if (m.geometry) {
-                  m.geometry.copy(`${name}_${m.name}_uniq`).applyToMesh(m);
-                }
-                g.computeWorldMatrix(true);
-                m.computeWorldMatrix(true);
-                const toGantryLocal = m.getWorldMatrix().multiply(Matrix.Invert(g.getWorldMatrix()));
-                const positions = m.getVerticesData(VertexBuffer.PositionKind);
-                const indices = m.getIndices();
-                if (positions && indices && indices.length >= 3) {
-                  const v0 = new Vector3();
-                  const v1 = new Vector3();
-                  const v2 = new Vector3();
-                  const filteredIndices: number[] = [];
-                  for (let idx = 0; idx + 2 < indices.length; idx += 3) {
-                    const i0 = indices[idx];
-                    const i1 = indices[idx + 1];
-                    const i2 = indices[idx + 2];
-                    v0.set(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
-                    v1.set(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
-                    v2.set(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
-                    Vector3.TransformCoordinatesToRef(v0, toGantryLocal, v0);
-                    Vector3.TransformCoordinatesToRef(v1, toGantryLocal, v1);
-                    Vector3.TransformCoordinatesToRef(v2, toGantryLocal, v2);
-                    const cx = (v0.x + v1.x + v2.x) / 3;
-                    const cy = (v0.y + v1.y + v2.y) / 3;
-                    // On start gantry remove flanking LeftTimer & RightTimer housings; on sector gantries remove all 3 static timer housings
-                    const stripTimerBox = isStartFinish
-                      ? cy < 6.66 && Math.abs(cx) > 2.48 && Math.abs(cx) < 8.4
-                      : cy < 6.66 && Math.abs(cx) < 8.4;
-                    if (stripTimerBox) {
-                      continue;
-                    }
-                    filteredIndices.push(i0, i1, i2);
-                  }
-                  m.setIndices(filteredIndices, null, false);
-                  m.refreshBoundingInfo();
-                }
+        if (!root) return;
+        root.parent = g;
+        root.position.set(0, 0, 0);
+        const gantryMeshes: Mesh[] = [];
+        const clonedMats = new Map<Material, Material>();
+        for (const m of root.getChildMeshes()) {
+          if (!(m instanceof Mesh)) continue;
+          if (m.getTotalVertices() === 0) continue;
+          const lowerName = (m.name || '').toLowerCase();
+          // Legacy GLB fallback: ignore embedded static timer/LED screens (replaced by dynamic panels)
+          if (lowerName.includes('gantry_leds') || lowerName.includes('gantry_panel')) {
+            m.setEnabled(false);
+            m.isVisible = false;
+            continue;
+          }
+          const srcMat = m.material;
+          if (srcMat) {
+            let cloned = clonedMats.get(srcMat as Material);
+            if (!cloned) {
+              const clonedRaw = srcMat.clone(`${name}_${srcMat.name}`);
+              if (clonedRaw) {
+                cloned = clonedRaw;
+                clonedMats.set(srcMat as Material, cloned);
               }
-              gantryMeshes.push(m);
             }
-            m.receiveShadows = true;
-            if (m.material && 'maxSimultaneousLights' in m.material) {
-              (m.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
-            }
+            if (cloned) m.material = cloned;
             if (m.material instanceof PBRMaterial) {
-              if (m.name.includes('SigRed')) {
-                const cloned = m.material.clone(`${name}_SigRedMat`);
-                m.material = cloned;
+              configureGantryMaterial(m.material, (m.material.name || '').toLowerCase());
+              if (lowerName.includes('sigred')) {
                 if (isStartFinish) {
-                  startSigRedMat = cloned;
+                  startSigRedMat = m.material;
                 } else {
-                  cloned.emissiveColor = Color3.FromHexString('#261212');
-                  cloned.emissiveIntensity = 0.15;
+                  m.material.emissiveColor = Color3.FromHexString('#241010');
+                  m.material.emissiveIntensity = 0.22;
+                  m.material.albedoColor = Color3.FromHexString('#1c1010');
                 }
-              } else if (m.name.includes('SigGreen')) {
-                const cloned = m.material.clone(`${name}_SigGreenMat`);
-                m.material = cloned;
+              } else if (lowerName.includes('siggreen')) {
                 if (isStartFinish) {
-                  startSigGreenMat = cloned;
+                  startSigGreenMat = m.material;
                 } else {
-                  cloned.emissiveColor = Color3.FromHexString('#14532d');
-                  cloned.emissiveIntensity = 0.8;
+                  m.material.emissiveColor = Color3.FromHexString('#0f2418');
+                  m.material.emissiveIntensity = 0.22;
+                  m.material.albedoColor = Color3.FromHexString('#0f1812');
                 }
               }
             }
           }
-          aplicarEstiloLowPoly(gantryMeshes, {
-            isCarro: false,
-            gerarSombra: true,
-            receberSombra: true,
-            shadowGenerator: null,
-            preserveEmissive: true,
-          });
-          for (const gm of gantryMeshes) {
-            if (gm.material && 'maxSimultaneousLights' in gm.material) {
-              (gm.material as any).maxSimultaneousLights = isStartFinish ? 5 : 4;
-            }
-          }
-          const gantryCasters = consolidateGlbMeshesByMaterial(`${name}_glb`, gantryMeshes, worldRoot, {
-            receiveShadows: true,
-            castShadows: true,
-          });
-          registerShadowZone(x, z, 90, gantryCasters, false);
-          if (isStartFinish) {
-            const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
-            const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
-            const prevGreen = lastLightIsGreen;
-            lastLightPhase = '';
-            lastScreenPhase = '';
-            applyStartGantryState(prevPhase, prevLit, prevGreen, gantryStateBuf);
-          }
-          freezeStaticSubtree(g, { freezeMaterials: !isStartFinish, freezeBounds: true });
+          m.receiveShadows = true;
+          m.isPickable = false;
+          gantryMeshes.push(m);
         }
+        const casters = gantryMeshes.filter((gm) => !/led|flood|sig/i.test(gm.name));
+        registerShadowZone(x, z, 90, casters, false);
+        for (const gm of gantryMeshes) {
+          gm.alwaysSelectAsActiveMesh = true;
+          gm.doNotSyncBoundingInfo = false;
+          gm.computeWorldMatrix(true);
+          gm.refreshBoundingInfo();
+          alwaysActiveMeshes.push(gm);
+        }
+        if (isStartFinish) {
+          const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
+          const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
+          const prevGreen = lastLightIsGreen;
+          lastLightPhase = '';
+          lastScreenPhase = '';
+          applyStartGantryState(prevPhase, prevLit, prevGreen, gantryStateBuf);
+        }
+        g.computeWorldMatrix(true);
       })
       .catch((err) => {
         if (!scene.isDisposed) {
@@ -2122,36 +2307,83 @@ export function buildDrivingWorld(
       });
 
     if (isStartFinish) {
-      // Top centered race banner inside SponsorFrame (y = 7.45) using upright CreateBox F/B orientation
-      const bannerTex = new DynamicTexture(`${name}_bannerTex`, { width: 512, height: 160 }, scene, false);
+      // Top centered race banner inside SponsorFrame (y = 7.45) — crisp 1024x320 mipmapped texture
+      const bannerTex = new DynamicTexture(
+        `${name}_bannerTex`,
+        { width: 1024, height: 320 },
+        scene,
+        true,
+        Texture.TRILINEAR_SAMPLINGMODE,
+      );
       bannerTex.anisotropicFilteringLevel = maxAniso;
       drawStartBannerPanel(bannerTex, title, _subtitle, bg);
 
       const bannerMat = new PBRMaterial(`${name}_bannerMat`, scene);
       bannerMat.albedoTexture = bannerTex;
       bannerMat.emissiveTexture = bannerTex;
-      bannerMat.emissiveColor = new Color3(0.55, 0.55, 0.55);
-      bannerMat.roughness = 0.42;
-      bannerMat.metallic = 0.06;
+      bannerMat.emissiveColor = new Color3(0.86, 0.86, 0.86);
+      bannerMat.emissiveIntensity = 1.05;
+      bannerMat.roughness = 0.45;
+      bannerMat.metallic = 0.04;
+      bannerMat.maxSimultaneousLights = 3;
 
-      const bannerF = MeshBuilder.CreateBox(`${name}_bannerF`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      const bannerF = MeshBuilder.CreateBox(`${name}_bannerF`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
       bannerF.parent = g;
       bannerF.position.set(0, 7.45, 0.56);
       bannerF.material = bannerMat;
 
-      const bannerB = MeshBuilder.CreateBox(`${name}_bannerB`, { width: 4.56, height: 1.50, depth: 0.08 }, scene);
+      const bannerB = MeshBuilder.CreateBox(`${name}_bannerB`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
       bannerB.parent = g;
       bannerB.position.set(0, 7.45, -0.56);
       bannerB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       bannerB.material = bannerMat;
-      mergeStaticGroup(`${name}_banners`, [bannerF, bannerB], worldRoot, { receiveShadows: false });
+      const bannerMerged = mergeStaticGroup(`${name}_banners`, [bannerF, bannerB], worldRoot, {
+        receiveShadows: false,
+      });
+      if (bannerMerged) alwaysActiveMeshes.push(bannerMerged);
 
-      // Single centered digital chronometer panel (MM:SS.cc) replacing the 3 split displays (00 0:00 00)
+      // Checkered motorsport accent plates flanking the banner inside the truss
+      const checkerMat = new PBRMaterial(`${name}_checkerMat`, scene);
+      const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
+      checkerMat.albedoTexture = checkerTex;
+      checkerMat.emissiveTexture = checkerTex;
+      checkerMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
+      checkerMat.roughness = 0.5;
+      checkerMat.metallic = 0.04;
+      checkerMat.maxSimultaneousLights = 3;
+      const checkerParts: Mesh[] = [];
+      for (const cx of [-4.48, 4.48]) {
+        for (const cz of [0.56, -0.56]) {
+          const plate = MeshBuilder.CreateBox(
+            `${name}_checker_${cx}_${cz}`,
+            { width: 1.72, height: 0.92, depth: 0.06 },
+            scene,
+          );
+          plate.parent = g;
+          plate.position.set(cx, 7.45, cz);
+          if (cz < 0) plate.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+          plate.material = checkerMat;
+          checkerParts.push(plate);
+        }
+      }
+      const checkerMerged = mergeStaticGroup(`${name}_checkers`, checkerParts, worldRoot, {
+        receiveShadows: false,
+      });
+      if (checkerMerged) {
+        alwaysActiveMeshes.push(checkerMerged);
+        if (checkerMerged.material instanceof PBRMaterial) {
+          checkerMerged.material.albedoTexture = checkerTex;
+          checkerMerged.material.emissiveTexture = checkerTex;
+        }
+      }
+
+      // Single centered digital chronometer panel (MM:SS.cc) — crisp 7-seg digits, mipmapped
       startChronoTex = new DynamicTexture(
         `${name}_chronoTex`,
-        { width: 512, height: 160 },
+        { width: 1024, height: 320 },
         scene,
-        false,
+        true,
+        Texture.TRILINEAR_SAMPLINGMODE,
       );
       startChronoTex.anisotropicFilteringLevel = maxAniso;
       lastStartChronoStr = '00:00.00';
@@ -2160,100 +2392,126 @@ export function buildDrivingWorld(
       const chronoMat = new PBRMaterial(`${name}_chronoMat`, scene);
       chronoMat.albedoTexture = startChronoTex;
       chronoMat.emissiveTexture = startChronoTex;
-      chronoMat.emissiveColor = new Color3(0.92, 0.92, 0.92);
+      chronoMat.emissiveColor = new Color3(0.95, 0.95, 0.95);
       chronoMat.emissiveIntensity = 1.25;
-      chronoMat.roughness = 0.34;
-      chronoMat.metallic = 0.05;
+      chronoMat.roughness = 0.4;
+      chronoMat.metallic = 0.04;
+      chronoMat.maxSimultaneousLights = 3;
 
       const chronoScreenF = MeshBuilder.CreateBox(
         `${name}_chronoF`,
-        { width: 4.44, height: 1.42, depth: 0.08 },
+        { width: 5.76, height: 1.8, depth: 0.08 },
         scene,
       );
       chronoScreenF.parent = g;
-      chronoScreenF.position.set(0, 5.82, 0.265);
+      chronoScreenF.position.set(0, 5.56, 0.27);
       chronoScreenF.material = chronoMat;
 
       const chronoScreenB = MeshBuilder.CreateBox(
         `${name}_chronoB`,
-        { width: 4.44, height: 1.42, depth: 0.08 },
+        { width: 5.76, height: 1.8, depth: 0.08 },
         scene,
       );
       chronoScreenB.parent = g;
-      chronoScreenB.position.set(0, 5.82, -0.265);
+      chronoScreenB.position.set(0, 5.56, -0.27);
       chronoScreenB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       chronoScreenB.material = chronoMat;
-      mergeStaticGroup(`${name}_chronoFB`, [chronoScreenF, chronoScreenB], worldRoot, {
+      const chronoMerged = mergeStaticGroup(`${name}_chronoFB`, [chronoScreenF, chronoScreenB], worldRoot, {
         receiveShadows: false,
       });
+      if (chronoMerged) alwaysActiveMeshes.push(chronoMerged);
 
-      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the centered chronometer
+      // Mount prominent 5-Pod Motorsport Race Start Light Bridge cleanly below the chronometer
       const bridgeHousingMat = new PBRMaterial(`${name}_lightBridgeHousingMat`, scene);
-      bridgeHousingMat.albedoColor = Color3.FromHexString('#090d16');
-      bridgeHousingMat.roughness = 0.78;
-      bridgeHousingMat.metallic = 0.14;
-      bridgeHousingMat.backFaceCulling = false;
+      bridgeHousingMat.albedoColor = Color3.FromHexString('#0a0d14');
+      bridgeHousingMat.emissiveColor = Color3.FromHexString('#151c28');
+      bridgeHousingMat.emissiveIntensity = 0.4;
+      bridgeHousingMat.roughness = 0.7;
+      bridgeHousingMat.metallic = 0.2;
+      bridgeHousingMat.backFaceCulling = true;
+      bridgeHousingMat.maxSimultaneousLights = 3;
 
       const housingParts: Mesh[] = [];
-      const lightBarY = 4.34;
+      const lightBarY = 3.98;
+      // Dark housing behind the chronometer screens (gives solid depth + blocks see-through)
+      const chronoBack = MeshBuilder.CreateBox(
+        `${name}_chronoBack`,
+        { width: 6.16, height: 2.1, depth: 0.46 },
+        scene,
+      );
+      chronoBack.parent = g;
+      chronoBack.position.set(0, 5.56, 0);
+      chronoBack.material = bridgeHousingMat;
+      housingParts.push(chronoBack);
+
       const lightBar = MeshBuilder.CreateBox(
         `${name}_lightBar`,
-        { width: 6.1, height: 0.94, depth: 0.38 },
+        { width: 7.8, height: 1.06, depth: 0.58 },
         scene,
       );
       lightBar.parent = g;
-      lightBar.position.set(0, lightBarY, -0.56);
+      lightBar.position.set(0, lightBarY, 0);
       lightBar.material = bridgeHousingMat;
       housingParts.push(lightBar);
 
-      for (const hx of [-1.75, 1.75]) {
+      for (const hx of [-2.7, 2.7]) {
         const hanger = MeshBuilder.CreateBox(
           `${name}_lightHanger_${hx}`,
-          { width: 0.14, height: 0.28, depth: 0.28 },
+          { width: 0.18, height: 0.3, depth: 0.34 },
           scene,
         );
         hanger.parent = g;
-        hanger.position.set(hx, 4.88, -0.4);
+        hanger.position.set(hx, 4.62, 0);
         hanger.material = bridgeHousingMat;
         housingParts.push(hanger);
       }
 
       // Order left-to-right from the starting grid perspective (+X is screen left in RHS)
-      const podOffsets = [2.2, 1.1, 0, -1.1, -2.2];
+      const podOffsets = [2.8, 1.4, 0, -1.4, -2.8];
       for (let idx = 0; idx < podOffsets.length; idx++) {
         const px = podOffsets[idx];
-        const visor = MeshBuilder.CreateCylinder(
-          `${name}_podVisor_${idx}`,
-          { diameter: 0.74, height: 0.34, tessellation: 18, cap: Mesh.NO_CAP },
-          scene,
-        );
-        visor.parent = g;
-        visor.position.set(px, lightBarY, -0.84);
-        visor.rotation.x = Math.PI * 0.5;
-        visor.material = bridgeHousingMat;
-        housingParts.push(visor);
+        for (const side of [-1, 1]) {
+          const rim = MeshBuilder.CreateCylinder(
+            `${name}_podRim_${idx}_${side}`,
+            { diameter: 0.82, height: 0.06, tessellation: 20 },
+            scene,
+          );
+          rim.parent = g;
+          rim.position.set(px, lightBarY, side * 0.305);
+          rim.rotation.x = Math.PI * 0.5;
+          rim.material = bridgeHousingMat;
+          housingParts.push(rim);
+        }
 
         const podMat = new PBRMaterial(`${name}_podMat_${idx}`, scene);
-        podMat.albedoColor = Color3.FromHexString('#1e2028');
-        podMat.emissiveColor = Color3.FromHexString('#5c1212');
-        podMat.emissiveIntensity = 0.22;
-        podMat.roughness = 0.18;
-        podMat.metallic = 0.05;
+        podMat.albedoColor = Color3.FromHexString('#101318');
+        podMat.emissiveColor = Color3.FromHexString('#240808');
+        podMat.emissiveIntensity = 0.16;
+        podMat.roughness = 0.55;
+        podMat.metallic = 0.0;
+        podMat.environmentIntensity = 0.15;
+        podMat.directIntensity = 0.5;
+        podMat.backFaceCulling = true;
+        podMat.maxSimultaneousLights = 3;
         startPodMats.push(podMat);
 
-        const lens = MeshBuilder.CreateCylinder(
-          `${name}_podLens_${idx}`,
-          { diameter: 0.6, height: 0.14, tessellation: 18 },
-          scene,
-        );
-        lens.parent = g;
-        lens.position.set(px, lightBarY, -0.79);
-        lens.rotation.x = Math.PI * 0.5;
-        lens.material = podMat;
+        for (const side of [-1, 1]) {
+          const lens = MeshBuilder.CreateCylinder(
+            `${name}_podLens_${idx}_${side > 0 ? 'B' : 'F'}`,
+            { diameter: 0.64, height: 0.07, tessellation: 20 },
+            scene,
+          );
+          lens.parent = g;
+          lens.position.set(px, lightBarY, side * 0.335);
+          lens.rotation.x = Math.PI * 0.5;
+          lens.material = podMat;
+          alwaysActiveMeshes.push(lens);
+        }
       }
-      mergeStaticGroup(`${name}_lightBridgeHousing`, housingParts, worldRoot, {
+      const housingMerged = mergeStaticGroup(`${name}_lightBridgeHousing`, housingParts, worldRoot, {
         receiveShadows: false,
       });
+      if (housingMerged) alwaysActiveMeshes.push(housingMerged);
 
       if (!isSoftwareGl) {
         startSignalLight = new PointLight('startSignalLight', new Vector3(0, lightBarY - 0.85, -2.5), scene);
@@ -2266,7 +2524,13 @@ export function buildDrivingWorld(
       applyStartGantryState('ready', 0, false);
     } else {
       // Live functional sector timing & chronometer scoreboards across the circuit
-      const sectorTex = new DynamicTexture(`${name}_sectorTex`, { width: 512, height: 160 }, scene, false);
+      const sectorTex = new DynamicTexture(
+        `${name}_sectorTex`,
+        { width: 1024, height: 320 },
+        scene,
+        true,
+        Texture.TRILINEAR_SAMPLINGMODE,
+      );
       sectorTex.anisotropicFilteringLevel = maxAniso;
       const accent = bg === '#14532d' ? '#4ade80' : bg === '#7c2d12' ? '#fb923c' : '#38bdf8';
       drawTimingScoreboard(sectorTex, title, defaultGantryTelemetry, accent);
@@ -2288,22 +2552,80 @@ export function buildDrivingWorld(
       const signMat = new PBRMaterial(`${name}_signMat`, scene);
       signMat.albedoTexture = sectorTex;
       signMat.emissiveTexture = sectorTex;
-      signMat.emissiveColor = new Color3(0.75, 0.75, 0.75);
-      signMat.roughness = 0.34;
-      signMat.metallic = 0.06;
+      signMat.emissiveColor = new Color3(0.9, 0.9, 0.9);
+      signMat.emissiveIntensity = 1.15;
+      signMat.roughness = 0.4;
+      signMat.metallic = 0.04;
+      signMat.maxSimultaneousLights = 3;
 
-      const signF = MeshBuilder.CreateBox(`${name}_signF`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
+      const signF = MeshBuilder.CreateBox(`${name}_signF`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
       signF.parent = g;
-      signF.position.set(0, 7.45, 0.58);
+      signF.position.set(0, 7.45, 0.56);
       signF.material = signMat;
 
-      const signB = MeshBuilder.CreateBox(`${name}_signB`, { width: 4.56, height: 1.52, depth: 0.08 }, scene);
+      const signB = MeshBuilder.CreateBox(`${name}_signB`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
       signB.parent = g;
-      signB.position.set(0, 7.45, -0.58);
+      signB.position.set(0, 7.45, -0.56);
       signB.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
       signB.material = signMat;
-      mergeStaticGroup(`${name}_signFB`, [signF, signB], worldRoot, { receiveShadows: false });
+      const signMerged = mergeStaticGroup(`${name}_signFB`, [signF, signB], worldRoot, {
+        receiveShadows: false,
+      });
+      if (signMerged) alwaysActiveMeshes.push(signMerged);
+
+      // Checkered accent plates flanking the sector scoreboard
+      const checkerMat = new PBRMaterial(`${name}_checkerMat`, scene);
+      const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
+      checkerMat.albedoTexture = checkerTex;
+      checkerMat.emissiveTexture = checkerTex;
+      checkerMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
+      checkerMat.roughness = 0.5;
+      checkerMat.metallic = 0.04;
+      checkerMat.maxSimultaneousLights = 3;
+      const checkerParts: Mesh[] = [];
+      for (const cx of [-4.48, 4.48]) {
+        for (const cz of [0.56, -0.56]) {
+          const plate = MeshBuilder.CreateBox(
+            `${name}_checker_${cx}_${cz}`,
+            { width: 1.72, height: 0.92, depth: 0.06 },
+            scene,
+          );
+          plate.parent = g;
+          plate.position.set(cx, 7.45, cz);
+          if (cz < 0) plate.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+          plate.material = checkerMat;
+          checkerParts.push(plate);
+        }
+      }
+      const checkerMerged = mergeStaticGroup(`${name}_checkers`, checkerParts, worldRoot, {
+        receiveShadows: false,
+      });
+      if (checkerMerged) alwaysActiveMeshes.push(checkerMerged);
     }
+
+    // Gantry meshes are few: skip frustum culling entirely so they can never pop out at any
+    // camera angle/distance, and keep their bounds synced (never frozen).
+    const markActive = () => {
+      for (const m of alwaysActiveMeshes) {
+        if (m.isDisposed()) continue;
+        m.alwaysSelectAsActiveMesh = true;
+        m.doNotSyncBoundingInfo = false;
+        m.isPickable = false;
+      }
+    };
+    markActive();
+    // Also re-apply once asynchronous merged/screen meshes exist.
+    const reapplyActive = () => {
+      markActive();
+      for (const child of g.getChildMeshes(false)) {
+        if (!child.isDisposed()) {
+          child.alwaysSelectAsActiveMesh = true;
+          child.doNotSyncBoundingInfo = false;
+        }
+      }
+    };
+    setTimeout(reapplyActive, 1500);
+    setTimeout(reapplyActive, 4000);
   };
 
   const findNearestCurvePose = (targetX: number, targetZ: number) => {
@@ -2325,13 +2647,13 @@ export function buildDrivingWorld(
 
   buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', 'LARGADA · CIRCUITO 3.7 KM', '#7f1d1d', true);
   const summitPose = findNearestCurvePose(235, 505);
-  buildGantry('gantrySummit', summitPose.x, summitPose.z, summitPose.yaw, 'SERRA DO CANYON', 'SWITCHBACKS · ALTITUDE 720m', '#14532d');
+  buildGantry('gantrySummit', summitPose.x, summitPose.z, summitPose.yaw, 'SETOR 1 · SERRA DO CANYON', 'SWITCHBACKS · ALTITUDE 720m', '#14532d');
   const southPose = findNearestCurvePose(22, -428);
-  buildGantry('gantrySouth', southPose.x, southPose.z, southPose.yaw, 'CURVAS DO SUL', 'TRECHO TÉCNICO · RETORNO', '#7c2d12');
+  buildGantry('gantrySouth', southPose.x, southPose.z, southPose.yaw, 'SETOR 2 · CURVAS DO SUL', 'TRECHO TÉCNICO · RETORNO', '#7c2d12');
 
   const northBridgeSample = spine.length > 0 ? spine[spine.length - 1] : null;
   if (northBridgeSample) {
-    buildGantry('gantryBridge', northBridgeSample.x, northBridgeSample.z, Math.atan2(northBridgeSample.tanX, northBridgeSample.tanZ), 'PONTE DA BAÍA', 'VIA COSTEIRA SUL', '#1e3a8a');
+    buildGantry('gantryBridge', northBridgeSample.x, northBridgeSample.z, Math.atan2(northBridgeSample.tanX, northBridgeSample.tanZ), 'SETOR 3 · PONTE DA BAÍA', 'VIA COSTEIRA SUL', '#1e3a8a');
   }
 
   // 8b. Checkered Start/Finish Line & Grid Markings
@@ -2610,7 +2932,7 @@ export function buildDrivingWorld(
   towerBeaconR.material = redBeaconMat;
 
   // Live digital LED timing scoreboards on the Control Tower (facing the track & approaching pit straight)
-  towerLedTex = new DynamicTexture('towerLedTex', { width: 512, height: 160 }, scene, false);
+  towerLedTex = new DynamicTexture('towerLedTex', { width: 1024, height: 320 }, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
   towerLedTex.anisotropicFilteringLevel = maxAniso;
   drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', defaultGantryTelemetry, '#38bdf8');
   const towerSignMat = new PBRMaterial('towerSignMat', scene);
@@ -2898,6 +3220,8 @@ export function buildDrivingWorld(
   // 10. ThinInstanced Low-Poly Streetlamps generated via Blender CLI (138 lamps lining the 3.7 km highway)
   const lampCount = 138;
   const lampInstances: Array<{ pos: Vector3; yaw: number }> = [];
+  const lampSites: StreetLampSite[] = [];
+  let streetLampLightsRef: StreetLampLights | null = null;
   for (let i = 0; i < lampCount; i++) {
     const t = i / lampCount;
     const p = getCurvePointAt(t);
@@ -2916,6 +3240,18 @@ export function buildDrivingWorld(
     const lampYaw = Math.atan2(inZ, -inX);
     const instIdx = lampInstances.length;
     lampInstances.push({ pos: new Vector3(lx, ly, lz), yaw: lampYaw });
+    // Bulb world position: GLB arm reaches inward (-X local) with the bulb at (-1.66, 6.16, 0)
+    const bulbX = lx + inX * 1.66;
+    const bulbZ = lz + inZ * 1.66;
+    const bulbY = ly + 6.16;
+    const bulbGround = groundHeightAt(bulbX, bulbZ);
+    lampSites.push({
+      x: bulbX,
+      y: bulbY,
+      z: bulbZ,
+      groundY: bulbGround,
+      tone: onBridge ? 1 : 0,
+    });
     if (!onBridge) {
       destructibleWorld.registerProp({
         kind: 'lamp',
@@ -2969,7 +3305,15 @@ export function buildDrivingWorld(
         bulbMesh.rotationQuaternion = null;
         bulbMesh.rotation.set(0, 0, 0);
         bulbMesh.scaling.set(1, 1, 1);
-        bulbMesh.material = bridgeAmberMat;
+        const streetBulbMat = bridgeAmberMat.clone('streetBulbMat');
+        if (streetBulbMat) {
+          streetBulbMat.emissiveColor = Color3.FromHexString('#ff9a45');
+          streetBulbMat.emissiveIntensity = 0.8;
+          bulbMesh.material = streetBulbMat;
+          streetLampLightsRef?.setBulbMaterial(streetBulbMat);
+        } else {
+          bulbMesh.material = bridgeAmberMat;
+        }
       }
       if (poleMesh) {
         aplicarEstiloLowPoly([poleMesh], {
@@ -3878,6 +4222,12 @@ export function buildDrivingWorld(
   dinerSign.parent = diner;
   dinerSign.position.set(0, 5.2, 2.4);
   dinerSign.material = dinerSignMat;
+  // Back face twin rotated 180°: the single-box UVs mirror the text on the side facing the road
+  const dinerSignBack = MeshBuilder.CreateBox('dinerSignBack', { width: 8.2, height: 1.6, depth: 0.24 }, scene);
+  dinerSignBack.parent = diner;
+  dinerSignBack.position.set(0, 5.2, 2.4);
+  dinerSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+  dinerSignBack.material = dinerSignMat;
 
   // 16. Serra do Canyon Summit Overlook Timber Deck (x=240, z=526)
   const overlook = new TransformNode('OverlookDeck', scene);
@@ -3941,6 +4291,12 @@ export function buildDrivingWorld(
   miranteSign.parent = overlook;
   miranteSign.position.set(0, 2.6, -3.0);
   miranteSign.material = miranteMat;
+  // Back face twin rotated 180° so the lettering reads correctly from both sides
+  const miranteSignBack = MeshBuilder.CreateBox('miranteSignBack', { width: 6.8, height: 1.9, depth: 0.21 }, scene);
+  miranteSignBack.parent = overlook;
+  miranteSignBack.position.set(0, 2.6, -3.0);
+  miranteSignBack.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI, 0, 0);
+  miranteSignBack.material = miranteMat;
 
   for (const sx of [-2.6, 2.6]) {
     const sPost = MeshBuilder.CreateBox(`sPost_${sx}`, { width: 0.22, height: 2.8, depth: 0.22 }, scene);
@@ -4192,40 +4548,6 @@ export function buildDrivingWorld(
     receiveShadows: false,
   });
 
-  const grassInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
-  for (let z = -125; z <= 215; z += 6.4) {
-    for (let lx = -14.2; lx >= -32; lx -= 5.8) {
-      const jz = z + ((Math.abs(lx) * 7 + z * 3) % 5) - 2.5;
-      const jx = lx + ((z * 11) % 4) - 2.0;
-      if (isRestrictedPropZone(jx, jz, 11.6, 1.6)) continue;
-      const gy = terrainSurfaceHeightAt(jx, jz);
-      if (gy > WATER_LEVEL + 0.25) {
-        const gs = (0.85 + ((z * 13 + lx * 7) % 35) / 100) * 0.4;
-        grassInst.push({
-          pos: new Vector3(jx, gy - 0.01, jz),
-          yaw: (z * 1.7 + lx) % (Math.PI * 2),
-          scale: new Vector3(gs * 1.15, gs, gs * 1.15),
-          color: [0.90 + ((z * 3) % 5) * 0.035, 0.95 + ((z * 7) % 4) * 0.03, 0.85 + ((z * 5) % 3) * 0.04],
-        });
-      }
-    }
-    if (z < -36 || z > 42) {
-      const rx = 13.2 + ((z * 5) % 4) * 1.1;
-      const rz = z + ((z * 7) % 3) - 1.5;
-      if (isRestrictedPropZone(rx, rz, 11.6, 1.6)) continue;
-      const gy = terrainSurfaceHeightAt(rx, rz);
-      if (gy > WATER_LEVEL + 0.25) {
-        const gs = (0.80 + ((z * 17) % 30) / 100) * 0.4;
-        grassInst.push({
-          pos: new Vector3(rx, gy - 0.01, rz),
-          yaw: z * 1.4,
-          scale: new Vector3(gs * 1.15, gs, gs * 1.15),
-          color: [0.90 + ((z * 5) % 4) * 0.035, 0.94 + ((z * 3) % 4) * 0.03, 0.86 + ((z * 7) % 3) * 0.035],
-        });
-      }
-    }
-  }
-
   const lateralGrassHeightAt = (px: number, pz: number, distLat: number): number => {
     const innerBound = halfW + curbW + gravelW;
     if (distLat <= innerBound) {
@@ -4238,53 +4560,300 @@ export function buildDrivingWorld(
     return gy0 + (gy1 - gy0) * frac;
   };
 
-  const vergeGrassCount = isMobile ? 450 : 900;
-  for (let i = 0; i < vergeGrassCount; i++) {
-    const t = (i / vergeGrassCount + (i % 7) * 0.0006) % 1;
+  // ————————————————————————————————————————————————————————————————————————————
+  // Low-poly grass clumps ("moitas")
+  // Replaces the old grass_tuft.glb (aloe-like star of 6 curved blades, 126 tris/tuft, 3 materials).
+  // A moita = 3-5 clumps of 3-5 rigid flat triangular blades fanned outward (1 triangle per blade,
+  // flat-shaded), vertex-colour gradient (dark base → light tip) taken from the world foliage
+  // palette, tinted per thin-instance. Three archetype meshes → 3 draw calls, no textures, no
+  // shadows, ~20 tris per moita (~10x cheaper than the old tufts).
+  // ————————————————————————————————————————————————————————————————————————————
+  type GrassMoita = { pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] };
+  const moitaLists: [GrassMoita[], GrassMoita[], GrassMoita[]] = [[], [], []];
+  const grassAnchors: Array<{ x: number; z: number }> = [];
+
+  const grassHash = (a: number, b: number): number => {
+    let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  };
+  // Smooth low-frequency field used to cluster moitas into natural patches
+  const grassPatchNoise = (x: number, z: number): number => {
+    const xi = Math.floor(x);
+    const zi = Math.floor(z);
+    const fx = x - xi;
+    const fz = z - zi;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sz = fz * fz * (3 - 2 * fz);
+    const a = grassHash(xi, zi);
+    const b = grassHash(xi + 1, zi);
+    const c = grassHash(xi, zi + 1);
+    const d = grassHash(xi + 1, zi + 1);
+    return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+  };
+  // PBR albedo/vertex colours are linear: convert the sRGB foliage swatches explicitly.
+  const grassSrgbToLinear = (hex: string): [number, number, number] => {
+    const c = Color3.FromHexString(hex);
+    return [Math.pow(c.r, 2.2), Math.pow(c.g, 2.2), Math.pow(c.b, 2.2)];
+  };
+  // Matches the rendered grass surface height (verge ribbon near the road, terrain mesh beyond)
+  const grassGroundHeightAt = (x: number, z: number): number => {
+    const d = distToRoadFast(x, z);
+    if (d <= halfW + curbW + gravelW + vergeW + 0.05) return lateralGrassHeightAt(x, z, d);
+    return terrainSurfaceHeightAt(x, z);
+  };
+
+  const pushMoita = (x: number, z: number, y: number, seed: number, size: number): void => {
+    const variant = Math.floor(grassHash(seed, 101) * 3) % 3;
+    const r1 = grassHash(seed, 17);
+    const r2 = grassHash(seed, 53);
+    const r3 = grassHash(seed, 79);
+    const warm = r1 * 2 - 1; // cooler (deep pine green) ↔ warmer (yellow-green) per-moita tint
+    const bright = 0.94 + r2 * 0.2;
+    moitaLists[variant].push({
+      pos: new Vector3(x, y - 0.012, z),
+      yaw: r3 * Math.PI * 2,
+      scale: new Vector3(
+        size * (0.92 + r1 * 0.18),
+        size * (0.86 + r2 * 0.22),
+        size * (0.92 + r3 * 0.18),
+      ),
+      color: [bright * (1 + warm * 0.06), bright * (1 + warm * 0.01), bright * (1 - warm * 0.08)],
+    });
+    grassAnchors.push({ x, z });
+  };
+
+  // Foliage palette (sRGB): base deep green from the pine/grass set, tip sunlit grass green
+  const grassClumpBase = grassSrgbToLinear('#43743a');
+  const grassClumpTip = grassSrgbToLinear('#8bc157');
+
+  const buildGrassMoitaMesh = (
+    name: string,
+    seed: number,
+    layout: {
+      clumps: number;
+      bladesMin: number;
+      bladesMax: number;
+      hMin: number;
+      hMax: number;
+      radius: number;
+      lean: number;
+      wMin: number;
+      wMax: number;
+    },
+  ): Mesh => {
+    let s = seed >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const baseY = -0.04; // blades sink slightly into the ground so slopes never show a gap
+
+    for (let c = 0; c < layout.clumps; c++) {
+      const ca = rnd() * Math.PI * 2;
+      const cr = c === 0 ? 0 : layout.radius * (0.35 + rnd() * 0.75);
+      const cx = Math.cos(ca) * cr;
+      const cz = Math.sin(ca) * cr;
+      const blades = layout.bladesMin + Math.floor(rnd() * (layout.bladesMax - layout.bladesMin + 1));
+      const fanYaw = rnd() * Math.PI * 2;
+      const clumpH = layout.hMin + rnd() * (layout.hMax - layout.hMin);
+      for (let b = 0; b < blades; b++) {
+        const az = fanYaw + (b / blades) * Math.PI * 2 + (rnd() - 0.5) * 0.7;
+        const h = clumpH * (0.75 + rnd() * 0.42);
+        const w = layout.wMin + rnd() * (layout.wMax - layout.wMin);
+        const lean = layout.lean * (0.55 + rnd() * 0.85);
+        const dx = Math.cos(az);
+        const dz = Math.sin(az);
+        const pxd = -dz;
+        const pzd = dx;
+        // base edge (two verts, dark) → apex leaning outward (light), with a small sideways curl
+        let ax = cx - pxd * w * 0.5;
+        let az0 = cz - pzd * w * 0.5;
+        let bx = cx + pxd * w * 0.5;
+        let bz0 = cz + pzd * w * 0.5;
+        const curl = (rnd() - 0.5) * 0.22 * h;
+        const tx = cx + dx * lean * h + pxd * curl;
+        const tz = cz + dz * lean * h + pzd * curl;
+        const ty = baseY + h;
+        // flat face normal
+        const e1x = bx - ax;
+        const e1z = bz0 - az0;
+        const e2x = tx - ax;
+        const e2y = ty - baseY;
+        const e2z = tz - az0;
+        let nx = -e1z * e2y;
+        let ny = e1z * e2x - e1x * e2z;
+        let nz = e1x * e2y;
+        const nLen = Math.hypot(nx, ny, nz) || 1;
+        // Bias the normal toward the sky: near-vertical blades would otherwise only get ambient
+        // light at midday and read almost black next to the sunlit ground.
+        nx /= nLen;
+        ny = ny / nLen + 0.55;
+        nz /= nLen;
+        const nbLen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nbLen;
+        ny /= nbLen;
+        nz /= nbLen;
+        if (nx * dx + nz * dz < 0) {
+          // winding so the front face (and its normal) points outward from the clump
+          const swx = ax;
+          const swz = az0;
+          ax = bx;
+          az0 = bz0;
+          bx = swx;
+          bz0 = swz;
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const i0 = positions.length / 3;
+        positions.push(ax, baseY, az0, bx, baseY, bz0, tx, ty, tz);
+        normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+        const shade = 0.84 + rnd() * 0.3;
+        const baseShade = shade * (0.88 + rnd() * 0.22);
+        colors.push(
+          grassClumpBase[0] * baseShade, grassClumpBase[1] * baseShade, grassClumpBase[2] * baseShade, 1,
+          grassClumpBase[0] * baseShade * 1.07, grassClumpBase[1] * baseShade * 1.05, grassClumpBase[2] * baseShade * 1.02, 1,
+          grassClumpTip[0] * shade, grassClumpTip[1] * shade, grassClumpTip[2] * shade, 1,
+        );
+        indices.push(i0, i0 + 1, i0 + 2);
+      }
+    }
+
+    const mesh = new Mesh(name, scene);
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.colors = colors;
+    vd.indices = indices;
+    vd.applyToMesh(mesh, false);
+    mesh.parent = worldRoot;
+    mesh.disableEdgesRendering();
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    return mesh;
+  };
+
+  const grassClumpMat = new PBRMaterial('grassClumpMat', scene);
+  grassClumpMat.albedoColor = Color3.White();
+  grassClumpMat.roughness = 1.0; // matte: no plastic sheen on the blades
+  grassClumpMat.metallic = 0.0;
+  grassClumpMat.specularIntensity = 0.06;
+  grassClumpMat.environmentIntensity = 0.32;
+  grassClumpMat.backFaceCulling = false;
+  grassClumpMat.twoSidedLighting = true;
+  grassClumpMat.maxSimultaneousLights = 4;
+
+  const grassMoitaLayouts = [
+    { clumps: 5, bladesMin: 4, bladesMax: 5, hMin: 0.20, hMax: 0.28, radius: 0.34, lean: 0.30, wMin: 0.08, wMax: 0.13 },
+    { clumps: 4, bladesMin: 4, bladesMax: 5, hMin: 0.23, hMax: 0.32, radius: 0.42, lean: 0.40, wMin: 0.075, wMax: 0.12 },
+    { clumps: 3, bladesMin: 5, bladesMax: 6, hMin: 0.26, hMax: 0.35, radius: 0.50, lean: 0.52, wMin: 0.07, wMax: 0.115 },
+  ];
+
+  // 1) Roadside verge (between the paved runoff and the corridor edge): dense moitas
+  const vergeMoitaCount = isMobile ? 640 : 1700;
+  for (let i = 0; i < vergeMoitaCount; i++) {
+    const t = (i / vergeMoitaCount + (grassHash(i, 3) - 0.5) * 0.0009 + 1) % 1;
     const p = getCurvePointAt(t);
     const tan = getCurveTangentAt(t);
     const side = i % 2 === 0 ? 1 : -1;
-    const distLat = halfW + curbW + 1.0 + (i % 6) * 0.56;
+    // Skewed toward the runoff edge so the strip nearest the road reads as a grass band
+    const distLat = CORRIDOR_PAVE_EDGE + 0.22 + Math.pow(grassHash(i, 11), 1.5) * 3.0;
     const gx = p.x + -tan.z * side * distLat;
     const gz = p.z + tan.x * side * distLat;
+    const dRoad = distToRoadFast(gx, gz);
+    if (dRoad < CORRIDOR_PAVE_EDGE + 0.15) continue; // never on asphalt / curbs / paved runoff
     if (isBridgeCorridor(gx, gz)) continue;
-    if (isRestrictedPropZone(gx, gz, 9.1, 1.2)) continue;
-    const gy = lateralGrassHeightAt(gx, gz, distLat);
+    if (isRestrictedPropZone(gx, gz, 9.2, 1.1)) continue;
+    const gy = lateralGrassHeightAt(gx, gz, dRoad);
     if (gy < WATER_LEVEL + 0.2) continue;
-    const gs = (0.78 + ((i * 19) % 55) / 100) * 0.4;
-    grassInst.push({
-      pos: new Vector3(gx, gy - 0.01, gz),
-      yaw: i * 1.7,
-      scale: new Vector3(gs * 1.15, gs, gs * 1.15),
-      color: [0.88 + (i % 6) * 0.03, 0.93 + (i % 5) * 0.03, 0.84 + (i % 4) * 0.035],
-    });
+    pushMoita(gx, gz, gy, 1000 + i, 0.92 + grassHash(i, 23) * 0.26);
   }
 
-  const meadowCount = isMobile ? 160 : 300;
-  for (let m = 0; m < meadowCount; m++) {
+  // 2) Embankment band either side of the road (between corridor edge and the open terrain)
+  const bankMoitaCount = isMobile ? 640 : 1600;
+  for (let i = 0; i < bankMoitaCount; i++) {
+    const t = (i / bankMoitaCount + (grassHash(i, 37) - 0.5) * 0.0012 + 1) % 1;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const side = i % 2 === 0 ? 1 : -1;
+    const band = Math.pow(grassHash(i, 41), 1.25);
+    const distLat = CORRIDOR_VERGE_OUT + 0.45 + band * 12.5;
+    const gx = p.x + -tan.z * side * distLat;
+    const gz = p.z + tan.x * side * distLat;
+    const dRoad = distToRoadFast(gx, gz);
+    if (dRoad < CORRIDOR_VERGE_OUT + 0.25) continue;
+    if (isBridgeCorridor(gx, gz)) continue;
+    if (isRestrictedPropZone(gx, gz, 9.4, 1.2)) continue;
+    const gy = terrainSurfaceHeightAt(gx, gz);
+    if (gy < WATER_LEVEL + 0.2) continue;
+    pushMoita(gx, gz, gy, 20000 + i, 0.9 + grassHash(i, 47) * 0.34);
+  }
+
+  // 3) Open fields: patchy moitas clustered by a low-frequency field, clean lawn between patches
+  const meadowMoitaCount = isMobile ? 320 : 780;
+  for (let m = 0; m < meadowMoitaCount; m++) {
     const ang = m * 2.39996 + 1.2;
-    const rad = 24 + ((m * 37) % 520);
+    const rad = 30 + ((m * 37) % 515);
     const mx = 165 + Math.cos(ang) * rad * 1.02;
     const mz = 45 + Math.sin(ang) * rad * 0.98;
     if (isBridgeCorridor(mx, mz)) continue;
     if (isRestrictedPropZone(mx, mz, 12.0, 1.8)) continue;
+    if (distToRoadFast(mx, mz) < CORRIDOR_VERGE_OUT + 0.8) continue;
+    const patch =
+      grassPatchNoise(mx * 0.02 + 3.1, mz * 0.02 + 7.7) +
+      (grassPatchNoise(mx * 0.07 + 11.3, mz * 0.07 + 5.9) - 0.5) * 0.4;
+    if (patch < 0.52) continue;
     const my = terrainSurfaceHeightAt(mx, mz);
     if (my < WATER_LEVEL + 0.3) continue;
-    const ms = (0.82 + ((m * 23) % 55) / 100) * 0.4;
-    grassInst.push({
-      pos: new Vector3(mx, my - 0.01, mz),
-      yaw: m * 1.45,
-      scale: new Vector3(ms * 1.2, ms, ms * 1.2),
-      color: [0.89 + (m % 5) * 0.03, 0.94 + (m % 4) * 0.03, 0.85 + (m % 3) * 0.04],
-    });
+    pushMoita(mx, mz, my, 40000 + m, 0.95 + grassHash(m, 59) * 0.35);
   }
-  loadThinInstancedGlb(scene, worldRoot, 'grass_tuft.glb', () => grassInst, {
-    shadowGenerator,
-    castShadows: false,
-    receiveShadows: false,
-  });
 
-  // Pequenas pedras angulares cinzas (#8c8881) próximas aos tufos de grama
+  // 4) Pit-straight infield strips (same footprint as before, now patchy moitas instead of a grid)
+  for (let z = -125; z <= 215; z += 6.4) {
+    for (let lx = -14.2; lx >= -32; lx -= 5.8) {
+      const zi = Math.round(z * 10);
+      const li = Math.round(lx * 10);
+      const jz = z + (grassHash(li, zi) - 0.5) * 5.0;
+      const jx = lx + (grassHash(zi, li) - 0.5) * 4.2;
+      if (grassPatchNoise(jx * 0.09 + 4.3, jz * 0.09 + 7.9) < 0.46) continue;
+      if (distToRoadFast(jx, jz) < CORRIDOR_PAVE_EDGE + 0.2) continue;
+      if (isRestrictedPropZone(jx, jz, 11.6, 1.6)) continue;
+      const gy = grassGroundHeightAt(jx, jz);
+      if (gy < WATER_LEVEL + 0.25) continue;
+      pushMoita(jx, jz, gy, 60000 + (((li & 1023) << 10) | (zi & 1023)), 0.9 + grassHash(li, zi + 7) * 0.35);
+    }
+    if (z < -36 || z > 42) {
+      const zi = Math.round(z * 10);
+      const rx = 13.2 + (grassHash(zi, 91) - 0.5) * 3.0;
+      const rz = z + (grassHash(zi, 33) - 0.5) * 3.5;
+      if (grassPatchNoise(rx * 0.09 + 1.7, rz * 0.09 + 2.3) < 0.44) continue;
+      if (distToRoadFast(rx, rz) < CORRIDOR_PAVE_EDGE + 0.2) continue;
+      if (isRestrictedPropZone(rx, rz, 11.6, 1.6)) continue;
+      const gy = grassGroundHeightAt(rx, rz);
+      if (gy < WATER_LEVEL + 0.25) continue;
+      pushMoita(rx, rz, gy, 80000 + zi, 0.88 + grassHash(zi, 97) * 0.32);
+    }
+  }
+
+  // Build the 3 archetype meshes now that every zone has filled its moita list
+  for (let v = 0; v < 3; v++) {
+    const mesh = buildGrassMoitaMesh(
+      `grassClumps_${'abc'[v]}`,
+      0x51a7 + v * 7919,
+      grassMoitaLayouts[v],
+    );
+    mesh.material = grassClumpMat;
+    applyThinInstances(mesh, moitaLists[v], true);
+  }
+
+  // Pequenas pedras angulares cinza-azuladas (paleta de rock_boulder #8b939d, convertida para
+  // espaço linear — o antigo #8c8881 em albedoColor PBR renderizava quase branco)
   const pebbleMesh = MeshBuilder.CreateIcoSphere(
     'lowPolyGrassPebbles',
     { radius: 0.5, subdivisions: 1 },
@@ -4297,7 +4866,7 @@ export function buildDrivingWorld(
 
   const pebbleMat = new PBRMaterial('lowPolyPebbleMat', scene);
   pebbleMat.wireframe = false;
-  pebbleMat.albedoColor = Color3.FromHexString('#8c8881');
+  pebbleMat.albedoColor = Color3.FromHexString('#8b939d').toLinearSpace();
   pebbleMat.roughness = 0.92;
   pebbleMat.metallic = 0.0;
   pebbleMat.environmentIntensity = 0.4;
@@ -4305,30 +4874,27 @@ export function buildDrivingWorld(
 
   const pebbleInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
   const pebbleStride = isMobile ? 3 : 2;
-  for (let i = 0; i < grassInst.length; i += pebbleStride) {
-    const tuft = grassInst[i];
+  for (let i = 0; i < grassAnchors.length; i += pebbleStride) {
+    const anchor = grassAnchors[i];
     const clusterCount = i % 4 === 0 ? 2 : 1;
     for (let k = 0; k < clusterCount; k++) {
-      const angle = (i * 2.17 + k * 2.41) % (Math.PI * 2);
-      const offsetDist = 0.42 + ((i * 13 + k * 7) % 10) * 0.075;
-      const px = tuft.pos.x + Math.cos(angle) * offsetDist;
-      const pz = tuft.pos.z + Math.sin(angle) * offsetDist;
+      const angle = grassHash(i * 13 + k * 7, 211) * Math.PI * 2;
+      const offsetDist = 0.45 + grassHash(i, k + 301) * 0.6;
+      const px = anchor.x + Math.cos(angle) * offsetDist;
+      const pz = anchor.z + Math.sin(angle) * offsetDist;
       if (isBridgeCorridor(px, pz)) continue;
       if (isRestrictedPropZone(px, pz, 9.0, 1.2)) continue;
+      if (distToRoadFast(px, pz) < CORRIDOR_PAVE_EDGE + 0.15) continue;
 
-      const dRoad = distToRoadFast(px, pz);
-      const py =
-        dRoad <= halfW + curbW + gravelW + vergeW
-          ? lateralGrassHeightAt(px, pz, dRoad)
-          : terrainSurfaceHeightAt(px, pz);
+      const py = grassGroundHeightAt(px, pz);
       if (py < WATER_LEVEL + 0.2) continue;
 
-      const sx = 0.26 + ((i * 7 + k * 11) % 24) * 0.012;
-      const sy = sx * (0.52 + ((i + k) % 4) * 0.07);
-      const sz = sx * (0.78 + ((i * 3 + k) % 5) * 0.08);
+      const sx = 0.2 + grassHash(i, k + 401) * 0.22;
+      const sy = sx * (0.5 + grassHash(i, k + 503) * 0.22);
+      const sz = sx * (0.76 + grassHash(i, k + 601) * 0.34);
       pebbleInst.push({
         pos: new Vector3(px, py + sy * 0.16, pz),
-        yaw: (i * 1.37 + k * 2.1) % (Math.PI * 2),
+        yaw: grassHash(i, k + 701) * Math.PI * 2,
         scale: new Vector3(sx, sy, sz),
       });
     }
@@ -4491,12 +5057,34 @@ export function buildDrivingWorld(
   evaluateDayNightState(17.5, initialSkyState);
   skyAtmosphere.update(initialSkyState, new Vector3(0, 2, -5), true);
 
+  // Street-lamp night lighting (Underground-2 style light pools, halos, shafts + pooled real lights).
+  // Give the ground materials head-room for the extra pooled SpotLights.
+  for (const mat of scene.materials) {
+    if (
+      mat.name === 'roadMat' ||
+      mat.name === 'terrainMat' ||
+      mat.name === 'gravelMat' ||
+      mat.name === 'vergeMat' ||
+      mat.name === 'plazaMat' ||
+      mat.name === 'concreteMat' ||
+      mat.name === 'pitWallSponsorMat'
+    ) {
+      const lit = mat as unknown as { maxSimultaneousLights?: number };
+      if (typeof lit.maxSimultaneousLights === 'number') {
+        lit.maxSimultaneousLights = Math.max(lit.maxSimultaneousLights, 8);
+      }
+    }
+  }
+  const streetLampLights = new StreetLampLights(scene, lampSites, groundHeightAt);
+  streetLampLightsRef = streetLampLights;
+
   return {
     waterTex,
     waterBumpTex,
     skyMat,
     hazeMats,
     skyAtmosphere,
+    streetLampLights,
     shadowCasters,
     colliderCount,
     destructibleWorld,

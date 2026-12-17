@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PauseModal } from './components/overlay/PauseModal';
-import { TopControlsBar } from './components/overlay/TopControlsBar';
+import { FinishActions } from './components/menu/FinishActions';
+import { GameMenu } from './components/menu/GameMenu';
+import { PauseMenu } from './components/menu/PauseMenu';
+import type { MenuPanel, NpcBindings, SettingsBindings } from './components/menu/types';
+import { HudTopBar, RaceStatusCard, ShortcutHint } from './components/hud/HudShell';
 import {
   ArcTachometerHud,
   ArrowSteeringControl,
@@ -18,6 +21,7 @@ import {
   SteeringWheelControl,
 } from './components/DrivingControls';
 import { HandlingTuningPanel } from './components/HandlingTuningPanel';
+import { getFinishDebugScenario } from './components/hud/finishDebugScenarios';
 import { NpcTuningPanel } from './components/NpcTuningPanel';
 import {
   CAR_LIST,
@@ -37,15 +41,23 @@ import {
   normalizeNpcTuning,
   type NpcTuningConfig,
 } from './engine/race/npcRacers';
+import { isNpcPresetActive, OFFICIAL_NPC_PRESETS } from './engine/race/npcPresets';
 import { ChallengerStudioScene, type CameraPreset } from './engine/scene/studioScene';
+import {
+  type GraphicsQualityId,
+  type ResolvedGraphicsQuality,
+  isGraphicsQualityId,
+} from './engine/scene/graphicsQuality';
 
 const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v2';
 const NPC_STORAGE_KEY = 'challenger_npc_tuning_v7';
 const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
 const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
+const GRAPHICS_QUALITY_STORAGE_KEY = 'challenger_graphics_quality_v1';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
+const GRAPHICS_CYCLE_ORDER: GraphicsQualityId[] = ['auto', 'performance', 'balanced', 'high', 'ultra'];
 
 function formatTimeOfDay(hour: number): { timeStr: string; isNight: boolean } {
   const h = ((hour % 24) + 24) % 24;
@@ -91,6 +103,7 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   nitroActive: false,
   npcDots: [],
   standings: [],
+  finishSummary: null,
 };
 
 export default function App() {
@@ -102,6 +115,8 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
 
   const [telemetry, setTelemetry] = useState<CarTelemetry>(INITIAL_TELEMETRY);
+  // DEV/QA: cenário mock da tela de chegada via ?finishTest=... (sempre null em produção)
+  const [finishDebug] = useState(() => getFinishDebugScenario());
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('chase');
   const [volume, setVolume] = useState<number>(() => {
     try {
@@ -137,6 +152,9 @@ export default function App() {
   volumeRef.current = volume;
   audioOnRef.current = audioOn;
   const [paused, setPaused] = useState(false);
+  // Sistema de telas: menu principal (inicial) → corrida → pausa → chegada
+  const [inMenu, setInMenu] = useState(true);
+  const [menuPanel, setMenuPanel] = useState<MenuPanel>('home');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showFps, setShowFps] = useState(() => {
     try {
@@ -202,7 +220,23 @@ export default function App() {
   const [tuningOpen, setTuningOpen] = useState(false);
   const [npcOpen, setNpcOpen] = useState(false);
   const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const [graphicsOpen, setGraphicsOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(17.5);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQualityId>(() => {
+    try {
+      const saved =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY)
+          : null;
+      if (isGraphicsQualityId(saved)) return saved;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return 'auto';
+  });
+  const initialGraphicsQualityRef = useRef<GraphicsQualityId>(graphicsQuality);
+  const [resolvedGraphicsQuality, setResolvedGraphicsQuality] =
+    useState<ResolvedGraphicsQuality | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -511,10 +545,81 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeGraphicsQuality = useCallback((next: GraphicsQualityId) => {
+    setGraphicsQuality(next);
+    try {
+      window.localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage restrictions
+    }
+    sceneRef.current?.setGraphicsQuality(next);
+    setResolvedGraphicsQuality(sceneRef.current?.getResolvedGraphicsQuality() ?? null);
+  }, []);
+
+  const cycleGraphicsQuality = useCallback(() => {
+    setGraphicsQuality((prev) => {
+      const next = GRAPHICS_CYCLE_ORDER[(GRAPHICS_CYCLE_ORDER.indexOf(prev) + 1) % GRAPHICS_CYCLE_ORDER.length];
+      try {
+        window.localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage restrictions
+      }
+      sceneRef.current?.setGraphicsQuality(next);
+      setResolvedGraphicsQuality(sceneRef.current?.getResolvedGraphicsQuality() ?? null);
+      return next;
+    });
+  }, []);
+
+  const handleRecoverToTrack = useCallback(() => {
+    sceneRef.current?.recoverToTrack();
+  }, []);
+
+  // Stable callbacks for the (memoized) top bar & overlays so the 20 Hz telemetry stream does not
+  // re-render the entire chrome on every tick.
+  const handleToggleTimePicker = useCallback(() => {
+    setTimePickerOpen((prev) => !prev);
+    setGraphicsOpen(false);
+  }, []);
+
+  const handleSetTime = useCallback((hour: number) => {
+    setCurrentTime(hour);
+    sceneRef.current?.setTimeOfDay(hour);
+  }, []);
+
+  const handleAdjustTime = useCallback((delta: number) => {
+    sceneRef.current?.adjustTimeOfDay(delta);
+    setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+  }, []);
+
+  const handleCycleCarClick = useCallback(() => {
+    void handleCycleCar();
+  }, [handleCycleCar]);
+
+  const handleToggleFullscreenClick = useCallback(() => {
+    void handleToggleFullscreen();
+  }, [handleToggleFullscreen]);
+
+  const handleToggleGraphics = useCallback(() => {
+    setGraphicsOpen((prev) => !prev);
+    setTimePickerOpen(false);
+  }, []);
+
+  const handleChangeDriveMode = useCallback(
+    (driveMode: DriveMode) => updateFlags({ driveMode }),
+    [updateFlags],
+  );
+
+  const handleChangeTransmissionMode = useCallback(
+    (transmissionMode: TransmissionMode) => updateFlags({ transmissionMode }),
+    [updateFlags],
+  );
+
   const handleTogglePause = useCallback(() => {
     setPaused((prev) => {
       const next = !prev;
       if (next) {
+        setGraphicsOpen(false);
+        setTimePickerOpen(false);
         setHandbrakeHeld(false);
         sceneRef.current?.setVirtualInput({
           throttle: 0,
@@ -547,6 +652,73 @@ export default function App() {
     sceneRef.current?.startRaceCountdown();
   }, []);
 
+  // NOVO (HUD/MENU): JOGAR no menu → grade de largada (fluxo atual de INICIAR LARGADA)
+  const handlePlayFromMenu = useCallback(() => {
+    setMenuPanel('home');
+    setInMenu(false);
+    setPaused(false);
+    setHandbrakeHeld(false);
+    sceneRef.current?.setVirtualInput({
+      throttle: 0,
+      brake: 0,
+      steerInput: 0,
+      handbrake: false,
+      nitro: false,
+    });
+    sceneRef.current?.setPaused(false);
+    sceneRef.current?.resetCar();
+    sceneRef.current?.setCameraPreset(cameraPreset);
+  }, [cameraPreset]);
+
+  const handleExitToMenu = useCallback((panel: MenuPanel = 'home') => {
+    setInMenu(true);
+    setMenuPanel(panel);
+    setPaused(false);
+    setTuningOpen(false);
+    setNpcOpen(false);
+    setGraphicsOpen(false);
+    setTimePickerOpen(false);
+    setHandbrakeHeld(false);
+    sceneRef.current?.setVirtualInput({
+      throttle: 0,
+      brake: 0,
+      steerInput: 0,
+      handbrake: false,
+      nitro: false,
+    });
+    sceneRef.current?.setPaused(false);
+    sceneRef.current?.resetCar();
+    sceneRef.current?.setCameraPreset('studio');
+  }, []);
+
+  const handleSelectCar = useCallback(
+    async (carId: CarModelId) => {
+      const studio = sceneRef.current;
+      if (!studio || switchingCar || carId === selectedCarIdRef.current) return;
+      setSwitchingCar(true);
+      setSelectedCarId(carId);
+      try {
+        if (telemetry.racePhase !== 'ready' || telemetry.raceFinished) {
+          setPaused(false);
+          setHandbrakeHeld(false);
+          studio.setVirtualInput({
+            throttle: 0,
+            brake: 0,
+            steerInput: 0,
+            handbrake: false,
+            nitro: false,
+          });
+          studio.setPaused(false);
+          studio.resetCar();
+        }
+        await studio.setPlayerCar(carId);
+      } finally {
+        setSwitchingCar(false);
+      }
+    },
+    [switchingCar, telemetry.raceFinished, telemetry.racePhase],
+  );
+
   const handleSteerChange = useCallback((steerInput: number) => {
     sceneRef.current?.setVirtualInput({ steerInput });
   }, []);
@@ -568,16 +740,27 @@ export default function App() {
     sceneRef.current?.setVirtualInput({ nitro });
   }, []);
 
+  // While the main menu covers the game the 20 Hz telemetry stream must not re-render the app
+  // (the racing HUD is unmounted there and the menu does not consume telemetry).
+  const inMenuRef = useRef(inMenu);
+  inMenuRef.current = inMenu;
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const studio = new ChallengerStudioScene(container, {
-      onLoaded: () => setLoaded(true),
-      onError: (msg) => setErrorMsg(msg),
-      onTelemetry: (t) => setTelemetry(t),
-      onContextLost: (lost) => setContextLost(lost),
-    });
+    const studio = new ChallengerStudioScene(
+      container,
+      {
+        onLoaded: () => setLoaded(true),
+        onError: (msg) => setErrorMsg(msg),
+        onTelemetry: (t) => {
+          if (!inMenuRef.current) setTelemetry(t);
+        },
+        onContextLost: (lost) => setContextLost(lost),
+      },
+      { graphicsQuality: initialGraphicsQualityRef.current },
+    );
 
     studio.setFlags(initialFlagsRef.current);
     studio.setHandlingTuning(initialTuningRef.current);
@@ -587,6 +770,7 @@ export default function App() {
       studio.toggleAudio(false);
     }
     sceneRef.current = studio;
+    setResolvedGraphicsQuality(studio.getResolvedGraphicsQuality());
 
     return () => {
       if (volumeHudTimerRef.current !== null) {
@@ -616,7 +800,14 @@ export default function App() {
     return () => {
       btn.removeEventListener('wheel', onWheel);
     };
-  }, [loaded, applyVolume]);
+  }, [loaded, applyVolume, inMenu]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    if (inMenu) {
+      sceneRef.current?.setCameraPreset('studio');
+    }
+  }, [loaded, inMenu]);
 
   useEffect(() => {
     const onResize = () => {
@@ -665,12 +856,78 @@ export default function App() {
   }, [loaded, showFps]);
 
   useEffect(() => {
+    if (!loaded) return;
+    const w = window as unknown as {
+      __challenger?: {
+        getStats: () => unknown;
+        setGraphicsQuality: (id: GraphicsQualityId) => void;
+        recoverToTrack: () => boolean;
+        setTimeOfDay: (hour: number) => void;
+        getTimeOfDay: () => number;
+        triggerVictoryCelebration?: () => void;
+        clearVictoryCelebration?: () => void;
+        advanceVictoryConfetti?: (seconds: number) => void;
+        forcePlayerFinish?: () => boolean;
+        getFinishDebugState?: () => unknown;
+      };
+    };
+    w.__challenger = {
+      getStats: () => sceneRef.current?.getRenderStats() ?? null,
+      setGraphicsQuality: (id: GraphicsQualityId) => sceneRef.current?.setGraphicsQuality(id),
+      recoverToTrack: () => sceneRef.current?.recoverToTrack() ?? false,
+      setTimeOfDay: (hour: number) => sceneRef.current?.setTimeOfDay(hour),
+      getTimeOfDay: () => sceneRef.current?.getTimeOfDay() ?? 0,
+      ...(import.meta.env.DEV
+        ? {
+            triggerVictoryCelebration: () => sceneRef.current?.debugTriggerVictoryCelebration(),
+            clearVictoryCelebration: () => sceneRef.current?.debugClearVictoryCelebration(),
+            advanceVictoryConfetti: (sec: number) =>
+              sceneRef.current?.debugAdvanceVictoryConfetti(sec),
+            forcePlayerFinish: () => sceneRef.current?.debugForcePlayerFinish() ?? false,
+            getFinishDebugState: () => sceneRef.current?.getFinishDebugState() ?? null,
+          }
+        : {}),
+    };
+    return () => {
+      delete w.__challenger;
+    };
+  }, [loaded]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const isTextInput =
         (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
         e.target instanceof HTMLTextAreaElement;
       if (isTextInput) return;
+
+      if (inMenu) {
+        if (e.code === 'Escape') {
+          if (tuningOpen || npcOpen) {
+            setTuningOpen(false);
+            setNpcOpen(false);
+          } else if (menuPanel !== 'home') {
+            setMenuPanel('home');
+          }
+          return;
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+          return;
+        }
+        if (e.code === 'Enter') {
+          const ae = document.activeElement;
+          if (
+            ae instanceof HTMLElement &&
+            ['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)
+          ) {
+            return;
+          }
+          e.preventDefault();
+          handlePlayFromMenu();
+        }
+        return;
+      }
 
       if (e.code === 'KeyE' && loaded) {
         e.preventDefault();
@@ -681,12 +938,21 @@ export default function App() {
         sceneRef.current?.adjustTimeOfDay(-1);
         setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
       } else if (e.code === 'Escape' && loaded) {
-        if ((tuningOpen || npcOpen) && !paused) {
+        if (graphicsOpen || timePickerOpen) {
+          setGraphicsOpen(false);
+          setTimePickerOpen(false);
+        } else if (tuningOpen || npcOpen) {
           setTuningOpen(false);
           setNpcOpen(false);
         } else {
           handleTogglePause();
         }
+      } else if (e.code === 'KeyG' && loaded) {
+        e.preventDefault();
+        cycleGraphicsQuality();
+      } else if (e.code === 'KeyU' && loaded) {
+        e.preventDefault();
+        handleRecoverToTrack();
       } else if (e.code === 'Enter' && loaded && !paused) {
         if (telemetry.raceFinished) {
           handleRestartRace();
@@ -712,11 +978,18 @@ export default function App() {
   }, [
     cycleCamera,
     cycleDriveMode,
+    cycleGraphicsQuality,
     flags.headlightsOn,
+    graphicsOpen,
+    timePickerOpen,
     handleHorn,
+    handleRecoverToTrack,
     handleRestartRace,
     handleStartRace,
     handleTogglePause,
+    inMenu,
+    menuPanel,
+    handlePlayFromMenu,
     loaded,
     npcOpen,
     paused,
@@ -726,6 +999,45 @@ export default function App() {
     updateFlags,
   ]);
 
+  const activeNpcPresetLabel =
+    OFFICIAL_NPC_PRESETS.find((preset) => isNpcPresetActive(preset, npcTuning))?.name.split(' (')[0] ??
+    'Personalizado';
+
+  const settingsBindings: SettingsBindings = {
+    graphicsQuality,
+    resolvedGraphicsQuality,
+    onChangeGraphicsQuality: handleChangeGraphicsQuality,
+    volume,
+    audioOn,
+    onChangeVolume: applyVolume,
+    onToggleAudio: handleToggleAudio,
+    showFps,
+    onToggleFps: handleToggleFps,
+    currentTime,
+    formatTimeOfDay,
+    onSetTime: handleSetTime,
+    onAdjustTime: handleAdjustTime,
+    cameraPreset,
+    onCycleCamera: cycleCamera,
+    driveMode: flags.driveMode,
+    transmissionMode: flags.transmissionMode,
+    steeringMode,
+    onChangeDriveMode: handleChangeDriveMode,
+    onChangeTransmissionMode: handleChangeTransmissionMode,
+    onChangeSteeringMode: handleChangeSteeringMode,
+    isFullscreen,
+    onToggleFullscreen: handleToggleFullscreenClick,
+    onOpenHandlingPanel: () => setTuningOpen(true),
+  };
+
+  const npcBindings: NpcBindings = {
+    tuning: npcTuning,
+    onApplyPreset: updateNpcTuning,
+    onReset: resetNpcTuning,
+    onRespawn: handleRespawnNpcs,
+    onOpenPanel: () => setNpcOpen(true),
+  };
+
   return (
     <div className="relative w-full h-full bg-[#0d0f13] overflow-hidden select-none">
       {/* Dedicated 3D WebGL Mount Container */}
@@ -733,16 +1045,12 @@ export default function App() {
 
       {/* Initial Loading Overlay */}
       {!loaded && !errorMsg && (
-        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-[#10131d] px-6 text-center">
-          <div className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-white">
-            1970 DODGE CHALLENGER R/T
+        <div className="ch-ui ch-loading">
+          <div className="ch-loading-title">CHALLENGER</div>
+          <div className="ch-loading-bar" aria-hidden="true">
+            <span />
           </div>
-          <div className="w-64 h-2 rounded-full bg-zinc-800 overflow-hidden">
-            <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-red-600 to-amber-500" />
-          </div>
-          <p className="text-xs sm:text-sm text-zinc-400">
-            Carregando circuito 3D, física V8 e rivais...
-          </p>
+          <p className="ch-loading-text">Carregando circuito 3D, física V8 e rivais…</p>
         </div>
       )}
 
@@ -754,56 +1062,51 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Left AAA Floating HUD (No dark boxes/backgrounds) */}
-      {loaded && (
+      {/* Top-Left HUD: status da corrida + minimapa (design system ch-*) */}
+      {loaded && !inMenu && telemetry.racePhase === 'racing' && (
         <div
-          className={`pointer-events-none fixed top-0 left-0 z-10 flex flex-col items-start gap-1.5 ${
-            compactHud ? 'p-3' : 'p-4 sm:p-5'
+          className={`pointer-events-none fixed top-0 left-0 z-10 flex flex-col items-start gap-2 ${
+            compactHud ? 'p-3' : 'p-4'
           }`}
         >
-          <RaceHudStrip
-            lap={telemetry.lap}
-            totalLaps={telemetry.totalLaps}
+          <RaceStatusCard
             position={telemetry.position}
             totalRacers={telemetry.totalRacers}
+            lap={telemetry.lap}
+            totalLaps={telemetry.totalLaps}
             lapTimeMs={telemetry.lapTimeMs}
+            bestLapMs={telemetry.bestLapMs}
+            difficultyLabel={activeNpcPresetLabel}
             compact={compactHud}
           />
-          <MiniMapRadar
-            posX={telemetry.posX}
-            posZ={telemetry.posZ}
-            yawRad={telemetry.yawRad}
-            npcDots={telemetry.npcDots}
-            playerColor={CAR_SPECS[selectedCarId].standingsColor}
-            compact={compactHud}
-          />
+          <div className="ch-ui ch-minimap-wrap">
+            <MiniMapRadar
+              posX={telemetry.posX}
+              posZ={telemetry.posZ}
+              yawRad={telemetry.yawRad}
+              npcDots={telemetry.npcDots}
+              playerColor={CAR_SPECS[selectedCarId].standingsColor}
+              compact={compactHud}
+            />
+          </div>
         </div>
       )}
 
-      {/* Top-Right Controls Bar */}
-      {loaded && (
-        <TopControlsBar
+      {/* Top-Right HUD: barra de ações limpa + chip MENU */}
+      {loaded && !inMenu && (
+        <HudTopBar
           compactHud={compactHud}
           currentTime={currentTime}
-          timePickerOpen={timePickerOpen}
-          onToggleTimePicker={() => setTimePickerOpen((prev) => !prev)}
-          onSetTime={(hour) => {
-            setCurrentTime(hour);
-            sceneRef.current?.setTimeOfDay(hour);
-          }}
-          onAdjustTime={(delta) => {
-            sceneRef.current?.adjustTimeOfDay(delta);
-            setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
-          }}
           formatTimeOfDay={formatTimeOfDay}
+          onSetTime={handleSetTime}
+          onAdjustTime={handleAdjustTime}
+          graphicsQuality={graphicsQuality}
+          resolvedGraphicsQuality={resolvedGraphicsQuality}
+          onChangeGraphicsQuality={handleChangeGraphicsQuality}
           selectedCarId={selectedCarId}
           switchingCar={switchingCar}
           carHudVisible={carHudVisible}
-          onCycleCar={() => void handleCycleCar()}
-          npcOpen={npcOpen}
-          onToggleNpc={handleToggleNpc}
-          tuningOpen={tuningOpen}
-          onToggleTuning={handleToggleTuning}
+          onCycleCar={handleCycleCarClick}
           onCycleCamera={cycleCamera}
           audioOn={audioOn}
           volume={volume}
@@ -811,16 +1114,15 @@ export default function App() {
           onToggleAudio={handleToggleAudio}
           muteBtnRef={muteBtnRef}
           isFullscreen={isFullscreen}
-          onToggleFullscreen={() => void handleToggleFullscreen()}
-          paused={paused}
-          onTogglePause={handleTogglePause}
+          onToggleFullscreen={handleToggleFullscreenClick}
           showFps={showFps}
           fps={fps}
+          onOpenPause={handleTogglePause}
         />
       )}
 
       {/* Center Stylized Translucent Floating Start / Finish Banners */}
-      {loaded && !paused && !telemetry.raceFinished && (
+      {loaded && !inMenu && !paused && !telemetry.raceFinished && !finishDebug && (
         <RaceStartBanner
           racePhase={telemetry.racePhase}
           countdownLights={telemetry.countdownLights}
@@ -834,20 +1136,22 @@ export default function App() {
         />
       )}
 
-      {loaded && !paused && telemetry.raceFinished && (
+      {loaded && !inMenu && !paused && (telemetry.raceFinished || finishDebug) && (
         <RaceFinishBanner
-          isVictory={telemetry.isVictory}
-          position={telemetry.position}
-          totalRaceMs={telemetry.totalRaceMs}
-          bestLapMs={telemetry.bestLapMs}
-          standings={telemetry.standings}
+          isVictory={finishDebug ? finishDebug.isVictory : telemetry.isVictory}
+          position={finishDebug ? finishDebug.position : telemetry.position}
+          totalRaceMs={finishDebug ? finishDebug.totalRaceMs : telemetry.totalRaceMs}
+          bestLapMs={finishDebug ? finishDebug.bestLapMs : telemetry.bestLapMs}
+          standings={finishDebug ? finishDebug.standings : telemetry.standings}
+          finishSummary={finishDebug ? finishDebug.finishSummary : telemetry.finishSummary ?? null}
           onRestart={handleRestartRace}
           compact={compactHud}
+          vehicleName={CAR_SPECS[selectedCarId].name}
         />
       )}
 
       {/* Bottom-Left AAA Translucent Chamfered Steering Arrows */}
-      {loaded && !paused && !telemetry.raceFinished && (
+      {loaded && !inMenu && !paused && !telemetry.raceFinished && telemetry.racePhase === 'racing' && (
         <div
           className={`fixed bottom-0 left-0 z-20 ${
             compactHud ? 'p-3' : 'p-4 sm:p-5'
@@ -862,7 +1166,7 @@ export default function App() {
       )}
 
       {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
-      {loaded && !paused && !telemetry.raceFinished && !tuningOpen && !npcOpen && (
+      {loaded && !inMenu && !paused && !telemetry.raceFinished && !tuningOpen && !npcOpen && telemetry.racePhase === 'racing' && (
         <div
           className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
             compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
@@ -906,8 +1210,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Handling / Driving Tuning Panel (Toggled via E or Top-Right Button) */}
-      {loaded && !paused && tuningOpen && (
+      {/* Handling / Driving Tuning Panel (aberto pelo menu/pausa ou topo) */}
+      {loaded && tuningOpen && (
         <HandlingTuningPanel
           tuning={handlingTuning}
           driveMode={flags.driveMode}
@@ -915,7 +1219,7 @@ export default function App() {
           steeringMode={steeringMode}
           onChangeTuning={updateHandlingTuning}
           onResetTuning={resetHandlingTuning}
-          onChangeDriveMode={(driveMode: DriveMode) => updateFlags({ driveMode })}
+          onChangeDriveMode={handleChangeDriveMode}
           onChangeTransmissionMode={(transmissionMode: TransmissionMode) =>
             updateFlags({ transmissionMode })
           }
@@ -924,8 +1228,8 @@ export default function App() {
         />
       )}
 
-      {/* NPC Tuning Panel (Toggled via Q or Top-Right Button) */}
-      {loaded && !paused && npcOpen && (
+      {/* NPC Tuning Panel (aberto pelo menu/pausa ou topo) */}
+      {loaded && npcOpen && (
         <NpcTuningPanel
           tuning={npcTuning}
           initialOffsetLeft={tuningOpen}
@@ -936,18 +1240,48 @@ export default function App() {
         />
       )}
 
-      {/* Minimalist Glassmorphism Pause Modal (only visible when paused) */}
-      <PauseModal
-        visible={loaded && paused}
-        showFps={showFps}
-        steeringMode={steeringMode}
-        driveMode={flags.driveMode}
+      {/* Menu de pausa (design system) — oculto quando um painel flutuante está aberto */}
+      <PauseMenu
+        visible={loaded && !inMenu && paused && !tuningOpen && !npcOpen}
         onResume={handleTogglePause}
         onRestart={handleRestartRace}
-        onToggleFps={handleToggleFps}
-        onChangeSteeringMode={handleChangeSteeringMode}
-        onChangeDriveMode={(mode) => updateFlags({ driveMode: mode })}
+        onOpenGarage={() => handleExitToMenu('garage')}
+        onExitToMenu={() => handleExitToMenu('home')}
+        onRecoverToTrack={handleRecoverToTrack}
+        settings={settingsBindings}
+        npc={npcBindings}
+        carName={CAR_SPECS[selectedCarId].name}
       />
+
+      {/* Menu principal (tela inicial) — HUD de corrida fica oculto */}
+      {loaded && !errorMsg && inMenu && (
+        <GameMenu
+          panel={menuPanel}
+          onPanelChange={setMenuPanel}
+          onPlay={handlePlayFromMenu}
+          selectedCarId={selectedCarId}
+          switchingCar={switchingCar}
+          onCycleCar={handleCycleCarClick}
+          onSelectCar={handleSelectCar}
+          settings={settingsBindings}
+          npc={npcBindings}
+          compactHud={compactHud}
+        />
+      )}
+
+      {/* Ações do sistema na tela de chegada (RaceFinishBanner do VITÓRIA permanece intacto) */}
+      {loaded && !inMenu && !paused && (telemetry.raceFinished || finishDebug) && (
+        <FinishActions
+          onRestart={handleRestartRace}
+          onExitToMenu={() => handleExitToMenu('home')}
+          onOpenGarage={() => handleExitToMenu('garage')}
+        />
+      )}
+
+      {/* Dica discreta de atalhos durante a corrida */}
+      {loaded && !inMenu && !paused && !telemetry.raceFinished && !compactHud && telemetry.racePhase === 'racing' && (
+        <ShortcutHint />
+      )}
 
       {/* WebGL Context Lost Banner */}
       {contextLost && (

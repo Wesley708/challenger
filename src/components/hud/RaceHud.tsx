@@ -120,111 +120,86 @@ interface RaceStartBannerProps {
 
 export const RaceStartBanner = React.memo(function RaceStartBanner({
   racePhase,
-  countdownLights,
   totalRaceMs,
   onStartRace,
   compact = false,
 }: RaceStartBannerProps) {
-  if (racePhase === 'racing' && totalRaceMs >= 2100) {
+  // GO flash: curto e limpo (~0.9 s) — some sozinho, sem sobrepor o pórtico depois.
+  if (racePhase === 'racing' && totalRaceMs >= 950) {
     return null;
   }
 
-  const fadingOut = racePhase === 'racing' && totalRaceMs >= 1500;
-  const label =
-    racePhase === 'ready'
-      ? 'INICIAR LARGADA'
-      : racePhase === 'countdown'
-        ? 'PREPARE-SE'
-        : 'LARGADA! VAI!';
-
-  const bannerRibbon = (
-    <div
-      className={`relative flex flex-col items-center ${
-        compact ? 'w-[min(74vw,380px)]' : 'w-[min(92vw,540px)]'
-      }`}
-    >
-      {/* Top Luminous Golden Hairline */}
-      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
-
-      {/* Translucent Golden Glow Ribbon (No Dark Opaque Box) */}
-      <div
-        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.22)_16%,rgba(245,158,11,0.40)_50%,rgba(217,119,6,0.22)_84%,transparent_100%)] ${
-          compact ? 'py-2 px-6' : 'py-2.5 sm:py-3 px-8'
-        }`}
-      >
-        <div className="relative inline-block font-display font-extrabold italic uppercase tracking-[0.06em] leading-none">
-          {/* Glowing Golden Outline & Soft Glow Layer */}
-          <span
-            aria-hidden="true"
-            className={`${
-              compact ? 'text-[24px]' : 'text-[28px] sm:text-[38px]'
-            } text-[#fff7d6] [-webkit-text-stroke:1.5px_rgba(255,251,235,0.85)] [text-shadow:0_0_18px_rgba(251,191,36,0.95),0_0_34px_rgba(245,158,11,0.72),0_2px_6px_rgba(120,53,15,0.6)]`}
-          >
-            {label}
-          </span>
-          {/* Crisp White-to-Gold Gradient Fill */}
-          <span
-            className={`absolute inset-0 ${
-              compact ? 'text-[24px]' : 'text-[28px] sm:text-[38px]'
-            } bg-gradient-to-b from-white via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent`}
-          >
-            {label}
-          </span>
-        </div>
-
-        {racePhase === 'ready' && (
-          <div className="mt-1 flex items-center gap-1.5 opacity-90 transition-opacity">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping" />
-            <span className="text-[10px] sm:text-[11px] font-mono tracking-widest text-amber-200/90 font-semibold uppercase">
-              Clique para largar
-            </span>
-          </div>
-        )}
-
-        {racePhase === 'countdown' && (
-          <div className="mt-1.5 flex items-center gap-2">
-            {[1, 2, 3, 4, 5].map((idx) => {
-              const lit = idx <= countdownLights;
-              return (
-                <span
-                  key={idx}
-                  className={`rounded-full transition-all duration-150 ${
-                    compact ? 'w-2 h-2' : 'w-2.5 h-2.5'
-                  } ${
-                    lit
-                      ? 'bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.95),0_0_4px_rgba(255,255,255,0.8)] border border-red-200/80'
-                      : 'bg-amber-100/20 border border-amber-200/35'
-                  }`}
-                />
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Luminous Golden Hairline */}
-      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
-    </div>
-  );
-
-  return (
-    <div
-      className={`fixed left-1/2 top-[15%] -translate-x-1/2 -translate-y-1/2 z-20 select-none transition-all duration-500 ease-out ${
-        fadingOut ? 'opacity-0 scale-105' : 'opacity-100 scale-100'
-      } ${racePhase === 'ready' ? 'pointer-events-auto' : 'pointer-events-none'}`}
-    >
-      {racePhase === 'ready' ? (
+  // READY: o pórtico 3D é o protagonista. HUD apenas um pill discreto no rodapé.
+  if (racePhase === 'ready') {
+    return (
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex select-none justify-center pb-[12px] sm:pb-[20px]">
         <button
           type="button"
           onClick={onStartRace}
-          aria-label="Iniciar largada da corrida"
-          className="group cursor-pointer bg-transparent border-0 p-0 focus:outline-none animate-gentle-pulse hover:brightness-110 active:scale-95 transition-all"
+          aria-label="Iniciar largada da corrida (Enter ou clique)"
+          data-testid="start-race-pill"
+          className={`ch-start-pill ch-start-in pointer-events-auto group cursor-pointer inline-flex items-center gap-2 rounded-full border border-amber-300/35 bg-[#0b0e16]/72 backdrop-blur-md px-3.5 py-2 text-zinc-50 shadow-[0_6px_22px_rgba(0,0,0,0.45)] transition-[background-color,border-color,transform] duration-200 hover:border-amber-200/70 hover:bg-[#121620]/85 active:scale-[0.97] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 ${
+            compact ? 'sm:px-3.5' : 'sm:px-4 sm:py-2.5'
+          }`}
         >
-          {bannerRibbon}
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-400/15 text-amber-300">
+            <Flag className="h-3 w-3" />
+          </span>
+          <span
+            className={`font-display font-bold uppercase italic tracking-[0.08em] text-white ${
+              compact ? 'text-[11px]' : 'text-[12px] sm:text-[13px]'
+            }`}
+          >
+            Iniciar largada
+          </span>
+          <span className="h-3.5 w-px bg-white/15" aria-hidden="true" />
+          <span
+            className={`font-mono uppercase tracking-[0.12em] text-zinc-300/85 ${
+              compact ? 'text-[9px]' : 'text-[10px]'
+            }`}
+          >
+            <span className="rounded border border-white/20 bg-white/10 px-1 py-px text-zinc-100">
+              Enter
+            </span>{' '}
+            ou clique
+          </span>
         </button>
-      ) : (
-        bannerRibbon
-      )}
+      </div>
+    );
+  }
+
+  // COUNTDOWN: mínimo no rodapé — os 5 pods do pórtico contam na tela (sem bolinhas duplicadas).
+  if (racePhase === 'countdown') {
+    return (
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex select-none justify-center pb-[14px] sm:pb-[22px]">
+        <div
+          data-testid="countdown-pill"
+          className="ch-start-pill inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#0b0e16]/62 backdrop-blur-md px-3.5 py-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.4)]"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-red-500/90 shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
+          <span
+            className={`font-display font-semibold uppercase italic tracking-[0.16em] text-zinc-100/90 ${
+              compact ? 'text-[10px]' : 'text-[11px] sm:text-[12px]'
+            }`}
+          >
+            Prepare-se
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  // GO: flash único no centro (pods já verdes no pórtico); animação one-shot, sem loop.
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-[36%] z-20 flex -translate-y-1/2 select-none justify-center">
+      <span
+        data-testid="go-flash"
+        className={`ch-go-flash font-display font-extrabold italic uppercase leading-none text-[#f4fff6] ${
+          compact ? 'text-[54px]' : 'text-[72px] sm:text-[96px]'
+        }`}
+      >
+        Vai!
+      </span>
     </div>
   );
 });
@@ -233,209 +208,11 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
 /*                     FLOATING TRANSLUCENT FINISH BANNER                     */
 /* -------------------------------------------------------------------------- */
 
-interface RaceFinishBannerProps {
-  isVictory: boolean;
-  position: number;
-  totalRaceMs: number;
-  bestLapMs: number | null;
-  standings?: RaceStandingEntry[];
-  onRestart: () => void;
-  compact?: boolean;
-}
+/* -------------------------------------------------------------------------- */
+/*          FINISH BANNER — extraído para RaceFinishBanner.tsx              */
+/* -------------------------------------------------------------------------- */
 
-export const RaceFinishBanner = React.memo(function RaceFinishBanner({
-  isVictory,
-  position,
-  totalRaceMs,
-  bestLapMs,
-  standings = [],
-  onRestart,
-  compact = false,
-}: RaceFinishBannerProps) {
-  const label = isVictory ? 'CHEGADA · VITÓRIA!' : `CHEGADA · ${position}º LUGAR`;
-  const podiumEntries = standings.slice(0, 3);
-  const tailEntries = standings.slice(3);
-  const compactTailPlayer = compact ? tailEntries.filter((entry) => entry.isPlayer) : tailEntries;
-
-  const bannerRibbon = (
-    <div
-      className={`relative flex flex-col items-center ${
-        compact ? 'w-[min(80vw,390px)]' : 'w-[min(92vw,560px)]'
-      }`}
-    >
-      {/* Top Luminous Golden Hairline */}
-      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
-
-      {/* Translucent Golden Glow Ribbon (No Dark Opaque Box) */}
-      <div
-        className={`w-full flex flex-col items-center justify-center bg-[linear-gradient(90deg,transparent_0%,rgba(217,119,6,0.22)_16%,rgba(245,158,11,0.40)_50%,rgba(217,119,6,0.22)_84%,transparent_100%)] ${
-          compact ? 'py-1.5 px-4' : 'py-2 sm:py-2.5 px-8'
-        }`}
-      >
-        <div className="relative inline-block font-display font-extrabold italic uppercase tracking-[0.06em] leading-none whitespace-nowrap">
-          <span
-            aria-hidden="true"
-            className={`${
-              compact ? 'text-[20px]' : 'text-[25px] sm:text-[34px]'
-            } text-[#fff7d6] [-webkit-text-stroke:1.5px_rgba(255,251,235,0.85)] [text-shadow:0_0_18px_rgba(251,191,36,0.95),0_0_34px_rgba(245,158,11,0.72),0_2px_6px_rgba(120,53,15,0.6)]`}
-          >
-            {label}
-          </span>
-          <span
-            className={`absolute inset-0 ${
-              compact ? 'text-[20px]' : 'text-[25px] sm:text-[34px]'
-            } bg-gradient-to-b from-white via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent`}
-          >
-            {label}
-          </span>
-        </div>
-      </div>
-
-      {/* Bottom Luminous Golden Hairline */}
-      <div className="h-[1.5px] w-full bg-[linear-gradient(90deg,transparent_0%,rgba(253,224,71,0.88)_28%,rgba(255,251,235,0.98)_50%,rgba(253,224,71,0.88)_72%,transparent_100%)] shadow-[0_0_14px_rgba(251,191,36,0.78)]" />
-    </div>
-  );
-
-  return (
-    <>
-      <div
-        className={`fixed left-1/2 -translate-x-1/2 z-20 select-none pointer-events-none ${
-          compact ? 'top-2.5' : 'top-3.5 sm:top-5'
-        }`}
-      >
-        {bannerRibbon}
-      </div>
-
-      <div
-        className={`fixed left-1/2 -translate-x-1/2 z-20 select-none pointer-events-auto ${
-          compact ? 'bottom-2.5 w-[min(92vw,420px)]' : 'bottom-4 sm:bottom-6 w-[min(94vw,480px)]'
-        }`}
-      >
-        <div
-          className={`rounded-2xl border border-amber-300/30 bg-[#0b101b]/72 backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.65)] ${
-            compact ? 'p-2.5' : 'p-3.5 sm:p-4'
-          }`}
-        >
-          {/* Podium (1º, 2º, 3º) */}
-          {podiumEntries.length > 0 && (
-            <div className="grid grid-cols-3 gap-1.5">
-              {podiumEntries.map((entry) => {
-                const medalBadge =
-                  entry.position === 1
-                    ? 'text-amber-300 border-amber-400/50 bg-amber-500/18'
-                    : entry.position === 2
-                      ? 'text-slate-200 border-slate-300/40 bg-slate-300/12'
-                      : 'text-orange-300 border-orange-400/40 bg-orange-500/12';
-                return (
-                  <div
-                    key={`${entry.position}-${entry.name}`}
-                    className={`rounded-xl border px-2 ${
-                      compact ? 'py-1.5' : 'py-2'
-                    } flex flex-col gap-0.5 ${
-                      entry.isPlayer
-                        ? 'border-amber-300/60 bg-amber-500/15'
-                        : 'border-white/10 bg-white/5'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold border ${medalBadge}`}
-                      >
-                        {entry.position === 1 && <Trophy className="w-2.5 h-2.5" />}
-                        {entry.position}º
-                      </span>
-                      {entry.isPlayer && (
-                        <span className="text-[9px] font-bold tracking-wider text-amber-300">
-                          VOCÊ
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: entry.colorHex }}
-                      />
-                      <span className="text-[11px] font-semibold text-white truncate">
-                        {entry.name}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {compactTailPlayer.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
-              {compactTailPlayer.map((entry) => (
-                <div
-                  key={`${entry.position}-${entry.name}`}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] ${
-                    entry.isPlayer
-                      ? 'border-amber-300/50 bg-amber-500/15 text-white font-semibold'
-                      : 'border-white/10 bg-white/5 text-zinc-300'
-                  }`}
-                >
-                  <span className="font-mono text-zinc-400">{entry.position}º</span>
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: entry.colorHex }}
-                  />
-                  <span>{entry.name}</span>
-                  {entry.isPlayer && (
-                    <span className="text-[9px] font-bold tracking-wider text-amber-300">
-                      VOCÊ
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Race Timings */}
-          <div className={`${compact ? 'mt-2 gap-1.5' : 'mt-2.5 gap-2'} grid grid-cols-2`}>
-            <div
-              className={`rounded-xl border border-white/10 bg-white/5 ${
-                compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
-              } flex items-center justify-between gap-2`}
-            >
-              <span className="text-[9px] sm:text-[10px] font-semibold tracking-wider text-zinc-300 uppercase">
-                Tempo Total
-              </span>
-              <span className="font-mono text-xs sm:text-sm font-bold text-white tabular-nums">
-                {formatRaceTime(totalRaceMs)}
-              </span>
-            </div>
-            <div
-              className={`rounded-xl border border-white/10 bg-white/5 ${
-                compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
-              } flex items-center justify-between gap-2`}
-            >
-              <span className="text-[9px] sm:text-[10px] font-semibold tracking-wider text-zinc-300 uppercase">
-                Melhor Volta
-              </span>
-              <span className="font-mono text-xs sm:text-sm font-bold text-amber-300 tabular-nums">
-                {bestLapMs !== null ? formatRaceTime(bestLapMs) : '--:--.-'}
-              </span>
-            </div>
-          </div>
-
-          {/* Restart CTA */}
-          <button
-            type="button"
-            onClick={onRestart}
-            className={`${
-              compact ? 'mt-2 py-2 text-xs' : 'mt-2.5 py-2.5 text-sm'
-            } w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-red-600 hover:brightness-110 active:scale-[0.99] text-white font-display font-bold uppercase tracking-wider shadow-[0_6px_20px_rgba(245,158,11,0.35)] transition-all cursor-pointer`}
-          >
-            <RotateCcw className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
-            <span>CORRER NOVAMENTE</span>
-          </button>
-        </div>
-      </div>
-    </>
-  );
-});
+export { RaceFinishBanner, type RaceFinishBannerProps } from './RaceFinishBanner';
 
 /* -------------------------------------------------------------------------- */
 /*                            RACE FINISH OVERLAY                             */
@@ -546,4 +323,3 @@ export function RaceFinishOverlay({
     </div>
   );
 }
-

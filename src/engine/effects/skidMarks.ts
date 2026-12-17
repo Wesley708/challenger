@@ -23,6 +23,11 @@ export interface SkidVehicleSource {
   isPlayer: boolean;
   tireWidth: number;
   rearTireOffsets: ReadonlyArray<readonly [number, number, number]>;
+  /** Per-axle tire work (0..1) and front tire contact points for front-lock / understeer marks. */
+  frontSlip?: number;
+  rearSlip?: number;
+  frontTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
+  frontTireWidth?: number;
 }
 
 interface SkidSegment {
@@ -237,11 +242,26 @@ export class SkidMarkSystem {
       }
 
       const absSpeed = Math.abs(src.speed);
-      const isSlipping = src.slipRatio > 0.32;
-      const isHardBraking =
-        (src.brake > 0.75 && absSpeed > 11.0) || (src.handbrake && absSpeed > 3.2);
+      const frontOffsets = src.frontTireOffsets ?? [];
+      const totalTires = src.rearTireOffsets.length + frontOffsets.length;
+      const rearSlipVal = src.rearSlip ?? src.slipRatio;
+      const frontSlipVal = src.frontSlip ?? 0;
+      const isHardBraking = (src.brake > 0.70 && absSpeed > 4.0) || (src.handbrake && absSpeed > 1.5);
+      const brakeStrength =
+        isHardBraking && src.brake > 0.70
+          ? clamp(src.brake - 0.15, 0.45, 0.98)
+          : src.handbrake && absSpeed > 1.5
+            ? clamp(0.9, 0.45, 0.98)
+            : 0;
+      const rearSlipStrength =
+        rearSlipVal > 0.30 ? clamp((rearSlipVal - 0.30) / 0.50, 0.34, 1.0) : 0;
+      const frontSlipStrength =
+        frontSlipVal > 0.30 ? clamp((frontSlipVal - 0.30) / 0.50, 0.34, 1.0) : 0;
+      const rearActive =
+        rearSlipStrength > 0 || brakeStrength > 0 || (src.handbrake && absSpeed > 1.5);
+      const frontActive = frontSlipStrength > 0 || brakeStrength > 0;
 
-      if (!isSlipping && !isHardBraking) {
+      if (!rearActive && !frontActive) {
         const cursors = this.tireCursors.get(src.id);
         if (cursors) {
           for (let t = 0; t < cursors.length; t++) {
@@ -251,19 +271,12 @@ export class SkidMarkSystem {
         continue;
       }
 
-      const slipStrength = isSlipping ? clamp((src.slipRatio - 0.32) / 0.50, 0.38, 1.0) : 0;
-      const brakeStrength = isHardBraking
-        ? clamp(Math.max(src.brake, src.handbrake ? 0.92 : 0) - 0.15, 0.50, 0.98)
-        : 0;
-      const skidIntensity = Math.max(slipStrength, brakeStrength);
-      const segmentAlpha = 0.58 * (0.72 + 0.28 * skidIntensity);
-
       src.root.computeWorldMatrix(true);
       const rootMat = src.root.getWorldMatrix();
 
       let vehicleCursors = this.tireCursors.get(src.id);
-      if (!vehicleCursors || vehicleCursors.length < src.rearTireOffsets.length) {
-        vehicleCursors = src.rearTireOffsets.map(() => ({
+      if (!vehicleCursors || vehicleCursors.length < totalTires) {
+        vehicleCursors = Array.from({ length: totalTires }, () => ({
           hasPrev: false,
           prevX: 0,
           prevY: 0,
@@ -272,9 +285,27 @@ export class SkidMarkSystem {
         this.tireCursors.set(src.id, vehicleCursors);
       }
 
-      for (let t = 0; t < src.rearTireOffsets.length; t++) {
-        const tp = src.rearTireOffsets[t];
+      for (let t = 0; t < totalTires; t++) {
+        const isFrontTire = t >= src.rearTireOffsets.length;
+        const tp = isFrontTire
+          ? frontOffsets[t - src.rearTireOffsets.length]
+          : src.rearTireOffsets[t];
         const cursor = vehicleCursors[t];
+        const tireStrength = isFrontTire
+          ? Math.max(frontSlipStrength, brakeStrength * 0.92)
+          : Math.max(
+              rearSlipStrength,
+              brakeStrength,
+              src.handbrake && absSpeed > 1.5 ? 0.9 : 0,
+            );
+        if (tireStrength <= 0.01) {
+          cursor.hasPrev = false;
+          continue;
+        }
+        const tireWidth = isFrontTire
+          ? (src.frontTireWidth ?? src.tireWidth * 0.9)
+          : src.tireWidth;
+        const segmentAlpha = 0.58 * (0.72 + 0.28 * Math.max(0.34, tireStrength));
 
         _localTire.set(tp[0], 0.0, tp[2]);
         Vector3.TransformCoordinatesToRef(_localTire, rootMat, _worldTire);
@@ -337,7 +368,7 @@ export class SkidMarkSystem {
           _rotMat,
         );
         Quaternion.FromRotationMatrixToRef(_rotMat, _rotQuat);
-        _scaleVec.set(src.tireWidth, 1, segDist + 0.04);
+        _scaleVec.set(tireWidth, 1, segDist + 0.04);
         _posVec.set(midX, midY, midZ);
         Matrix.ComposeToRef(_scaleVec, _rotQuat, _posVec, _mat4);
         _mat4.copyToArray(seg.mat, 0);

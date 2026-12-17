@@ -27,6 +27,8 @@ export const MiniMapRadar = React.memo(function MiniMapRadar({
 
   return (
     <div
+      role="img"
+      aria-label="Minimapa do circuito com a posição do seu carro e dos rivais"
       className={`pointer-events-none select-none ${
         compact ? 'w-[100px] h-[116px]' : 'w-[122px] h-[142px] sm:w-[138px] sm:h-[160px]'
       }`}

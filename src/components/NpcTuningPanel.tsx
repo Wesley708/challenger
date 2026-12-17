@@ -15,7 +15,11 @@ import {
   type NpcIndividualTuning,
   type NpcTuningConfig,
 } from '../engine/race/npcRacers';
-import { OFFICIAL_NPC_PRESETS, type OfficialNpcPreset } from '../engine/race/npcPresets';
+import {
+  isNpcPresetActive,
+  OFFICIAL_NPC_PRESETS,
+  type OfficialNpcPreset,
+} from '../engine/race/npcPresets';
 
 type NumericNpcKey = {
   [K in keyof NpcTuningConfig]: NpcTuningConfig[K] extends number ? K : never;
@@ -55,7 +59,7 @@ const ENGINE_SLIDERS: NpcSliderDef[] = [
   {
     key: 'throttleLimit',
     label: 'Limite do Pedal de Acelerador',
-    hint: 'Teto máximo de acelerador que a IA pode aplicar nas retas.',
+    hint: 'Teto do acelerador da IA. Abaixo de 85% o nitro deixa de ser acionado nas retas.',
     min: 0.35,
     max: 1.0,
     step: 0.02,
@@ -73,7 +77,7 @@ const ENGINE_SLIDERS: NpcSliderDef[] = [
   {
     key: 'slowdownWhenAhead',
     label: 'Alívio na Liderança',
-    hint: 'Segura os NPCs quando abrem muita vantagem para manter disputa próxima.',
+    hint: 'Alivia o ritmo dos NPCs quando ELES abrem vantagem sobre você, mantendo a disputa próxima.',
     min: 0.0,
     max: 1.0,
     step: 0.05,
@@ -94,7 +98,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
   {
     key: 'cornerSkillScale',
     label: 'Habilidade em Curva',
-    hint: 'Velocidade alvo que os NPCs calculam para atacar as curvas.',
+    hint: 'Velocidade alvo nas curvas; combina com a aderência lateral (raiz do produto).',
     min: 0.55,
     max: 1.45,
     step: 0.02,
@@ -121,7 +125,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
   {
     key: 'brakeForceScale',
     label: 'Potência de Frenagem',
-    hint: 'Força dos freios antes das curvas e em emergências.',
+    hint: 'Força dos freios e da desaceleração planejada antes das curvas.',
     min: 0.55,
     max: 1.6,
     step: 0.05,
@@ -130,7 +134,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
   {
     key: 'brakeMarginScale',
     label: 'Antecipação de Freada',
-    hint: 'Menor freia bem mais tarde/arriscado; maior freia cedo e seguro.',
+    hint: 'Menor aproveita mais o freio (mais tarde/arriscado); maior antecipa a freada e poupa erro.',
     min: 0.45,
     max: 1.85,
     step: 0.05,
@@ -148,7 +152,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
   {
     key: 'racingLineAdherence',
     label: 'Aderência ao Traçado Ideal',
-    hint: '0% mantém linha reta por faixa; 100%+ usa o traçado de corrida.',
+    hint: '0% mantém a faixa; 100%+ cola no traçado de corrida (desloca o ponto de mira).',
     min: 0.0,
     max: 1.25,
     step: 0.05,
@@ -157,7 +161,7 @@ const PHYSICS_SLIDERS: NpcSliderDef[] = [
   {
     key: 'tractionControlAssist',
     label: 'Controle de Tração na Saída',
-    hint: 'Evita que o NPC rode ao acelerar forte saindo de curva.',
+    hint: 'Estabilidade e correção de derrapagem; baixo solta a traseira e reduz o controle de patinagem na largada.',
     min: 0.0,
     max: 1.6,
     step: 0.05,
@@ -205,7 +209,7 @@ const AI_SLIDERS: NpcSliderDef[] = [
   {
     key: 'errorRateScale',
     label: 'Frequência de Erros de Freada',
-    hint: '0% deixa perfeito; maior gera saídas abertas sob pressão.',
+    hint: '0% deixa perfeito; maior gera freadas longas, saídas largas e perda de traseira sob pressão.',
     min: 0.0,
     max: 3.0,
     step: 0.1,
@@ -253,15 +257,14 @@ export function NpcTuningPanel({
   onClose,
 }: NpcTuningPanelProps) {
   const [activeTab, setActiveTab] = useState<NpcPanelTab>('geral');
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('balanced_pro');
   const [selectedPilotId, setSelectedPilotId] = useState<number>(1);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const defaultW = 360;
+  const defaultW = 380;
   const defaultH = 575;
   const [pos, setPos] = useState(() => {
-    const rightSlot = Math.max(12, window.innerWidth - 380);
-    const leftOffsetSlot = Math.max(12, window.innerWidth - 750);
+    const rightSlot = Math.max(12, window.innerWidth - defaultW - 24);
+    const leftOffsetSlot = Math.max(12, window.innerWidth - defaultW - 390);
     return {
       x: initialOffsetLeft ? leftOffsetSlot : rightSlot,
       y: 70,
@@ -276,8 +279,12 @@ export function NpcTuningPanel({
   const isModified =
     JSON.stringify(tuning) !== JSON.stringify(DEFAULT_NPC_TUNING);
 
+  // Derivado do estado real: some sozinho quando algum slider é mexido à mão.
+  const activePreset = OFFICIAL_NPC_PRESETS.find((preset) =>
+    isNpcPresetActive(preset, tuning),
+  );
+
   const handleSelectPreset = (preset: OfficialNpcPreset) => {
-    setSelectedPresetId(preset.id);
     onChangeTuning(preset.patch);
   };
 
@@ -482,7 +489,7 @@ export function NpcTuningPanel({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h2 className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white leading-tight truncate">
-                NPCs & Rivais (Q)
+                NPCs & Rivais
               </h2>
               <Move className="w-3 h-3 text-white/60 shrink-0" />
             </div>
@@ -522,7 +529,7 @@ export function NpcTuningPanel({
             type="button"
             onClick={onClose}
             aria-label="Fechar menu de NPCs"
-            title="Fechar (Q)"
+            title="Fechar (Esc)"
             className="w-7 h-7 rounded-xl border border-white/30 bg-white/15 hover:bg-white/25 flex items-center justify-center text-white transition-colors cursor-pointer shadow-[0_0_10px_rgba(255,255,255,0.2)]"
           >
             <X className="w-3.5 h-3.5" />
@@ -584,13 +591,28 @@ export function NpcTuningPanel({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-1 bg-black/35 p-1.5 rounded-xl border border-white/15 shadow-inner">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[9.5px] font-mono uppercase tracking-wide text-white/60 whitespace-nowrap">
+                  Escada · {OFFICIAL_NPC_PRESETS.length} modos
+                </span>
+                <span
+                  title={activePreset ? `Preset ativo: ${activePreset.name}` : 'Ajustes manuais fora dos presets'}
+                  className={`text-[9.5px] font-mono uppercase tracking-wide truncate max-w-[58%] ${
+                    activePreset ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {activePreset ? `Ativo: ${activePreset.name}` : 'Personalizado'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-1.5 max-h-72 overflow-y-auto pr-1 bg-black/35 p-1.5 rounded-xl border border-white/15 shadow-inner custom-scrollbar">
                 {OFFICIAL_NPC_PRESETS.map((preset) => {
-                  const active = selectedPresetId === preset.id;
+                  const active = activePreset?.id === preset.id;
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => handleSelectPreset(preset)}
                       className={`w-full text-left px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer ${
                         active
@@ -602,19 +624,28 @@ export function NpcTuningPanel({
                         <span className="font-display text-[11px] font-bold tracking-wide uppercase text-white">
                           {preset.name}
                         </span>
-                        {active && (
-                          <span className="text-[9px] font-mono text-white/90 uppercase">
-                            Ativo
+                        {active ? (
+                          <span className="text-[9px] font-mono text-emerald-300 uppercase shrink-0">
+                            ✓ Ativo
                           </span>
+                        ) : (
+                          preset.paceHint && (
+                            <span className="text-[9px] font-mono text-white/55 whitespace-nowrap shrink-0">
+                              {preset.paceHint}
+                            </span>
+                          )
                         )}
                       </div>
-                      <p className="text-[10px] text-white/60 leading-snug line-clamp-1">
+                      <p className="text-[10px] text-white/60 leading-snug line-clamp-2">
                         {preset.description}
                       </p>
                     </button>
                   );
                 })}
               </div>
+              <p className="text-[9.5px] text-white/50 leading-snug">
+                Aplicar um preset reconfigura todos os ajustes globais e não apaga nomes, cores nem ajustes individuais da aba Pilotos.
+              </p>
             </section>
 
             <section className="space-y-2 pt-2 border-t border-white/15">

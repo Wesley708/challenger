@@ -202,6 +202,31 @@ Mecanismos integrados de *Pace Scaling* dinâmico para disputas emparelhadas e s
 
 ---
 
+## 8.1 Sistema de Qualidade Gráfica, Resolução Dinâmica e Acessibilidade
+
+- **Presets (`src/engine/scene/graphicsQuality.ts`)**: `auto` (detecta o aparelho: GL de software → Desempenho; mobile → Equilibrado; 8+ núcleos → Alto), `performance`, `balanced`, `high`, `ultra`. Cada preset define `scaleMultiplier` (escala base de resolução), piso de DRS, sombras (ligadas, `shadowRefreshRate`, `shadowMapSize` 512/1024/1536/2048), glow, FXAA, bloom, nitidez, aberração cromática, grão de filme, vinheta e color grading (exposição/contraste/saturação via `ColorCurves`).
+- **Aplicação em runtime (`ChallengerStudioScene.setGraphicsQuality`)**: troca sem recarregar; `applyGraphicsQuality()` reconfigura escala de hardware, `ImageProcessingConfiguration`, GlowLayer, sombras (`keyLight.shadowEnabled` + `markAllMaterialsAsDirty`) e `DefaultRenderingPipeline` (prepare manual).
+- **DRS (resolução dinâmica)**: degraus `[1.0, 0.92, 0.84, 0.76, 0.68, 0.6]` limitados ao piso do preset. Ao atingir o piso e continuar abaixo de 60 FPS, sacrifica efeitos na ordem bloom → refresh de sombras (2 frames) → glow → sombras, restaurando na ordem inversa quando o FPS estabiliza.
+- **Detecção de mobile**: apenas UA móvel ou ponteiro `coarse` com viewport curta; janelas estreitas de desktop não perdem mais glow/FXAA/sombras.
+- **UI**: botão de gráficos na barra superior (popover "Qualidade Gráfica") e grade AUTO/FPS/EQ/ALTO/ULTRA no modal de pausa. Persistência em `localStorage["challenger_graphics_quality_v1"]`. Tecla **G** cicla os presets; tecla **U** (ou botão "Recuperar na Pista") teleporta o carro para o ponto mais próximo do centro da pista via `controller.resetPosition(x, z, yaw)` sem reiniciar a corrida.
+- **Diagnóstico**: hook `window.__challenger.getStats()` retorna FPS, qualidade resolvida, razão de DRS, escala de hardware, resolução de render, malhas ativas e flags de sombras/glow/bloom.
+- **Áudio master**: cadeia `masterCompressor → highpass 28 Hz → lowshelf 110 Hz (+2,6 dB) → peaking 2,8 kHz (+2 dB) → highshelf 9 kHz (+2,4 dB) → makeup 1,22× → limiter (-2 dB, ratio 16)` antes do controle de volume.
+
+---
+
+## 8.2 Mundo, Texturas, Clima, Câmera e Efeitos (pacote visual/gameplay)
+
+- **Chão/grama (`world/worldMap.ts`)**: perfil de corredor `terrainProfileAt(x,z)` compartilhado entre vértices do terreno e posicionamento de props — dentro do corredor (≤10,53 m do eixo) o terreno fica 0,24 m abaixo do asfalto, no verge (10,53..13,93 m) acompanha a rampa da faixa de grama −0,14 m, e de 13,93 a 27,93 m vira talude suave até o relevo natural (`terrainBedHeightAt`). Isso garante que a malha grosseira (220×220) nunca fure a pista. Terreno com **textura procedural de grama** (`createGrassTerrainTexture`, mosaico low-poly 24 células + manchas + grão) e **5.275 tufos thin-instanced** (verge 2.400, talude 2.000, campos 1.200 + grade do pit).
+- **Ciclo dia/noite (`world/dayNightSky.ts`)**: 19 keyframes autorais interpolados por Hermite cúbico monótono (PCHIP) cíclico; sky dome é um `ShaderMaterial` direcional (4 bandas verticais, scattering solar, belt of Venus/sombra da Terra, halo lunar, faixa da Via Láctea, dither); 1.120 estrelas, 3 decks de nuvens altos; `createSunsetEnvironmentCube(scene, isLowRes, hour)` deriva o cubemap PBR do estado horário e `studioScene.refreshEnvironmentCubeIfNeeded()` regenera quando o horário anda ≥0,75 h.
+- **Texturas (`world/worldTextures.ts`)**: todas procedurais em canvas síncrono (PRNG mulberry32, sem assets async): asfalto 512/1024 com agregado/desgaste/remendo, praça 512×1536 com BOX 01–04, xadrez/chevrons 2×, placas 1024×320 (diner, mirante, setores), patrocinadores 2048×256, muro de boxes, banner, água 1024², folha de palmeira 256×1024, casca 512² (albedo+bump), skid 512², placas de distância.
+- **Câmera/sensação de velocidade (`studioScene.updateCamera`, `effects/speedLines.ts`, `effects/wheelMotionBlur.ts`)**: chase mais próximo/baixo e ancorado (dist 4,75 m, alt 1,68 m), FOV dinâmico 0,82→1,24 rad (+0,095 nitro, teto 1,34), roll de curva, micro-shake aero >130 km/h, rumble em zebra/fora de pista, kick de troca de marcha; hood com FOV de velocidade + vibração. Speed lines 56 streaks a partir de ~98 km/h; wheel blur a partir de ~68 km/h usando `ctrl.wheelVisualOmega`.
+- **Vento (áudio, `soundEngine.update`)**: `windNorm = (speedKmh-60)/(maxKmh-60)^1.85`, volume base 0,62 (teto 0,56, interior ×0,72), buffeting lento por senoides (3,1/5,7 Hz), filtros proporcionais ao vento; `roadVol` 0,24 pow 0,68.
+- **Pneus/dirigibilidade (`vehicles/carController.ts`, `physics/arcadeRaycastVehicle.ts`, `handlingPresets.ts`, `vehicleSpecs.ts`)**: rotação visual = speed/raio com lock no handbrake/freada (ABS ~10 Hz) e patinação na largada; rodas dianteiras seguem a inclinação local do terreno; transferência de peso ampliada (pitch ±0,07, roll ±0,085 rad); fumaça/skidmarks nas pegadas por eixo com intensidade ∝ slip; tuning padrão/sport mais aderente (grip lateral 1,35, brakeForce 1,15, steer 1,0, stability 1,3) preservando drift e o shape do tuning; ABS progressivo; chiado ∝ slip real.
+- **Fogo do escapamento (`effects/exhaustFlames.ts`, novo)**: thin instances aditivas em 1 draw call com shader procedural em camadas (base azulada/núcleo quente/cauda laranja-vermelha ou nitro azul-branco), flicker, brasas, e 2 `PointLight` em pool (`exhaustFlameLightA/B`, range 7,2 m, sem sombra, laranja↔azul). Dispara por `heatBurst` (backfire/lift/upshift/downshift/limitador) e nitro. Os pontos de emissão são `spec.exhaustTips` em coordenadas **BodyShell-locais** (centro da boca de cada ponteira: Challenger e i30 quad-tip com 4 pontos; Baja/Porsche 2 pontos) — smoke e flames transformam via `bodyShell`, nunca via root. Intensidade reduzida ~40–50% após feedback ("muito forte"). `maxSimultaneousLights` de roadMat/terrainMat/gravelMat/vergeMat/plazaMat/concreteMat = 6.
+- **Ponte/placas**: quads de gravel/verge omitidos no corredor da ponte; `dinerSignBack`/`miranteSignBack` (twins rotacionados 180°) para o texto não ficar espelhado.
+
+---
+
 ## 9. Guia de Continuidade para Desenvolvedores e LLMs
 
 Ao dar manutenção ou estender este projeto:

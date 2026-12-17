@@ -1,12 +1,21 @@
 import { fetchBinaryWithRetry, getAssetUrl } from '../../utils/assets';
 import type { NpcAudioSource } from '../race/npcRacers';
 import engineWorkletCode from './engine-worklet.js?raw';
+import { SampleEngineVoice } from './sampleEngine';
+import {
+  WorldSfx,
+  createWorldSfxState,
+  type WorldLapEventKind,
+  type WorldPropHitKind,
+  type WorldSfxState,
+} from './worldSfx';
 import {
   SYNTH_CAMERAS,
   SYNTH_STEMS,
   VEHICLE_SYNTH_CONFIGS,
   type VehicleAudioProfile,
 } from './engineSynthPresets';
+import { AmbientSoundscape } from './ambientSoundscape';
 
 type AudioAssetKey =
   | 'v8_on_840'
@@ -79,7 +88,7 @@ const AUDIO_ASSET_URLS: Record<AudioAssetKey, string> = {
   turn_blinker: getAssetUrl('audio/turn_blinker.wav'),
 };
 
-const TIRE_RESONANT_BANDS_HZ = [480, 740, 1060, 1480] as const;
+const TIRE_RESONANT_BANDS_HZ = [340, 480, 740, 1060, 1480] as const;
 
 const V8_RPM_BANDS = [840, 1400, 2100, 2900, 3700, 4500, 5400] as const;
 
@@ -160,10 +169,18 @@ export class V8SoundEngine {
   private windHighpass: BiquadFilterNode | null = null;
   private windLowpass: BiquadFilterNode | null = null;
   private windHighshelf: BiquadFilterNode | null = null;
+  // Last values pushed to the wind chain so we only schedule AudioParam events when they move.
+  private windCachedVol = -1;
+  private windCachedRate = -1;
+  private windCachedLp = -1;
+  private windCachedHp = -1;
+  private windCachedShelfGain = -999;
+  private windCachedShelfHz = -1;
   private gravelChannel: LoopChannel | null = null;
   private gravelToneFilter: BiquadFilterNode | null = null;
   private tireScreechChannel: LoopChannel | null = null;
   private tireScreechFilter: BiquadFilterNode | null = null;
+  private tireScreechBodyPeak: BiquadFilterNode | null = null;
   private scrapeSrc: AudioBufferSourceNode | null = null;
   private scrapeBandFilter: BiquadFilterNode | null = null;
   private scrapePeakFilter: BiquadFilterNode | null = null;
@@ -183,6 +200,8 @@ export class V8SoundEngine {
   private ambienceWet: GainNode | null = null;
   private ambienceIrBuf: AudioBuffer | null = null;
   private npcVoices = new Map<number, NpcEngineVoice>();
+  private worldSfx: WorldSfx | null = null;
+  private readonly worldSfxState: WorldSfxState = createWorldSfxState();
 
   // Live rawcommit-dev/engine-sound-synth AudioWorklet engine pipeline
   private workletLoadedCtx: AudioContext | null = null;
@@ -199,9 +218,11 @@ export class V8SoundEngine {
   private synthCabinModes: BiquadFilterNode[] = [];
   private synthCompressor: DynamicsCompressorNode | null = null;
   private synthMasterGain: GainNode | null = null;
+  private sampleEngine: SampleEngineVoice | null = null;
   private synthAmbienceSend: GainNode | null = null;
   private lastSynthGear = 1;
   private graphEpoch = 0;
+  private ambient: AmbientSoundscape | null = null;
 
   private backfireNoiseBuf: AudioBuffer | null = null;
   private tirePinkNoiseBuf: AudioBuffer | null = null;
@@ -241,7 +262,9 @@ export class V8SoundEngine {
         this.ctx = new AudioCtx();
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().catch(() => {
+          // ignore resume rejections on a context that is being torn down
+        });
       }
       return this.ctx;
     } catch {
@@ -540,15 +563,23 @@ export class V8SoundEngine {
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.value = 1900;
-        filter.Q.value = 0.65;
+        filter.Q.value = 0.8;
+        // Low-mid rubber body resonance thickens the screech instead of a thin hiss
+        const bodyPeak = ctx.createBiquadFilter();
+        bodyPeak.type = 'peaking';
+        bodyPeak.frequency.value = 620;
+        bodyPeak.Q.value = 0.9;
+        bodyPeak.gain.value = 3.5;
         const gain = ctx.createGain();
         gain.gain.value = 0.0;
-        src.connect(filter);
+        src.connect(bodyPeak);
+        bodyPeak.connect(filter);
         filter.connect(gain);
         gain.connect(this.ambienceBus);
         src.start(syncStartAt);
         this.tireScreechChannel = { source: src, gain };
         this.tireScreechFilter = filter;
+        this.tireScreechBodyPeak = bodyPeak;
       }
     }
   }
@@ -621,7 +652,9 @@ export class V8SoundEngine {
       if (!stemGainNode) continue;
       const paramDb = Number(cfg.params[`mix.${stem}`] ?? 0);
       const camWeight = camSpec.stems[stem] ?? 1.0;
-      const g = this.dbToLinear(paramDb) * camWeight;
+      // Lead with the recorded sample engine voice; keep the synth stems as texture/pops/turbo
+      const sampleBlend = stem === 'engine' ? 0.22 : stem === 'intake' ? 0.28 : stem === 'exhaust' ? 0.5 : stem === 'mechanical' ? 0.55 : 1.0;
+      const g = this.dbToLinear(paramDb) * camWeight * sampleBlend;
       stemGainNode.gain.setTargetAtTime(g, now, 0.04);
     }
 
@@ -741,11 +774,22 @@ export class V8SoundEngine {
       synthCompressor.connect(synthMasterGain);
       synthMasterGain.connect(this.masterCompressor);
 
+      // Sample-based engine voice (real recorded loop, rpm -> rate, throttle -> gain/lowpass) feeds the same synth bus
+      try {
+        this.sampleEngine?.dispose();
+        const sampleEngine = new SampleEngineVoice(ctx);
+        sampleEngine.connect(bus);
+        sampleEngine.setProfile(this.vehicleProfile);
+        this.sampleEngine = sampleEngine;
+      } catch {
+        this.sampleEngine = null;
+      }
+
       // Subtle open-track spatial reverb reflection send
       let synthAmbienceSend: GainNode | null = null;
       if (this.ambienceConvolver) {
         synthAmbienceSend = ctx.createGain();
-        synthAmbienceSend.gain.value = 0.09;
+        synthAmbienceSend.gain.value = 0.08;
         synthMasterGain.connect(synthAmbienceSend);
         synthAmbienceSend.connect(this.ambienceConvolver);
       }
@@ -787,15 +831,53 @@ export class V8SoundEngine {
     const ctx = this.ctx;
 
     const masterCompressor = ctx.createDynamicsCompressor();
-    masterCompressor.threshold.value = -10;
+    masterCompressor.threshold.value = -12;
     masterCompressor.knee.value = 8;
-    masterCompressor.ratio.value = 4;
-    masterCompressor.attack.value = 0.004;
-    masterCompressor.release.value = 0.14;
+    masterCompressor.ratio.value = 3.6;
+    masterCompressor.attack.value = 0.005;
+    masterCompressor.release.value = 0.16;
+
+    // --- MASTER TONE & LOUDNESS CHAIN ---
+    // Sub-rumble highpass keeps the mix tight below the V8's fundamental.
+    const masterRumbleFilter = ctx.createBiquadFilter();
+    masterRumbleFilter.type = 'highpass';
+    masterRumbleFilter.frequency.value = 28;
+    masterRumbleFilter.Q.value = 0.7;
+    // Chest thump on the low shelf (V8 body).
+    const masterLowShelf = ctx.createBiquadFilter();
+    masterLowShelf.type = 'lowshelf';
+    masterLowShelf.frequency.value = 110;
+    masterLowShelf.gain.value = 2.6;
+    // Mid presence so exhaust rasp/tire squeal cut through.
+    const masterPresence = ctx.createBiquadFilter();
+    masterPresence.type = 'peaking';
+    masterPresence.frequency.value = 2800;
+    masterPresence.Q.value = 0.9;
+    masterPresence.gain.value = 2.0;
+    // Open "air" shelf for metallic exhaust overtones.
+    const masterAirShelf = ctx.createBiquadFilter();
+    masterAirShelf.type = 'highshelf';
+    masterAirShelf.frequency.value = 9000;
+    masterAirShelf.gain.value = 2.4;
+    const masterMakeup = ctx.createGain();
+    masterMakeup.gain.value = 1.22;
+    // Brick-wall safety limiter after makeup gain (transparent, no clipping).
+    const masterLimiter = ctx.createDynamicsCompressor();
+    masterLimiter.threshold.value = -2;
+    masterLimiter.knee.value = 2;
+    masterLimiter.ratio.value = 16;
+    masterLimiter.attack.value = 0.002;
+    masterLimiter.release.value = 0.09;
 
     const userVolumeGain = ctx.createGain();
     userVolumeGain.gain.value = this.userVolume;
-    masterCompressor.connect(userVolumeGain);
+    masterCompressor.connect(masterRumbleFilter);
+    masterRumbleFilter.connect(masterLowShelf);
+    masterLowShelf.connect(masterPresence);
+    masterPresence.connect(masterAirShelf);
+    masterAirShelf.connect(masterMakeup);
+    masterMakeup.connect(masterLimiter);
+    masterLimiter.connect(userVolumeGain);
     userVolumeGain.connect(ctx.destination);
 
     // Ambient mix ConvolverNode (open-track / grandstand IR at 12% wet)
@@ -803,14 +885,14 @@ export class V8SoundEngine {
     ambienceBus.gain.value = 1.0;
 
     const ambienceDry = ctx.createGain();
-    ambienceDry.gain.value = 0.88;
+    ambienceDry.gain.value = 0.90;
 
     const ambienceConvolver = ctx.createConvolver();
     ambienceConvolver.normalize = true;
     ambienceConvolver.buffer = this.ensureAmbienceImpulseBuffer(ctx);
 
     const ambienceWet = ctx.createGain();
-    ambienceWet.gain.value = 0.12;
+    ambienceWet.gain.value = 0.10;
 
     ambienceBus.connect(ambienceDry);
     ambienceDry.connect(masterCompressor);
@@ -880,7 +962,7 @@ export class V8SoundEngine {
     backfireShaper.oversample = '2x';
 
     const backfireMasterGain = ctx.createGain();
-    backfireMasterGain.gain.value = this.isInteriorCamera ? 0.36 : 0.66;
+    backfireMasterGain.gain.value = this.isInteriorCamera ? 0.20 : 0.40;
 
     const backfireEchoDelay = ctx.createDelay(0.25);
     backfireEchoDelay.delayTime.value = 0.065; // 65 ms short metallic exhaust echo
@@ -899,7 +981,7 @@ export class V8SoundEngine {
     backfireEchoFeedback.gain.value = 0.36;
 
     const backfireEchoWet = ctx.createGain();
-    backfireEchoWet.gain.value = 0.48;
+    backfireEchoWet.gain.value = 0.30;
 
     backfireShaper.connect(backfireMasterGain);
     backfireMasterGain.connect(ambienceBus);
@@ -1086,6 +1168,24 @@ export class V8SoundEngine {
     this.pendingBackfireFlashes = [];
     this.loopsActive = true;
 
+    // Procedural world/interaction SFX layer (collisions, props, rivals, nitro, race chimes)
+    try {
+      if (this.worldSfx) {
+        this.worldSfx.dispose();
+      }
+      this.worldSfx = new WorldSfx(ctx, this.masterCompressor);
+    } catch {
+      this.worldSfx = null;
+    }
+
+    // World ambient soundscape (procedural sea/wind/life/diner/crowd), fed at the end of update()
+    try {
+      this.ambient?.dispose();
+      this.ambient = new AmbientSoundscape(ctx, masterCompressor);
+    } catch {
+      this.ambient = null;
+    }
+
     const epoch = ++this.graphEpoch;
     void this.initEngineWorkletGraph(epoch);
     if (this.workletFailed) {
@@ -1096,6 +1196,16 @@ export class V8SoundEngine {
 
   private tearDownLoops() {
     this.loopsActive = false;
+    if (this.worldSfx) {
+      this.worldSfx.dispose();
+      this.worldSfx = null;
+    }
+    this.ambient?.dispose();
+    this.ambient = null;
+    if (this.sampleEngine) {
+      this.sampleEngine.dispose();
+      this.sampleEngine = null;
+    }
     this.graphEpoch++;
     this.synthActive = false;
     this.workletLoading = false;
@@ -1213,6 +1323,7 @@ export class V8SoundEngine {
     this.gravelToneFilter = null;
     this.tireScreechChannel = null;
     this.tireScreechFilter = null;
+    this.tireScreechBodyPeak = null;
     this.curbBlockPhase = 0;
     this.wasOnCurb = false;
     this.enginePreDrive = null;
@@ -1317,6 +1428,7 @@ export class V8SoundEngine {
 
   public setVehicleProfile(profile: VehicleAudioProfile) {
     this.vehicleProfile = profile;
+    this.sampleEngine?.setProfile(profile);
     if (this.synthActive && this.synthNode) {
       const cfg = VEHICLE_SYNTH_CONFIGS[profile];
       try {
@@ -1365,45 +1477,49 @@ export class V8SoundEngine {
     const noiseBuf = this.ensureBackfireNoiseBuffer(ctx);
 
     try {
-      // 1) Filtered combustion crackle burst (bandpass 320 Hz, 90 ms exponential decay)
+      const decaySec = 0.072 + Math.random() * 0.05;
+      const subDecaySec = 0.078 + Math.random() * 0.05;
+
+      // 1) Filtered combustion crackle burst (bandpass ~320 Hz, organic 70-120 ms decay)
       const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = noiseBuf;
-      noiseSrc.playbackRate.setValueAtTime(0.88 + Math.random() * 0.28, startAt);
+      noiseSrc.playbackRate.setValueAtTime(0.84 + Math.random() * 0.34, startAt);
 
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(320 + (Math.random() - 0.5) * 75, startAt);
-      bp.Q.setValueAtTime(1.45, startAt);
+      bp.frequency.setValueAtTime(285 + Math.random() * 150, startAt);
+      bp.frequency.exponentialRampToValueAtTime(190 + Math.random() * 70, startAt + decaySec);
+      bp.Q.setValueAtTime(1.15 + Math.random() * 0.75, startAt);
 
       const noiseGain = ctx.createGain();
-      const crackPeak = Math.max(0.25, 1.35 * intensity);
+      const crackPeak = Math.max(0.25, (1.20 + Math.random() * 0.32) * intensity);
       noiseGain.gain.setValueAtTime(0.001, startAt);
       noiseGain.gain.linearRampToValueAtTime(crackPeak, startAt + 0.003);
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.093);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.03 + decaySec);
 
       noiseSrc.connect(bp);
       bp.connect(noiseGain);
       noiseGain.connect(this.backfireShaper);
 
-      // 2) 65 Hz sub-bass pressure punch with 90 ms decay
+      // 2) ~65 Hz sub-bass pressure punch with 90 ms decay
       const subOsc = ctx.createOscillator();
       subOsc.type = 'triangle';
-      subOsc.frequency.setValueAtTime(118 + Math.random() * 24, startAt);
-      subOsc.frequency.exponentialRampToValueAtTime(65, startAt + 0.018);
+      subOsc.frequency.setValueAtTime(104 + Math.random() * 44, startAt);
+      subOsc.frequency.exponentialRampToValueAtTime(58 + Math.random() * 14, startAt + 0.018);
 
       const subGain = ctx.createGain();
-      const subPeak = Math.max(0.2, 0.95 * intensity);
+      const subPeak = Math.max(0.2, (0.82 + Math.random() * 0.26) * intensity);
       subGain.gain.setValueAtTime(0.001, startAt);
       subGain.gain.linearRampToValueAtTime(subPeak, startAt + 0.003);
-      subGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.093);
+      subGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.03 + subDecaySec);
 
       subOsc.connect(subGain);
       subGain.connect(this.backfireShaper);
 
       const offset = Math.random() * 0.45;
-      noiseSrc.start(startAt, offset, 0.14);
+      noiseSrc.start(startAt, offset, 0.2);
       subOsc.start(startAt);
-      subOsc.stop(startAt + 0.12);
+      subOsc.stop(startAt + 0.18);
     } catch {
       // ignore transient scheduling errors
     }
@@ -1563,28 +1679,17 @@ export class V8SoundEngine {
     if (!this.ctx || !this.enabled) return;
     const nowMs = performance.now();
 
+    // Engine-reactive pop inside the worklet (synthesized at the cylinder level)
     if (this.synthActive && this.synthNode) {
       try {
         this.synthNode.port.postMessage({
           type: 'trigger',
           name: maxCount >= 2 ? 'backfire' : 'crackle',
-          value: Math.max(0.35, Math.min(1.3, intensity)),
+          value: Math.max(0.25, Math.min(0.8, intensity * 0.78)),
         });
       } catch {
         // ignore worklet trigger errors
       }
-      if (emitVisual) {
-        const count = minCount + Math.floor(Math.random() * (maxCount - minCount + 1));
-        let accDelayMs = 0;
-        for (let i = 0; i < count; i++) {
-          if (i > 0) accDelayMs += 72 + Math.random() * 68;
-          this.pendingBackfireFlashes.push({
-            fireAtMs: nowMs + accDelayMs,
-            intensity: Math.max(0.35, Math.min(1.25, intensity * (i === 0 ? 1 : 0.78))),
-          });
-        }
-      }
-      return;
     }
 
     if (!this.backfireShaper) return;
@@ -1593,20 +1698,27 @@ export class V8SoundEngine {
     let accDelaySec = 0;
 
     const perspectiveScale = this.isInteriorCamera ? 0.62 : 1.0;
+    // When the worklet pops too, keep the sample/shaper layer slightly tucked under it
+    const layerScale = this.synthActive ? 0.82 : 1.0;
 
     for (let i = 0; i < count; i++) {
       if (i > 0) {
-        accDelaySec += 0.068 + Math.random() * 0.064;
+        accDelaySec += 0.058 + Math.random() * 0.086;
+        // Occasional tightly clustered double-pop reads as organic overrun crackle
+        if (Math.random() < 0.22) accDelaySec += 0.024 + Math.random() * 0.02;
       }
       const burstStrength = Math.max(
-        0.35,
-        Math.min(1.25, intensity * (i === 0 ? 1.0 : 0.72 + Math.random() * 0.28)),
+        0.32,
+        Math.min(1.25, intensity * (i === 0 ? 1.0 : 0.62 + Math.random() * 0.34)),
       );
       this.popKeyIndex = (this.popKeyIndex + 1 + Math.floor(Math.random() * 2)) % EXHAUST_POP_KEYS.length;
       const popKey = EXHAUST_POP_KEYS[this.popKeyIndex];
-      const popVol = Math.min(0.42, (0.16 + burstStrength * 0.20) * perspectiveScale);
+      const popVol = Math.min(
+        0.28,
+        (0.10 + burstStrength * 0.13) * perspectiveScale * layerScale,
+      );
       this.playBufferOneShot(popKey, popVol, 0.92 + Math.random() * 0.16, undefined, accDelaySec);
-      this.fireProceduralBackfireBurst(nowAudio + accDelaySec, burstStrength * 0.72);
+      this.fireProceduralBackfireBurst(nowAudio + accDelaySec, burstStrength * 0.46 * layerScale);
       if (emitVisual) {
         this.pendingBackfireFlashes.push({
           fireAtMs: nowMs + accDelaySec * 1000,
@@ -1614,6 +1726,44 @@ export class V8SoundEngine {
         });
       }
     }
+  }
+
+  // ---- World / interaction SFX bridge (WorldSfx procedural layer) ----
+
+  public getWorldSfx(): WorldSfx | null {
+    return this.worldSfx;
+  }
+
+  public triggerWorldCollision(impactSpeedMs: number, lateralScrape = 0, side = 0, variant = -1) {
+    const ws = this.worldSfx;
+    if (!ws || !Number.isFinite(impactSpeedMs) || impactSpeedMs <= 1.15) return;
+    const strength = Math.max(0.08, Math.min(1, (impactSpeedMs - 1.15) / 18.0));
+    const safeSide = Number.isFinite(side) ? side : 0;
+    const pan = Math.max(-0.85, Math.min(0.85, safeSide * 0.7));
+    const v = variant >= 0 ? variant : Math.abs(safeSide) > 0.35 || lateralScrape > 0.55 ? 2 : 0;
+    ws.triggerImpact(strength, pan, v);
+  }
+
+  public triggerWorldPropHit(kind: WorldPropHitKind, impactSpeedMs: number) {
+    const ws = this.worldSfx;
+    if (!ws) return;
+    const spd = Number.isFinite(impactSpeedMs) ? Math.max(0, impactSpeedMs) : 6;
+    ws.triggerPropHit(kind, Math.max(0.12, Math.min(1, spd / 24)));
+    if (spd > 9) {
+      ws.triggerSuspensionThump(Math.max(0.2, Math.min(0.7, spd / 40)), 0);
+    }
+  }
+
+  public triggerWorldSuspensionThump(strength: number, pan = 0) {
+    this.worldSfx?.triggerSuspensionThump(strength, pan);
+  }
+
+  public triggerWorldLapEvent(kind: WorldLapEventKind) {
+    this.worldSfx?.triggerLapEvent(kind);
+  }
+
+  public triggerWorldStartLight(isGreen: boolean) {
+    this.worldSfx?.triggerStartLight(isGreen);
   }
 
   public triggerUpshiftBackfire(rpm: number) {
@@ -1657,16 +1807,57 @@ export class V8SoundEngine {
     rivals?: NpcAudioSource[],
     listener?: AudioListenerState,
     wallScrape = 0,
+    nitroActive = false,
+    carX = 0,
+    carZ = 0,
+    hasCarPose = false,
   ) {
     if (
       !this.enabled ||
       !this.ctx ||
+      this.ctx.state === 'closed' ||
       !this.loopsActive ||
       !this.masterGain ||
       !this.loadLowpass ||
       !this.enginePreDrive
     ) {
       return;
+    }
+
+    // Sanitize inputs: a single NaN from physics/telemetry must never reach AudioParam.setTargetAtTime
+    // (Chrome throws "The provided float value is non-finite" and aborts the rest of the update).
+    if (!Number.isFinite(rpm)) rpm = 840;
+    if (!Number.isFinite(throttle)) throttle = 0;
+    if (!Number.isFinite(tireSlip)) tireSlip = 0;
+    if (!Number.isFinite(speedMs)) speedMs = 0;
+    if (!Number.isFinite(curbBlend)) curbBlend = 0;
+    if (!Number.isFinite(offRoadBlend)) offRoadBlend = 0;
+    if (!Number.isFinite(dt)) dt = 0.016;
+    if (!Number.isFinite(gear)) gear = 1;
+    if (!Number.isFinite(latAccel)) latAccel = 0;
+    if (!Number.isFinite(maxSpeedMs) || maxSpeedMs <= 0) maxSpeedMs = 64.5;
+    if (!Number.isFinite(wallScrape)) wallScrape = 0;
+
+    // World interaction SFX (worldSfx.ts): impacts, props, scrape sparks, rivals, nitro, chimes
+    if (this.worldSfx) {
+      const ws = this.worldSfxState;
+      ws.speedMs = speedMs;
+      ws.rpm = rpm;
+      ws.throttle = throttle;
+      ws.tireSlip = tireSlip;
+      ws.latAccel = latAccel;
+      ws.handbrake = handbrake;
+      ws.curbBlend = curbBlend;
+      ws.offRoadBlend = offRoadBlend;
+      ws.wallScrape = wallScrape;
+      ws.nitroActive = nitroActive;
+      ws.isInteriorCamera = isInteriorCamera === undefined ? this.isInteriorCamera : isInteriorCamera;
+      ws.rivals = rivals;
+      ws.listener = listener;
+      ws.hasPose = hasCarPose && Number.isFinite(carX) && Number.isFinite(carZ);
+      ws.playerX = carX;
+      ws.playerZ = carZ;
+      this.worldSfx.update(dt, ws);
     }
 
     const now = this.ctx.currentTime;
@@ -1751,6 +1942,7 @@ export class V8SoundEngine {
       }
 
       this.masterGain.gain.setTargetAtTime(0.0, now, 0.03);
+      this.sampleEngine?.update(clampedRpm, thrLoad, dt, gearIndex);
     } else {
       const lastBandIdx = V8_RPM_BANDS.length - 1;
       let lowerIdx = 0;
@@ -1786,7 +1978,9 @@ export class V8SoundEngine {
             ? 1.02
             : this.vehicleProfile === 'i30'
               ? 0.96
-              : 0.9;
+              : this.vehicleProfile === 'urus'
+                ? 0.94
+                : 0.9;
       for (let i = 0; i < V8_RPM_BANDS.length; i++) {
         const bandRpm = V8_RPM_BANDS[i];
         const rate = Math.max(0.49, Math.min(1.7, (clampedRpm / bandRpm) * pitchScale));
@@ -1839,7 +2033,9 @@ export class V8SoundEngine {
           ? 4150
           : this.vehicleProfile === 'porsche_911'
             ? 4950
-            : 4680;
+            : this.vehicleProfile === 'urus'
+              ? 4780
+              : 4680;
       const cutoff = 630 + Math.pow(thrLoad, 0.85) * (maxCutoff - 630);
       this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
       this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);
@@ -1856,36 +2052,71 @@ export class V8SoundEngine {
     // Asphalt tire rolling hum
     if (this.roadChannel) {
       const asphaltMask = Math.max(0.18, 1.0 - offRoadBlend * 0.82);
-      const roadVol = Math.pow(speedNorm, 0.72) * 0.20 * asphaltMask;
-      const roadRate = 0.72 + speedNorm * 0.64;
+      const roadVol = Math.pow(speedNorm, 0.68) * 0.24 * asphaltMask;
+      const roadRate = 0.72 + speedNorm * 0.68;
       this.roadChannel.source.playbackRate.setTargetAtTime(roadRate, now, 0.06);
       this.roadChannel.gain.gain.setTargetAtTime(roadVol, now, 0.06);
     }
 
     const safeMaxSpeed = Math.max(30, maxSpeedMs);
 
-    // Aerodynamics: wind_rush.wav rising proportionally to the cube of speed above 120 km/h
+    // Aerodynamics: wind_rush.wav builds progressively from ~60 km/h (smooth power curve),
+    // fuller at high speed and lightly buffeted by a slow low-frequency modulation.
     if (this.windChannel) {
-      const speedKmh = absSpeed * 3.6;
+      const speedKmh = Math.abs(absSpeed * 3.6);
       const maxKmh = Math.max(170, safeMaxSpeed * 3.6);
-      const windNorm = speedKmh > 120 ? Math.max(0, (speedKmh - 120) / (maxKmh - 120)) : 0;
+      // Wind now starts building at ~42 km/h so the "air rushing past" cue is present from
+      // mid speed, with a faster (exponent 1.45) and louder ramp at the top end + nitro boost.
+      const windSpan = Math.max(40, maxKmh - 42);
+      const windNorm = Number.isFinite(speedKmh)
+        ? Math.max(0, Math.min(1, (speedKmh - 42) / windSpan))
+        : 0;
       const perspectiveWindScale = this.isInteriorCamera ? 0.72 : 1.0;
-      const windVol = Math.min(0.50, Math.pow(windNorm, 3) * 0.52) * perspectiveWindScale;
-      const windRate = 0.80 + Math.min(1.1, windNorm) * 0.64;
+      const nitroWind = nitroActive ? 1.22 : 1.0;
+      const buffeting =
+        1.0 +
+        (0.05 + 0.08 * windNorm) *
+          (Math.sin(now * 3.1 + Math.sin(now * 1.3) * 0.9) * 0.6 + Math.sin(now * 5.7) * 0.4);
+      const windVolRaw = Math.pow(windNorm, 1.45) * 0.86 * buffeting * nitroWind;
+      const windVol = Number.isFinite(windVolRaw)
+        ? Math.max(0, Math.min(0.84, windVolRaw)) * perspectiveWindScale
+        : 0;
+      const windRate = 0.78 + Math.min(1.15, windNorm) * 0.95;
 
-      this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.06);
-      this.windChannel.gain.gain.setTargetAtTime(windVol, now, 0.05);
+      if (Math.abs(windVol - this.windCachedVol) > 0.012) {
+        this.windCachedVol = windVol;
+        this.windChannel.gain.gain.setTargetAtTime(windVol, now, 0.05);
+      }
+      if (Math.abs(windRate - this.windCachedRate) > 0.02) {
+        this.windCachedRate = windRate;
+        this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.06);
+      }
       if (this.windLowpass) {
-        const lpHz = 560 + Math.min(1.15, windNorm) * 3240;
-        this.windLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
+        const lpHz = 380 + Math.min(1.15, windNorm) * 4600 + (nitroActive ? 900 : 0);
+        if (Math.abs(lpHz - this.windCachedLp) > 60) {
+          this.windCachedLp = lpHz;
+          this.windLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
+        }
       }
       if (this.windHighpass) {
-        this.windHighpass.frequency.setTargetAtTime(170 + Math.min(1, windNorm) * 140, now, 0.07);
+        const hpHz = 140 + Math.min(1, windNorm) * 170;
+        if (Math.abs(hpHz - this.windCachedHp) > 12) {
+          this.windCachedHp = hpHz;
+          this.windHighpass.frequency.setTargetAtTime(hpHz, now, 0.07);
+        }
       }
       if (this.windHighshelf) {
         const clampedWind = Math.min(1, windNorm);
-        this.windHighshelf.gain.setTargetAtTime(clampedWind * 10.5, now, 0.07);
-        this.windHighshelf.frequency.setTargetAtTime(2600 - clampedWind * 750, now, 0.07);
+        const shelfGain = 0.5 + clampedWind * 14.0 + (nitroActive ? 2.5 : 0);
+        if (Math.abs(shelfGain - this.windCachedShelfGain) > 0.8) {
+          this.windCachedShelfGain = shelfGain;
+          this.windHighshelf.gain.setTargetAtTime(shelfGain, now, 0.07);
+        }
+        const shelfHz = 2700 - clampedWind * 850;
+        if (Math.abs(shelfHz - this.windCachedShelfHz) > 80) {
+          this.windCachedShelfHz = shelfHz;
+          this.windHighshelf.frequency.setTargetAtTime(shelfHz, now, 0.07);
+        }
       }
     }
 
@@ -1897,8 +2128,8 @@ export class V8SoundEngine {
       const speedGate = Math.min(1, absSpeed / 7.5);
 
       const curbVol = curbActive ? Math.min(1, curbBlend) * speedGate * (0.15 + speedNorm * 0.25) * curbRipple : 0;
-      const offRoadVol = offRoadBlend * 0.92 * speedGate * 0.28;
-      const gravelVol = Math.min(0.38, Math.max(curbVol, offRoadVol) + Math.min(curbVol, offRoadVol) * 0.22);
+      const offRoadVol = offRoadBlend * 0.92 * speedGate * 0.30;
+      const gravelVol = Math.min(0.35, Math.max(curbVol, offRoadVol) + Math.min(curbVol, offRoadVol) * 0.22);
 
       const gravelRate = curbActive
         ? 0.68 + speedNorm * 0.80 + Math.min(1, curbBlend) * 0.12
@@ -1955,16 +2186,16 @@ export class V8SoundEngine {
     const wheelSpinGate = Math.max(speedGate, Math.max(0, Math.min(1, (tireSlip - 0.36) / 0.36)));
     const asphaltMask = Math.max(0.14, 1.0 - offRoadBlend * 0.86);
 
-    const slipStress = Math.max(0, Math.min(1.15, (tireSlip - 0.16) / 0.80));
-    const latStress = Math.max(0, Math.min(1.15, (absLatG - 0.38) / 1.12));
+    const slipStress = Math.max(0, Math.min(1.15, (tireSlip - 0.10) / 0.72));
+    const latStress = Math.max(0, Math.min(1.15, (absLatG - 0.68) / 0.95));
     const handbrakeStress = handbrake && absSpeed > 2.2 ? Math.min(1, 0.72 + speedNorm * 0.28) : 0;
-    const combinedStress = Math.max(slipStress, latStress * 0.94, handbrakeStress);
+    const combinedStress = Math.max(slipStress, latStress * 0.92, handbrakeStress);
 
     // Phase 1 (early tread squirm/scrub) & Phase 2 (resonant rubber tearing)
     const phase1Scrub = Math.max(0, Math.min(1, combinedStress * 1.18)) * wheelSpinGate * asphaltMask;
     const phase2Raw = Math.max(
-      Math.max(0, (tireSlip - 0.38) / 0.60),
-      Math.max(0, (absLatG - 0.62) / 0.95),
+      Math.max(0, (tireSlip - 0.30) / 0.55),
+      Math.max(0, (absLatG - 0.74) / 0.95),
       handbrakeStress * 0.95,
     );
     const phase2Rip = Math.pow(Math.max(0, Math.min(1, phase2Raw)), 1.25) * wheelSpinGate * asphaltMask;
@@ -1992,9 +2223,12 @@ export class V8SoundEngine {
       this.tireScrubFilter.Q.setTargetAtTime(1.25 + phase1Scrub * 0.75, now, 0.045);
       this.tireScrubGain.gain.setTargetAtTime(phase1Scrub * 0.48, now, 0.035);
 
-      // Phase 2 four warm damped rubber bands (480, 740, 1060, 1480 Hz)
-      const bandBaseWeights = [0.95, 0.85, 0.55, 0.30];
-      const pitchShift = 0.90 + speedNorm * 0.08 + Math.min(0.10, absLatG * 0.04 + phase2Rip * 0.05);
+      // Phase 2 five warm damped rubber bands (340, 480, 740, 1060, 1480 Hz) — low band adds body/growl
+      const bandBaseWeights = [0.78, 0.95, 0.85, 0.55, 0.30];
+      const pitchShift =
+        0.86 +
+        speedNorm * 0.10 +
+        Math.min(0.16, absLatG * 0.05 + phase2Rip * 0.07 + slipStress * 0.04);
       const resonantQ = 1.65 + phase2Rip * 1.15 + Math.min(0.45, absLatG * 0.25);
 
       for (let i = 0; i < TIRE_RESONANT_BANDS_HZ.length; i++) {
@@ -2005,7 +2239,7 @@ export class V8SoundEngine {
         const jitB = this.tireJitterGainsB[i];
 
         // Higher frequencies bloom later as slipRatio and lateral G-force peak
-        const bandOnset = Math.max(0, Math.min(1, phase2Rip * (1.15 - i * 0.14) - i * 0.05));
+        const bandOnset = Math.max(0, Math.min(1, phase2Rip * (1.22 - i * 0.11) - i * 0.035));
         bp.frequency.setTargetAtTime(baseHz * pitchShift, now, 0.04);
         bp.Q.setTargetAtTime(resonantQ + i * 0.15, now, 0.04);
         bg.gain.setTargetAtTime(bandOnset * bandBaseWeights[i], now, 0.03);
@@ -2016,31 +2250,41 @@ export class V8SoundEngine {
       }
 
       // Light tanh saturation drive + progressive master level
-      const driveLevel = 0.52 + Math.max(phase1Scrub * 0.32, phase2Rip) * 0.82;
+      const driveLevel = 0.50 + Math.max(phase1Scrub * 0.32, phase2Rip) * 0.92;
       this.tireDriveGain.gain.setTargetAtTime(driveLevel, now, 0.035);
 
       const perspectiveScale = this.isInteriorCamera ? 0.76 : 1.0;
       if (this.tireScreechChannel) {
         const screechPitch =
-          0.84 + Math.min(0.28, slipStress * 0.14 + absLatG * 0.08 + speedNorm * 0.08);
+          0.80 + Math.min(0.36, slipStress * 0.17 + absLatG * 0.09 + speedNorm * 0.09);
         const screechVol = Math.min(
-          0.24,
-          (phase1Scrub * 0.09 + phase2Rip * 0.21) * perspectiveScale,
+          0.30,
+          (phase1Scrub * 0.10 + phase2Rip * 0.24) * perspectiveScale,
         );
         this.tireScreechChannel.source.playbackRate.setTargetAtTime(screechPitch, now, 0.04);
         this.tireScreechChannel.gain.gain.setTargetAtTime(screechVol, now, 0.035);
         if (this.tireScreechFilter) {
+          const stressNorm = Math.min(1, combinedStress);
           this.tireScreechFilter.frequency.setTargetAtTime(
-            1550 + Math.min(1, combinedStress) * 1050,
+            1350 + stressNorm * 1350,
             now,
             0.04,
+          );
+          this.tireScreechFilter.Q.setTargetAtTime(0.8 + stressNorm * 0.55, now, 0.05);
+        }
+        if (this.tireScreechBodyPeak) {
+          this.tireScreechBodyPeak.frequency.setTargetAtTime(520 + slipStress * 220, now, 0.05);
+          this.tireScreechBodyPeak.gain.setTargetAtTime(
+            2.8 + Math.min(1, combinedStress) * 3.4,
+            now,
+            0.05,
           );
         }
       }
 
       const proceduralScale = this.tireScreechChannel ? 0.38 : 1.0;
       const targetTireVol =
-        Math.min(0.24, (phase1Scrub * 0.075 + phase2Rip * 0.185) * perspectiveScale) *
+        Math.min(0.25, (phase1Scrub * 0.08 + phase2Rip * 0.19) * perspectiveScale) *
         proceduralScale;
       this.tireMasterGain.gain.setTargetAtTime(targetTireVol, now, 0.035);
     }
@@ -2048,6 +2292,9 @@ export class V8SoundEngine {
     if (rivals && listener) {
       this.updateNpcSpatialAudio(rivals, listener, now);
     }
+
+    // World soundscape last: reads the same smoothed listener/speed, never blocks the engine mix
+    this.ambient?.update(safeDt, listener, absSpeed);
   }
 
   public playUpshiftBark() {
@@ -2075,7 +2322,8 @@ export class V8SoundEngine {
       }
       return;
     }
-    this.playBufferOneShot('upshift_bark', 0.26, 0.85 + Math.random() * 0.10);
+    const fallbackVol = this.isInteriorCamera ? 0.30 : 0.38;
+    this.playBufferOneShot('upshift_bark', fallbackVol, 0.85 + Math.random() * 0.10);
   }
 
   public playEngineStart() {
@@ -2166,6 +2414,7 @@ export class V8SoundEngine {
   public playLapChime(isVictory: boolean) {
     if (!this.enabled) return;
     this.playBufferOneShot(isVictory ? 'victory_chime' : 'lap_chime', 0.32, 1.0);
+    this.worldSfx?.triggerLapChime(isVictory);
   }
 
   public playHorn(durationMs = 380) {
@@ -2174,7 +2423,7 @@ export class V8SoundEngine {
   }
 
   public playGearClick() {
-    this.playBufferOneShot('gear_shift', 0.26, 0.94 + Math.random() * 0.12);
+    this.playBufferOneShot('gear_shift', 0.32, 0.94 + Math.random() * 0.12);
   }
 
   public playTurnBlinker() {
@@ -2184,19 +2433,26 @@ export class V8SoundEngine {
 
   public resumeIfSuspended() {
     if (this.enabled && this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {
+        // ignore resume rejections on a context that is being torn down
+      });
     }
   }
 
   public playStartLightTone(isGreen: boolean) {
     if (!this.enabled) return;
     this.playBufferOneShot(isGreen ? 'countdown_go' : 'countdown_beep', 0.28, 1.0);
+    this.worldSfx?.triggerStartLight(isGreen);
   }
 
   public dispose() {
     this.stop();
+    this.ambient?.dispose();
+    this.ambient = null;
     if (this.ctx) {
-      void this.ctx.close();
+      void this.ctx.close().catch(() => {
+        // ignore close rejections
+      });
       this.ctx = null;
     }
     this.buffers.clear();

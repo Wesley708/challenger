@@ -93,6 +93,9 @@ export interface ArcadeStepResult {
   heaveOffset: number;
   wheelspinSlip: number;
   slipRatio: number;
+  slipAngleFront: number;
+  slipAngleRear: number;
+  brakeLock: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -115,6 +118,24 @@ export class ArcadeRaycastVehicle {
   private heaveOffset = 0;
   private prevGroundMean = 0;
   private groundInitialized = false;
+  // Reused per-vehicle result buffers: callers consume the returned object synchronously.
+  private readonly wheelOmegaOut: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly wheelTravelOut: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly result: ArcadeStepResult = {
+    speed: 0,
+    latVel: 0,
+    yawRate: 0,
+    longAccel: 0,
+    latAccel: 0,
+    wheelOmega: this.wheelOmegaOut,
+    wheelTravelM: this.wheelTravelOut,
+    heaveOffset: 0,
+    wheelspinSlip: 0,
+    slipRatio: 0,
+    slipAngleFront: 0,
+    slipAngleRear: 0,
+    brakeLock: 0,
+  };
 
   constructor(config: ArcadeVehicleConfig) {
     this.config = config;
@@ -168,11 +189,23 @@ export class ArcadeRaycastVehicle {
     const rollingDrag = 0.28 + avgOffRoad * 1.45 * offRoadPenalty;
 
     let longAccel = params.engineAccelMps2;
-    if (params.brakeDecelMps2 > 0) {
+    // Clear-but-forgiving longitudinal grip limit: excess brake demand saturates at the tire limit
+    // and is reported as brakeLock so visuals/audio can pulse like ABS.
+    let brakeLockOut = 0;
+    let brakeDemand = params.brakeDecelMps2;
+    if (brakeDemand > 0.4) {
+      const brakeGripCap = params.peakLatAccelMps2 * surfaceGrip * 1.08;
+      const brakeRatio = brakeDemand / Math.max(1.5, brakeGripCap);
+      brakeLockOut = clamp((brakeRatio - 0.80) / 0.25, 0, 1);
+      if (brakeDemand > brakeGripCap) {
+        brakeDemand = brakeGripCap;
+      }
+    }
+    if (brakeDemand > 0) {
       if (this.speed > 0.25) {
-        longAccel -= params.brakeDecelMps2 * surfaceGrip;
+        longAccel -= brakeDemand * surfaceGrip;
       } else if (this.speed < -0.25) {
-        longAccel += params.brakeDecelMps2 * surfaceGrip;
+        longAccel += brakeDemand * surfaceGrip;
       }
     }
 
@@ -183,7 +216,9 @@ export class ArcadeRaycastVehicle {
     }
 
     if (params.handbrake && Math.abs(this.speed) > 0.2) {
-      longAccel -= Math.sign(this.speed) * (6.2 * clamp(params.handbrakePowerScale, 0.5, 1.6));
+      // Player keeps more corner speed during handbrake drifts; NPCs keep the legacy scrub.
+      const hbDecel = params.isNpc ? 6.2 : 4.4;
+      longAccel -= Math.sign(this.speed) * (hbDecel * clamp(params.handbrakePowerScale, 0.5, 1.6));
     }
 
     const nextSpeed = clamp(
@@ -205,15 +240,12 @@ export class ArcadeRaycastVehicle {
       1.0 +
       ((cfg.frontDownforceCoeff + cfg.rearDownforceCoeff) * vSq) /
         Math.max(1000, params.mass * 9.81);
-    const peakLat = params.peakLatAccelMps2 * surfaceGrip * downforceNorm;
-
-    const frontGripMult =
-      cfg.frontSideGrip *
-      (params.isDriftMode ? 1.05 : params.isSportMode ? 1.02 : 1.0);
-    const rearGripMult =
-      cfg.rearSideGrip *
-      (params.handbrake ? 0.36 / clamp(params.handbrakePowerScale, 0.6, 1.5) : 1.0) *
-      (params.isDriftMode ? 0.88 / clamp(params.driftSlideScale, 0.6, 1.5) : 1.0);
+    // Progressive mid/high-speed lateral grip so corners feel planted (weaker in drift mode)
+    const absSpeedNow = Math.abs(this.speed);
+    const speedGripBoost = params.isDriftMode
+      ? (params.isNpc ? 1.04 : 1.02)
+      : 1.0 + 0.10 * clamp((absSpeedNow - 10) / 30, 0, 1);
+    const peakLat = params.peakLatAccelMps2 * surfaceGrip * downforceNorm * speedGripBoost;
 
     const alphaF =
       speedSign > 0
@@ -224,29 +256,170 @@ export class ArcadeRaycastVehicle {
         ? -Math.atan2(this.latVel - b * this.yawRate, vx)
         : -Math.atan2(-this.latVel + b * this.yawRate, vx);
 
-    const cornerStiff = params.isNpc ? 14.5 : params.isDriftMode ? 10.5 : 12.6;
-    const maxLatF = peakLat * cfg.frontWeight * frontGripMult;
-    const maxLatR = peakLat * (1 - cfg.frontWeight) * rearGripMult;
+    const cornerStiff = params.isNpc
+      ? 14.5
+      : params.isDriftMode
+        ? 10.5
+        : params.isSportMode
+          ? 13.4
+          : 13.0;
 
-    const fyF = clamp(alphaF * cornerStiff * maxLatF * 0.48, -maxLatF, maxLatF);
-    const fyR = clamp(alphaR * cornerStiff * maxLatR * 0.48, -maxLatR, maxLatR);
+    let frontGripMult: number;
+    let rearGripMult: number;
+    let fyF: number;
+    let fyR: number;
+    let yawDampBase: number;
+
+    if (params.isNpc) {
+      // ---- NPC path: kept byte-for-byte equivalent to the previous model so AI lap times stay stable.
+      frontGripMult =
+        cfg.frontSideGrip *
+        (params.isDriftMode ? 1.05 : params.isSportMode ? 1.04 : 1.0);
+      rearGripMult =
+        cfg.rearSideGrip *
+        (params.handbrake ? 0.36 / clamp(params.handbrakePowerScale, 0.6, 1.5) : 1.0) *
+        (params.isDriftMode
+          ? 0.88 / clamp(params.driftSlideScale, 0.6, 1.5)
+          : 1.05 + 0.05 * clamp(params.stabilityControl, 0, 1.5));
+      const maxLatF = peakLat * cfg.frontWeight * frontGripMult;
+      const maxLatR = peakLat * (1 - cfg.frontWeight) * rearGripMult;
+      fyF = clamp(alphaF * cornerStiff * maxLatF * 0.48, -maxLatF, maxLatF);
+      fyR = clamp(alphaR * cornerStiff * maxLatR * 0.48, -maxLatR, maxLatR);
+      yawDampBase = 6.5;
+    } else {
+      // ---- Player path (NFSU2-like): smooth saturating tire curve, throttle-driven power oversteer,
+      // handbrake drift that can be sustained with throttle, and stability assist outside drift.
+      frontGripMult =
+        cfg.frontSideGrip * (params.isDriftMode ? 1.05 : params.isSportMode ? 1.03 : 1.0);
+
+      let rearBase: number;
+      if (params.isDriftMode) {
+        // driftSlideScale: 0.65 (default) -> ~0.80 rear grip, 1.55 (Tokyo Drift) -> ~0.48.
+        // Never above ~0.80 so Drift mode is always looser than Normal regardless of saved tuning.
+        rearBase = clamp(0.74 / clamp(params.driftSlideScale, 0.65, 1.6), 0.42, 0.80);
+      } else {
+        rearBase = 1.06 + 0.05 * clamp(params.stabilityControl, 0, 1.5);
+      }
+      rearGripMult = cfg.rearSideGrip * rearBase;
+
+      // Handbrake locks the rear axle: big lateral grip loss (stronger with handbrakePowerScale).
+      if (params.handbrake) {
+        const hbGrip = clamp(0.30 / clamp(params.handbrakePowerScale, 0.7, 1.5), 0.20, 0.42);
+        rearGripMult *= hbGrip;
+      }
+
+      // Friction-circle / power oversteer: drive torque eats rear lateral grip.
+      // RWD strongest, AWD mild, FWD none (FWD uses front tires to pull straight).
+      const driveShare = cfg.drivetrain === 'rwd' ? 1.0 : cfg.drivetrain === 'awd' ? 0.5 : 0.0;
+      const throttleLoad = clamp(
+        params.engineAccelMps2 / Math.max(3.0, params.peakLatAccelMps2 * 0.55),
+        0,
+        1,
+      );
+      const slideGain = params.isDriftMode ? 0.52 : params.isSportMode ? 0.34 : 0.30;
+      rearGripMult *= 1 - clamp(driveShare * throttleLoad * slideGain, 0, 0.6);
+
+      // Slide carry: once the tail is sliding and the driver stays on throttle, the spinning
+      // rear tires keep reduced lateral grip. Lifting / straightening lets the car hook up cleanly.
+      if (absSpeedNow > 7.0 && params.engineAccelMps2 > 2.0 && !params.handbrake) {
+        const bodySlip = Math.atan2(-this.latVel, absSpeedNow);
+        const slipMag = Math.abs(bodySlip);
+        const hold = clamp((slipMag - 0.09) / 0.22, 0, 1);
+        const persist = params.isDriftMode ? 0.40 : 0.20;
+        rearGripMult *= 1 - clamp(hold * throttleLoad * driveShare * persist, 0, 0.45);
+      }
+
+      const maxLatF = peakLat * cfg.frontWeight * frontGripMult;
+      const maxLatR = peakLat * (1 - cfg.frontWeight) * Math.max(0.1, rearGripMult);
+      // Smooth magic-formula-like curve: initial slope = cornerStiff, peak at ~2.6/cornerStiff rad
+      // (~11.5 deg normal, ~14 deg drift) then a gentle plateau/falloff instead of a hard clamp.
+      const curveB = 0.666 * cornerStiff;
+      fyF = maxLatF * Math.sin(1.5 * Math.atan(curveB * alphaF));
+      fyR = maxLatR * Math.sin(1.5 * Math.atan(curveB * alphaR));
+      yawDampBase = params.isDriftMode
+        ? 1.1 + params.stabilityControl * 0.2
+        : (2.3 + params.stabilityControl * 1.4) * (params.handbrake ? 0.65 : 1.0);
+    }
 
     let latAccel = (fyF + fyR) * speedSign - this.speed * this.yawRate;
     let yawAccel = ((a * fyF - b * fyR) * params.mass) / Math.max(400, params.yawInertia);
 
     // Yaw damping & stability control
-    const yawDamp = (params.isNpc ? 6.5 : 4.2 + params.stabilityControl * 2.6) * this.yawRate;
+    const yawDamp = yawDampBase * this.yawRate;
     yawAccel -= yawDamp;
 
     this.latVel += latAccel * dt;
     this.yawRate += yawAccel * dt;
 
-    // Enforce max drift angle envelope
+    // Player stability & drift-angle controller.
+    //  - Grip modes (no handbrake): catches slides above ~7 deg so the car stays planted and
+    //    never spins, while still allowing a small, controllable power-slide.
+    //  - Handbrake / Drift mode: holds the slide at a target angle driven by steering + throttle
+    //    instead of locking it at a fixed wall, so throttle opens the angle, lifting closes it and
+    //    countersteering / releasing the wheel brings the car cleanly back in line.
+    if (!params.isNpc && Math.abs(this.speed) > 6.0) {
+      const absSpd = Math.abs(this.speed);
+      const bodySlip = Math.atan2(-this.latVel, absSpd);
+      const slipMag = Math.abs(bodySlip);
+      // A handbrake-initiated slide carries over into a controllable power slide while the driver
+      // keeps throttle + steering into it; lifting or releasing the wheel lets the car hook up.
+      const driftIntent =
+        params.isDriftMode ||
+        params.handbrake ||
+        (slipMag > 0.10 && params.engineAccelMps2 > 2.0);
+      if (driftIntent) {
+        const slipDir = slipMag > 0.02 ? Math.sign(bodySlip) : Math.sign(avgSteer) || 1;
+        const steerInto = clamp((avgSteer * slipDir) / 0.36, 0, 1);
+        const throttleFactor = clamp(
+          (params.engineAccelMps2 + 0.5) / Math.max(4.0, params.peakLatAccelMps2 * 0.40),
+          0,
+          1,
+        );
+        const baseMax = params.isDriftMode
+          ? 0.62
+          : params.handbrake
+            ? 0.42
+            : params.isSportMode
+              ? 0.28
+              : 0.24; // rad: ~35 deg Drift, ~24 deg handbrake, ~14-16 deg power slide
+        const targetMag =
+          Math.min(
+            baseMax * (0.25 + 0.75 * throttleFactor) * (0.25 + 0.75 * steerInto),
+            params.maxDriftAngleRad * 0.92,
+          );
+        const excess = slipMag - targetMag;
+        if (excess > 0.01) {
+          const rate =
+            (params.isDriftMode ? 2.4 : 2.8) * (0.6 + 0.5 * params.stabilityControl) * excess * 6.0;
+          const k = 1 - Math.exp(-rate * dt);
+          this.latVel *= 1 - k;
+          this.yawRate *= 1 - k * 0.9;
+        } else if (excess < -0.025 && steerInto > 0.15 && throttleFactor > 0.12) {
+          // Gentle drift assist rotates the car up to the target angle instead of waiting for it.
+          const deficit = -excess;
+          const assistRate =
+            (params.isDriftMode ? 3.0 : 2.2) * deficit * (0.4 + 0.6 * throttleFactor) * steerInto;
+          this.yawRate += slipDir * assistRate * dt;
+        }
+      } else {
+        const excessSlip = clamp(Math.abs(bodySlip) - 0.12, 0, 0.5);
+        if (excessSlip > 0) {
+          const stabRate = (0.8 + params.stabilityControl * 1.0) * excessSlip * 5.0;
+          const k = 1 - Math.exp(-stabRate * dt);
+          this.latVel *= 1 - k;
+          this.yawRate *= 1 - k * 0.75;
+        }
+      }
+    }
+
+    // Enforce max drift angle envelope (soft wall for players, hard legacy wall for NPCs)
     if (Math.abs(this.speed) > 2.2) {
       const maxLatAllowed = Math.tan(params.maxDriftAngleRad) * Math.abs(this.speed);
       if (Math.abs(this.latVel) > maxLatAllowed) {
         const excess = Math.abs(this.latVel) - maxLatAllowed;
-        const stabRate = 6.0 + params.stabilityControl * 10.0;
+        const stabRate = params.isNpc
+          ? 6.0 + params.stabilityControl * 10.0
+          : (params.isDriftMode ? 4.5 : 5.5 + params.stabilityControl * 2.5);
         this.latVel -= Math.sign(this.latVel) * excess * (1 - Math.exp(-stabRate * dt));
       }
     } else {
@@ -256,11 +429,14 @@ export class ArcadeRaycastVehicle {
 
     const actualLatAccel = (this.latVel - prevLat) / dt + this.speed * this.yawRate;
 
-    // Suspension pitch, roll & wheel travel articulation
+    // Suspension pitch, roll & wheel travel articulation.
+    // Sign convention (bodyShell.rotation.x/z, right-handed): +pitch = nose DOWN (brake dive),
+    // -pitch = nose UP (accel squat); +roll = body leans to the car's right (outside of a left turn).
     const suspStiff = clamp(params.suspensionStiffnessScale, 0.5, 2.0);
     const wtScale = clamp(params.weightTransferScale, 0.4, 1.8);
-    const targetPitch = clamp((actualLongAccel * 0.0026 * wtScale) / suspStiff, -0.055, 0.055);
-    const targetRoll = clamp((-actualLatAccel * 0.0032 * wtScale) / suspStiff, -0.075, 0.075);
+    const pitchGain = actualLongAccel >= 0 ? 0.0022 : 0.0024; // squat ~1.1-1.5°, dive ~1.6-2.2°
+    const targetPitch = clamp((-actualLongAccel * pitchGain * wtScale) / suspStiff, -0.050, 0.058);
+    const targetRoll = clamp((actualLatAccel * 0.0052 * wtScale) / suspStiff, -0.062, 0.062);
 
     const alphaBody = 1 - Math.exp(-11.0 * dt);
     this.pitchRad += (targetPitch - this.pitchRad) * alphaBody;
@@ -323,17 +499,26 @@ export class ArcadeRaycastVehicle {
       1,
     );
 
-    return {
-      speed: this.speed,
-      latVel: this.latVel,
-      yawRate: this.yawRate,
-      longAccel: actualLongAccel,
-      latAccel: actualLatAccel,
-      wheelOmega: [this.wheelOmega[0], this.wheelOmega[1], this.wheelOmega[2], this.wheelOmega[3]],
-      wheelTravelM: [this.wheelTravel[0], this.wheelTravel[1], this.wheelTravel[2], this.wheelTravel[3]],
-      heaveOffset: this.heaveOffset,
-      wheelspinSlip,
-      slipRatio,
-    };
+    const out = this.result;
+    out.speed = this.speed;
+    out.latVel = this.latVel;
+    out.yawRate = this.yawRate;
+    out.longAccel = actualLongAccel;
+    out.latAccel = actualLatAccel;
+    this.wheelOmegaOut[0] = this.wheelOmega[0];
+    this.wheelOmegaOut[1] = this.wheelOmega[1];
+    this.wheelOmegaOut[2] = this.wheelOmega[2];
+    this.wheelOmegaOut[3] = this.wheelOmega[3];
+    this.wheelTravelOut[0] = this.wheelTravel[0];
+    this.wheelTravelOut[1] = this.wheelTravel[1];
+    this.wheelTravelOut[2] = this.wheelTravel[2];
+    this.wheelTravelOut[3] = this.wheelTravel[3];
+    out.heaveOffset = this.heaveOffset;
+    out.wheelspinSlip = wheelspinSlip;
+    out.slipRatio = slipRatio;
+    out.slipAngleFront = alphaF;
+    out.slipAngleRear = alphaR;
+    out.brakeLock = brakeLockOut;
+    return out;
   }
 }

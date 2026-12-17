@@ -30,6 +30,7 @@ export class WheelMotionBlurSystem {
   private rearMat: StandardMaterial | null = null;
   private spinFrontRad = 0;
   private spinRearRad = 0;
+  private warmupFrames = 2;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -167,7 +168,9 @@ export class WheelMotionBlurSystem {
             ? 0.785
             : ctrl.spec.id === 'porsche_911'
               ? 0.732
-              : 0.755;
+              : ctrl.spec.id === 'urus'
+                ? 0.775
+                : 0.755;
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 
@@ -192,32 +195,41 @@ export class WheelMotionBlurSystem {
     }
   }
 
-  public update(dt: number, ctrl: ChallengerMechanicsController | null, input: CarInputState): void {
+  public update(dt: number, ctrl: ChallengerMechanicsController | null, _input: CarInputState): void {
     if (!ctrl || this.discs.length === 0) return;
+    if (this.warmupFrames > 0) {
+      // Draw the blur discs at zero alpha for a couple of frames right after mounting so the
+      // material compiles during loading instead of hitching at ~56 km/h.
+      this.warmupFrames -= 1;
+      for (let i = 0; i < this.discs.length; i++) this.discs[i].mesh.isVisible = true;
+      return;
+    }
 
     const frontRadius = Math.max(0.15, ctrl.spec.frontRadius);
     const rearRadius = Math.max(0.15, ctrl.spec.rearRadius);
-    const frontRollSpeed = input.brake > 0.65 ? ctrl.speed * 0.28 : ctrl.speed;
-    const rearRollSpeed = input.handbrake ? 0 : ctrl.speed;
-    const frontOmega = frontRollSpeed / frontRadius;
-    const rearOmega = rearRollSpeed / rearRadius;
+    // Use the physics-driven visual wheel angular velocity (already includes handbrake/brake
+    // lock, ABS stutter and launch wheelspin) so blur matches what the tires are actually doing.
+    const frontOmegaSigned = ctrl.wheelVisualOmega[0];
+    const rearOmegaSigned = ctrl.wheelVisualOmega[2];
+    const frontOmega = Math.abs(frontOmegaSigned);
+    const rearOmega = Math.abs(rearOmegaSigned);
 
-    this.spinFrontRad = (this.spinFrontRad + frontOmega * dt) % (Math.PI * 2);
-    this.spinRearRad = (this.spinRearRad + rearOmega * dt) % (Math.PI * 2);
+    this.spinFrontRad = (this.spinFrontRad + frontOmegaSigned * dt) % (Math.PI * 2);
+    this.spinRearRad = (this.spinRearRad + rearOmegaSigned * dt) % (Math.PI * 2);
 
     const carSpeedKmh = Math.abs(ctrl.speed) * 3.6;
-    const frontWheelKmh = Math.abs(frontOmega) * frontRadius * 3.6;
-    const rearWheelKmh = Math.abs(rearOmega) * rearRadius * 3.6;
-    const frontVisible = carSpeedKmh > 95 && frontWheelKmh > 95;
-    const rearVisible = carSpeedKmh > 95 && rearWheelKmh > 95;
+    const frontWheelKmh = frontOmega * frontRadius * 3.6;
+    const rearWheelKmh = rearOmega * rearRadius * 3.6;
+    const frontVisible = carSpeedKmh > 56 && frontWheelKmh > 56;
+    const rearVisible = carSpeedKmh > 56 && rearWheelKmh > 56;
 
     if (this.frontMat) {
-      const frontIntensity = frontVisible ? clamp((frontWheelKmh - 95) / 115, 0.04, 1) : 0;
-      this.frontMat.alpha = 0.42 * frontIntensity;
+      const frontIntensity = frontVisible ? clamp((frontWheelKmh - 56) / 85, 0.05, 1) : 0;
+      this.frontMat.alpha = 0.66 * frontIntensity;
     }
     if (this.rearMat) {
-      const rearIntensity = rearVisible ? clamp((rearWheelKmh - 95) / 115, 0.04, 1) : 0;
-      this.rearMat.alpha = 0.42 * rearIntensity;
+      const rearIntensity = rearVisible ? clamp((rearWheelKmh - 56) / 85, 0.05, 1) : 0;
+      this.rearMat.alpha = 0.66 * rearIntensity;
     }
 
     for (let i = 0; i < this.discs.length; i++) {
@@ -226,7 +238,7 @@ export class WheelMotionBlurSystem {
       entry.mesh.isVisible = visible;
       if (visible) {
         const spinPhase = entry.isFront ? this.spinFrontRad : this.spinRearRad;
-        entry.mesh.rotation.z = entry.sideSign * spinPhase * 0.35;
+        entry.mesh.rotation.z = entry.sideSign * spinPhase * 0.48;
       }
     }
   }
@@ -238,6 +250,7 @@ export class WheelMotionBlurSystem {
     this.discs.length = 0;
     this.spinFrontRad = 0;
     this.spinRearRad = 0;
+    this.warmupFrames = 2;
   }
 
   public dispose(): void {

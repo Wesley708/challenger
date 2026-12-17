@@ -71,25 +71,27 @@ export interface CarHandlingTuning {
 }
 
 export const DEFAULT_HANDLING_TUNING: CarHandlingTuning = {
-  steerAngleScale: 0.85,
-  steerSpeedScale: 0.7,
-  highSpeedSteerAuthority: 0.85,
-  steerLinearity: 0.25,
-  counterSteerAssist: 1.5,
-  lateralGripScale: 1.2,
-  driftSlideScale: 0.6,
-  maxDriftAngleScale: 0.8,
-  stabilityControl: 1.5,
-  handbrakePowerScale: 0.8,
-  offRoadGripScale: 1.1,
-  engineTorqueScale: 0.9,
+  steerAngleScale: 1.0,
+  // NFSU2-like responsiveness: quick steering rack with a touch more authority at speed.
+  steerSpeedScale: 1.05,
+  highSpeedSteerAuthority: 1.05,
+  steerLinearity: 0.48,
+  counterSteerAssist: 1.25,
+  lateralGripScale: 1.35,
+  // Drift mode slides easily out of the box; handbrake drifts stay controllable.
+  driftSlideScale: 1.0,
+  maxDriftAngleScale: 0.85,
+  stabilityControl: 1.3,
+  handbrakePowerScale: 1.0,
+  offRoadGripScale: 1.15,
+  engineTorqueScale: 1.0,
   topSpeedScale: 0.95,
-  launchWheelspinScale: 0.1,
-  brakeForceScale: 1.0,
-  trailBrakeTurnIn: 0.4,
-  nitroPowerScale: 0.9,
-  suspensionStiffnessScale: 0.75,
-  weightTransferScale: 0.7,
+  launchWheelspinScale: 0.3,
+  brakeForceScale: 1.15,
+  trailBrakeTurnIn: 0.9,
+  nitroPowerScale: 1.05,
+  suspensionStiffnessScale: 0.9,
+  weightTransferScale: 0.82,
 };
 
 function clampTuningVal(val: unknown, fallback: number, min: number, max: number): number {
@@ -140,6 +142,41 @@ export interface RaceStandingEntry {
   isPlayer: boolean;
   position: number;
   totalProgress: number;
+  /**
+   * Diferença de tempo aproximada em relação ao jogador, em ms.
+   * Positivo = atrás do jogador; negativo = à frente; 0 para o jogador.
+   * Só é preenchido quando a corrida termina (snapshot de chegada).
+   */
+  gapMs?: number;
+  /** true quando o carro já completou todas as voltas da corrida. */
+  finished?: boolean;
+  /** Melhor volta do carro em ms, quando conhecida. */
+  bestLapMs?: number;
+}
+
+/**
+ * Resumo de chegada calculado pelo studioScene quando o jogador cruza a linha.
+ * Alimenta a tela de vitória/derrota (margem, largada, volta final, etc.).
+ */
+export interface RaceFinishSummary {
+  /** Posição de largada do jogador (1..N). */
+  startPosition: number;
+  /** Gap até o vencedor em ms (0 se o jogador venceu). */
+  gapToWinnerMs: number;
+  /** Margem de vitória sobre o 2º colocado em ms (null se não venceu). */
+  victoryMarginMs: number | null;
+  /** Quantos carros já cruzaram a linha no momento da chegada. */
+  carsFinished: number;
+  /** Total de voltas da corrida. */
+  totalLaps: number;
+  /** Total de carros na corrida. */
+  totalRacers: number;
+  /** true se o jogador liderou a volta final. */
+  ledFinalLap: boolean;
+  /** true se a melhor volta do jogador foi a mais rápida entre as voltas registradas. */
+  fastestLapOfRace: boolean;
+  /** Nome do vencedor da corrida. */
+  winnerName: string;
 }
 
 export interface RaceNpcDot {
@@ -187,9 +224,11 @@ export interface CarTelemetry {
   nitroActive: boolean;
   npcDots: RaceNpcDot[];
   standings: RaceStandingEntry[];
+  /** Resumo de chegada (preenchido apenas quando raceFinished). */
+  finishSummary?: RaceFinishSummary | null;
 }
 
-export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911';
+export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'urus';
 
 export type EngineTorqueProfile =
   | 'v8_muscle'
@@ -281,11 +320,13 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     headlightPos: [0.58, 0.54, 2.48],
     taillightZ: -2.65,
     taillightY: 0.58,
+    // BodyShell-local mouth centres of the quad exhaust (Exhaust_RearDualBores/Tips meshes):
+    // tube centre y=0.296; outer pair rim z=-2.448, inner pair rim z=-2.468 (spawn 1.8 cm inside).
     exhaustTips: [
-      [-0.562, 0.250, -2.438],
-      [-0.458, 0.250, -2.454],
-      [0.458, 0.250, -2.454],
-      [0.562, 0.250, -2.438],
+      [-0.562, 0.296, -2.43],
+      [-0.458, 0.296, -2.45],
+      [0.458, 0.296, -2.45],
+      [0.562, 0.296, -2.43],
     ],
     rearTireSmokeOffsets: [
       [-0.92, 0.06, -1.38],
@@ -332,9 +373,13 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     headlightPos: [0.54, 0.62, 2.08],
     taillightZ: -1.97,
     taillightY: 0.86,
+    // BodyShell-local mouth centres of the quad exhaust (Exhaust_RearDualBores/Tips meshes):
+    // inner tubes x=±0.460, outer tubes x=±0.510, centre y=0.260, sleeve rim z=-1.976.
     exhaustTips: [
-      [-0.485, 0.225, -1.970],
-      [0.485, 0.225, -1.970],
+      [-0.510, 0.260, -1.955],
+      [-0.460, 0.260, -1.955],
+      [0.460, 0.260, -1.955],
+      [0.510, 0.260, -1.955],
     ],
     rearTireSmokeOffsets: [
       [-0.816, 0.06, -1.33],
@@ -381,8 +426,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -1.968,
     taillightY: 0.815,
     exhaustTips: [
-      [-0.56, 0.64, -2.045],
-      [0.56, 0.64, -2.045],
+      [-0.56, 0.655, -2.03],
+      [0.56, 0.655, -2.03],
     ],
     rearTireSmokeOffsets: [
       [-0.98, 0.06, -1.32],
@@ -429,14 +474,69 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.090,
     taillightY: 0.581,
     exhaustTips: [
-      [0.555, 0.272, -2.165],
-      [-0.555, 0.272, -2.165],
+      [0.555, 0.264, -2.155],
+      [-0.555, 0.264, -2.155],
     ],
     rearTireSmokeOffsets: [
       [-0.868, 0.06, -1.163],
       [0.868, 0.06, -1.163],
     ],
     cameraBaseDistOffset: -0.22,
+  },
+  urus: {
+    id: 'urus',
+    name: 'Lamborghini Urus',
+    shortName: 'Urus',
+    subtitle: '4.0 V8 Bi-Turbo · 700 cv',
+    standingsName: 'Você (Urus)',
+    swatchHex: '#1e2530',
+    standingsColor: '#facc15',
+    glbPath: getAssetUrl('models/lamborghini_urus.glb'),
+    // GLB chassis: wheels at x=±0.845, z=±1.50, radius 0.39; body x=±1.00, z=-2.60..2.56.
+    rideHeight: 0.18,
+    wheelbase: 3.0,
+    trackWidth: 1.69,
+    frontHalfTrack: 0.845,
+    rearHalfTrack: 0.845,
+    frontTireZ: 1.5,
+    rearTireZ: -1.5,
+    wheelRadius: 0.39,
+    frontRadius: 0.39,
+    rearRadius: 0.39,
+    frontHalfTireW: 0.15,
+    rearHalfTireW: 0.165,
+    maxSteerDeg: 41.5,
+    gearRatios: [3.79, 2.36, 1.69, 1.30, 1.06, 0.90],
+    gearMaxSpeeds: [16.5, 26.5, 37.0, 48.0, 59.0, 69.5],
+    gearTorque: [16.4, 13.4, 10.9, 8.9, 7.4, 6.2],
+    finalDrive: 3.60,
+    peakLatAccel: { normal: 22.0, sport: 24.1, drift: 19.6 },
+    steerRespBoost: 1.12,
+    physBoxSize: [2.06, 1.46, 5.10],
+    mass: 2200,
+    yawInertia: 4800,
+    centerOfMassOffset: [0, 0.56, 0.04],
+    offRoadRetention: 0.18,
+    suspTravelScale: 1.05,
+    // Twin-turbo V8: broad mid-range plateau (reuses the existing flat6_sport curve shape, strong from 50% to redline).
+    torqueProfile: 'flat6_sport',
+    contactShadowSize: [2.90, 5.55],
+    headlightPos: [0.66, 0.88, 2.42],
+    taillightZ: -2.58,
+    taillightY: 1.02,
+    // Quad exhaust mouths (BodyShell-local). Synced at runtime from the GLB exhaust bore mesh in
+    // carRig.extractCarRig, so these are only the fallback for the current model revision (y≈0.51).
+    exhaustTips: [
+      [-0.535, 0.51, -2.586],
+      [-0.395, 0.51, -2.586],
+      [0.395, 0.51, -2.586],
+      [0.535, 0.51, -2.586],
+    ],
+    rearTireSmokeOffsets: [
+      [-0.845, 0.06, -1.5],
+      [0.845, 0.06, -1.5],
+    ],
+    cameraBaseDistOffset: 0.22,
   },
 };
 
@@ -445,5 +545,6 @@ export const CAR_LIST: readonly VehicleSpec[] = [
   CAR_SPECS.i30,
   CAR_SPECS.baja_buggy,
   CAR_SPECS.porsche_911,
+  CAR_SPECS.urus,
 ];
 

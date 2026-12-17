@@ -192,6 +192,14 @@ export class DestructibleWorldManager {
   private sparkMatrices = new Float32Array(MAX_SPARKS * 16);
   private sparkColors = new Float32Array(MAX_SPARKS * 4);
   private sparkNextIdx = 0;
+  private activeSparkCount = 0;
+
+  // Skip re-testing stationary vehicles against intact props while nothing was restored
+  private propRestoreEpoch = 0;
+  private vehicleCheckCache = new WeakMap<
+    DestructibleVehicleCollider,
+    { x: number; z: number; prevX: number; prevZ: number; yaw: number; epoch: number }
+  >();
 
   // Shared broken-stump & debris materials
   private stumpMetalMat: PBRMaterial;
@@ -251,6 +259,7 @@ export class DestructibleWorldManager {
     this.sparkMesh.thinInstanceSetBuffer('matrix', this.sparkMatrices, 16, false);
     this.sparkMesh.thinInstanceSetBuffer('color', this.sparkColors, 4, false);
     this.sparkMesh.alwaysSelectAsActiveMesh = true;
+    this.sparkMesh.isVisible = false;
   }
 
   private addPropToGrid(propIdx: number, x: number, z: number) {
@@ -343,6 +352,7 @@ export class DestructibleWorldManager {
       this.lampStumpData = createZeroMatrixArray(totalLampCount);
       mergedStump.thinInstanceSetBuffer('matrix', this.lampStumpData, 16, false);
       mergedStump.alwaysSelectAsActiveMesh = true;
+      mergedStump.isVisible = false;
       this.lampStumpMesh = mergedStump;
     }
 
@@ -496,6 +506,7 @@ export class DestructibleWorldManager {
     this.bollardStumpData = createZeroMatrixArray(count);
     stump.thinInstanceSetBuffer('matrix', this.bollardStumpData, 16, false);
     stump.alwaysSelectAsActiveMesh = true;
+    stump.isVisible = false;
     this.bollardStumpMesh = stump;
 
     // Debris templates centered on origin
@@ -778,7 +789,9 @@ export class DestructibleWorldManager {
       const vzDir = dirX * sn + dirZ * cs;
       const horizSpd = 2.5 + carSpeed * (0.28 + Math.random() * 0.55) + Math.random() * 4.5;
 
+      if (!s.active) this.activeSparkCount++;
       s.active = true;
+      if (!this.sparkMesh.isVisible) this.sparkMesh.isVisible = true;
       s.pos.set(x + (Math.random() - 0.5) * 0.25, y + 0.15 + Math.random() * 0.4, z + (Math.random() - 0.5) * 0.25);
       s.vel.set(vxDir * horizSpd, 2.2 + Math.random() * 5.8, vzDir * horizSpd);
       s.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
@@ -825,6 +838,7 @@ export class DestructibleWorldManager {
       this.lampBulbMesh?.thinInstanceSetMatrixAt(prop.instanceIndex, ZERO_MATRIX, true);
       if (this.lampStumpMesh) {
         this.lampStumpMesh.thinInstanceSetMatrixAt(prop.instanceIndex, prop.origMatrix, true);
+        if (!this.lampStumpMesh.isVisible) this.lampStumpMesh.isVisible = true;
       }
 
       const spinRate = 3.6 + Math.min(5.5, absSpd * 0.12);
@@ -878,6 +892,7 @@ export class DestructibleWorldManager {
       this.bollardCapMesh?.thinInstanceSetMatrixAt(prop.instanceIndex, ZERO_MATRIX, true);
       if (this.bollardStumpMesh) {
         this.bollardStumpMesh.thinInstanceSetMatrixAt(prop.instanceIndex, prop.origMatrix, true);
+        if (!this.bollardStumpMesh.isVisible) this.bollardStumpMesh.isVisible = true;
       }
 
       const spinRate = 7.5 + Math.min(9.0, absSpd * 0.22);
@@ -1096,6 +1111,34 @@ export class DestructibleWorldManager {
     v: DestructibleVehicleCollider,
     impacts: PropImpactInfo[],
   ) {
+    const cached = this.vehicleCheckCache.get(v);
+    if (cached) {
+      if (
+        cached.epoch === this.propRestoreEpoch &&
+        cached.x === v.x &&
+        cached.z === v.z &&
+        cached.prevX === v.prevX &&
+        cached.prevZ === v.prevZ &&
+        cached.yaw === v.yaw
+      ) {
+        return;
+      }
+      cached.x = v.x;
+      cached.z = v.z;
+      cached.prevX = v.prevX;
+      cached.prevZ = v.prevZ;
+      cached.yaw = v.yaw;
+      cached.epoch = this.propRestoreEpoch;
+    } else {
+      this.vehicleCheckCache.set(v, {
+        x: v.x,
+        z: v.z,
+        prevX: v.prevX,
+        prevZ: v.prevZ,
+        yaw: v.yaw,
+        epoch: this.propRestoreEpoch,
+      });
+    }
     const carHalfW = 1.06;
     const carHalfL = 2.44;
     const sinY = Math.sin(v.yaw);
@@ -1289,58 +1332,63 @@ export class DestructibleWorldManager {
 
     // 3. Update sparks & small fragments thin-instance buffer
     let sparksDirty = false;
-    for (let i = 0; i < MAX_SPARKS; i++) {
-      const s = this.sparks[i];
-      if (!s.active) continue;
-      sparksDirty = true;
-      s.age += safeDt;
-      if (s.age >= s.maxAge) {
-        s.active = false;
-        ZERO_MATRIX.copyToArray(this.sparkMatrices, i * 16);
-        continue;
-      }
-
-      s.vel.y += s.gravity * safeDt;
-      s.pos.x += s.vel.x * safeDt;
-      s.pos.y += s.vel.y * safeDt;
-      s.pos.z += s.vel.z * safeDt;
-      s.rot.x += s.angVel.x * safeDt;
-      s.rot.y += s.angVel.y * safeDt;
-      s.rot.z += s.angVel.z * safeDt;
-
-      const gy = groundHeightAt(s.pos.x, s.pos.z);
-      if (s.pos.y < gy + 0.04) {
-        s.pos.y = gy + 0.04;
-        if (s.vel.y < -0.5) {
-          s.vel.y = -s.vel.y * 0.42;
-          s.vel.x *= 0.72;
-          s.vel.z *= 0.72;
-        } else {
-          s.vel.y = 0;
-          s.vel.x *= 0.85;
-          s.vel.z *= 0.85;
+    if (this.activeSparkCount > 0) {
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        const s = this.sparks[i];
+        if (!s.active) continue;
+        sparksDirty = true;
+        s.age += safeDt;
+        if (s.age >= s.maxAge) {
+          s.active = false;
+          this.activeSparkCount = Math.max(0, this.activeSparkCount - 1);
+          ZERO_MATRIX.copyToArray(this.sparkMatrices, i * 16);
+          continue;
         }
+
+        s.vel.y += s.gravity * safeDt;
+        s.pos.x += s.vel.x * safeDt;
+        s.pos.y += s.vel.y * safeDt;
+        s.pos.z += s.vel.z * safeDt;
+        s.rot.x += s.angVel.x * safeDt;
+        s.rot.y += s.angVel.y * safeDt;
+        s.rot.z += s.angVel.z * safeDt;
+
+        const gy = groundHeightAt(s.pos.x, s.pos.z);
+        if (s.pos.y < gy + 0.04) {
+          s.pos.y = gy + 0.04;
+          if (s.vel.y < -0.5) {
+            s.vel.y = -s.vel.y * 0.42;
+            s.vel.x *= 0.72;
+            s.vel.z *= 0.72;
+          } else {
+            s.vel.y = 0;
+            s.vel.x *= 0.85;
+            s.vel.z *= 0.85;
+          }
+        }
+
+        const fade = 1 - s.age / s.maxAge;
+        _tmpScale.set(s.scale.x * fade, s.scale.y * fade, s.scale.z * fade);
+        Quaternion.RotationYawPitchRollToRef(s.rot.y, s.rot.x, s.rot.z, _tmpQuat);
+        Matrix.ComposeToRef(_tmpScale, _tmpQuat, s.pos, _tmpMat);
+        _tmpMat.copyToArray(this.sparkMatrices, i * 16);
+
+        this.sparkColors[i * 4] = s.color[0];
+        this.sparkColors[i * 4 + 1] = s.color[1];
+        this.sparkColors[i * 4 + 2] = s.color[2];
+        this.sparkColors[i * 4 + 3] = 1;
       }
-
-      const fade = 1 - s.age / s.maxAge;
-      _tmpScale.set(s.scale.x * fade, s.scale.y * fade, s.scale.z * fade);
-      Quaternion.RotationYawPitchRollToRef(s.rot.y, s.rot.x, s.rot.z, _tmpQuat);
-      Matrix.ComposeToRef(_tmpScale, _tmpQuat, s.pos, _tmpMat);
-      _tmpMat.copyToArray(this.sparkMatrices, i * 16);
-
-      this.sparkColors[i * 4] = s.color[0];
-      this.sparkColors[i * 4 + 1] = s.color[1];
-      this.sparkColors[i * 4 + 2] = s.color[2];
-      this.sparkColors[i * 4 + 3] = 1;
     }
 
     if (sparksDirty) {
       this.sparkMesh.thinInstanceBufferUpdated('matrix');
       this.sparkMesh.thinInstanceBufferUpdated('color');
+      this.sparkMesh.isVisible = this.activeSparkCount > 0;
     }
   }
 
   public resetAll() {
+    this.propRestoreEpoch++;
     let lampsDirty = false;
     let bollardsDirty = false;
     let delinDirty = false;
@@ -1387,11 +1435,13 @@ export class DestructibleWorldManager {
       this.lampPoleMesh?.thinInstanceBufferUpdated('matrix');
       this.lampBulbMesh?.thinInstanceBufferUpdated('matrix');
       this.lampStumpMesh?.thinInstanceBufferUpdated('matrix');
+      if (this.lampStumpMesh) this.lampStumpMesh.isVisible = false;
     }
     if (bollardsDirty) {
       this.bollardMesh?.thinInstanceBufferUpdated('matrix');
       this.bollardCapMesh?.thinInstanceBufferUpdated('matrix');
       this.bollardStumpMesh?.thinInstanceBufferUpdated('matrix');
+      if (this.bollardStumpMesh) this.bollardStumpMesh.isVisible = false;
     }
     if (delinDirty) {
       this.delinPostMesh?.thinInstanceBufferUpdated('matrix');
@@ -1420,8 +1470,10 @@ export class DestructibleWorldManager {
         sparksWereActive = true;
       }
     }
+    this.activeSparkCount = 0;
     if (sparksWereActive) {
       this.sparkMesh.thinInstanceBufferUpdated('matrix');
+      this.sparkMesh.isVisible = false;
     }
   }
 

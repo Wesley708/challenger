@@ -24,6 +24,10 @@ export interface ExhaustVehicleSource {
   driftFactor: number; // 0..1 (burnout / tire slip)
   slipRatio: number; // 0..1 tire slip ratio (> 0.25 triggers tire smoke)
   wheelspinSlip?: number; // 0..1 launch wheelspin (> 0.25 triggers tire smoke)
+  /** Per-axle tire work (0..1): front understeer/brake-lock, rear drift/handbrake/wheelspin. */
+  frontSlip?: number;
+  rearSlip?: number;
+  frontTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
   heatBurst: number; // 0..1 (upshift / rev blip)
   nitroActive?: boolean;
   isPlayer: boolean;
@@ -544,6 +548,81 @@ export class VolumetricExhaustSmokeSystem {
     }
   }
 
+  /**
+   * Baforada curta de fumaça no escape (usada em revs de grid / pops de escape de NPCs).
+   * Não depende de derrapagem: emite 2 puffs suaves por ponteira ativa.
+   */
+  public emitExhaustPuff(src: ExhaustVehicleSource, strength = 0.5): void {
+    if (!src.isPlayer && this.hasCamPose) {
+      const rp = src.root.position;
+      const dx = rp.x - this.lastCamPos.x;
+      const dy = rp.y - this.lastCamPos.y;
+      const dz = rp.z - this.lastCamPos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > 70 * 70) return;
+      const fwdDot = dx * this.lastCamFwd.x + dy * this.lastCamFwd.y + dz * this.lastCamFwd.z;
+      if (fwdDot < -0.25 && distSq > 20 * 20) return;
+    }
+    src.root.computeWorldMatrix(true);
+    const anchor = src.bodyShell ?? src.root;
+    anchor.computeWorldMatrix(true);
+    const bodyMat = anchor.getWorldMatrix();
+    Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
+    _worldBack.normalize();
+    _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
+    _worldRight.set(_worldFwd.z, 0, -_worldFwd.x).normalize();
+
+    const tips =
+      src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0
+        ? src.exhaustTipOffsets
+        : QUAD_TIP_OFFSETS;
+
+    for (let i = 0; i < tips.length; i++) {
+      const tip = tips[i];
+      for (let k = 0; k < 2; k++) {
+        const slot = this.allocSlot();
+        if (!slot) return;
+        _localPt.set(
+          tip[0] + (Math.random() - 0.5) * 0.07,
+          tip[1] + (Math.random() - 0.5) * 0.05,
+          tip[2] + (Math.random() - 0.5) * 0.05,
+        );
+        Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
+
+        slot.active = true;
+        slot.age = 0;
+        slot.life = 0.5 + Math.random() * 0.22;
+        slot.startScale = 0.07;
+        slot.endScale = 0.26 + strength * 0.16;
+        slot.aspectX = 0.95 + Math.random() * 0.15;
+        slot.aspectY = 0.9 + Math.random() * 0.15;
+        slot.aspectZ = 1.0;
+        slot.rotX = 0;
+        slot.rotY = 0;
+        slot.rotZ = Math.random() * Math.PI * 2;
+        slot.rotVelX = 0;
+        slot.rotVelY = 0;
+        slot.rotVelZ = (Math.random() - 0.5) * 1.8;
+
+        const tone = 0.9 + Math.random() * 0.08;
+        slot.r = SMOKE_BASE_COLOR.r * tone;
+        slot.g = SMOKE_BASE_COLOR.g * tone;
+        slot.b = SMOKE_BASE_COLOR.b * tone;
+        slot.peakAlpha = 0.13 + strength * 0.10;
+        slot.heat = 0.08;
+        slot.seed = Math.random();
+        slot.drag = 2.8 + Math.random() * 0.6;
+        slot.buoyancy = 0.42 + strength * 0.2 + Math.random() * 0.1;
+        slot.pos.copyFrom(_worldPt);
+        slot.vel.set(
+          _worldFwd.x * src.speed * 0.6 + _worldBack.x * (0.7 + Math.random() * 0.6),
+          0.24 + Math.random() * 0.22,
+          _worldFwd.z * src.speed * 0.6 + _worldBack.z * (0.7 + Math.random() * 0.6),
+        );
+      }
+    }
+  }
+
   private allocSlot(): PuffParticle | null {
     let oldest: PuffParticle | null = null;
     let oldestFrac = -1;
@@ -598,12 +677,22 @@ export class VolumetricExhaustSmokeSystem {
       const tips = src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0 ? src.exhaustTipOffsets : QUAD_TIP_OFFSETS;
       const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
 
-      // Fumaça volumétrica suave diretamente no ponto de contato dos pneus traseiros quando slipRatio > 0.25 ou patinagem na largada
+      // Fumaça volumétrica nos pontos de contato dos pneus que estão deslizando
+      // (traseiros em drift/travamento/patinagem; dianteiros em subesterço/frenagem forte).
       const wheelspin = src.wheelspinSlip ?? 0;
-      if (src.slipRatio > 0.25 || wheelspin > 0.25) {
+      const rearSlipVal = Math.max(src.rearSlip ?? src.slipRatio, wheelspin);
+      const frontSlipVal = src.frontSlip ?? 0;
+      const frontTires =
+        src.frontTireOffsets && src.frontTireOffsets.length > 0 ? src.frontTireOffsets : null;
+      if (rearSlipVal > 0.25 || (frontTires && frontSlipVal > 0.25)) {
         const rootMat = src.root.getWorldMatrix();
-        const slipMetric = Math.max(src.slipRatio - 0.25, wheelspin - 0.25, 0);
-        const slipStrength = Math.max(0.15, Math.min(1, slipMetric / 0.62));
+        const rearStrength =
+          rearSlipVal > 0.25 ? Math.max(0.15, Math.min(1, (rearSlipVal - 0.25) / 0.62)) : 0;
+        const frontStrength =
+          frontTires && frontSlipVal > 0.25
+            ? Math.max(0.15, Math.min(1, (frontSlipVal - 0.25) / 0.62))
+            : 0;
+        const slipStrength = Math.max(rearStrength, frontStrength);
         const distScale = src.isPlayer
           ? 1.0
           : carDistSq > 60 * 60
@@ -618,24 +707,28 @@ export class VolumetricExhaustSmokeSystem {
 
         while (tireAcc >= 1.0) {
           tireAcc -= 1.0 + (Math.random() - 0.5) * 0.30;
-          for (let t = 0; t < rearTires.length; t++) {
-            const tp = rearTires[t];
+          const emitTire = (
+            tp: readonly [number, number, number],
+            tIndex: number,
+            strength: number,
+            isFront: boolean,
+          ) => {
             const slot = this.allocSlot();
-            if (!slot) break;
+            if (!slot) return;
 
-            const sideSign = t === 0 ? -1 : 1;
+            const sideSign = tIndex === 0 ? -1 : 1;
             const jitterLat = (Math.random() - 0.5) * 0.14;
             const jitterLong = (Math.random() - 0.5) * 0.16;
-            // Ponto de contato dos pneus traseiros diretamente sobre o asfalto
+            // Ponto de contato do pneu diretamente sobre o asfalto
             const contactY = 0.02 + Math.random() * 0.02;
             _localPt.set(tp[0] + jitterLat, contactY, tp[2] + jitterLong);
             Vector3.TransformCoordinatesToRef(_localPt, rootMat, _worldPt);
 
             slot.active = true;
             slot.age = 0;
-            slot.life = 0.65;
-            slot.startScale = 0.12;
-            slot.endScale = 0.45;
+            slot.life = 0.60 + strength * 0.12;
+            slot.startScale = 0.11;
+            slot.endScale = 0.40 + strength * 0.10;
             slot.aspectX = 0.94 + Math.random() * 0.16;
             slot.aspectY = 0.88 + Math.random() * 0.14;
             slot.aspectZ = 1.0;
@@ -650,24 +743,36 @@ export class VolumetricExhaustSmokeSystem {
             slot.r = SMOKE_BASE_COLOR.r * tone;
             slot.g = SMOKE_BASE_COLOR.g * tone;
             slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha = 0.38;
+            slot.peakAlpha = (isFront ? 0.30 : 0.38) * (0.55 + 0.45 * strength);
             slot.heat = 0;
             slot.seed = Math.random();
             slot.drag = 2.1 + Math.random() * 0.5;
-            slot.buoyancy = 0.30 + slipStrength * 0.22 + Math.random() * 0.12;
+            slot.buoyancy = 0.28 + strength * 0.24 + Math.random() * 0.12;
 
             const absSpd = Math.abs(src.speed);
-            const rearInheritSpeed =
+            const inheritSpeed =
               absSpd < 3.0
                 ? Math.max(absSpd * 0.35, 1.4 + Math.random() * 0.5)
                 : absSpd * 0.35 + (Math.random() - 0.5) * 0.25;
-            const outwardSpeed = sideSign * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.30;
+            const outwardSpeed =
+              sideSign * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.30;
             slot.pos.copyFrom(_worldPt);
             slot.vel.set(
-              _worldBack.x * rearInheritSpeed + _worldRight.x * outwardSpeed,
+              _worldBack.x * inheritSpeed + _worldRight.x * outwardSpeed,
               0.10 + Math.random() * 0.12,
-              _worldBack.z * rearInheritSpeed + _worldRight.z * outwardSpeed,
+              _worldBack.z * inheritSpeed + _worldRight.z * outwardSpeed,
             );
+          };
+
+          if (rearStrength > 0) {
+            for (let t = 0; t < rearTires.length; t++) {
+              emitTire(rearTires[t], t, rearStrength, false);
+            }
+          }
+          if (frontTires && frontStrength > 0) {
+            for (let t = 0; t < frontTires.length; t++) {
+              emitTire(frontTires[t], t, frontStrength, true);
+            }
           }
         }
         this.tireAccumByVehicle.set(src.id, Math.max(0, tireAcc));

@@ -2,7 +2,8 @@ export type VehicleAudioProfile =
   | 'challenger'
   | 'i30'
   | 'baja_buggy'
-  | 'porsche_911';
+  | 'porsche_911'
+  | 'urus';
 
 export const SYNTH_STEMS = [
   'intake',
@@ -64,10 +65,10 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
     params: {
       'engine.cylinders': 8,
       'engine.limiter': 6400,
-      'engine.lope': 0.34,
-      'exhaust.rumble': 0.85,
-      'exhaust.rasp': 0.35,
-      'intake.growl': 0.65,
+      'engine.lope': 0.36,
+      'exhaust.rumble': 0.90,
+      'exhaust.rasp': 0.42,
+      'intake.growl': 0.70,
       'turbo.enabled': false,
       'turbo.spoolGain': 0.0,
       'mix.intake': -3.5,
@@ -108,10 +109,10 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
     params: {
       'engine.cylinders': 8,
       'engine.limiter': 6500,
-      'engine.lope': 0.42,
-      'exhaust.rumble': 0.92,
-      'exhaust.rasp': 0.58,
-      'intake.growl': 0.72,
+      'engine.lope': 0.44,
+      'exhaust.rumble': 0.94,
+      'exhaust.rasp': 0.62,
+      'intake.growl': 0.74,
       'turbo.enabled': false,
       'turbo.spoolGain': 0.0,
       'mix.intake': -2.5,
@@ -131,9 +132,9 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'engine.cylinders': 6,
       'engine.limiter': 6800,
       'engine.lope': 0.20,
-      'exhaust.rumble': 0.64,
-      'exhaust.rasp': 0.76,
-      'intake.growl': 0.84,
+      'exhaust.rumble': 0.66,
+      'exhaust.rasp': 0.80,
+      'intake.growl': 0.88,
       'turbo.enabled': true,
       'turbo.spoolGain': 0.78,
       'mix.intake': -1.5,
@@ -141,6 +142,29 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.exhaust': 1.2,
       'mix.mechanical': -4.2,
       'mix.turbo': -3.2,
+    },
+  },
+  urus: {
+    // 4.0 twin-turbo V8: deep rumble, rounded rasp, audible spool and turbo mix.
+    rpmScale: 1.02,
+    rpmOffset: 70,
+    outputTrim: 1.02,
+    cabinBoomDb: 3.5,
+    cabinModes: [86, 154, 252],
+    params: {
+      'engine.cylinders': 8,
+      'engine.limiter': 6800,
+      'engine.lope': 0.24,
+      'exhaust.rumble': 0.78,
+      'exhaust.rasp': 0.58,
+      'intake.growl': 0.74,
+      'turbo.enabled': true,
+      'turbo.spoolGain': 0.72,
+      'mix.intake': -2.4,
+      'mix.engine': 0.2,
+      'mix.exhaust': 1.6,
+      'mix.mechanical': -5.4,
+      'mix.turbo': -4.0,
     },
   },
 };

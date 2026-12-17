@@ -215,7 +215,21 @@ export function aplicarEstiloLowPoly(
             nome.includes('steering') ||
             nome.includes('plate_');
 
-          if (isGlass) {
+          const isUrusBlackPaint = nome.includes('carpaint_urusnero');
+
+          if (isUrusBlackPaint) {
+            // Black Urus: deep jet-black base + mirror clearcoat (generic paint branch would flatten it).
+            mat.albedoColor = Color3.FromHexString('#07090d');
+            mat.metallic = 0.36;
+            mat.roughness = 0.08;
+            mat.environmentIntensity = 1.52;
+            mat.directIntensity = 1.36;
+            mat.specularIntensity = 1.5;
+            mat.backFaceCulling = true;
+            mat.clearCoat.isEnabled = true;
+            mat.clearCoat.intensity = 1.0;
+            mat.clearCoat.roughness = 0.022;
+          } else if (isGlass) {
             if (nome.includes('cabin_glass_smoked')) {
               mat.albedoColor = Color3.FromHexString('#0a0d12');
               mat.roughness = 0.10;
@@ -407,109 +421,353 @@ interface DayNightKeyframeData {
   mistAlphaScale: number;
 }
 
-function makeDayNightNightKeyframe(hour: number): DayNightKeyframeData {
-  return {
-    hour,
-    clearColor: Color3.FromHexString('#080d1b'),
-    fogColor: Color3.FromHexString('#080d1b'),
-    fogDensity: 0.00095,
-    envIntensity: 0.098,
-    hemiDiffuse: Color3.FromHexString('#263556'),
-    hemiGround: Color3.FromHexString('#0c121e'),
-    hemiIntensity: 0.297,
-    keyDiffuse: Color3.FromHexString('#394a6a'),
-    keySpecular: Color3.FromHexString('#53647e'),
-    keyIntensity: 0.604,
-    skyTop: Color3.FromHexString('#02050d'),
-    skyUpper: Color3.FromHexString('#040814'),
-    skyMid: Color3.FromHexString('#060e1e'),
-    skyHorizon: Color3.FromHexString('#0c162c'),
-    skyBelow: Color3.FromHexString('#070d18'),
-    cloudDiffuse: Color3.FromHexString('#182235'),
-    cloudEmissive: Color3.FromHexString('#090e1a'),
-    mistBase: Color3.FromHexString('#091120'),
-    mistSun: Color3.FromHexString('#162238'),
-    mistAlphaScale: 0.45,
-  };
+const KF_COLOR_KEYS = [
+  'clearColor',
+  'fogColor',
+  'hemiDiffuse',
+  'hemiGround',
+  'keyDiffuse',
+  'keySpecular',
+  'skyTop',
+  'skyUpper',
+  'skyMid',
+  'skyHorizon',
+  'skyBelow',
+  'cloudDiffuse',
+  'cloudEmissive',
+  'mistBase',
+  'mistSun',
+] as const;
+const KF_SCALAR_KEYS = [
+  'fogDensity',
+  'envIntensity',
+  'hemiIntensity',
+  'keyIntensity',
+  'mistAlphaScale',
+] as const;
+const KF_COLOR_COMPONENT_COUNT = KF_COLOR_KEYS.length * 3;
+const KF_CHANNEL_COUNT = KF_COLOR_COMPONENT_COUNT + KF_SCALAR_KEYS.length;
+
+function readKeyframeChannel(kf: DayNightKeyframeData, channel: number): number {
+  if (channel < KF_COLOR_COMPONENT_COUNT) {
+    const colorKey = KF_COLOR_KEYS[(channel / 3) | 0];
+    const col = (kf as unknown as Record<string, Color3>)[colorKey];
+    const component = channel % 3;
+    return component === 0 ? col.r : component === 1 ? col.g : col.b;
+  }
+  const scalarKey = KF_SCALAR_KEYS[channel - KF_COLOR_COMPONENT_COUNT];
+  return (kf as unknown as Record<string, number>)[scalarKey];
 }
 
+function writeStateChannel(state: DayNightState, channel: number, value: number): void {
+  if (channel < KF_COLOR_COMPONENT_COUNT) {
+    const colorKey = KF_COLOR_KEYS[(channel / 3) | 0];
+    const col = (state as unknown as Record<string, Color3>)[colorKey];
+    const v = value < 0 ? 0 : value > 1 ? 1 : value;
+    const component = channel % 3;
+    if (component === 0) col.r = v;
+    else if (component === 1) col.g = v;
+    else col.b = v;
+    return;
+  }
+  const scalarKey = KF_SCALAR_KEYS[channel - KF_COLOR_COMPONENT_COUNT];
+  (state as unknown as Record<string, number>)[scalarKey] = Math.max(0, value);
+}
+
+// Each hour of the day is authored as its own palette: every stop below is a deliberate
+// art direction for that phase (not one gradient stretched across the day).
+// Order matters (hours ascending); the array wraps cyclically at 24h -> 0h.
 const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
-  makeDayNightNightKeyframe(0.0),
-  makeDayNightNightKeyframe(4.0),
   {
-    // Início do Crepúsculo Matinal (05:15)
-    hour: 5.25,
-    clearColor: Color3.FromHexString('#b37673'),
-    fogColor: Color3.FromHexString('#b37673'),
-    fogDensity: 0.00095,
-    envIntensity: 0.29,
-    hemiDiffuse: Color3.FromHexString('#6c78b3'),
-    hemiGround: Color3.FromHexString('#2b2436'),
+    // 00:00 — Madrugada fechada: indigo quase preto, estrelas densas, azul lunar discreto
+    hour: 0.0,
+    clearColor: Color3.FromHexString('#0a1022'),
+    fogColor: Color3.FromHexString('#0a1022'),
+    fogDensity: 0.00105,
+    envIntensity: 0.09,
+    hemiDiffuse: Color3.FromHexString('#243356'),
+    hemiGround: Color3.FromHexString('#0a0f1c'),
+    hemiIntensity: 0.27,
+    keyDiffuse: Color3.FromHexString('#36496f'),
+    keySpecular: Color3.FromHexString('#4d6088'),
+    keyIntensity: 0.52,
+    skyTop: Color3.FromHexString('#050a1c'),
+    skyUpper: Color3.FromHexString('#081228'),
+    skyMid: Color3.FromHexString('#0c1937'),
+    skyHorizon: Color3.FromHexString('#142647'),
+    skyBelow: Color3.FromHexString('#0a1226'),
+    cloudDiffuse: Color3.FromHexString('#18233a'),
+    cloudEmissive: Color3.FromHexString('#0a111e'),
+    mistBase: Color3.FromHexString('#0c1729'),
+    mistSun: Color3.FromHexString('#18263f'),
+    mistAlphaScale: 0.46,
+  },
+  {
+    // 02:12 — Madrugada: ar mais limpo, horizonte azul-frio um pouco mais alto
+    hour: 2.2,
+    clearColor: Color3.FromHexString('#0b1226'),
+    fogColor: Color3.FromHexString('#0b1226'),
+    fogDensity: 0.001,
+    envIntensity: 0.095,
+    hemiDiffuse: Color3.FromHexString('#27375c'),
+    hemiGround: Color3.FromHexString('#0b1120'),
+    hemiIntensity: 0.28,
+    keyDiffuse: Color3.FromHexString('#394d74'),
+    keySpecular: Color3.FromHexString('#50638a'),
+    keyIntensity: 0.55,
+    skyTop: Color3.FromHexString('#060c20'),
+    skyUpper: Color3.FromHexString('#09152e'),
+    skyMid: Color3.FromHexString('#0e1d3e'),
+    skyHorizon: Color3.FromHexString('#17294c'),
+    skyBelow: Color3.FromHexString('#0b142a'),
+    cloudDiffuse: Color3.FromHexString('#1b2740'),
+    cloudEmissive: Color3.FromHexString('#0b1220'),
+    mistBase: Color3.FromHexString('#0e1a2e'),
+    mistSun: Color3.FromHexString('#1a2a46'),
+    mistAlphaScale: 0.48,
+  },
+  {
+    // 04:21 — Pré-alvorada: horizonte levanta num violeta profundo, estrelas ainda densas
+    hour: 4.35,
+    clearColor: Color3.FromHexString('#161d38'),
+    fogColor: Color3.FromHexString('#171e3a'),
+    fogDensity: 0.00115,
+    envIntensity: 0.14,
+    hemiDiffuse: Color3.FromHexString('#32406f'),
+    hemiGround: Color3.FromHexString('#141726'),
+    hemiIntensity: 0.38,
+    keyDiffuse: Color3.FromHexString('#4f5d86'),
+    keySpecular: Color3.FromHexString('#66749a'),
+    keyIntensity: 0.76,
+    skyTop: Color3.FromHexString('#081024'),
+    skyUpper: Color3.FromHexString('#0e1836'),
+    skyMid: Color3.FromHexString('#1b2046'),
+    skyHorizon: Color3.FromHexString('#40355f'),
+    skyBelow: Color3.FromHexString('#18203c'),
+    cloudDiffuse: Color3.FromHexString('#2a3150'),
+    cloudEmissive: Color3.FromHexString('#141628'),
+    mistBase: Color3.FromHexString('#1f2346'),
+    mistSun: Color3.FromHexString('#322e54'),
+    mistAlphaScale: 0.74,
+  },
+  {
+    // 05:21 — Alvorada: rosa-lilás, névoa fria densa no vale, estrelas apagando
+    hour: 5.35,
+    clearColor: Color3.FromHexString('#9a7f9e'),
+    fogColor: Color3.FromHexString('#937c9a'),
+    fogDensity: 0.0015,
+    envIntensity: 0.24,
+    hemiDiffuse: Color3.FromHexString('#7c81bb'),
+    hemiGround: Color3.FromHexString('#342f45'),
     hemiIntensity: 0.68,
-    keyDiffuse: Color3.FromHexString('#f59467'),
-    keySpecular: Color3.FromHexString('#ffc29e'),
-    keyIntensity: 1.55,
-    skyTop: Color3.FromHexString('#141a3d'),
-    skyUpper: Color3.FromHexString('#212752'),
-    skyMid: Color3.FromHexString('#7a4866'),
-    skyHorizon: Color3.FromHexString('#f09d71'),
-    skyBelow: Color3.FromHexString('#a36764'),
-    cloudDiffuse: Color3.FromHexString('#f5c5b3'),
-    cloudEmissive: Color3.FromHexString('#4a3142'),
-    mistBase: Color3.FromHexString('#735878'),
-    mistSun: Color3.FromHexString('#e09377'),
-    mistAlphaScale: 0.95,
+    keyDiffuse: Color3.FromHexString('#f2a08c'),
+    keySpecular: Color3.FromHexString('#ffc7b0'),
+    keyIntensity: 1.25,
+    skyTop: Color3.FromHexString('#191d47'),
+    skyUpper: Color3.FromHexString('#2a2a63'),
+    skyMid: Color3.FromHexString('#8a629b'),
+    skyHorizon: Color3.FromHexString('#f2a39a'),
+    skyBelow: Color3.FromHexString('#9c7c9f'),
+    cloudDiffuse: Color3.FromHexString('#ecc3cc'),
+    cloudEmissive: Color3.FromHexString('#4c405e'),
+    mistBase: Color3.FromHexString('#8d7da5'),
+    mistSun: Color3.FromHexString('#e8a294'),
+    mistAlphaScale: 1.28,
   },
   {
-    // Crepúsculo Matinal Estendido (06:30 — +1h de crepúsculo pela manhã)
-    hour: 6.5,
-    clearColor: Color3.FromHexString('#cf8c7e'),
-    fogColor: Color3.FromHexString('#cf8c7e'),
+    // 06:06 — Nascer do sol: brasa laranja no horizonte sob céu lilás-azul
+    hour: 6.1,
+    clearColor: Color3.FromHexString('#e89a6c'),
+    fogColor: Color3.FromHexString('#da9678'),
+    fogDensity: 0.0012,
+    envIntensity: 0.295,
+    hemiDiffuse: Color3.FromHexString('#9298c8'),
+    hemiGround: Color3.FromHexString('#40364a'),
+    hemiIntensity: 0.74,
+    keyDiffuse: Color3.FromHexString('#ffab6a'),
+    keySpecular: Color3.FromHexString('#ffd1a8'),
+    keyIntensity: 1.95,
+    skyTop: Color3.FromHexString('#28305f'),
+    skyUpper: Color3.FromHexString('#4a4d8a'),
+    skyMid: Color3.FromHexString('#ab7694'),
+    skyHorizon: Color3.FromHexString('#ffa85c'),
+    skyBelow: Color3.FromHexString('#e59b74'),
+    cloudDiffuse: Color3.FromHexString('#ffcfa7'),
+    cloudEmissive: Color3.FromHexString('#6a4750'),
+    mistBase: Color3.FromHexString('#a4889d'),
+    mistSun: Color3.FromHexString('#f6ac7f'),
+    mistAlphaScale: 1.15,
+  },
+  {
+    // 07:12 — Manhã cedo: azul-claro limpo, sol ainda dourado, névoa matinal residual
+    hour: 7.2,
+    clearColor: Color3.FromHexString('#8fb4d6'),
+    fogColor: Color3.FromHexString('#a2bed9'),
     fogDensity: 0.00095,
+    envIntensity: 0.32,
+    hemiDiffuse: Color3.FromHexString('#9cb4cf'),
+    hemiGround: Color3.FromHexString('#4a453c'),
+    hemiIntensity: 0.66,
+    keyDiffuse: Color3.FromHexString('#ffe1b3'),
+    keySpecular: Color3.FromHexString('#ffe7c6'),
+    keyIntensity: 2.2,
+    skyTop: Color3.FromHexString('#1b4d9c'),
+    skyUpper: Color3.FromHexString('#3871bf'),
+    skyMid: Color3.FromHexString('#6d9ed9'),
+    skyHorizon: Color3.FromHexString('#cbd9e7'),
+    skyBelow: Color3.FromHexString('#9db3c9'),
+    cloudDiffuse: Color3.FromHexString('#ece8e4'),
+    cloudEmissive: Color3.FromHexString('#7f92aa'),
+    mistBase: Color3.FromHexString('#a8c0d9'),
+    mistSun: Color3.FromHexString('#e8d3b3'),
+    mistAlphaScale: 0.88,
+  },
+  {
+    // 09:00 — Manhã: azul limpo, nuvens brancas, névoa baixa
+    hour: 9.0,
+    clearColor: Color3.FromHexString('#7eafdd'),
+    fogColor: Color3.FromHexString('#92b8de'),
+    fogDensity: 0.00072,
     envIntensity: 0.34,
-    hemiDiffuse: Color3.FromHexString('#7d8ac4'),
-    hemiGround: Color3.FromHexString('#342c3e'),
-    hemiIntensity: 0.78,
-    keyDiffuse: Color3.FromHexString('#ffa26e'),
-    keySpecular: Color3.FromHexString('#ffd2b2'),
-    keyIntensity: 2.1,
-    skyTop: Color3.FromHexString('#212b58'),
-    skyUpper: Color3.FromHexString('#313b6e'),
-    skyMid: Color3.FromHexString('#9c627b'),
-    skyHorizon: Color3.FromHexString('#ffb882'),
-    skyBelow: Color3.FromHexString('#c98574'),
-    cloudDiffuse: Color3.FromHexString('#ffd8c4'),
-    cloudEmissive: Color3.FromHexString('#593d4c'),
-    mistBase: Color3.FromHexString('#8b6c88'),
-    mistSun: Color3.FromHexString('#f0a886'),
-    mistAlphaScale: 0.95,
+    hemiDiffuse: Color3.FromHexString('#90b4d7'),
+    hemiGround: Color3.FromHexString('#44413a'),
+    hemiIntensity: 0.66,
+    keyDiffuse: Color3.FromHexString('#f5e6cd'),
+    keySpecular: Color3.FromHexString('#f6e8d4'),
+    keyIntensity: 2.08,
+    skyTop: Color3.FromHexString('#164794'),
+    skyUpper: Color3.FromHexString('#2963b6'),
+    skyMid: Color3.FromHexString('#5590d8'),
+    skyHorizon: Color3.FromHexString('#a9c7e3'),
+    skyBelow: Color3.FromHexString('#7d9ebd'),
+    cloudDiffuse: Color3.FromHexString('#eff3f7'),
+    cloudEmissive: Color3.FromHexString('#8aa0ba'),
+    mistBase: Color3.FromHexString('#8fb0d4'),
+    mistSun: Color3.FromHexString('#c4d5e7'),
+    mistAlphaScale: 0.62,
   },
   {
-    // Dia (12:00 — luz solar natural sem ofuscamento, 10% mais escuro)
-    hour: 12.0,
-    clearColor: Color3.FromHexString('#7aa6d1'),
-    fogColor: Color3.FromHexString('#80a9d1'),
-    fogDensity: 0.00075,
-    envIntensity: 0.342,
-    hemiDiffuse: Color3.FromHexString('#8badcb'),
-    hemiGround: Color3.FromHexString('#424039'),
-    hemiIntensity: 0.648,
-    keyDiffuse: Color3.FromHexString('#ebd8c2'),
-    keySpecular: Color3.FromHexString('#ebd8c2'),
-    keyIntensity: 1.935,
-    skyTop: Color3.FromHexString('#174695'),
-    skyUpper: Color3.FromHexString('#235eb3'),
-    skyMid: Color3.FromHexString('#4383d1'),
-    skyHorizon: Color3.FromHexString('#8ab3da'),
-    skyBelow: Color3.FromHexString('#688eb0'),
-    cloudDiffuse: Color3.FromHexString('#cfd5dd'),
-    cloudEmissive: Color3.FromHexString('#607793'),
-    mistBase: Color3.FromHexString('#759bc5'),
-    mistSun: Color3.FromHexString('#b1c8de'),
-    mistAlphaScale: 0.55,
+    // 10:48 — Manhã tardia: azul mais fundo, ar secando
+    hour: 10.8,
+    clearColor: Color3.FromHexString('#74a9da'),
+    fogColor: Color3.FromHexString('#86aed4'),
+    fogDensity: 0.00062,
+    envIntensity: 0.345,
+    hemiDiffuse: Color3.FromHexString('#90b5d9'),
+    hemiGround: Color3.FromHexString('#45423a'),
+    hemiIntensity: 0.67,
+    keyDiffuse: Color3.FromHexString('#f4e5cd'),
+    keySpecular: Color3.FromHexString('#f6ecd7'),
+    keyIntensity: 2.15,
+    skyTop: Color3.FromHexString('#134293'),
+    skyUpper: Color3.FromHexString('#2058b0'),
+    skyMid: Color3.FromHexString('#4585d5'),
+    skyHorizon: Color3.FromHexString('#97bfe5'),
+    skyBelow: Color3.FromHexString('#6f96ba'),
+    cloudDiffuse: Color3.FromHexString('#f0f4f8'),
+    cloudEmissive: Color3.FromHexString('#8197b3'),
+    mistBase: Color3.FromHexString('#82a6ce'),
+    mistSun: Color3.FromHexString('#b8cce1'),
+    mistAlphaScale: 0.52,
   },
   {
-    // Golden Hour (17:30 — abertura padrão, 10% mais escuro)
+    // 12:30 — Meio-dia: azul forte, contraste alto, névoa mínima
+    hour: 12.5,
+    clearColor: Color3.FromHexString('#73a9dc'),
+    fogColor: Color3.FromHexString('#85aed6'),
+    fogDensity: 0.00052,
+    envIntensity: 0.35,
+    hemiDiffuse: Color3.FromHexString('#92b6da'),
+    hemiGround: Color3.FromHexString('#4a463c'),
+    hemiIntensity: 0.69,
+    keyDiffuse: Color3.FromHexString('#f2e4cf'),
+    keySpecular: Color3.FromHexString('#f7eedb'),
+    keyIntensity: 2.18,
+    skyTop: Color3.FromHexString('#113d90'),
+    skyUpper: Color3.FromHexString('#1c55af'),
+    skyMid: Color3.FromHexString('#3d80d3'),
+    skyHorizon: Color3.FromHexString('#8dbae6'),
+    skyBelow: Color3.FromHexString('#6891b8'),
+    cloudDiffuse: Color3.FromHexString('#f7f9fb'),
+    cloudEmissive: Color3.FromHexString('#8198b4'),
+    mistBase: Color3.FromHexString('#7ba3cc'),
+    mistSun: Color3.FromHexString('#b6cde2'),
+    mistAlphaScale: 0.42,
+  },
+  {
+    // 14:18 — Início da tarde: azul levemente aquecido, horizonte ganhando pó dourado
+    hour: 14.3,
+    clearColor: Color3.FromHexString('#84aed4'),
+    fogColor: Color3.FromHexString('#9db1c6'),
+    fogDensity: 0.00058,
+    envIntensity: 0.345,
+    hemiDiffuse: Color3.FromHexString('#9bb5d0'),
+    hemiGround: Color3.FromHexString('#4a443a'),
+    hemiIntensity: 0.68,
+    keyDiffuse: Color3.FromHexString('#f5e2c1'),
+    keySpecular: Color3.FromHexString('#fae8c9'),
+    keyIntensity: 2.2,
+    skyTop: Color3.FromHexString('#164393'),
+    skyUpper: Color3.FromHexString('#2a60b0'),
+    skyMid: Color3.FromHexString('#6294d1'),
+    skyHorizon: Color3.FromHexString('#c4ced8'),
+    skyBelow: Color3.FromHexString('#90a3b8'),
+    cloudDiffuse: Color3.FromHexString('#f2efe6'),
+    cloudEmissive: Color3.FromHexString('#8a97a6'),
+    mistBase: Color3.FromHexString('#a3b0bd'),
+    mistSun: Color3.FromHexString('#d9d0bd'),
+    mistAlphaScale: 0.58,
+  },
+  {
+    // 15:54 — Tarde: azul quente dourado, luz âmbar entrando
+    hour: 15.9,
+    clearColor: Color3.FromHexString('#aab3c4'),
+    fogColor: Color3.FromHexString('#bbb29e'),
+    fogDensity: 0.0007,
+    envIntensity: 0.335,
+    hemiDiffuse: Color3.FromHexString('#a5abb8'),
+    hemiGround: Color3.FromHexString('#4b4032'),
+    hemiIntensity: 0.67,
+    keyDiffuse: Color3.FromHexString('#f8d9a4'),
+    keySpecular: Color3.FromHexString('#ffdfae'),
+    keyIntensity: 2.3,
+    skyTop: Color3.FromHexString('#1c3f86'),
+    skyUpper: Color3.FromHexString('#3360a6'),
+    skyMid: Color3.FromHexString('#7e9cc9'),
+    skyHorizon: Color3.FromHexString('#e2c79c'),
+    skyBelow: Color3.FromHexString('#b0a38f'),
+    cloudDiffuse: Color3.FromHexString('#f6e1bd'),
+    cloudEmissive: Color3.FromHexString('#a08660'),
+    mistBase: Color3.FromHexString('#c4b096'),
+    mistSun: Color3.FromHexString('#f1cf97'),
+    mistAlphaScale: 0.72,
+  },
+  {
+    // 16:54 — Golden hour entrando: âmbar saturado, primeira púrpura no zênito
+    hour: 16.9,
+    clearColor: Color3.FromHexString('#d99c66'),
+    fogColor: Color3.FromHexString('#cf9b6f'),
+    fogDensity: 0.00082,
+    envIntensity: 0.32,
+    hemiDiffuse: Color3.FromHexString('#8b7aa8'),
+    hemiGround: Color3.FromHexString('#3a2b36'),
+    hemiIntensity: 0.685,
+    keyDiffuse: Color3.FromHexString('#f0a45c'),
+    keySpecular: Color3.FromHexString('#f6c489'),
+    keyIntensity: 2.65,
+    skyTop: Color3.FromHexString('#262a58'),
+    skyUpper: Color3.FromHexString('#352e66'),
+    skyMid: Color3.FromHexString('#b0694a'),
+    skyHorizon: Color3.FromHexString('#f5ba78'),
+    skyBelow: Color3.FromHexString('#d9a070'),
+    cloudDiffuse: Color3.FromHexString('#f4c79c'),
+    cloudEmissive: Color3.FromHexString('#7a5136'),
+    mistBase: Color3.FromHexString('#cf9c70'),
+    mistSun: Color3.FromHexString('#efb97c'),
+    mistAlphaScale: 0.88,
+  },
+  {
+    // 17:30 — Golden hour (referência de qualidade): laranja/âmbar, névoa dourada
     hour: 17.5,
     clearColor: new Color3(0.819, 0.549, 0.378),
     fogColor: Color3.FromHexString('#d18c60'),
@@ -533,56 +791,193 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     mistAlphaScale: 1.0,
   },
   {
-    // Crepúsculo Vespertino Estendido (18:45 — 10% mais escuro)
-    hour: 18.75,
-    clearColor: Color3.FromHexString('#8c5250'),
-    fogColor: Color3.FromHexString('#955850'),
-    fogDensity: 0.00095,
-    envIntensity: 0.261,
-    hemiDiffuse: Color3.FromHexString('#68518c'),
-    hemiGround: Color3.FromHexString('#251d31'),
-    hemiIntensity: 0.621,
-    keyDiffuse: Color3.FromHexString('#e1854e'),
-    keySpecular: Color3.FromHexString('#e6ae7c'),
-    keyIntensity: 1.845,
-    skyTop: Color3.FromHexString('#1b1434'),
-    skyUpper: Color3.FromHexString('#221a40'),
-    skyMid: Color3.FromHexString('#9a464a'),
-    skyHorizon: Color3.FromHexString('#d5835c'),
-    skyBelow: Color3.FromHexString('#955850'),
-    cloudDiffuse: Color3.FromHexString('#cfa08b'),
-    cloudEmissive: Color3.FromHexString('#452e32'),
-    mistBase: Color3.FromHexString('#814c53'),
-    mistSun: Color3.FromHexString('#cc8862'),
-    mistAlphaScale: 0.92,
+    // 18:12 — Pôr do sol: disco solar tocando o horizonte, brasa vermelha e púrpura acima
+    hour: 18.2,
+    clearColor: Color3.FromHexString('#b85c46'),
+    fogColor: Color3.FromHexString('#b45f4a'),
+    fogDensity: 0.00098,
+    envIntensity: 0.265,
+    hemiDiffuse: Color3.FromHexString('#7a5288'),
+    hemiGround: Color3.FromHexString('#2e1f31'),
+    hemiIntensity: 0.62,
+    keyDiffuse: Color3.FromHexString('#e87842'),
+    keySpecular: Color3.FromHexString('#eda069'),
+    keyIntensity: 2.2,
+    skyTop: Color3.FromHexString('#20143c'),
+    skyUpper: Color3.FromHexString('#2e1848'),
+    skyMid: Color3.FromHexString('#a03f45'),
+    skyHorizon: Color3.FromHexString('#ff8040'),
+    skyBelow: Color3.FromHexString('#b25f48'),
+    cloudDiffuse: Color3.FromHexString('#e88a62'),
+    cloudEmissive: Color3.FromHexString('#6b3030'),
+    mistBase: Color3.FromHexString('#a85a4c'),
+    mistSun: Color3.FromHexString('#ea8a50'),
+    mistAlphaScale: 1.0,
   },
   {
-    // Crepúsculo Profundo (20:00 — transição tardia para a noite, 20% mais escuro)
-    hour: 20.0,
-    clearColor: Color3.FromHexString('#171b2d'),
-    fogColor: Color3.FromHexString('#171b2d'),
-    fogDensity: 0.001,
-    envIntensity: 0.118,
-    hemiDiffuse: Color3.FromHexString('#2c3452'),
-    hemiGround: Color3.FromHexString('#0f121b'),
-    hemiIntensity: 0.307,
-    keyDiffuse: Color3.FromHexString('#3f4b6b'),
-    keySpecular: Color3.FromHexString('#5a6580'),
-    keyIntensity: 0.502,
-    skyTop: Color3.FromHexString('#060915'),
-    skyUpper: Color3.FromHexString('#090c1d'),
-    skyMid: Color3.FromHexString('#14132a'),
-    skyHorizon: Color3.FromHexString('#382539'),
-    skyBelow: Color3.FromHexString('#161a2a'),
-    cloudDiffuse: Color3.FromHexString('#2e3248'),
-    cloudEmissive: Color3.FromHexString('#121424'),
-    mistBase: Color3.FromHexString('#151a2d'),
-    mistSun: Color3.FromHexString('#2f2539'),
-    mistAlphaScale: 0.56,
+    // 18:51 — Crepúsculo: magenta/índigo, horizonte em brasa, primeiras estrelas
+    hour: 18.85,
+    clearColor: Color3.FromHexString('#6f3f5c'),
+    fogColor: Color3.FromHexString('#744158'),
+    fogDensity: 0.00105,
+    envIntensity: 0.215,
+    hemiDiffuse: Color3.FromHexString('#5c4783'),
+    hemiGround: Color3.FromHexString('#201930'),
+    hemiIntensity: 0.55,
+    keyDiffuse: Color3.FromHexString('#cf6f58'),
+    keySpecular: Color3.FromHexString('#dd9b76'),
+    keyIntensity: 1.05,
+    skyTop: Color3.FromHexString('#140e2e'),
+    skyUpper: Color3.FromHexString('#23164a'),
+    skyMid: Color3.FromHexString('#7a3560'),
+    skyHorizon: Color3.FromHexString('#e26c50'),
+    skyBelow: Color3.FromHexString('#7a4058'),
+    cloudDiffuse: Color3.FromHexString('#d98a86'),
+    cloudEmissive: Color3.FromHexString('#4c2638'),
+    mistBase: Color3.FromHexString('#6d3d56'),
+    mistSun: Color3.FromHexString('#d1795f'),
+    mistAlphaScale: 0.9,
   },
-  makeDayNightNightKeyframe(22.0),
-  makeDayNightNightKeyframe(24.0),
+  {
+    // 19:33 — Hora azul: índigo profundo, última faixa de vinho no horizonte
+    hour: 19.55,
+    clearColor: Color3.FromHexString('#1f2548'),
+    fogColor: Color3.FromHexString('#20264a'),
+    fogDensity: 0.00105,
+    envIntensity: 0.155,
+    hemiDiffuse: Color3.FromHexString('#3f4576'),
+    hemiGround: Color3.FromHexString('#151626'),
+    hemiIntensity: 0.42,
+    keyDiffuse: Color3.FromHexString('#556088'),
+    keySpecular: Color3.FromHexString('#6c7896'),
+    keyIntensity: 0.78,
+    skyTop: Color3.FromHexString('#081028'),
+    skyUpper: Color3.FromHexString('#111a40'),
+    skyMid: Color3.FromHexString('#2c2a58'),
+    skyHorizon: Color3.FromHexString('#6f3a55'),
+    skyBelow: Color3.FromHexString('#262a52'),
+    cloudDiffuse: Color3.FromHexString('#42385e'),
+    cloudEmissive: Color3.FromHexString('#1b1830'),
+    mistBase: Color3.FromHexString('#26284c'),
+    mistSun: Color3.FromHexString('#4e3556'),
+    mistAlphaScale: 0.64,
+  },
+  {
+    // 20:24 — Noite: azul profundo com luar, estrelas e glow frio
+    hour: 20.4,
+    clearColor: Color3.FromHexString('#101830'),
+    fogColor: Color3.FromHexString('#101830'),
+    fogDensity: 0.001,
+    envIntensity: 0.125,
+    hemiDiffuse: Color3.FromHexString('#2f4267'),
+    hemiGround: Color3.FromHexString('#0f1524'),
+    hemiIntensity: 0.34,
+    keyDiffuse: Color3.FromHexString('#45578a'),
+    keySpecular: Color3.FromHexString('#60739b'),
+    keyIntensity: 0.68,
+    skyTop: Color3.FromHexString('#060c20'),
+    skyUpper: Color3.FromHexString('#0a152e'),
+    skyMid: Color3.FromHexString('#10203f'),
+    skyHorizon: Color3.FromHexString('#1a3055'),
+    skyBelow: Color3.FromHexString('#0e1a30'),
+    cloudDiffuse: Color3.FromHexString('#23324e'),
+    cloudEmissive: Color3.FromHexString('#0e1626'),
+    mistBase: Color3.FromHexString('#13203a'),
+    mistSun: Color3.FromHexString('#24395f'),
+    mistAlphaScale: 0.58,
+  },
+  {
+    // 22:00 — Noite alta: índigo profundo, estrelas no auge
+    hour: 22.0,
+    clearColor: Color3.FromHexString('#0c1226'),
+    fogColor: Color3.FromHexString('#0c1226'),
+    fogDensity: 0.001,
+    envIntensity: 0.108,
+    hemiDiffuse: Color3.FromHexString('#2a3a5e'),
+    hemiGround: Color3.FromHexString('#0d1320'),
+    hemiIntensity: 0.31,
+    keyDiffuse: Color3.FromHexString('#3d4f76'),
+    keySpecular: Color3.FromHexString('#54668b'),
+    keyIntensity: 0.6,
+    skyTop: Color3.FromHexString('#040a1c'),
+    skyUpper: Color3.FromHexString('#071129'),
+    skyMid: Color3.FromHexString('#0b1a3a'),
+    skyHorizon: Color3.FromHexString('#142a4e'),
+    skyBelow: Color3.FromHexString('#0a152b'),
+    cloudDiffuse: Color3.FromHexString('#1c2944'),
+    cloudEmissive: Color3.FromHexString('#0a111f'),
+    mistBase: Color3.FromHexString('#0c172c'),
+    mistSun: Color3.FromHexString('#1a2a48'),
+    mistAlphaScale: 0.52,
+  },
+  {
+    // 23:12 — Rumo à madrugada: fecha o ciclo de volta ao estado de 00:00
+    hour: 23.2,
+    clearColor: Color3.FromHexString('#0a1022'),
+    fogColor: Color3.FromHexString('#0a1022'),
+    fogDensity: 0.00102,
+    envIntensity: 0.094,
+    hemiDiffuse: Color3.FromHexString('#243354'),
+    hemiGround: Color3.FromHexString('#0a0f1c'),
+    hemiIntensity: 0.28,
+    keyDiffuse: Color3.FromHexString('#35476c'),
+    keySpecular: Color3.FromHexString('#4b5e84'),
+    keyIntensity: 0.53,
+    skyTop: Color3.FromHexString('#050a1b'),
+    skyUpper: Color3.FromHexString('#07122a'),
+    skyMid: Color3.FromHexString('#0c1937'),
+    skyHorizon: Color3.FromHexString('#142647'),
+    skyBelow: Color3.FromHexString('#0a1426'),
+    cloudDiffuse: Color3.FromHexString('#17223a'),
+    cloudEmissive: Color3.FromHexString('#09111e'),
+    mistBase: Color3.FromHexString('#0c1629'),
+    mistSun: Color3.FromHexString('#182640'),
+    mistAlphaScale: 0.47,
+  },
 ];
+
+interface CompiledDayNightKeyframe {
+  hour: number;
+  values: Float64Array;
+  tangents: Float64Array;
+}
+
+// Compile all channels into typed arrays with cyclic Fritsch-Carlson monotone-cubic tangents
+// (C1 smooth through every keyframe and through the 24h -> 0h seam, never overshooting colours).
+const COMPILED_KEYFRAMES: readonly CompiledDayNightKeyframe[] = (() => {
+  const count = DAY_NIGHT_KEYFRAMES.length;
+  const compiled: CompiledDayNightKeyframe[] = DAY_NIGHT_KEYFRAMES.map((kf) => ({
+    hour: kf.hour,
+    values: new Float64Array(KF_CHANNEL_COUNT),
+    tangents: new Float64Array(KF_CHANNEL_COUNT),
+  }));
+  for (let j = 0; j < count; j++) {
+    for (let c = 0; c < KF_CHANNEL_COUNT; c++) {
+      compiled[j].values[c] = readKeyframeChannel(DAY_NIGHT_KEYFRAMES[j], c);
+    }
+  }
+  for (let j = 0; j < count; j++) {
+    const cur = compiled[j];
+    const prev = compiled[(j - 1 + count) % count];
+    const next = compiled[(j + 1) % count];
+    const prevHour = j === 0 ? prev.hour - 24 : prev.hour;
+    const nextHour = j === count - 1 ? next.hour + 24 : next.hour;
+    const hPrev = Math.max(1e-4, cur.hour - prevHour);
+    const hNext = Math.max(1e-4, nextHour - cur.hour);
+    for (let c = 0; c < KF_CHANNEL_COUNT; c++) {
+      const dPrev = (cur.values[c] - prev.values[c]) / hPrev;
+      const dNext = (next.values[c] - cur.values[c]) / hNext;
+      let m = 0;
+      if (dPrev * dNext > 0) {
+        const w1 = 2 * hNext + hPrev;
+        const w2 = hNext + 2 * hPrev;
+        m = (w1 + w2) / (w1 / dPrev + w2 / dNext);
+      }
+      cur.tangents[c] = m;
+    }
+  }
+  return compiled;
+})();
 
 const ORBIT_EAST = new Vector3(-0.72, 0, 0.694).normalize();
 const ORBIT_ZENITH = (() => {
@@ -596,20 +991,15 @@ function smoothstep01(t: number): number {
   return c * c * (3 - 2 * c);
 }
 
-function lerpColor3ToRef(a: Color3, b: Color3, t: number, out: Color3): void {
-  out.r = a.r + (b.r - a.r) * t;
-  out.g = a.g + (b.g - a.g) * t;
-  out.b = a.b + (b.b - a.b) * t;
-}
-
 export function computeNightFactor(timeOfDay: number): number {
   const h = ((timeOfDay % 24) + 24) % 24;
-  if (h >= 19.25 || h <= 5.5) return 1.0;
-  if (h >= 6.75 && h <= 17.85) return 0.0;
-  if (h > 17.85 && h < 19.25) {
-    return smoothstep01((h - 17.85) / 1.4);
+  // Full night from late twilight (19:33) until first light (05:15); headlights follow this.
+  if (h >= 19.55 || h <= 5.25) return 1.0;
+  if (h >= 6.6 && h <= 18.15) return 0.0;
+  if (h > 18.15 && h < 19.55) {
+    return smoothstep01((h - 18.15) / 1.4);
   }
-  return 1.0 - smoothstep01((h - 5.5) / 1.25);
+  return 1.0 - smoothstep01((h - 5.25) / 1.35);
 }
 
 export function createEmptyDayNightState(): DayNightState {
@@ -646,8 +1036,18 @@ export function createEmptyDayNightState(): DayNightState {
   };
 }
 
+// Day/night keyframes blend over ~1h game-time (~60s real), so re-evaluating the
+// full gradient state on every frame is imperceptible; quantize to ~0.05s of real time.
+const DAY_NIGHT_EVAL_HOUR_EPSILON = 0.0008;
+const dayNightStateHourCache = new WeakMap<DayNightState, number>();
+
 export function evaluateDayNightState(rawHour: number, out: DayNightState): void {
   const h = ((rawHour % 24) + 24) % 24;
+  const cachedHour = dayNightStateHourCache.get(out);
+  if (cachedHour !== undefined && Math.abs(h - cachedHour) < DAY_NIGHT_EVAL_HOUR_EPSILON) {
+    return;
+  }
+  dayNightStateHourCache.set(out, h);
   out.timeOfDay = h;
   out.nightFactor = computeNightFactor(h);
 
@@ -663,42 +1063,34 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
   out.sunDir.normalize();
   out.moonDir.set(-out.sunDir.x, -out.sunDir.y, -out.sunDir.z);
 
-  let k0 = DAY_NIGHT_KEYFRAMES[0];
-  let k1 = DAY_NIGHT_KEYFRAMES[DAY_NIGHT_KEYFRAMES.length - 1];
-  for (let i = 0; i < DAY_NIGHT_KEYFRAMES.length - 1; i++) {
-    if (h >= DAY_NIGHT_KEYFRAMES[i].hour && h <= DAY_NIGHT_KEYFRAMES[i + 1].hour) {
-      k0 = DAY_NIGHT_KEYFRAMES[i];
-      k1 = DAY_NIGHT_KEYFRAMES[i + 1];
+  // Cyclic monotone cubic Hermite interpolation across the authored hourly keyframes
+  const kfCount = COMPILED_KEYFRAMES.length;
+  let seg = kfCount - 1;
+  for (let i = 0; i < kfCount - 1; i++) {
+    if (h >= COMPILED_KEYFRAMES[i].hour && h < COMPILED_KEYFRAMES[i + 1].hour) {
+      seg = i;
       break;
     }
   }
-  const span = Math.max(1e-4, k1.hour - k0.hour);
-  const rawT = Math.max(0, Math.min(1, (h - k0.hour) / span));
-  const blend =
-    k0.hour === 12.0 && k1.hour === 17.5
-      ? Math.pow(rawT, 1.55)
-      : rawT * rawT * (3 - 2 * rawT);
-
-  lerpColor3ToRef(k0.clearColor, k1.clearColor, blend, out.clearColor);
-  lerpColor3ToRef(k0.fogColor, k1.fogColor, blend, out.fogColor);
-  out.fogDensity = k0.fogDensity + (k1.fogDensity - k0.fogDensity) * blend;
-  out.envIntensity = k0.envIntensity + (k1.envIntensity - k0.envIntensity) * blend;
-  lerpColor3ToRef(k0.hemiDiffuse, k1.hemiDiffuse, blend, out.hemiDiffuse);
-  lerpColor3ToRef(k0.hemiGround, k1.hemiGround, blend, out.hemiGround);
-  out.hemiIntensity = k0.hemiIntensity + (k1.hemiIntensity - k0.hemiIntensity) * blend;
-  lerpColor3ToRef(k0.keyDiffuse, k1.keyDiffuse, blend, out.keyDiffuse);
-  lerpColor3ToRef(k0.keySpecular, k1.keySpecular, blend, out.keySpecular);
-  out.keyIntensity = k0.keyIntensity + (k1.keyIntensity - k0.keyIntensity) * blend;
-  lerpColor3ToRef(k0.skyTop, k1.skyTop, blend, out.skyTop);
-  lerpColor3ToRef(k0.skyUpper, k1.skyUpper, blend, out.skyUpper);
-  lerpColor3ToRef(k0.skyMid, k1.skyMid, blend, out.skyMid);
-  lerpColor3ToRef(k0.skyHorizon, k1.skyHorizon, blend, out.skyHorizon);
-  lerpColor3ToRef(k0.skyBelow, k1.skyBelow, blend, out.skyBelow);
-  lerpColor3ToRef(k0.cloudDiffuse, k1.cloudDiffuse, blend, out.cloudDiffuse);
-  lerpColor3ToRef(k0.cloudEmissive, k1.cloudEmissive, blend, out.cloudEmissive);
-  lerpColor3ToRef(k0.mistBase, k1.mistBase, blend, out.mistBase);
-  lerpColor3ToRef(k0.mistSun, k1.mistSun, blend, out.mistSun);
-  out.mistAlphaScale = k0.mistAlphaScale + (k1.mistAlphaScale - k0.mistAlphaScale) * blend;
+  const k0 = COMPILED_KEYFRAMES[seg];
+  const k1 = COMPILED_KEYFRAMES[(seg + 1) % kfCount];
+  const h0 = k0.hour;
+  const h1 = seg === kfCount - 1 ? COMPILED_KEYFRAMES[0].hour + 24 : k1.hour;
+  const span = Math.max(1e-4, h1 - h0);
+  const localH = h < h0 ? h + 24 : h;
+  const u = Math.max(0, Math.min(1, (localH - h0) / span));
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
+  for (let c = 0; c < KF_CHANNEL_COUNT; c++) {
+    const v0 = k0.values[c];
+    const v1 = k1.values[c];
+    const value = h00 * v0 + h10 * span * k0.tangents[c] + h01 * v1 + h11 * span * k1.tangents[c];
+    writeStateChannel(out, c, value);
+  }
 
   // DirectionalLight follows Sun by day and soft cool Moonlight by night, keeping relief shadows clean
   const sunElev = out.sunDir.y;
@@ -716,59 +1108,223 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
   const horizonFade = Math.min(1.0, Math.max(0.28, Math.abs(sunElev) / 0.055));
   out.keyIntensity *= horizonFade;
 
+  // Stars: emerge during civil twilight (18:21) and dissolve through dawn (05:09 -> 06:15)
   let starRise = 0;
-  if (h >= 20.1 || h <= 5.1) {
+  if (h >= 19.6 || h <= 5.15) {
     starRise = 1.0;
-  } else if (h > 18.6 && h < 20.1) {
-    starRise = smoothstep01((h - 18.6) / 1.5);
-  } else if (h > 5.1 && h < 6.25) {
-    starRise = 1.0 - smoothstep01((h - 5.1) / 1.15);
+  } else if (h > 18.35 && h < 19.6) {
+    starRise = smoothstep01((h - 18.35) / 1.25);
+  } else if (h > 5.15 && h < 6.25) {
+    starRise = 1.0 - smoothstep01((h - 5.15) / 1.1);
   }
   out.starAlpha = starRise;
-  out.sunGlowIntensity = sunElev >= -0.08 ? 1.05 + Math.max(0, 1 - sunElev * 1.15) * 0.72 : 0.0;
-  out.moonGlowIntensity = out.moonDir.y >= -0.08 ? 0.45 + out.nightFactor * 1.05 : 0.0;
+
+  // Sun/moon glow values fade smoothly instead of popping at the visibility cutoffs
+  const sunGlowFade = smoothstep01((sunElev + 0.15) / 0.07);
+  out.sunGlowIntensity = (1.05 + Math.max(0, 1 - sunElev * 1.15) * 0.72) * sunGlowFade;
+  const moonElev = out.moonDir.y;
+  const moonGlowFade = smoothstep01((moonElev + 0.15) / 0.07);
+  out.moonGlowIntensity = (0.45 + out.nightFactor * 1.05) * moonGlowFade;
 }
 
-function color3ToCssRgb(c: Color3): string {
-  const r = Math.max(0, Math.min(255, Math.round(c.r * 255)));
-  const g = Math.max(0, Math.min(255, Math.round(c.g * 255)));
-  const b = Math.max(0, Math.min(255, Math.round(c.b * 255)));
-  return `rgb(${r}, ${g}, ${b})`;
+interface SkySceneLinks {
+  skyMat: ShaderMaterial | null;
+  state: DayNightState | null;
+  cloudMats: StandardMaterial[];
+  sunMat: PBRMaterial | null;
+}
+
+const skySceneLinks = new WeakMap<Scene, SkySceneLinks>();
+
+function getSkySceneLinks(scene: Scene): SkySceneLinks {
+  let links = skySceneLinks.get(scene);
+  if (!links) {
+    links = { skyMat: null, state: null, cloudMats: [], sunMat: null };
+    skySceneLinks.set(scene, links);
+  }
+  return links;
+}
+
+function registerDayNightSkyDomeShaders() {
+  if (Effect.ShadersStore.dayNightSkyDomeVertexShader) return;
+
+  Effect.ShadersStore.dayNightSkyDomeVertexShader = `
+    precision highp float;
+    attribute vec3 position;
+    uniform mat4 worldViewProjection;
+    varying vec3 vSkyDir;
+    void main(void) {
+      vSkyDir = position;
+      gl_Position = worldViewProjection * vec4(position, 1.0);
+    }
+  `;
+
+  Effect.ShadersStore.dayNightSkyDomeFragmentShader = `
+    precision highp float;
+    varying vec3 vSkyDir;
+
+    // Hourly palette authored in sRGB hex (same units as the old gradient dome)
+    uniform vec3 uSkyTop;
+    uniform vec3 uSkyUpper;
+    uniform vec3 uSkyMid;
+    uniform vec3 uSkyHorizon;
+    uniform vec3 uSkyBelow;
+    uniform vec3 uFogColor;
+    uniform vec3 uSunDir;
+    uniform vec3 uMoonDir;
+    uniform float uSunGlow;
+    uniform float uMoonGlow;
+    uniform float uNight;
+    uniform float uStarAlpha;
+
+    float skyHash(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+
+    void main(void) {
+      vec3 d = normalize(vSkyDir);
+      float e = clamp(d.y, 0.0, 1.0);
+
+      // Layered vertical gradient packed into the gameplay-visible elevation band:
+      // horizon glow (0-1 deg) -> mid band (~1-8 deg) -> upper (~5-17 deg) -> zenith
+      vec3 col = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.075, e));
+      col = mix(col, uSkyUpper, smoothstep(0.05, 0.175, e));
+      col = mix(col, uSkyTop, smoothstep(0.145, 0.44, e));
+
+      // Sun-side atmospheric scattering: wide warm lobe hugging the horizon + tight corona
+      float sunDot = max(dot(d, uSunDir), 0.0);
+      float sunVis = smoothstep(-0.12, 0.02, uSunDir.y);
+      vec3 scatterTint = mix(uSkyMid, uSkyHorizon, 0.55);
+      float horizonWeight = 1.0 - smoothstep(0.03, 0.55, e);
+      col += scatterTint * pow(sunDot, 3.0) * (0.08 + 0.40 * horizonWeight) * (0.35 + 0.65 * sunVis);
+      col += mix(vec3(1.0, 0.95, 0.84), uSkyHorizon, 0.5) * pow(sunDot, 26.0) * 0.34 * uSunGlow * sunVis;
+
+      // Anti-solar twilight: belt of Venus above an earth-shadow wedge (dawn & dusk only)
+      vec2 flatDir = normalize(d.xz + vec2(1e-4));
+      float anti = max(dot(flatDir, -normalize(uSunDir.xz + vec2(1e-4))), 0.0);
+      float anti2 = anti * anti;
+      float sunLow = 1.0 - smoothstep(0.02, 0.30, abs(uSunDir.y));
+      float beltBand = (1.0 - smoothstep(0.06, 0.36, e)) * smoothstep(0.0, 0.05, e);
+      col += mix(uSkyMid, uSkyHorizon, 0.5) * anti2 * beltBand * sunLow * 0.5 * (1.0 - uNight * 0.75);
+      col *= 1.0 - anti2 * (1.0 - smoothstep(0.0, 0.09, e)) * sunLow * 0.28 * (1.0 - uNight);
+
+      // Moon: cold halo + broad moonlit scatter over the night-dome horizon
+      float moonDot = max(dot(d, uMoonDir), 0.0);
+      float moonVis = smoothstep(-0.10, 0.04, uMoonDir.y);
+      float moonHalo = pow(moonDot, 90.0) * 0.9 + pow(moonDot, 9.0) * 0.2;
+      col += vec3(0.58, 0.73, 1.0) * moonHalo * min(uMoonGlow, 1.7) * moonVis * 0.5;
+
+      // Milky Way haze tracing the same band that holds the star-field's dense cluster
+      if (uStarAlpha > 0.01 && d.y > 0.01) {
+        float theta = atan(d.z, d.x);
+        float bandCenter = 0.36 + 0.32 * sin(theta + 0.65);
+        float band = exp(-pow((d.y - bandCenter) / 0.075, 2.0));
+        float streaks = 0.55 + 0.45 * sin(theta * 15.0 + d.y * 42.0) * sin(theta * 5.0 - d.y * 21.0 + 1.7);
+        col += vec3(0.30, 0.36, 0.60) * band * (0.22 + 0.55 * streaks) * uStarAlpha * 0.22;
+      }
+
+      // Below the horizon the dome melts into fog/valley color; above it the last degrees
+      // are washed with fog so distant fogged terrain meets the sky without a seam.
+      if (d.y < 0.0) {
+        col = mix(uSkyHorizon, uFogColor, smoothstep(0.0, 0.025, -d.y));
+        col = mix(col, uSkyBelow, smoothstep(0.05, 0.28, -d.y));
+      } else {
+        col = mix(col, uFogColor, exp(-d.y * 24.0) * 0.5);
+      }
+
+      // sRGB palette -> linear HDR (pipeline applies ACES + exposure); relative dither kills banding
+      vec3 lin = pow(max(col, 0.0), vec3(2.2));
+      float lum = dot(lin, vec3(0.3333));
+      lin += (skyHash(gl_FragCoord.xy) - 0.5) * (0.003 + 0.02 * lum);
+      gl_FragColor = vec4(max(lin, 0.0), 1.0);
+    }
+  `;
 }
 
 export function criarCeuPorDoSol(scene: Scene): {
   mesh: Mesh;
   updateGradient: (state: DayNightState) => void;
 } {
-  const skyTexture = new DynamicTexture('skyGrad', { width: 1, height: 128 }, scene, false);
-  skyTexture.wrapU = Texture.CLAMP_ADDRESSMODE;
-  skyTexture.wrapV = Texture.CLAMP_ADDRESSMODE;
-  const ctx = skyTexture.getContext();
+  registerDayNightSkyDomeShaders();
+  const links = getSkySceneLinks(scene);
 
+  const skyMat = new ShaderMaterial(
+    'skyDomeGradientMat',
+    scene,
+    { vertex: 'dayNightSkyDome', fragment: 'dayNightSkyDome' },
+    {
+      attributes: ['position'],
+      uniforms: [
+        'worldViewProjection',
+        'uSkyTop',
+        'uSkyUpper',
+        'uSkyMid',
+        'uSkyHorizon',
+        'uSkyBelow',
+        'uFogColor',
+        'uSunDir',
+        'uMoonDir',
+        'uSunGlow',
+        'uMoonGlow',
+        'uNight',
+        'uStarAlpha',
+      ],
+      needAlphaBlending: false,
+    },
+  );
+  skyMat.backFaceCulling = false;
+  skyMat.disableDepthWrite = true;
+
+  // ShaderMaterial keeps references to Color3/Vector3 uniforms and re-binds the live values every
+  // frame, so the state object (mutated in place by evaluateDayNightState) animates the dome for free.
   const updateGradient = (state: DayNightState) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    // CreateSphere (useOpenGLOrientationForUV = false) mapeia v=0 no topo (+Y), v=0.5 no horizonte e v=1.0 na base (-Y).
-    grad.addColorStop(0.0, color3ToCssRgb(state.skyTop));
-    grad.addColorStop(0.38, color3ToCssRgb(state.skyUpper));
-    grad.addColorStop(0.445, color3ToCssRgb(state.skyMid));
-    grad.addColorStop(0.50, color3ToCssRgb(state.skyHorizon));
-    grad.addColorStop(0.58, color3ToCssRgb(state.skyBelow));
-    grad.addColorStop(1.0, color3ToCssRgb(state.skyBelow));
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1, 128);
-    skyTexture.update(false);
+    links.state = state;
+    skyMat.setColor3('uSkyTop', state.skyTop);
+    skyMat.setColor3('uSkyUpper', state.skyUpper);
+    skyMat.setColor3('uSkyMid', state.skyMid);
+    skyMat.setColor3('uSkyHorizon', state.skyHorizon);
+    skyMat.setColor3('uSkyBelow', state.skyBelow);
+    skyMat.setColor3('uFogColor', state.fogColor);
+    skyMat.setVector3('uSunDir', state.sunDir);
+    skyMat.setVector3('uMoonDir', state.moonDir);
+    skyMat.setFloat('uSunGlow', state.sunGlowIntensity);
+    skyMat.setFloat('uMoonGlow', state.moonGlowIntensity);
+    skyMat.setFloat('uNight', state.nightFactor);
+    skyMat.setFloat('uStarAlpha', state.starAlpha);
   };
 
   const initialState = createEmptyDayNightState();
   evaluateDayNightState(17.5, initialState);
   updateGradient(initialState);
+  links.skyMat = skyMat;
 
-  const skyMat = new StandardMaterial('skyMat', scene);
-  skyMat.emissiveTexture = skyTexture;
-  skyMat.disableLighting = true;
-  skyMat.fogEnabled = false;
-  skyMat.backFaceCulling = false;
-  skyMat.disableDepthWrite = true;
+  // Cheap per-frame polish: cloud deck opacity and sun body tint follow the hourly state.
+  scene.onBeforeRenderObservable.add(() => {
+    const st = links.state;
+    if (!st) return;
+    if (links.skyMat) {
+      // Scalars are snapshotted by setFloat, so keep them live every frame (no ~1 Hz micro-steps)
+      links.skyMat.setFloat('uSunGlow', st.sunGlowIntensity);
+      links.skyMat.setFloat('uMoonGlow', st.moonGlowIntensity);
+      links.skyMat.setFloat('uNight', st.nightFactor);
+      links.skyMat.setFloat('uStarAlpha', st.starAlpha);
+    }
+    if (links.cloudMats.length > 0) {
+      const warm = Math.max(0, Math.min(1, (st.cloudDiffuse.r - st.cloudDiffuse.b) * 1.7));
+      const cloudAlpha = 0.5 + warm * 0.18;
+      for (let i = 0; i < links.cloudMats.length; i++) {
+        links.cloudMats[i].alpha = cloudAlpha;
+      }
+    }
+    if (links.sunMat) {
+      const lowT = 1 - Math.max(0, Math.min(1, st.sunDir.y / 0.42));
+      const t = lowT * lowT * (3 - 2 * lowT);
+      links.sunMat.emissiveColor.copyFromFloats(1.0, 0.93 - t * 0.44, 0.86 - t * 0.66);
+      links.sunMat.albedoColor.copyFrom(links.sunMat.emissiveColor);
+    }
+  });
 
   const skyDome = MeshBuilder.CreateSphere('skyDome', { diameter: 5600, segments: 16 }, scene);
   skyDome.material = skyMat;
@@ -819,7 +1375,7 @@ export function criarEstrelasCeu(scene: Scene): { mesh: Mesh; mat: StandardMater
   starTex.hasAlpha = true;
   starTex.update(true);
 
-  const starCount = 720;
+  const starCount = 1120;
   const radius = 2500;
   const positions: number[] = [];
   const normals: number[] = [];
@@ -838,8 +1394,8 @@ export function criarEstrelasCeu(scene: Scene): { mesh: Mesh; mat: StandardMater
     let theta = u * Math.PI * 2;
     let sinPhi = 0.045 + Math.pow(v, 1.22) * 0.94;
     // Concentrate ~25% of stars into a subtle Milky Way diagonal band across the night dome
-    if (i >= 540) {
-      const bandT = (i - 540) / 180;
+    if (i >= 860) {
+      const bandT = (i - 860) / 260;
       const spread = (v - 0.5) * 0.24;
       theta = bandT * Math.PI * 2 + (w - 0.5) * 0.18;
       const bandBase = 0.36 + 0.32 * Math.sin(theta * 1.0 + 0.65);
@@ -876,10 +1432,10 @@ export function criarEstrelasCeu(scene: Scene): { mesh: Mesh; mat: StandardMater
 
     const halfSize =
       i % 11 === 0
-        ? 14.5 + w * 4.5
+        ? 14.5 + w * 4.4
         : i % 3 === 0
-          ? 9.2 + w * 3.5
-          : 5.8 + w * 2.8;
+          ? 9.0 + w * 3.2
+          : 5.0 + w * 2.5;
 
     let crCol = 1.0;
     let cgCol = 1.0;
@@ -992,6 +1548,7 @@ export function criarSolELua(scene: Scene): {
   moonMat.emissiveIntensity = 1.35;
   moonMat.fogEnabled = false;
   moonMat.backFaceCulling = true;
+  getSkySceneLinks(scene).sunMat = sunMat;
 
   const moonMesh = MeshBuilder.CreateIcoSphere(
     'celestialMoon',
@@ -1095,18 +1652,24 @@ export function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMat
   cloudMat.specularColor = Color3.Black();
   cloudMat.fogEnabled = false;
   cloudMat.maxSimultaneousLights = 2;
-  cloudMat.alpha = 0.6;
+  cloudMat.alpha = 0.56;
   cloudMat.disableDepthWrite = true;
+  getSkySceneLinks(scene).cloudMats.push(cloudMat);
 
   const cloudParts: Mesh[] = [];
   // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
   const cloudConfigs = [
+    // Low horizon deck: reads as sunlit silhouettes through sunrise, golden hour and dusk
     { az: 0.56, dist: 255, y: 42, puffs: 4, spread: 25, scale: 1.06 },
     { az: 1.24, dist: 270, y: 48, puffs: 4, spread: 28, scale: 1.12 },
     { az: 2.06, dist: 262, y: 38, puffs: 3, spread: 22, scale: 0.98 },
     { az: 3.16, dist: 278, y: 54, puffs: 4, spread: 29, scale: 1.14 },
     { az: 4.24, dist: 258, y: 40, puffs: 3, spread: 21, scale: 0.96 },
     { az: 5.36, dist: 266, y: 50, puffs: 4, spread: 26, scale: 1.08 },
+    // Higher mid-sky decks: give the daytime/dawn dome structure so it never reads as one stretched gradient
+    { az: 0.92, dist: 470, y: 168, puffs: 5, spread: 64, scale: 1.85 },
+    { az: 2.72, dist: 520, y: 205, puffs: 5, spread: 76, scale: 2.05 },
+    { az: 4.62, dist: 485, y: 176, puffs: 4, spread: 58, scale: 1.75 },
   ];
 
   for (let i = 0; i < cloudConfigs.length; i++) {
@@ -1434,8 +1997,7 @@ function registerValleyHazeShaders() {
       float v = clamp(vUv.y, 0.0, 1.0);
       float bottomFade = smoothstep(0.0, 0.34, v);
       float topFade = 1.0 - smoothstep(0.36, 0.98, v);
-      float heightProfile = bottomFade * topFade;
-
+      float heightProfile = bottomFade * topFade * 0.7 + exp(-pow((v - 0.26) / 0.15, 2.0)) * 0.38;
       // Drifting organic mist banks across horizontal angle (wrapping smoothly around ring)
       float ang = vUv.x * 6.2831853 + uPhaseOffset;
       vec2 ringCoord = vec2(cos(ang) * 3.4, sin(ang) * 3.4) + vec2(uTime * 0.008, v * 2.2);
@@ -1445,9 +2007,9 @@ function registerValleyHazeShaders() {
       // Dynamic day/night valley mist driven by atmospheric keyframes
       float sunScatter = clamp(pow(sunDot, 2.2) * 0.75 + uWarmBias * 0.18, 0.0, 1.0);
       vec3 mistCol = mix(uMistBaseColor, uMistSunColor, sunScatter);
-      mistCol += uMistSunColor * (0.24 * pow(sunDot, 6.0) + 0.14 * smoothstep(0.25, 0.72, v));
+      mistCol += uMistSunColor * (0.24 * pow(sunDot, 6.0) + 0.20 * pow(sunDot, 14.0) + 0.14 * smoothstep(0.25, 0.72, v));
 
-      float alpha = clamp(heightProfile * softBand * uLayerAlpha * uAlphaScale, 0.0, 0.52);
+      float alpha = clamp(heightProfile * softBand * uLayerAlpha * uAlphaScale, 0.0, 0.58);
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mistCol, alpha);
     }
@@ -1499,77 +2061,124 @@ export function createValleyHazeMaterial(
   return mat;
 }
 
-export function createSunsetEnvironmentCube(scene: Scene, isLowRes = false): RawCubeTexture {
+const _envCubeState = createEmptyDayNightState();
+export function createSunsetEnvironmentCube(scene: Scene, isLowRes = false, hour = 17.5): RawCubeTexture {
+  // Drive the reflection cube from the day/night state of the requested hour so car paint and
+  // metals reflect the current sky instead of a fixed golden-hour environment.
+  evaluateDayNightState(hour, _envCubeState);
+  const st = _envCubeState;
+  const topR = st.skyTop.r * 255, topG = st.skyTop.g * 255, topB = st.skyTop.b * 255;
+  const midR = st.skyMid.r * 255, midG = st.skyMid.g * 255, midB = st.skyMid.b * 255;
+  const horR = st.skyHorizon.r * 255, horG = st.skyHorizon.g * 255, horB = st.skyHorizon.b * 255;
+  const belR = st.skyBelow.r * 255, belG = st.skyBelow.g * 255, belB = st.skyBelow.b * 255;
+  const gndR = st.hemiGround.r * 210, gndG = st.hemiGround.g * 210, gndB = st.hemiGround.b * 210;
+  const sunC = st.sunDir;
+  const moonC = st.moonDir;
+  const sunPower = Math.min(1.5, Math.max(0, st.keyIntensity / 2.8));
+  const nightAmt = Math.min(1, Math.max(0, st.nightFactor));
+  const sunRise = Math.min(1, Math.max(0, (sunC.y + 0.12) / 0.3));
   const size = isLowRes ? 128 : 256;
   const faces: Uint8Array[] = [];
 
-  const faceDir = (face: number, u: number, v: number): Vector3 => {
-    switch (face) {
-      case 0:
-        return new Vector3(1, -v, -u);
-      case 1:
-        return new Vector3(-1, -v, u);
-      case 2:
-        return new Vector3(u, 1, v);
-      case 3:
-        return new Vector3(u, -1, -v);
-      case 4:
-        return new Vector3(u, -v, 1);
-      default:
-        return new Vector3(-u, -v, -1);
-    }
-  };
-
   for (let f = 0; f < 6; f++) {
     const buf = new Uint8Array(size * size * 4);
+    let idx = 0;
     for (let y = 0; y < size; y++) {
       const v = (2 * (y + 0.5)) / size - 1;
       for (let x = 0; x < size; x++) {
         const u = (2 * (x + 0.5)) / size - 1;
-        const d = faceDir(f, u, v).normalize();
-        const elev = d.y;
-        const az = Math.atan2(d.z, d.x);
-        const sunDot = Math.max(0, Vector3.Dot(d, SUN_DIR));
+        // Inline cube-face direction + normalize (was allocating a Vector3 per pixel: ~98k
+        // allocations + GC hitch every time the reflection cube was rebuilt mid-race).
+        let dx: number;
+        let dy: number;
+        let dz: number;
+        switch (f) {
+          case 0:
+            dx = 1; dy = -v; dz = -u;
+            break;
+          case 1:
+            dx = -1; dy = -v; dz = u;
+            break;
+          case 2:
+            dx = u; dy = 1; dz = v;
+            break;
+          case 3:
+            dx = u; dy = -1; dz = -v;
+            break;
+          case 4:
+            dx = u; dy = -v; dz = 1;
+            break;
+          default:
+            dx = -u; dy = -v; dz = -1;
+            break;
+        }
+        const invLen = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz);
+        dx *= invLen;
+        dy *= invLen;
+        dz *= invLen;
+
+        const elev = dy;
+        const az = Math.atan2(dz, dx);
 
         let r: number;
         let g: number;
         let b: number;
 
         if (elev >= 0) {
-          const horizon = Math.pow(1 - Math.min(1, elev), 3.6);
-          const midLift = Math.pow(1 - Math.min(1, elev), 1.45);
-          // Zenith #2b1d42 (43,29,66) -> Coral #d96b43 (217,107,67) -> Golden #ffbe76 (255,190,118)
-          r = 43 + midLift * 145 + horizon * 67;
-          g = 29 + midLift * 68 + horizon * 93;
-          b = 66 + midLift * 8 + horizon * 44;
+          // Three-stop vertical palette: horizon color -> mid sky -> zenith color
+          const topW = Math.pow(elev, 0.55);
+          if (topW < 0.55) {
+            const k = topW / 0.55;
+            r = horR + (midR - horR) * k;
+            g = horG + (midG - horG) * k;
+            b = horB + (midB - horB) * k;
+          } else {
+            const k = (topW - 0.55) / 0.45;
+            r = midR + (topR - midR) * k;
+            g = midG + (topG - midG) * k;
+            b = midB + (topB - midB) * k;
+          }
+
+          // Horizon scattering glow on the sun side (flattens out at night)
+          const sunDirDot = Math.max(0, dx * sunC.x + dy * sunC.y + dz * sunC.z);
+          const glow = Math.pow(sunDirDot, 5) * 0.55 * sunRise * Math.min(1, sunPower + 0.15);
+          r += 255 * glow * 0.95;
+          g += 170 * glow * 0.85;
+          b += 90 * glow * 0.6;
 
           const ridge =
             0.055 +
             0.032 * Math.abs(Math.sin(az * 4.5 + 0.6)) +
             0.014 * Math.cos(az * 11.0);
           if (elev < ridge) {
-            const mMix = 0.55;
-            r = r * (1 - mMix) + 172 * mMix;
-            g = g * (1 - mMix) + 118 * mMix;
-            b = b * (1 - mMix) + 88 * mMix;
+            const mMix = 0.55 * (1 - nightAmt * 0.55);
+            r = r * (1 - mMix) + (midR * 0.82) * mMix;
+            g = g * (1 - mMix) + (midG * 0.74) * mMix;
+            b = b * (1 - mMix) + (midB * 0.68) * mMix;
           }
         } else {
           const gMix = Math.min(1, -elev * 2.4);
-          // Horizon #e89b6b (232,155,107) -> Ground #4a3525 (74,53,37)
-          r = 232 * (1 - gMix) + 74 * gMix;
-          g = 155 * (1 - gMix) + 53 * gMix;
-          b = 107 * (1 - gMix) + 37 * gMix;
+          // Below horizon: sky-below tint fading into the terrain ground color
+          r = belR * (1 - gMix) + gndR * gMix;
+          g = belG * (1 - gMix) + gndG * gMix;
+          b = belB * (1 - gMix) + gndB * gMix;
         }
 
-        const sunSpec = Math.pow(sunDot, 72) * 195 + Math.pow(sunDot, 8) * 58;
+        const sunDot = Math.max(0, dx * sunC.x + dy * sunC.y + dz * sunC.z);
+        const sunSpec =
+          (Math.pow(sunDot, 72) * 195 + Math.pow(sunDot, 8) * 58) * sunRise * Math.min(1.2, sunPower);
+        const moonDot = Math.max(0, dx * moonC.x + dy * moonC.y + dz * moonC.z);
+        const moonSpec = Math.pow(moonDot, 64) * 66 * nightAmt;
         const lampRing =
-          d.y > 0.36 && d.y < 0.78 ? Math.pow(Math.max(0, Math.cos(az * 6.0)), 18) * 32 : 0;
+          dy > 0.36 && dy < 0.78
+            ? Math.pow(Math.max(0, Math.cos(az * 6.0)), 18) * 32 * (1 - nightAmt * 0.85)
+            : 0;
 
-        const idx = (y * size + x) * 4;
-        buf[idx] = Math.min(255, Math.round(r + sunSpec + lampRing));
-        buf[idx + 1] = Math.min(255, Math.round(g + sunSpec * 0.72 + lampRing * 0.78));
-        buf[idx + 2] = Math.min(255, Math.round(b + sunSpec * 0.38 + lampRing * 0.55));
+        buf[idx] = Math.min(255, Math.round(r + sunSpec + moonSpec * 0.75 + lampRing));
+        buf[idx + 1] = Math.min(255, Math.round(g + sunSpec * 0.72 + moonSpec * 0.86 + lampRing * 0.78));
+        buf[idx + 2] = Math.min(255, Math.round(b + sunSpec * 0.38 + moonSpec + lampRing * 0.55));
         buf[idx + 3] = 255;
+        idx += 4;
       }
     }
     faces.push(buf);

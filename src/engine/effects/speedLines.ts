@@ -19,7 +19,8 @@ interface SpeedStreak {
   speedMul: number;
 }
 
-const STREAK_COUNT = 36;
+const STREAK_COUNT = 84;
+const SPEED_LINES_START_KMH = 68;
 
 const _fwd = new Vector3();
 const _right = new Vector3();
@@ -58,7 +59,7 @@ export class SpeedLinesSystem {
     this.mesh.doNotSyncBoundingInfo = true;
     this.mesh.isVisible = false;
 
-    // Distribuir 36 traços finos nas bordas externas do campo de visão para forte sensação de velocidade
+    // Distribuir traços finos nas bordas externas do campo de visão para forte sensação de velocidade
     for (let i = 0; i < STREAK_COUNT; i++) {
       const side = i % 4; // 0: esquerda, 1: direita, 2: canto sup./inf., 3: cantos externos
       const frac = ((i * 0.61803398875) % 1) * 2 - 1; // -1..+1 distribuído
@@ -80,23 +81,28 @@ export class SpeedLinesSystem {
         ny = (i % 8 < 4 ? 1 : -1) * (0.60 + ((i * 5) % 4) * 0.08);
       }
 
-      const zMin = 1.15;
-      const zMax = 4.95;
+      const zMin = 1.0;
+      const zMax = 5.25;
       this.streaks.push({
         nx,
         ny,
         z: zMin + ((i + 0.5) / STREAK_COUNT) * (zMax - zMin),
         zMin,
         zMax,
-        length: 0.48 + (i % 5) * 0.15,
-        thickness: 0.0042 + (i % 3) * 0.0012,
-        speedMul: 0.85 + (i % 6) * 0.08,
+        length: 0.85 + (i % 5) * 0.26,
+        thickness: 0.0056 + (i % 3) * 0.0019,
+        speedMul: 0.85 + (i % 6) * 0.095,
       });
     }
 
     this.mesh.thinInstanceSetBuffer('matrix', this.matrices, 16, false);
     this.mesh.thinInstanceCount = STREAK_COUNT;
+    // Draw a couple of zero-alpha frames at init so the shader compiles during loading
+    // instead of hitching the first time the player passes ~68 km/h.
+    this.mesh.isVisible = true;
   }
+
+  private warmupFrames = 2;
 
   public reset() {
     this.material.alpha = 0;
@@ -111,21 +117,30 @@ export class SpeedLinesSystem {
     enabled: boolean,
     nitroActive = false,
   ) {
-    if (!enabled || (speedKmh <= 125 && !nitroActive)) {
+    const safeSpeed = Number.isFinite(speedKmh) ? Math.max(0, speedKmh) : 0;
+    if (this.warmupFrames > 0) {
+      this.warmupFrames -= 1;
+      this.material.alpha = 0;
+      this.mesh.isVisible = true;
+      this.mesh.thinInstanceBufferUpdated('matrix');
+      return;
+    }
+    if (!enabled || (safeSpeed <= SPEED_LINES_START_KMH && !nitroActive)) {
       this.material.alpha = 0;
       this.mesh.isVisible = false;
       return;
     }
 
-    const speedIntensity = Math.min(1, Math.max(0, (speedKmh - 125) / 85));
+    // Wind streaks build from ~68 km/h, full intensity by ~185 km/h; nitro kicks in early and hard.
+    const speedIntensity = Math.min(1, Math.max(0, (safeSpeed - SPEED_LINES_START_KMH) / 117));
     const nitroIntensity = nitroActive
-      ? Math.min(1, 0.24 + (Math.max(0, speedKmh) / 185) * 0.76)
+      ? Math.min(1, 0.34 + (safeSpeed / 165) * 0.66)
       : 0;
-    const intensity = Math.max(speedIntensity, nitroIntensity);
-    this.material.alpha = (nitroActive ? 0.44 : 0.38) * intensity;
+    const intensity = Math.pow(Math.max(speedIntensity, nitroIntensity), 0.85);
+    this.material.alpha = Math.min(0.86, (nitroActive ? 0.70 : 0.62) * intensity);
     this.material.emissiveColor.set(
-      nitroActive ? 0.84 : 1.0,
-      nitroActive ? 0.94 : 1.0,
+      nitroActive ? 0.66 : 0.94,
+      nitroActive ? 0.88 : 0.98,
       1.0,
     );
 
@@ -151,8 +166,9 @@ export class SpeedLinesSystem {
     const tanHalfV = Math.tan(camera.fov * 0.5);
     const tanHalfH = tanHalfV * Math.max(0.55, aspect);
     const travelSpeed =
-      (15.0 + Math.max(0, speedKmh - 95) * 0.2 + (nitroActive ? 7.5 : 0)) * dt;
-    const lenScale = 0.85 + intensity * 0.85;
+      (20.0 + Math.max(0, safeSpeed - 60) * 0.30 + (nitroActive ? 14.0 : 0)) * dt;
+    const lenScale = 1.0 + intensity * 1.1;
+    const radialSpread = 1.0 + intensity * 0.09;
 
     for (let i = 0; i < STREAK_COUNT; i++) {
       const s = this.streaks[i];
@@ -161,8 +177,8 @@ export class SpeedLinesSystem {
         s.z = s.zMax - ((s.zMin - s.z) % (s.zMax - s.zMin));
       }
 
-      const rx = s.nx * tanHalfH;
-      const ry = s.ny * tanHalfV;
+      const rx = s.nx * tanHalfH * radialSpread;
+      const ry = s.ny * tanHalfV * radialSpread;
 
       _dir
         .set(

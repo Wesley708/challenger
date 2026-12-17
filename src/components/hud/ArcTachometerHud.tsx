@@ -1,4 +1,4 @@
-import React, { useId, useMemo } from 'react';
+import React, { useId } from 'react';
 import type { DriveMode, TransmissionMode } from '../../engine/vehicles/carMechanics';
 
 
@@ -70,6 +70,100 @@ function formatGearOrdinal(gear: number, gearLabel: string): { main: string; suf
   return { main: String(clampedGear), suffix };
 }
 
+const TACH_SEGMENTS: ArcSegmentDef[] = (() => {
+  const cx = 120;
+  const cy = 96;
+  const totalSpan = TACH_END_DEG - TACH_START_DEG;
+  const slotSpan = totalSpan / TACH_SEGMENT_COUNT;
+  const segSpan = slotSpan * 0.72;
+  const gapHalf = (slotSpan - segSpan) * 0.5;
+
+  const list: ArcSegmentDef[] = [];
+  for (let i = 0; i < TACH_SEGMENT_COUNT; i++) {
+    const startDeg = TACH_START_DEG + i * slotSpan + gapHalf;
+    const endDeg = startDeg + segSpan;
+    const isRedline = i >= 20;
+    const rIn = isRedline ? 71 : 72;
+    const rOut = isRedline ? 88 : 85.5;
+    list.push({
+      index: i,
+      path: buildWedgeSegmentPath(cx, cy, rIn, rOut, startDeg, endDeg),
+      litColor: getTachSegmentColor(i),
+      unlitColor: isRedline ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.14)',
+      isRedline,
+    });
+  }
+  return list;
+})();
+
+const TACH_INNER_RAIL_PATH = buildTachArcPath(120, 96, 65.5, TACH_START_DEG, TACH_END_DEG);
+const TACH_REDLINE_RAIL_PATH = buildTachArcPath(
+  120,
+  96,
+  65.5,
+  TACH_START_DEG + (20 / TACH_SEGMENT_COUNT) * (TACH_END_DEG - TACH_START_DEG),
+  TACH_END_DEG,
+);
+
+/**
+ * The 26 LED wedges only change when the lit count changes (every ~250 RPM), so this subtree is
+ * memoized on its own: the 20 Hz telemetry ticks that only move the speed digits skip diffing the
+ * whole arc.
+ */
+const TachArc = React.memo(function TachArc({
+  uid,
+  litCount,
+  isRevLimiter,
+}: {
+  uid: string;
+  litCount: number;
+  isRevLimiter: boolean;
+}) {
+  return (
+    <svg viewBox="0 0 240 132" className="block w-full h-auto overflow-visible">
+      <defs>
+        <radialGradient id={`tachMist_${uid}`} cx="50%" cy="62%" r="48%">
+          <stop offset="0%" stopColor="rgba(6, 11, 20, 0.44)" />
+          <stop offset="68%" stopColor="rgba(6, 11, 20, 0.16)" />
+          <stop offset="100%" stopColor="rgba(6, 11, 20, 0)" />
+        </radialGradient>
+      </defs>
+
+      <ellipse cx="120" cy="84" rx="92" ry="62" fill={`url(#tachMist_${uid})`} />
+
+      <path
+        d={TACH_INNER_RAIL_PATH}
+        fill="none"
+        stroke="rgba(255, 255, 255, 0.24)"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+      <path
+        d={TACH_REDLINE_RAIL_PATH}
+        fill="none"
+        stroke={isRevLimiter ? 'rgba(248, 113, 113, 0.95)' : 'rgba(239, 68, 68, 0.65)'}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+
+      {TACH_SEGMENTS.map((seg) => {
+        const isLit = seg.index < litCount;
+        return (
+          <path
+            key={seg.index}
+            d={seg.path}
+            fill={isLit ? seg.litColor : seg.unlitColor}
+            fillOpacity={isLit ? (seg.index === litCount - 1 ? 1 : 0.94) : 1}
+            stroke={isLit ? seg.litColor : 'none'}
+            strokeWidth={isLit ? 0.9 : 0}
+            strokeOpacity={isLit ? 0.36 : 0}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
 export interface ArcTachometerHudProps {
   speedKmh: number;
   rpm: number;
@@ -99,38 +193,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
 }: ArcTachometerHudProps) {
   const uid = useId().replace(/:/g, '');
 
-  const segments = useMemo<ArcSegmentDef[]>(() => {
-    const cx = 120;
-    const cy = 96;
-    const totalSpan = TACH_END_DEG - TACH_START_DEG;
-    const slotSpan = totalSpan / TACH_SEGMENT_COUNT;
-    const segSpan = slotSpan * 0.72;
-    const gapHalf = (slotSpan - segSpan) * 0.5;
-
-    const list: ArcSegmentDef[] = [];
-    for (let i = 0; i < TACH_SEGMENT_COUNT; i++) {
-      const startDeg = TACH_START_DEG + i * slotSpan + gapHalf;
-      const endDeg = startDeg + segSpan;
-      const isRedline = i >= 20;
-      const rIn = isRedline ? 71 : 72;
-      const rOut = isRedline ? 88 : 85.5;
-      list.push({
-        index: i,
-        path: buildWedgeSegmentPath(cx, cy, rIn, rOut, startDeg, endDeg),
-        litColor: getTachSegmentColor(i),
-        unlitColor: isRedline ? 'rgba(239, 68, 68, 0.24)' : 'rgba(255, 255, 255, 0.14)',
-        isRedline,
-      });
-    }
-    return list;
-  }, []);
-
-  const innerRailPath = useMemo(() => buildTachArcPath(120, 96, 65.5, TACH_START_DEG, TACH_END_DEG), []);
-  const redlineRailPath = useMemo(
-    () => buildTachArcPath(120, 96, 65.5, TACH_START_DEG + (20 / TACH_SEGMENT_COUNT) * (TACH_END_DEG - TACH_START_DEG), TACH_END_DEG),
-    [],
-  );
-
   const clampedRpm = Math.max(0, Math.min(TACH_MAX_RPM, rpm));
   const rpmRatio = clampedRpm / TACH_MAX_RPM;
   const litCount = Math.max(1, Math.round(rpmRatio * TACH_SEGMENT_COUNT));
@@ -143,6 +205,23 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
 
   const gearDisplay = formatGearOrdinal(gear, gearLabel);
 
+  // --- speed feel: digits grow, glow and quake as the car nears its top speed ---
+  const speedScale = 1 + Math.min(0.2, Math.max(0, (roundedSpeed - 110) / 780));
+  const isFast = roundedSpeed >= 165;
+  const isBlazing = roundedSpeed >= 205;
+  const speedShakeClass = roundedSpeed >= 235
+    ? ' tach-quake-hard'
+    : roundedSpeed >= 190
+      ? ' tach-quake'
+      : '';
+  const speedShadow = isBlazing
+    ? '0 0 26px rgba(56, 189, 248, 0.85), 0 0 46px rgba(34, 211, 238, 0.42), 0 2px 10px rgba(0, 0, 0, 0.92)'
+    : isFast
+      ? '0 0 20px rgba(103, 232, 249, 0.62), 0 0 34px rgba(34, 211, 238, 0.24), 0 2px 10px rgba(0, 0, 0, 0.92)'
+      : isRevLimiter
+        ? '0 0 16px rgba(239, 68, 68, 0.48), 0 2px 10px rgba(0, 0, 0, 0.92)'
+        : '0 0 14px rgba(103, 232, 249, 0.36), 0 2px 10px rgba(0, 0, 0, 0.92)';
+
   return (
     <div
       aria-label={`Velocímetro ${roundedSpeed} km/h, ${Math.round(clampedRpm)} RPM`}
@@ -152,50 +231,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
     >
       {/* Curved Segmented-LED Arc + Centered Gear & Digital Speed */}
       <div className="relative w-full">
-        <svg viewBox="0 0 240 132" className="block w-full h-auto overflow-visible">
-          <defs>
-            <radialGradient id={`tachMist_${uid}`} cx="50%" cy="62%" r="48%">
-              <stop offset="0%" stopColor="rgba(6, 11, 20, 0.44)" />
-              <stop offset="68%" stopColor="rgba(6, 11, 20, 0.16)" />
-              <stop offset="100%" stopColor="rgba(6, 11, 20, 0)" />
-            </radialGradient>
-          </defs>
-
-          {/* Subtle translucent backdrop mist for legibility over bright sky/asphalt */}
-          <ellipse cx="120" cy="84" rx="92" ry="62" fill={`url(#tachMist_${uid})`} />
-
-          {/* Inner Luminous Hairline Arc & Redline Accent */}
-          <path
-            d={innerRailPath}
-            fill="none"
-            stroke="rgba(255, 255, 255, 0.24)"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-          <path
-            d={redlineRailPath}
-            fill="none"
-            stroke={isRevLimiter ? 'rgba(248, 113, 113, 0.95)' : 'rgba(239, 68, 68, 0.65)'}
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
-
-          {/* Fixed 26 LED Segment Wedges (avoids per-frame DOM add/remove & SVG Gaussian filter overhead) */}
-          {segments.map((seg) => {
-            const isLit = seg.index < litCount;
-            return (
-              <path
-                key={seg.index}
-                d={seg.path}
-                fill={isLit ? seg.litColor : seg.unlitColor}
-                fillOpacity={isLit ? (seg.index === litCount - 1 ? 1 : 0.94) : 1}
-                stroke={isLit ? seg.litColor : 'none'}
-                strokeWidth={isLit ? 0.9 : 0}
-                strokeOpacity={isLit ? 0.36 : 0}
-              />
-            );
-          })}
-        </svg>
+        <TachArc uid={uid} litCount={litCount} isRevLimiter={isRevLimiter} />
 
         {/* Centered Gear Indicator + Large Italic Speedometer inside the Arc */}
         <div className="absolute inset-x-0 bottom-[6%] flex flex-col items-center justify-end leading-none">
@@ -233,16 +269,25 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
           </div>
 
           {/* Large Digital Speed Readout (000 KM/H) */}
-          <div className="mt-0.5 flex items-baseline gap-1">
+          <div className="relative mt-0.5 flex items-baseline gap-1">
+            {isBlazing && (
+              <span
+                className="tach-200-chip pointer-events-none absolute -top-2.5 right-full mr-1 font-display text-[10px] font-bold italic tracking-[0.08em] text-cyan-200"
+                style={{ textShadow: '0 0 12px rgba(34, 211, 238, 0.95), 0 1px 4px rgba(0, 0, 0, 0.9)' }}
+              >
+                200+
+              </span>
+            )}
             <span
               className={`${
                 compact ? 'text-[34px]' : 'text-[44px] sm:text-[48px]'
-              } font-display font-extrabold italic leading-[0.88] tracking-[-0.02em]`}
+              } font-display font-extrabold italic leading-[0.88] tracking-[-0.02em]${speedShakeClass}`}
               style={{
                 fontVariantNumeric: 'tabular-nums',
-                textShadow: isRevLimiter
-                  ? '0 0 16px rgba(239, 68, 68, 0.48), 0 2px 10px rgba(0, 0, 0, 0.92)'
-                  : '0 0 14px rgba(103, 232, 249, 0.36), 0 2px 10px rgba(0, 0, 0, 0.92)',
+                textShadow: speedShadow,
+                transform: `scale(${speedScale.toFixed(3)})`,
+                transformOrigin: '50% 78%',
+                display: 'inline-block',
               }}
             >
               {speedDigits.map((digit, idx) => (
@@ -336,4 +381,3 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
     </div>
   );
 });
-

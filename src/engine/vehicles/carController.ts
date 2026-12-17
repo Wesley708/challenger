@@ -130,6 +130,23 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.05,
         rearDownforceCoeff: 0.12,
       };
+    case 'urus':
+      return {
+        drivetrain: 'awd',
+        frontWeight: 0.54,
+        centerHeight: 0.54,
+        suspensionRestLength: 0.45,
+        suspensionForce: 46000,
+        suspensionDamping: 0.21,
+        frontAntiRollForce: 14500,
+        rearAntiRollForce: 12500,
+        frontSideGrip: 1.06,
+        rearSideGrip: 1.04,
+        frontArea: 2.62,
+        dragCoefficient: 0.34,
+        frontDownforceCoeff: 0.05,
+        rearDownforceCoeff: 0.12,
+      };
     case 'challenger':
     default:
       return {
@@ -199,6 +216,19 @@ function wrapAngle(rad: number): number {
   return a;
 }
 
+/**
+ * Deterministic procedural asphalt micro-roughness (wavelengths ~2-4 m, sum in [-1, 1]).
+ * Used only by the visual/suspension/camera path (never by grip or physics ground sampling),
+ * so the car and wheels tremble subtly at speed without destabilising handling.
+ */
+function roadMicroBumpAt(wx: number, wz: number): number {
+  return (
+    Math.sin(wx * 2.31 + wz * 1.17 + 0.7) * 0.44 +
+    Math.sin(wx * -1.67 + wz * 2.53 + 2.1) * 0.33 +
+    Math.sin(wx * 3.85 - wz * 3.31 + 4.2) * 0.23
+  );
+}
+
 export interface ChallengerControllerOptions {
   enableHeadlightSpots?: boolean;
   initialX?: number;
@@ -244,6 +274,12 @@ export class ChallengerMechanicsController {
   private curbBlend = 0;
   private offRoadBlend = 0;
   public wheelspinSlip = 0;
+  /** Per-axle tire work (0..1) used for wheel visuals, smoke, skid marks and tire audio. */
+  public wheelSlipFront = 0;
+  public wheelSlipRear = 0;
+  public brakeLock = 0;
+  /** Signed visual wheel angular velocity (rad/s) after lock/spin/ABS treatment. */
+  public readonly wheelVisualOmega: [number, number, number, number] = [0, 0, 0, 0];
   public nitro = 0.35;
   public nitroActive = false;
   public get nitroCharge(): number {
@@ -481,10 +517,10 @@ export class ChallengerMechanicsController {
     this.rig.root.dispose(false, false);
   }
 
-  public resetPosition(x = this.initialX, z = this.initialZ) {
+  public resetPosition(x = this.initialX, z = this.initialZ, yaw = 0) {
     const startY = driveSurfaceHeightAt(x, z).y;
     this.pos.set(x, startY, z);
-    this.yaw = 0;
+    this.yaw = yaw;
     this.speed = 0;
     this.latVel = 0;
     this.slipAngleRad = 0;
@@ -503,6 +539,13 @@ export class ChallengerMechanicsController {
     this.offRoadBlend = 0;
     this.wheelspinSlip = 0;
     this.slipRatio = 0;
+    this.wheelSlipFront = 0;
+    this.wheelSlipRear = 0;
+    this.brakeLock = 0;
+    this.wheelVisualOmega[0] = 0;
+    this.wheelVisualOmega[1] = 0;
+    this.wheelVisualOmega[2] = 0;
+    this.wheelVisualOmega[3] = 0;
     this.nitro = 0.35;
     this.nitroActive = false;
     this.nitroTopSpeedBoost = 0;
@@ -545,7 +588,9 @@ export class ChallengerMechanicsController {
             ? 0.004
             : this.spec.id === 'porsche_911'
               ? -0.006
-              : -0.008;
+              : this.spec.id === 'urus'
+                ? -0.004
+                : -0.008;
       const staticBodyLiftY =
         this.spec.id === 'challenger'
           ? 0.021
@@ -553,7 +598,9 @@ export class ChallengerMechanicsController {
             ? 0.0
             : this.spec.id === 'porsche_911'
               ? 0.008
-              : 0.011;
+              : this.spec.id === 'urus'
+                ? 0.010
+                : 0.011;
       this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
       this.rig.bodyShell.rotation.x = staticPitchRad;
     }
@@ -562,7 +609,7 @@ export class ChallengerMechanicsController {
     this.needsPreStepSync = true;
     this.physNode.position.set(x, startY, z);
     if (this.physNode.rotationQuaternion) {
-      this.physNode.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
+      Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.physNode.rotationQuaternion);
     }
     this.physBody.setLinearVelocity(Vector3.Zero());
     this.physBody.setAngularVelocity(Vector3.Zero());
@@ -652,6 +699,21 @@ export class ChallengerMechanicsController {
 
   public get surfaceCurb(): number {
     return this.curbBlend;
+  }
+
+  /** Visual chassis lean (rad) applied to BodyShell this frame: +pitch = nose down, +roll = top toward right. */
+  public get visualPitchRad(): number {
+    return this.pitchRad;
+  }
+
+  public get visualRollRad(): number {
+    return this.rollRad;
+  }
+
+  /** Absolute world ground height sampled under each tire patch [FL, FR, RL, RR] this frame. */
+  public getWheelGroundHeights(): [number, number, number, number] {
+    const cg = this.cachedCornerGround;
+    return [cg.gFL, cg.gFR, cg.gRL, cg.gRR];
   }
 
   public get surfaceOffRoad(): number {
@@ -1122,9 +1184,9 @@ export class ChallengerMechanicsController {
         (input.brake > this.smoothBrake ? 14.5 : 19.0) * clamp(tune.brakeForceScale, 0.7, 1.5);
       this.smoothBrake = damp(this.smoothBrake, input.brake, brakeBuildRate, safeDt);
     }
-    const absMod = 0.94 + 0.06 * Math.exp(-absSpeed / 28.0);
+    const absMod = 0.965 + 0.035 * Math.exp(-absSpeed / 28.0);
     const peakBrakeDecel =
-      (isSport ? 15.0 : isDrift ? 13.0 : 13.8) * absMod * surfaceGrip * tune.brakeForceScale;
+      (isSport ? 16.8 : isDrift ? 13.5 : 15.5) * absMod * surfaceGrip * tune.brakeForceScale;
 
     const canEngageNitro = this.nitroActive ? this.nitro > 0.001 : this.nitro > 0.15;
     const wantsNitro =
@@ -1232,12 +1294,10 @@ export class ChallengerMechanicsController {
       return 1.10 - 0.18 * (t * t);
     };
 
-    const isFwdCar = this.arcadeVehicle.config.drivetrain === 'fwd';
-    if (input.handbrake && !(isFwdCar && driveThrottle > 0.05 && this.gear > 0)) {
-      // Rear handbrake torque inside ArcadeRaycastVehicle handles rear lockup; keep service brake 0 so fronts stay free to steer
-      brakeDecel = 0;
-    } else if (isManual) {
-      if (input.brake > 0.02 || (this.smoothBrake > 0.02 && driveThrottle <= 0.02)) {
+    // Handbrake locks the rear axle (handled inside ArcadeRaycastVehicle); the service brake is
+    // suppressed, but engine torque stays available so throttle + handbrake can hold a drift.
+    if (isManual) {
+      if (!input.handbrake && (input.brake > 0.02 || (this.smoothBrake > 0.02 && driveThrottle <= 0.02))) {
         brakeDecel = peakBrakeDecel * this.smoothBrake;
       } else if (this.gear === 0) {
         engineAccel = 0;
@@ -1274,7 +1334,7 @@ export class ChallengerMechanicsController {
           engineAccel = this.speed > 0.5 ? -(numGears - gearIdx) * 0.24 : 0;
         }
       }
-    } else if (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && driveThrottle <= 0.02)) {
+    } else if (!input.handbrake && (input.brake > 0.02 || (this.smoothBrake > 0.02 && this.speed > 0.45 && driveThrottle <= 0.02))) {
       if (this.gear !== -1 && this.speed > 0.45) {
         brakeDecel = peakBrakeDecel * this.smoothBrake;
         let targetBrakeGear = numGears;
@@ -1372,13 +1432,14 @@ export class ChallengerMechanicsController {
     const rearHalfTrack = this.spec.rearHalfTrack;
     const latSpec = this.spec.peakLatAccel;
     const modePeakLatAccel = isDrift ? latSpec.drift : isSport ? latSpec.sport : latSpec.normal;
-    const idealMaxLat = modePeakLatAccel * tune.lateralGripScale * 1.45;
+    const idealMaxLat = modePeakLatAccel * tune.lateralGripScale * 1.15;
     const highSpeedLockCap =
       absSpeed > 6.0 && this.speed >= -0.5
         ? Math.atan2(wheelbase * idealMaxLat, absSpeed * absSpeed) +
-          (isDrift ? 0.24 : isSport ? 0.16 : 0.14) +
+          (isDrift ? 0.26 : isSport ? 0.12 : 0.11) +
           absSlip * (0.90 + counterBlend * 0.20) +
-          brakeTurnAuthority * 0.12
+          brakeTurnAuthority * 0.12 +
+          (input.handbrake ? 0.12 : 0)
         : maxSteerRad;
     const effectiveSteerCap = clamp(
       highSpeedLockCap * clamp(tune.highSpeedSteerAuthority, 0.55, 1.4),
@@ -1427,10 +1488,10 @@ export class ChallengerMechanicsController {
 
     const stabilityControl = this.isNpcController ? 1.35 : clamp(tune.stabilityControl, 0, 1.5);
     const maxDriftAngleRad =
-      (this.isNpcController ? 12.0 : isDrift ? 36.0 : isSport ? 19.0 : 11.5) *
+      (this.isNpcController ? 12.0 : isDrift ? 42.0 : isSport ? 24.0 : 18.0) *
         tune.maxDriftAngleScale *
         DEG2RAD +
-      (input.handbrake ? 12.0 * clamp(tune.maxDriftAngleScale, 0.7, 1.5) * DEG2RAD : 0);
+      (input.handbrake ? 16.0 * clamp(tune.maxDriftAngleScale, 0.7, 1.5) * DEG2RAD : 0);
 
     const arcadeRes = this.arcadeVehicle.step({
       dt: safeDt,
@@ -1494,6 +1555,50 @@ export class ChallengerMechanicsController {
       this.slipRatio,
       Math.max(arcadeRes.slipRatio, arcadeRes.wheelspinSlip, handbrakeSlip, burnoutSlip),
       12.0,
+      safeDt,
+    );
+
+    // Per-axle tire slip: lateral slip angle (understeer front / oversteer rear),
+    // longitudinal brake lock / ABS (front & rear) and driven wheel spin.
+    const frontSlipAngle = Math.abs(arcadeRes.slipAngleFront);
+    const rearSlipAngle = Math.abs(arcadeRes.slipAngleRear);
+    const frontCornerSlip = smoothstep(0.055, 0.22, frontSlipAngle);
+    const rearCornerSlip = smoothstep(0.055, 0.20, rearSlipAngle);
+    const brakeLockRaw =
+      input.brake > 0.5 && nextAbsSpeed > 1.0
+        ? clamp((input.brake - 0.45) / 0.35, 0, 1) *
+          Math.max(arcadeRes.brakeLock, 0.35 + 0.65 * smoothstep(0.55, 0.95, input.brake))
+        : 0;
+    const handbrakeLock =
+      input.handbrake && nextAbsSpeed > 0.8 && burnoutSlip < 0.1 ? 0.92 : 0;
+    const wheelspin = clamp(
+      Math.max(arcadeRes.wheelspinSlip, burnoutSlip),
+      0,
+      1,
+    );
+    const driveFront = this.arcadeVehicle.config.drivetrain !== 'rwd';
+    const driveRear = this.arcadeVehicle.config.drivetrain !== 'fwd';
+    const frontTargetSlip = clamp(
+      Math.max(frontCornerSlip, brakeLockRaw * 0.85, driveFront ? wheelspin * 0.85 : 0),
+      0,
+      1,
+    );
+    const rearTargetSlip = clamp(
+      Math.max(
+        rearCornerSlip,
+        brakeLockRaw * 0.85,
+        handbrakeLock,
+        driveRear ? wheelspin : 0,
+      ),
+      0,
+      1,
+    );
+    this.wheelSlipFront = damp(this.wheelSlipFront, frontTargetSlip, 18.0, safeDt);
+    this.wheelSlipRear = damp(this.wheelSlipRear, rearTargetSlip, 18.0, safeDt);
+    this.brakeLock = damp(
+      this.brakeLock,
+      clamp(Math.max(brakeLockRaw, arcadeRes.brakeLock * (input.brake > 0.5 ? 1 : 0)), 0, 1),
+      20.0,
       safeDt,
     );
 
@@ -1600,13 +1705,57 @@ export class ChallengerMechanicsController {
       effectiveThrottle > 0.25 &&
       absSpeed < 1.5;
 
-    this.wheelAngleFront += solvedFrontOmega * safeDt;
-    this.wheelAngleRear += (isBurnout ? 22.0 : solvedRearOmega) * safeDt;
+    // Faithful visual wheel rotation: road speed / radius, with visible lock under handbrake / hard
+    // braking (ABS-stuttered at speed) and wheelspin on launch/burnout.
+    const visFrontRadius = Math.max(0.15, this.spec.frontRadius);
+    const visRearRadius = Math.max(0.15, this.spec.rearRadius);
+    let frontOmegaVis = this.speed / visFrontRadius;
+    let rearOmegaVis = this.speed / visRearRadius;
+    const driveType = this.arcadeVehicle.config.drivetrain;
+    const spinDir = this.speed >= -0.2 ? 1 : -1;
+    const brakeVis = input.brake > 0.5 && absSpeed > 1.0;
+    if (brakeVis) {
+      const lockBase = clamp((input.brake - 0.45) / 0.35, 0, 1);
+      // ABS pulsation (~10 Hz) keeps wheels stuttering at speed instead of fully flat-spotting
+      const absPulse = absSpeed > 4.0 ? 0.42 + 0.58 * Math.abs(Math.sin(this.elapsed * 62.0)) : 1.0;
+      const lockAmt = clamp(lockBase * (absSpeed > 4.0 ? 0.86 : 0.97) * absPulse, 0, 1);
+      frontOmegaVis *= 1 - lockAmt;
+      rearOmegaVis *= 1 - lockAmt * 0.96;
+    }
+    const handbrakeLockVis = input.handbrake && !isBurnout && absSpeed > 0.5;
+    if (handbrakeLockVis) {
+      rearOmegaVis = 0;
+    }
+    const wheelSpinAmt = clamp(Math.max(this.wheelspinSlip, this.slipRatio * 0.6), 0, 1);
+    if (effectiveThrottle > 0.1 && this.gear >= 1 && wheelSpinAmt > 0.02) {
+      const spinGain = (absSpeed < 14 ? 1.25 : 0.55) * effectiveThrottle * wheelSpinAmt;
+      const spinRadps = 34.0 * spinGain;
+      if (driveType !== 'fwd') {
+        rearOmegaVis = spinDir * (Math.max(0, rearOmegaVis * spinDir) + spinRadps);
+      }
+      if (driveType !== 'rwd') {
+        frontOmegaVis = spinDir * (Math.max(0, frontOmegaVis * spinDir) + spinRadps * (driveType === 'awd' ? 0.55 : 1.0));
+      }
+    }
+    if (isBurnout && driveType !== 'fwd') {
+      rearOmegaVis = spinDir * Math.max(18.0, 30.0 * Math.max(0.35, wheelSpinAmt));
+    }
+    if (!Number.isFinite(frontOmegaVis)) frontOmegaVis = 0;
+    if (!Number.isFinite(rearOmegaVis)) rearOmegaVis = 0;
+    this.wheelVisualOmega[0] = frontOmegaVis;
+    this.wheelVisualOmega[1] = frontOmegaVis;
+    this.wheelVisualOmega[2] = rearOmegaVis;
+    this.wheelVisualOmega[3] = rearOmegaVis;
+
+    this.wheelAngleFront += frontOmegaVis * safeDt;
+    this.wheelAngleRear += rearOmegaVis * safeDt;
 
     if (this.rig.wheelFL) this.rig.wheelFL.rotation.x = this.wheelAngleFront;
     if (this.rig.wheelFR) this.rig.wheelFR.rotation.x = this.wheelAngleFront;
     if (this.rig.wheelRL) this.rig.wheelRL.rotation.x = this.wheelAngleRear;
     if (this.rig.wheelRR) this.rig.wheelRR.rotation.x = this.wheelAngleRear;
+    void solvedFrontOmega;
+    void solvedRearOmega;
 
     let targetRpm = 840;
     if (
@@ -1711,21 +1860,21 @@ export class ChallengerMechanicsController {
       this.offRoadBlend > 0.1 && absSpeed > 3.0
         ? Math.sin(this.elapsed * (22 + absSpeed * 1.1)) * 0.011 * this.offRoadBlend * offRoadDampAbsorb
         : 0;
-    const maxPitchDown = -0.052 * Math.max(1.0, bodyLeanScale);
-    const maxPitchUp = 0.056 * Math.max(1.0, bodyLeanScale);
-    const maxRollClamp = 0.048 * Math.max(1.0, bodyLeanScale);
+    const maxPitchSquat = -0.052 * Math.max(1.0, bodyLeanScale);
+    const maxPitchDive = 0.060 * Math.max(1.0, bodyLeanScale);
+    const maxRollClamp = 0.062 * Math.max(1.0, bodyLeanScale);
     const targetPitch = clamp(
       this.arcadeVehicle.pitchRad + this.impactPitchJolt + grassFlutter * 0.9,
-      maxPitchDown,
-      maxPitchUp,
+      maxPitchSquat,
+      maxPitchDive,
     );
     const targetRoll = clamp(
       this.arcadeVehicle.rollRad + this.impactRollJolt + curbFlutter * 0.9,
       -maxRollClamp,
       maxRollClamp,
     );
-    this.pitchRad = damp(this.pitchRad, targetPitch, 22.0 * suspDampScale, safeDt);
-    this.rollRad = damp(this.rollRad, targetRoll, 22.0 * suspDampScale, safeDt);
+    this.pitchRad = damp(this.pitchRad, targetPitch, 18.0 * suspDampScale, safeDt);
+    this.rollRad = damp(this.rollRad, targetRoll, 18.0 * suspDampScale, safeDt);
 
     // Dynamic negative camber (-0.04 rad) on outside wheels proportional to lateral acceleration
     const latAccel = absSpeed > 0.15 ? this.speed * this.yawRate : 0;
@@ -1738,12 +1887,55 @@ export class ChallengerMechanicsController {
     const cornerPlaneFront = -this.slopePitchRad * (wheelbase * 0.5);
     const cornerPlaneLeftF = this.slopeRollRad * frontHalfTrack;
     const cornerPlaneLeftR = this.slopeRollRad * rearHalfTrack;
-    const minWheelDrop = -0.10 * travelScale;
-    const maxWheelLift = 0.12 * travelScale;
+    const minWheelDrop = -0.21 * travelScale;
+    const maxWheelLift = 0.22 * travelScale;
     const dFL = clamp(gFL - (this.heaveY + cornerPlaneFront + cornerPlaneLeftF), minWheelDrop, maxWheelLift);
     const dFR = clamp(gFR - (this.heaveY + cornerPlaneFront - cornerPlaneLeftF), minWheelDrop, maxWheelLift);
     const dRL = clamp(gRL - (this.heaveY - cornerPlaneFront + cornerPlaneLeftR), minWheelDrop, maxWheelLift);
     const dRR = clamp(gRR - (this.heaveY - cornerPlaneFront - cornerPlaneLeftR), minWheelDrop, maxWheelLift);
+
+    // Visual-only asphalt micro-roughness: wheels track deterministic 3-6 mm ripples at speed,
+    // and the body inherits a filtered fraction of it (suspension works without touching physics).
+    const microGate = smoothstep(0.8, 14.0, absSpeed);
+    const microAmp = microGate * 0.0055 * (0.35 + 0.65 * clamp(absSpeed / 30, 0, 1));
+    const mFL =
+      roadMicroBumpAt(
+        this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY,
+        this.pos.z - frontHalfTrack * sinY + this.spec.frontTireZ * cosY,
+      ) * microAmp;
+    const mFR =
+      roadMicroBumpAt(
+        this.pos.x - frontHalfTrack * cosY + this.spec.frontTireZ * sinY,
+        this.pos.z + frontHalfTrack * sinY + this.spec.frontTireZ * cosY,
+      ) * microAmp;
+    const mRL =
+      roadMicroBumpAt(
+        this.pos.x + rearHalfTrack * cosY + this.spec.rearTireZ * sinY,
+        this.pos.z - rearHalfTrack * sinY + this.spec.rearTireZ * cosY,
+      ) * microAmp;
+    const mRR =
+      roadMicroBumpAt(
+        this.pos.x - rearHalfTrack * cosY + this.spec.rearTireZ * sinY,
+        this.pos.z + rearHalfTrack * sinY + this.spec.rearTireZ * cosY,
+      ) * microAmp;
+    const microMean = (mFL + mFR + mRL + mRR) * 0.25;
+    const microFront = (mFL + mFR) * 0.5;
+    const microRear = (mRL + mRR) * 0.5;
+    const microLeft = (mFL + mRL) * 0.5;
+    const microRight = (mFR + mRR) * 0.5;
+    const bodyMicroHeave = microMean * 0.5;
+    const bodyMicroPitch = (-(microFront - microRear) / Math.max(0.5, wheelbase)) * 0.65;
+    const bodyMicroRoll = ((microLeft - microRight) / Math.max(0.5, trackWidth)) * 0.65;
+
+    // Front wheels visually follow local ground undulation (pitch + cross-slope) on top of steering.
+    if (this.rig.steerFL) {
+      this.rig.steerFL.rotation.x = clamp(-dFL * 0.85, -0.20, 0.20);
+      this.rig.steerFL.rotation.z = clamp((gFL - gFR) / Math.max(0.5, trackWidth), -0.22, 0.22);
+    }
+    if (this.rig.steerFR) {
+      this.rig.steerFR.rotation.x = clamp(-dFR * 0.85, -0.20, 0.20);
+      this.rig.steerFR.rotation.z = clamp((gFL - gFR) / Math.max(0.5, trackWidth), -0.22, 0.22);
+    }
 
     const ribFreq = 34 + absSpeed * 1.6;
     const ribFL = cg.cFL > 0.12 && absSpeed > 2.5 ? Math.sin(this.elapsed * ribFreq) * 0.0045 * cg.cFL * offRoadDampAbsorb : 0;
@@ -1758,10 +1950,10 @@ export class ChallengerMechanicsController {
     const camberLiftRL = this.spec.rearHalfTireW * Math.sin(Math.abs(camberRL)) + rollFlexLeft;
     const camberLiftRR = this.spec.rearHalfTireW * Math.sin(Math.abs(camberRR)) + rollFlexRight;
 
-    const tFL = dFL + ribFL + camberLiftFL;
-    const tFR = dFR + ribFR + camberLiftFR;
-    const tRL = dRL + ribRL + camberLiftRL + grassFlutter * 0.28;
-    const tRR = dRR + ribRR + camberLiftRR - grassFlutter * 0.28;
+    const tFL = dFL + ribFL + camberLiftFL + mFL;
+    const tFR = dFR + ribFR + camberLiftFR + mFR;
+    const tRL = dRL + ribRL + camberLiftRL + grassFlutter * 0.28 + mRL;
+    const tRR = dRR + ribRR + camberLiftRR - grassFlutter * 0.28 + mRR;
 
     if (this.rig.suspFL) {
       this.rig.suspFL.position.y = this.rig.baseHeights.suspFL + tFL;
@@ -1787,7 +1979,9 @@ export class ChallengerMechanicsController {
           ? 0.004
           : this.spec.id === 'porsche_911'
             ? -0.006
-            : -0.008;
+            : this.spec.id === 'urus'
+              ? -0.004
+              : -0.008;
     const staticBodyLiftY =
       this.spec.id === 'challenger'
         ? 0.021
@@ -1795,14 +1989,16 @@ export class ChallengerMechanicsController {
           ? 0.0
           : this.spec.id === 'porsche_911'
             ? 0.008
-            : 0.011;
+            : this.spec.id === 'urus'
+              ? 0.010
+              : 0.011;
     const bodyHeave =
       clamp(this.heaveOffset * 0.45, -0.014, 0.016) -
       clamp(Math.abs(this.pitchRad) * 0.05 + Math.abs(this.rollRad) * 0.07, 0, 0.013);
     if (this.rig.bodyShell) {
-      this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY + bodyHeave;
-      this.rig.bodyShell.rotation.x = this.pitchRad + staticPitchRad;
-      this.rig.bodyShell.rotation.z = this.rollRad;
+      this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY + bodyHeave + bodyMicroHeave;
+      this.rig.bodyShell.rotation.x = this.pitchRad + staticPitchRad + bodyMicroPitch;
+      this.rig.bodyShell.rotation.z = this.rollRad + bodyMicroRoll;
     }
 
     const bodyCornerFront = -this.pitchRad * (wheelbase * 0.5) + bodyHeave;
