@@ -83,18 +83,37 @@ import {
   mergeStaticGroup,
 } from './worldMeshUtils';
 import {
+  createAsphaltNormalTexture,
   createCheckeredLineTexture,
   createChevronTexture,
   createCircuitSponsorStripTexture,
   createDistanceBoardTexture,
   createLowPolyAsphaltTexture,
   createPalmFrondTexture,
+  createPbrAlpineSnowNormalTexture,
+  createPbrAlpineSnowTexture,
+  createPbrBarkTexture,
+  createPbrBrushedMetalNormalTexture,
+  createPbrBrushedMetalTexture,
+  createPbrConcreteNormalTexture,
+  createPbrConcreteTexture,
+  createPbrCurbNormalTexture,
+  createPbrDesertSandNormalTexture,
+  createPbrDesertSandTexture,
+  createPbrFrozenIceNormalTexture,
+  createPbrFrozenIceTexture,
+  createPbrGrassNormalTexture,
+  createPbrGrassTexture,
+  createPbrGravelNormalTexture,
+  createPbrGravelTexture,
+  createPbrRubberTireNormalTexture,
+  createPbrWaterNormalTexture,
+  createPbrWaterTexture,
+  createPbrWoodPlanksTexture,
   createPineBarkTextures,
   createPlazaTexture,
   createSignTexture,
   createSkidMarkTexture,
-  createWaterBumpTexture,
-  createWaterTexture,
   drawStartBannerPanel,
   drawStartChronoPanel,
   drawTimingScoreboard,
@@ -142,8 +161,8 @@ export interface StartGantryLightsController {
 }
 
 export interface WorldBuildResult {
-  waterTex: DynamicTexture;
-  waterBumpTex: DynamicTexture;
+  waterTex: Texture;
+  waterBumpTex: Texture;
   skyMat: ShaderMaterial | null;
   hazeMats: ShaderMaterial[];
   skyAtmosphere: SkyAtmosphereController;
@@ -307,7 +326,7 @@ export function buildDrivingWorld(
     if (px > -34.5 - structMargin && px < 33.0 + structMargin && pz > -36.0 - structMargin && pz < 40.5 + structMargin) {
       return true;
     }
-    // Hemi 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
+    // Rota 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
     if (px > -30.5 - structMargin && px < -13.5 + structMargin && pz > -87.5 - structMargin && pz < -68.5 + structMargin) {
       return true;
     }
@@ -517,14 +536,25 @@ export function buildDrivingWorld(
   };
 
   const grassTerrainTexture = isDesert
-    ? createDesertTerrainTexture(scene, maxAniso)
+    ? createPbrDesertSandTexture(scene, maxAniso)
     : isAlpine
-      ? createAlpineTerrainTexture(scene, maxAniso)
-      : createGrassTerrainTexture();
+      ? createPbrAlpineSnowTexture(scene, maxAniso)
+      : createPbrGrassTexture(scene, maxAniso);
+  const terrainNormalTexture = isDesert
+    ? createPbrDesertSandNormalTexture(scene, maxAniso)
+    : isAlpine
+      ? createPbrAlpineSnowNormalTexture(scene, maxAniso)
+      : createPbrGrassNormalTexture(scene, maxAniso);
+  void createGrassTerrainTexture;
+  void createDesertTerrainTexture;
+  void createAlpineTerrainTexture;
   const terrainMat = new PBRMaterial('terrainMat', scene);
   terrainMat.wireframe = false;
   terrainMat.albedoColor = Color3.White();
   terrainMat.albedoTexture = grassTerrainTexture;
+  terrainMat.bumpTexture = terrainNormalTexture;
+  terrainMat.invertNormalMapX = false;
+  terrainMat.invertNormalMapY = false;
   terrainMat.roughness = 0.95;
   terrainMat.metallic = 0.0;
   terrainMat.environmentIntensity = 0.4;
@@ -1005,8 +1035,8 @@ export function buildDrivingWorld(
   //    coast: the coastal bay channel under the arch bridge — desert: the infield oasis lake
   const alpineIceTextures = isAlpine ? createFrozenLakeTextures(scene, maxAniso) : null;
   const alpineDummyWater = isAlpine ? createDummyAlpineWaterTextures(scene) : null;
-  const waterTex = alpineDummyWater ? alpineDummyWater.waterTex : createWaterTexture(scene, maxAniso);
-  const waterBumpTex = alpineDummyWater ? alpineDummyWater.waterBumpTex : createWaterBumpTexture(scene, maxAniso);
+  const waterTex: Texture = alpineDummyWater ? alpineDummyWater.waterTex : createPbrWaterTexture(scene, maxAniso);
+  const waterBumpTex: Texture = alpineDummyWater ? alpineDummyWater.waterBumpTex : createPbrWaterNormalTexture(scene, maxAniso);
   const waterCols = isAlpine ? (isMobile ? 14 : 20) : isDesert ? (isMobile ? 17 : 26) : isMobile ? 28 : 42;
   const waterRows = isAlpine ? (isMobile ? 10 : 14) : isDesert ? (isMobile ? 12 : 17) : isMobile ? 18 : 26;
   const waterW = isDesert || isAlpine ? waterArea.width : 380;
@@ -1069,13 +1099,15 @@ export function buildDrivingWorld(
   );
   const waterMat = new PBRMaterial('waterMat', scene);
   waterMat.wireframe = false;
-  waterMat.albedoTexture = alpineIceTextures ? alpineIceTextures.albedo : waterTex;
-  waterMat.bumpTexture = alpineIceTextures ? alpineIceTextures.bump : waterBumpTex;
-  waterMat.bumpTexture.level = isAlpine ? 0.35 : 0.72;
-  waterMat.albedoColor = Color3.FromHexString(isAlpine ? '#ffffff' : isDesert ? '#6ea894' : '#95b9c7');
-  waterMat.roughness = isAlpine ? 0.2 : 0.24;
-  waterMat.metallic = isAlpine ? 0.08 : 0.12;
-  waterMat.specularIntensity = isAlpine ? 0.9 : 0.75;
+  waterMat.albedoTexture = alpineIceTextures ? createPbrFrozenIceTexture(scene, maxAniso) : waterTex;
+  waterMat.bumpTexture = alpineIceTextures ? createPbrFrozenIceNormalTexture(scene, maxAniso) : waterBumpTex;
+  waterMat.bumpTexture.level = isAlpine ? 0.42 : 0.55;
+  waterMat.invertNormalMapX = false;
+  waterMat.invertNormalMapY = false;
+  waterMat.albedoColor = Color3.FromHexString(isAlpine ? '#e8f5ff' : isDesert ? '#6ea894' : '#b8e0f2');
+  waterMat.roughness = isAlpine ? 0.16 : 0.18;
+  waterMat.metallic = isAlpine ? 0.08 : 0.10;
+  waterMat.specularIntensity = isAlpine ? 0.92 : 0.80;
   waterMat.environmentIntensity = isAlpine ? 0.6 : 0.45;
   if (isAlpine) {
     // glossy wind-polished ice: thin clear-coat sheen instead of animated water
@@ -1299,11 +1331,14 @@ export function buildDrivingWorld(
   const roadMat = new PBRMaterial('roadMat', scene);
   roadMat.wireframe = false;
   roadMat.albedoTexture = createLowPolyAsphaltTexture(scene, maxAniso, isMobile || isSoftwareGl);
+  roadMat.bumpTexture = createAsphaltNormalTexture(scene, maxAniso);
+  roadMat.invertNormalMapX = false;
+  roadMat.invertNormalMapY = false;
   roadMat.albedoColor = Color3.White();
-  roadMat.roughness = 0.84;
+  roadMat.roughness = 0.78;
   roadMat.metallic = 0.0;
-  roadMat.environmentIntensity = 0.50;
-  roadMat.specularIntensity = 0.28;
+  roadMat.environmentIntensity = 0.56;
+  roadMat.specularIntensity = 0.34;
   roadMat.enableSpecularAntiAliasing = true;
   roadMat.clearCoat.isEnabled = false;
   roadMat.maxSimultaneousLights = 4;
@@ -1646,13 +1681,19 @@ export function buildDrivingWorld(
     }
   }
 
+  const sharedCurbNormal = createPbrCurbNormalTexture(scene, maxAniso);
   const buildCurbMesh = (name: string, bucket: CurbMeshBucket, hex: string) => {
     if (bucket.indices.length === 0) return;
     const mesh = new Mesh(name, scene);
     mesh.parent = worldRoot;
+    const curbUvs: number[] = [];
+    for (let i = 0; i < bucket.positions.length; i += 3) {
+      curbUvs.push(bucket.positions[i] * 0.45, bucket.positions[i + 2] * 0.45);
+    }
     const vd = new VertexData();
     vd.positions = bucket.positions;
     vd.normals = bucket.normals;
+    vd.uvs = curbUvs;
     vd.indices = bucket.indices;
     vd.applyToMesh(mesh, false);
     mesh.convertToFlatShadedMesh();
@@ -1661,10 +1702,14 @@ export function buildDrivingWorld(
     const mat = new PBRMaterial(`${name}Mat`, scene);
     mat.wireframe = false;
     mat.albedoColor = Color3.FromHexString(hex);
-    mat.roughness = 0.65;
+    mat.bumpTexture = sharedCurbNormal;
+    mat.invertNormalMapX = false;
+    mat.invertNormalMapY = false;
+    mat.roughness = 0.62;
     mat.metallic = 0.0;
-    mat.environmentIntensity = 0.4;
+    mat.environmentIntensity = 0.42;
     mat.backFaceCulling = false;
+    mat.maxSimultaneousLights = 6;
     mesh.material = mat;
     mesh.receiveShadows = true;
   };
@@ -1692,10 +1737,15 @@ export function buildDrivingWorld(
   const gravelMat = new PBRMaterial('gravelMat', scene);
   gravelMat.wireframe = false;
   gravelMat.albedoColor = Color3.White();
-  gravelMat.albedoTexture = grassTerrainTexture;
-  gravelMat.roughness = 0.95;
+  gravelMat.albedoTexture =
+    !isDesert && !isAlpine ? createPbrGravelTexture(scene, maxAniso) : grassTerrainTexture;
+  gravelMat.bumpTexture =
+    !isDesert && !isAlpine ? createPbrGravelNormalTexture(scene, maxAniso) : terrainNormalTexture;
+  gravelMat.invertNormalMapX = false;
+  gravelMat.invertNormalMapY = false;
+  gravelMat.roughness = 0.94;
   gravelMat.metallic = 0.0;
-  gravelMat.environmentIntensity = 0.4;
+  gravelMat.environmentIntensity = 0.42;
   gravelMat.backFaceCulling = true;
   gravelMat.zOffset = -1;
   gravelMat.maxSimultaneousLights = 4;
@@ -1719,6 +1769,9 @@ export function buildDrivingWorld(
   const vergeMat = new PBRMaterial('vergeMat', scene);
   vergeMat.albedoColor = Color3.White();
   vergeMat.albedoTexture = grassTerrainTexture;
+  vergeMat.bumpTexture = terrainNormalTexture;
+  vergeMat.invertNormalMapX = false;
+  vergeMat.invertNormalMapY = false;
   vergeMat.roughness = 0.95;
   vergeMat.metallic = 0.0;
   vergeMat.environmentIntensity = 0.4;
@@ -1729,15 +1782,26 @@ export function buildDrivingWorld(
   vergeMesh.receiveShadows = true;
 
   // Shared high-detail architectural materials
+  const sharedMetalAlbedo = createPbrBrushedMetalTexture(scene, maxAniso);
+  const sharedMetalNormal = createPbrBrushedMetalNormalTexture(scene, maxAniso);
+
   const concreteMat = new PBRMaterial('concreteMat', scene);
-  concreteMat.albedoColor = Color3.FromHexString(isAlpine ? '#586780' : '#4b5563');
-  concreteMat.roughness = 0.78;
-  concreteMat.metallic = 0.12;
+  concreteMat.albedoColor = Color3.FromHexString(isAlpine ? '#8d9cb5' : '#9aa3b0');
+  concreteMat.albedoTexture = createPbrConcreteTexture(scene, maxAniso);
+  concreteMat.bumpTexture = createPbrConcreteNormalTexture(scene, maxAniso);
+  concreteMat.invertNormalMapX = false;
+  concreteMat.invertNormalMapY = false;
+  concreteMat.roughness = 0.80;
+  concreteMat.metallic = 0.08;
 
   const steelMat = new PBRMaterial('steelMat', scene);
-  steelMat.albedoColor = Color3.FromHexString('#2a3140');
-  steelMat.roughness = 0.38;
-  steelMat.metallic = 0.78;
+  steelMat.albedoColor = Color3.FromHexString('#485368');
+  steelMat.albedoTexture = sharedMetalAlbedo;
+  steelMat.bumpTexture = sharedMetalNormal;
+  steelMat.invertNormalMapX = false;
+  steelMat.invertNormalMapY = false;
+  steelMat.roughness = 0.36;
+  steelMat.metallic = 0.82;
 
   const yellowSafetyMat = new PBRMaterial('yellowSafetyMat', scene);
   yellowSafetyMat.albedoColor = Color3.FromHexString('#eab308');
@@ -1757,9 +1821,13 @@ export function buildDrivingWorld(
   redTrimMat.metallic = 0.3;
 
   const aluminumMat = new PBRMaterial('aluminumMat', scene);
-  aluminumMat.albedoColor = Color3.FromHexString('#94a3b8');
-  aluminumMat.roughness = 0.32;
-  aluminumMat.metallic = 0.76;
+  aluminumMat.albedoColor = Color3.FromHexString('#cbd5e1');
+  aluminumMat.albedoTexture = sharedMetalAlbedo;
+  aluminumMat.bumpTexture = sharedMetalNormal;
+  aluminumMat.invertNormalMapX = false;
+  aluminumMat.invertNormalMapY = false;
+  aluminumMat.roughness = 0.30;
+  aluminumMat.metallic = 0.80;
 
   const darkGlassMat = new PBRMaterial('darkGlassMat', scene);
   darkGlassMat.albedoColor = Color3.FromHexString('#0b1120');
@@ -2116,17 +2184,15 @@ export function buildDrivingWorld(
         const nearStart =
           Math.abs(trackedPlayerX) < 90 && Math.abs(trackedPlayerZ - 24) < 110;
         if (phase === 'countdown' && nearStart) {
-          startSignalLight.setEnabled(true);
-          startSignalLight.diffuse = Color3.FromHexString('#ff2a2a');
-          startSignalLight.specular = Color3.FromHexString('#ff3b3b');
+          startSignalLight.diffuse.set(1.0, 0.165, 0.165);
+          startSignalLight.specular.set(1.0, 0.23, 0.23);
           startSignalLight.intensity = 10 + litRedCount * 7.5;
         } else if (phase === 'racing' && isGreen && nearStart) {
-          startSignalLight.setEnabled(true);
-          startSignalLight.diffuse = Color3.FromHexString('#22ff66');
-          startSignalLight.specular = Color3.FromHexString('#4ade80');
+          startSignalLight.diffuse.set(0.133, 1.0, 0.4);
+          startSignalLight.specular.set(0.29, 0.87, 0.5);
           startSignalLight.intensity = 46;
         } else {
-          startSignalLight.setEnabled(false);
+          startSignalLight.intensity = 0;
         }
       }
     }
@@ -2607,7 +2673,7 @@ export function buildDrivingWorld(
         startSignalLight.parent = g;
         startSignalLight.range = 34;
         startSignalLight.intensity = 0;
-        startSignalLight.setEnabled(false);
+        startSignalLight.setEnabled(true);
       }
 
       applyStartGantryState('ready', 0, false);
@@ -3228,8 +3294,11 @@ export function buildDrivingWorld(
   tireMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.18, 0));
   const tireMat = new PBRMaterial('tireBarrierMat', scene);
   tireMat.albedoColor = Color3.White();
-  tireMat.roughness = 0.86;
-  tireMat.metallic = 0.04;
+  tireMat.bumpTexture = createPbrRubberTireNormalTexture(scene, maxAniso);
+  tireMat.invertNormalMapX = false;
+  tireMat.invertNormalMapY = false;
+  tireMat.roughness = 0.88;
+  tireMat.metallic = 0.02;
   tireMesh.material = tireMat;
 
   const tireSpots: Array<[number, number]> = [];
@@ -3253,7 +3322,7 @@ export function buildDrivingWorld(
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
 
-  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · HEMI 426 SPEED SHOP")
+  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · ROTA 426 SPEED SHOP")
   // 9. Blender CLI High-Fidelity 4-Bay Pit Garage Complex with Cool Interior LED Lights & Equipment
   const garageNode = new TransformNode('PitGarageComplex', scene);
   garageNode.parent = worldRoot;
@@ -3621,11 +3690,11 @@ export function buildDrivingWorld(
   );
   palmTrunkMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.9, 0));
   const palmTrunkMat = new PBRMaterial('palmTrunkMat', scene);
-  palmTrunkMat.albedoTexture = barkTex.albedo;
+  palmTrunkMat.albedoTexture = createPbrBarkTexture(scene, maxAniso);
   palmTrunkMat.bumpTexture = barkTex.bump;
-  palmTrunkMat.albedoColor = Color3.FromHexString('#a38b74');
-  palmTrunkMat.roughness = 0.9;
-  palmTrunkMat.metallic = 0.02;
+  palmTrunkMat.albedoColor = Color3.FromHexString('#c9b29a');
+  palmTrunkMat.roughness = 0.92;
+  palmTrunkMat.metallic = 0.0;
   palmTrunkMesh.material = palmTrunkMat;
 
   const fronds: Mesh[] = [];
@@ -4245,7 +4314,7 @@ export function buildDrivingWorld(
   applyThinInstances(bolCapMesh, bolInst, true, false);
   destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
 
-  // 15. Streamlined 1970 Art-Deco "HEMI 426 DINER" & Vintage Gas Pumps (-22, z=-78)
+  // 15. Streamlined 1970 Art-Deco "ROTA 426 DINER" & Vintage Gas Pumps (-22, z=-78)
   // Removed on alpine ("Pico Glacial"); kept on coast and desert.
   if (!isAlpine) {
   const diner = new TransformNode('DinerStop', scene);
@@ -4341,7 +4410,7 @@ export function buildDrivingWorld(
   const dinerSignTex = createSignTexture(
     scene,
     'dinerSignTex',
-    'HEMI 426 DINER',
+    'ROTA 426 DINER',
     'COMBUSTÍVEL 98 OCTANAS · LANCHES 24H',
     '#991b1b',
     maxAniso,
@@ -4372,9 +4441,10 @@ export function buildDrivingWorld(
     const overlookY = groundHeightAt(240, 526);
     overlook.position.set(240, overlookY, 526);
     const woodMat = new PBRMaterial('woodMat', scene);
-    woodMat.albedoColor = Color3.FromHexString('#5c3a24');
+    woodMat.albedoColor = Color3.FromHexString('#d8bfa6');
+    woodMat.albedoTexture = createPbrWoodPlanksTexture(scene, maxAniso);
     woodMat.roughness = 0.88;
-    woodMat.metallic = 0.02;
+    woodMat.metallic = 0.0;
 
     const overlookWoodMeshes: Mesh[] = [];
     const deck = MeshBuilder.CreateBox('overlookDeck', { width: 15.0, height: 0.38, depth: 7.2 }, scene);
@@ -5188,14 +5258,15 @@ export function buildDrivingWorld(
     const nearPit = Math.abs(playerX - 20) < 75 && Math.abs(playerZ - 4) < 85;
     if (nearPit !== pitLightsEnabled) {
       pitLightsEnabled = nearPit;
+      const pitInt = nearPit ? (isMobile ? 16 : 22) : 0;
       for (let i = 0; i < pitLights.length; i++) {
-        pitLights[i].setEnabled(nearPit);
+        pitLights[i].intensity = pitInt;
       }
     }
-    if (startSignalLight && startSignalLight.isEnabled()) {
+    if (startSignalLight && startSignalLight.intensity > 0) {
       const nearStart = Math.abs(playerX) < 90 && Math.abs(playerZ - 24) < 110;
       if (!nearStart) {
-        startSignalLight.setEnabled(false);
+        startSignalLight.intensity = 0;
       }
     }
     if (shadowGenerator) {
@@ -5291,7 +5362,9 @@ export function buildDrivingWorld(
       mat.name === 'vergeMat' ||
       mat.name === 'plazaMat' ||
       mat.name === 'concreteMat' ||
-      mat.name === 'pitWallSponsorMat'
+      mat.name === 'pitWallSponsorMat' ||
+      mat.name === 'steelMat' ||
+      mat.name === 'aluminumMat'
     ) {
       const lit = mat as unknown as { maxSimultaneousLights?: number };
       if (typeof lit.maxSimultaneousLights === 'number') {

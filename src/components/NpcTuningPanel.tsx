@@ -59,7 +59,7 @@ const ENGINE_SLIDERS: NpcSliderDef[] = [
   {
     key: 'throttleLimit',
     label: 'Limite do Pedal de Acelerador',
-    hint: 'Teto do acelerador da IA. Abaixo de 85% o nitro deixa de ser acionado nas retas.',
+    hint: 'Teto do acelerador da IA nas retas e saídas de curva.',
     min: 0.35,
     max: 1.0,
     step: 0.02,

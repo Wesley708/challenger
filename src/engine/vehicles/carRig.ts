@@ -222,16 +222,17 @@ export function applyUrusStudioLook(rootNode: TransformNode): void {
     mat.enableSpecularAntiAliasing = true;
 
     if (matName.includes('carpaint_urusnero')) {
-      // Deep black base + mirror clearcoat. High env + spec gives crisp sky/lamp reflections.
-      mat.albedoColor = Color3.FromHexString('#04060a');
-      mat.metallic = 0.6;
-      mat.roughness = 0.06;
+      // Deep jet-black metallic obsidian base + mirror clearcoat.
+      mat.albedoColor = Color3.FromHexString('#0a0d12');
+      mat.metallic = 0.50;
+      mat.roughness = 0.11;
       mat.clearCoat.isEnabled = true;
       mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.025;
+      mat.clearCoat.roughness = 0.03;
+      mat.clearCoat.indexOfRefraction = 1.52;
       mat.environmentIntensity = 1.65;
-      mat.specularIntensity = 1.25;
-      mat.directIntensity = 1.25;
+      mat.specularIntensity = 1.48;
+      mat.directIntensity = 1.36;
       mat.backFaceCulling = true;
       mat.alpha = 1;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
@@ -254,50 +255,50 @@ export function applyUrusStudioLook(rootNode: TransformNode): void {
       mat.albedoColor = Color3.FromHexString('#d2d7de');
       mat.metallic = 1.0;
       mat.roughness = 0.06;
-      mat.environmentIntensity = 1.7;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.3;
+      mat.environmentIntensity = 1.85;
+      mat.specularIntensity = 1.44;
+      mat.directIntensity = 1.34;
     } else if (matName.includes('wheel_machinedlip')) {
       mat.albedoColor = Color3.FromHexString('#ccd1d8');
       mat.metallic = 1.0;
       mat.roughness = 0.07;
-      mat.environmentIntensity = 1.7;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.3;
+      mat.environmentIntensity = 1.85;
+      mat.specularIntensity = 1.44;
+      mat.directIntensity = 1.34;
     } else if (matName.includes('wheel_darkpocket')) {
-      mat.albedoColor = Color3.FromHexString('#050608');
-      mat.metallic = 0.55;
+      mat.albedoColor = Color3.FromHexString('#090b10');
+      mat.metallic = 0.65;
       mat.roughness = 0.16;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.6;
-      mat.clearCoat.roughness = 0.08;
-      mat.environmentIntensity = 1.3;
-      mat.specularIntensity = 1.3;
-      mat.directIntensity = 1.25;
-    } else if (matName.includes('exhaust_heatsteel')) {
-      mat.albedoColor = Color3.FromHexString('#5a5e66');
-      mat.metallic = 0.95;
-      mat.roughness = 0.16;
-      mat.environmentIntensity = 1.5;
+      mat.clearCoat.intensity = 0.70;
+      mat.clearCoat.roughness = 0.07;
+      mat.environmentIntensity = 1.40;
       mat.specularIntensity = 1.35;
+      mat.directIntensity = 1.28;
+    } else if (matName.includes('exhaust_heatsteel')) {
+      mat.albedoColor = Color3.FromHexString('#686e78');
+      mat.metallic = 0.96;
+      mat.roughness = 0.14;
+      mat.environmentIntensity = 1.65;
+      mat.specularIntensity = 1.40;
       mat.directIntensity = 1.35;
     } else if (matName.includes('trim_glossblack')) {
-      // Piano black trim (window surrounds, cladding, grille slats, spoiler, mirrors).
-      mat.albedoColor = Color3.FromHexString('#050608');
-      mat.metallic = 0.18;
-      mat.roughness = 0.04;
+      // Anodized piano black metallic trim (window surrounds, grille slats, spoiler, mirrors).
+      mat.albedoColor = Color3.FromHexString('#111318');
+      mat.metallic = 0.36;
+      mat.roughness = 0.13;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.02;
-      mat.environmentIntensity = 1.65;
-      mat.specularIntensity = 1.4;
-      mat.directIntensity = 1.25;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.06;
+      mat.environmentIntensity = 1.35;
+      mat.specularIntensity = 1.40;
+      mat.directIntensity = 1.28;
       mat.backFaceCulling = false;
     } else if (matName.includes('trim_darkanodized')) {
-      mat.metallic = 0.65;
-      mat.roughness = 0.32;
-      mat.environmentIntensity = 1.15;
-      mat.directIntensity = 1.25;
+      mat.metallic = 0.70;
+      mat.roughness = 0.28;
+      mat.environmentIntensity = 1.25;
+      mat.directIntensity = 1.26;
     } else if (matName.includes('tire_rubber') || matName.includes('rubber')) {
       mat.albedoColor = Color3.FromHexString('#0b0b0c');
       mat.metallic = 0;
@@ -308,31 +309,31 @@ export function applyUrusStudioLook(rootNode: TransformNode): void {
       mat.clearCoat.isEnabled = false;
     } else if (matName.includes('brake_caliperred') || matName.includes('caliper')) {
       mat.albedoColor = Color3.FromHexString('#c20f0a');
-      mat.metallic = 0.3;
-      mat.roughness = 0.22;
+      mat.metallic = 0.48;
+      mat.roughness = 0.20;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.7;
-      mat.clearCoat.roughness = 0.08;
+      mat.clearCoat.intensity = 0.80;
+      mat.clearCoat.roughness = 0.07;
       mat.environmentIntensity = 1.35;
-      mat.specularIntensity = 1.4;
-      mat.directIntensity = 1.3;
+      mat.specularIntensity = 1.40;
+      mat.directIntensity = 1.32;
     } else if (matName.includes('brake_rotorsteel') || matName.includes('rotor')) {
       mat.albedoColor = Color3.FromHexString('#8b9099');
-      mat.metallic = 0.9;
-      mat.roughness = 0.3;
-      mat.environmentIntensity = 1.3;
-      mat.specularIntensity = 1.3;
-      mat.directIntensity = 1.25;
-    } else if (matName.includes('accent_sportred') || matName.includes('accent')) {
-      mat.albedoColor = Color3.FromHexString('#a80b08');
-      mat.metallic = 0.3;
-      mat.roughness = 0.2;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.8;
-      mat.clearCoat.roughness = 0.06;
-      mat.environmentIntensity = 1.3;
+      mat.metallic = 0.92;
+      mat.roughness = 0.25;
+      mat.environmentIntensity = 1.4;
       mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.25;
+      mat.directIntensity = 1.28;
+    } else if (matName.includes('accent_sportred') || matName.includes('accent')) {
+      mat.albedoColor = Color3.FromHexString('#dc2626');
+      mat.metallic = 0.46;
+      mat.roughness = 0.19;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.065;
+      mat.environmentIntensity = 1.25;
+      mat.specularIntensity = 1.35;
+      mat.directIntensity = 1.32;
     } else if (
       matName.includes('lamp_headlight') ||
       meshName.includes('headlightlamps')
@@ -561,42 +562,48 @@ export function extractCarRig(
       mat.directIntensity = 1.62;
 
       if (mat.name.endsWith('CarPaint_PorscheSilver')) {
-        // Low-poly Porsche Silver: crisp flat-shaded facets without glossy blur
-        mat.albedoColor = Color3.FromHexString('#c4cbd6');
-        mat.metallic = 0.24;
-        mat.roughness = 0.26;
-        mat.clearCoat.isEnabled = false;
-        mat.directIntensity = 1.38;
-        mat.environmentIntensity = 0.68;
-        mat.specularIntensity = 1.24;
+        // Liquid Porsche Silver metallic with glossy automotive clearcoat
+        mat.albedoColor = Color3.FromHexString('#c8d0dc');
+        mat.metallic = 0.68;
+        mat.roughness = 0.17;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.85;
+        mat.clearCoat.roughness = 0.055;
+        mat.clearCoat.indexOfRefraction = 1.50;
+        mat.directIntensity = 1.34;
+        mat.environmentIntensity = 1.55;
+        mat.specularIntensity = 1.42;
       } else if (mat.name === 'paint') {
-        // Replace dark gunmetal/lead (metallic=1.0, baseColor ~0.09) with crisp bright Porsche Silver metallic
-        mat.albedoColor = Color3.FromHexString('#c4cbd6');
-        mat.metallic = 0.30;
-        mat.roughness = 0.26;
+        // Crisp bright Porsche Silver metallic
+        mat.albedoColor = Color3.FromHexString('#c8d0dc');
+        mat.metallic = 0.68;
+        mat.roughness = 0.17;
         mat.ambientTextureStrength = 0.45;
-        mat.clearCoat.isEnabled = false;
-        mat.directIntensity = 1.42;
-        mat.environmentIntensity = 0.78;
-        mat.specularIntensity = 1.28;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.85;
+        mat.clearCoat.roughness = 0.055;
+        mat.clearCoat.indexOfRefraction = 1.50;
+        mat.directIntensity = 1.34;
+        mat.environmentIntensity = 1.55;
+        mat.specularIntensity = 1.42;
       } else if (mat.name === 'coat') {
         // Original coat mesh blends a dark grey surface grime texture over the whole shell
         mat.albedoColor = Color3.White();
         mat.alpha = 0.04;
         mat.environmentIntensity = 1.15;
       } else if (mat.name.endsWith('Wheel_PorscheGunmetal')) {
-        mat.albedoColor = Color3.FromHexString('#1e222a');
-        mat.metallic = 0.62;
-        mat.roughness = 0.30;
-        mat.environmentIntensity = 1.18;
+        mat.albedoColor = Color3.FromHexString('#252a34');
+        mat.metallic = 0.82;
+        mat.roughness = 0.20;
+        mat.environmentIntensity = 1.40;
       } else if (mat.name.endsWith('Wheel_MachinedLip') || mat.name.endsWith('Chrome_Mirror')) {
-        mat.metallic = 0.90;
-        mat.roughness = 0.16;
-        mat.environmentIntensity = 1.35;
+        mat.metallic = 0.94;
+        mat.roughness = 0.11;
+        mat.environmentIntensity = 1.55;
       } else if (mat.name.endsWith('Brake_CaliperRed')) {
         mat.albedoColor = Color3.FromHexString('#c9140e');
-        mat.metallic = 0.28;
-        mat.roughness = 0.28;
+        mat.metallic = 0.48;
+        mat.roughness = 0.22;
       } else if (mat.name.endsWith('Trim_RedReflector')) {
         mat.albedoColor = Color3.FromHexString('#620504');
         mat.metallic = 0.14;
@@ -606,18 +613,19 @@ export function extractCarRig(
         mat.environmentIntensity = 1.10;
       } else if (mat.name === '930_rim') {
         scaleAlbedo(mat, 1.32);
-        mat.metallic = 0.78;
+        mat.metallic = 0.88;
         if (typeof mat.roughness === 'number') {
-          mat.roughness = Math.min(mat.roughness, 0.40);
+          mat.roughness = Math.min(mat.roughness, 0.24);
         }
-        mat.environmentIntensity = 1.38;
-        mat.specularIntensity = 1.4;
+        mat.environmentIntensity = 1.65;
+        mat.specularIntensity = 1.5;
       } else if (mat.name === '930_chromes') {
         scaleAlbedo(mat, 1.25);
+        mat.metallic = 0.96;
         if (typeof mat.roughness === 'number') {
-          mat.roughness = Math.min(mat.roughness, 0.35);
+          mat.roughness = Math.min(mat.roughness, 0.18);
         }
-        mat.environmentIntensity = 1.38;
+        mat.environmentIntensity = 1.75;
       } else if (mat.name === '930_plastics') {
         scaleAlbedo(mat, 1.44);
         mat.environmentIntensity = 1.04;
@@ -705,8 +713,8 @@ export function extractCarRig(
         !mat.name.includes('Underbody_InteriorFloorMat') &&
         !mat.name.includes('Interior_CockpitLiner')
       ) {
-        mat.environmentIntensity = 0.504;
-        mat.directIntensity = 1.26;
+        mat.environmentIntensity = 1.15;
+        mat.directIntensity = 1.30;
       }
     }
 
@@ -1000,11 +1008,11 @@ function registerHeadlightShaders(): void {
       varying float vCamAlign;
 
       void main(void) {
-        vec3 centerW = (world * vec4(position, 1.0)).xyz;
+        vec3 fwdW = normalize((world * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+        vec3 centerW = (world * vec4(position, 1.0)).xyz + fwdW * 0.045;
         vec3 toCam = uCamPos - centerW;
         float distToCam = length(toCam);
         vec3 dirToCam = distToCam > 0.001 ? toCam / distToCam : vec3(0.0, 0.0, 1.0);
-        vec3 fwdW = normalize((world * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
         
         // Headlights shine forward (+Z in car local space).
         // Flares should only appear when the camera is actually in front of the headlights looking back at them.
@@ -1107,6 +1115,148 @@ export function buildHeadlightFlareMesh(
   mat.setColor3('uBeamColor', new Color3(profile.coneRgb[0], profile.coneRgb[1], profile.coneRgb[2]));
   mat.setFloat('uIntensity', 0);
   mat.setVector3('uCamPos', Vector3.Zero());
+  mesh.onBeforeRenderObservable.add(() => {
+    const camPos = scene.activeCamera?.globalPosition;
+    if (camPos) {
+      mat.setVector3('uCamPos', camPos);
+    }
+  });
+
+  mesh.material = mat;
+  mesh.isVisible = false;
+  return { mesh, mat };
+}
+
+function registerHeadlightBeamShaders(): void {
+  if (Effect.ShadersStore['headlightBeamVertexShader']) return;
+
+  Effect.ShadersStore['headlightBeamVertexShader'] = `
+    precision mediump float;
+    attribute vec3 position;
+    attribute vec3 normal;
+    attribute vec2 uv;
+    uniform mat4 world;
+    uniform mat4 viewProjection;
+    varying vec3 vWorldPos;
+    varying vec3 vWorldNormal;
+    varying vec2 vUv;
+    void main(void) {
+      vec4 wp = world * vec4(position, 1.0);
+      vWorldPos = wp.xyz;
+      vWorldNormal = normalize(mat3(world) * normal);
+      vUv = uv;
+      gl_Position = viewProjection * wp;
+    }
+  `;
+
+  Effect.ShadersStore['headlightBeamFragmentShader'] = `
+    precision mediump float;
+    uniform vec3 uCamPos;
+    uniform vec3 uBeamColor;
+    uniform float uIntensity;
+    varying vec3 vWorldPos;
+    varying vec3 vWorldNormal;
+    varying vec2 vUv;
+    void main(void) {
+      vec3 viewDir = normalize(uCamPos - vWorldPos);
+      // Soft edge fade at silhouette grazing angles so the cones never show hard geometry edges
+      float fresnel = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.65);
+      // vUv.y runs 0 at headlight lens -> 1 at far end of beam
+      float nearFade = smoothstep(0.0, 0.08, vUv.y);
+      float farFade = pow(1.0 - vUv.y, 2.35);
+      float alpha = fresnel * nearFade * farFade * uIntensity;
+      gl_FragColor = vec4(uBeamColor * alpha, 1.0);
+    }
+  `;
+}
+
+export function buildHeadlightBeamMesh(
+  name: string,
+  scene: Scene,
+  headlightPos: readonly [number, number, number],
+  beamHex: string,
+): { mesh: Mesh; mat: ShaderMaterial } {
+  registerHeadlightBeamShaders();
+
+  const [hx, hy, hz] = headlightPos;
+  const beamLen = 15.0;
+  const rNear = 0.16;
+  const rFar = 1.85;
+  const radialSegs = 12;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (const sideSign of [-1, 1]) {
+    const startX = sideSign * hx;
+    const startY = hy + 0.04;
+    const startZ = hz + 0.22;
+    const dirX = sideSign * 0.010;
+    const dirY = -0.105;
+    const dirZ = 1.0;
+    const dirLen = Math.hypot(dirX, dirY, dirZ);
+    const dx = dirX / dirLen;
+    const dy = dirY / dirLen;
+    const dz = dirZ / dirLen;
+
+    const baseV = positions.length / 3;
+    for (let ring = 0; ring <= 1; ring++) {
+      const t = ring;
+      const dist = t * beamLen;
+      const radius = rNear + (rFar - rNear) * t;
+      const cx = startX + dx * dist;
+      const cy = startY + dy * dist;
+      const cz = startZ + dz * dist;
+
+      for (let s = 0; s <= radialSegs; s++) {
+        const ang = (s / radialSegs) * Math.PI * 2;
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        positions.push(cx + cosA * radius, cy + sinA * radius, cz);
+        normals.push(cosA, sinA, -0.12);
+        uvs.push(s / radialSegs, t);
+      }
+    }
+
+    const stride = radialSegs + 1;
+    for (let s = 0; s < radialSegs; s++) {
+      const a = baseV + s;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.normals = normals;
+  vd.uvs = uvs;
+  vd.indices = indices;
+  vd.applyToMesh(mesh, false);
+  mesh.receiveShadows = false;
+  mesh.isPickable = false;
+
+  const mat = new ShaderMaterial(
+    `${name}_mat`,
+    scene,
+    { vertex: 'headlightBeam', fragment: 'headlightBeam' },
+    {
+      attributes: ['position', 'normal', 'uv'],
+      uniforms: ['world', 'viewProjection', 'uCamPos', 'uBeamColor', 'uIntensity'],
+      needAlphaBlending: true,
+    },
+  );
+  mat.alphaMode = Engine.ALPHA_ADD;
+  mat.disableDepthWrite = true;
+  mat.backFaceCulling = false;
+  mat.setColor3('uBeamColor', Color3.FromHexString(beamHex));
+  mat.setFloat('uIntensity', 0);
+  mat.setVector3('uCamPos', Vector3.Zero());
+
   mesh.onBeforeRenderObservable.add(() => {
     const camPos = scene.activeCamera?.globalPosition;
     if (camPos) {

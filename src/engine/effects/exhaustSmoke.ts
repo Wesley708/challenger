@@ -29,7 +29,6 @@ export interface ExhaustVehicleSource {
   rearSlip?: number;
   frontTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
   heatBurst: number; // 0..1 (upshift / rev blip)
-  nitroActive?: boolean;
   isPlayer: boolean;
   exhaustTipOffsets?: ReadonlyArray<readonly [number, number, number]>;
   rearTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
@@ -74,7 +73,6 @@ interface FlameParticle {
   lengthScale: number;
   intensity: number;
   seed: number;
-  blueMode: number; // 0 = backfire orange+blue, 1 = continuous blue nitrous jet
 }
 
 const MAX_PUFFS_DESKTOP = 420;
@@ -241,7 +239,6 @@ function registerLowPolySmokeShaders() {
       float ageNorm = clamp(vFlameParam.x, 0.0, 1.0);
       float seed = vFlameParam.y;
       float intensity = vFlameParam.z;
-      float blueMode = clamp(vFlameParam.w, 0.0, 1.0);
 
       float lifeFade = (1.0 - smoothstep(0.12, 1.0, ageNorm));
       float tipFade = 1.0 - smoothstep(0.18, 1.0, vFlameAxial);
@@ -257,17 +254,8 @@ function registerLowPolySmokeShaders() {
       vec3 deepOrange = vec3(1.000, 0.260, 0.000);
       float orangeBlend = smoothstep(0.08, 0.42, vFlameAxial + ageNorm * 0.22);
       float tipBlend = smoothstep(0.55, 0.96, vFlameAxial);
-      vec3 backfireCol = mix(blueCore, orangeTip, orangeBlend);
-      backfireCol = mix(backfireCol, deepOrange, tipBlend * 0.45);
-
-      // Pure electric cyan-blue nitrous jet
-      vec3 nitroCore = vec3(0.76, 0.95, 1.00);
-      vec3 nitroMid = vec3(0.267, 0.667, 1.000);
-      vec3 nitroTip = vec3(0.08, 0.34, 0.98);
-      vec3 nitroCol = mix(nitroCore, nitroMid, smoothstep(0.06, 0.46, vFlameAxial));
-      nitroCol = mix(nitroCol, nitroTip, smoothstep(0.48, 0.94, vFlameAxial) * 0.82);
-
-      vec3 flameCol = mix(backfireCol, nitroCol, blueMode);
+      vec3 flameCol = mix(blueCore, orangeTip, orangeBlend);
+      flameCol = mix(flameCol, deepOrange, tipBlend * 0.45);
 
       gl_FragColor = vec4(flameCol * (1.35 + intensity * 0.62), alpha);
     }
@@ -292,7 +280,6 @@ export class VolumetricExhaustSmokeSystem {
   private flameParams: Float32Array;
 
   private tireAccumByVehicle = new Map<string, number>();
-  private nitroFlameAccumByVehicle = new Map<string, number>();
   private lastCamPos = new Vector3(0, 4, -10);
   private lastCamFwd = new Vector3(0, 0, 1);
   private hasCamPose = false;
@@ -418,7 +405,6 @@ export class VolumetricExhaustSmokeSystem {
         lengthScale: 0.6,
         intensity: 1,
         seed: Math.random(),
-        blueMode: 0,
       });
     }
     this.flameMesh.thinInstanceSetBuffer('matrix', this.flameMatrices, 16, false);
@@ -496,7 +482,6 @@ export class VolumetricExhaustSmokeSystem {
       flame.lengthScale = (0.34 + intensity * 0.40 + Math.random() * 0.26) * asymBoost;
       flame.intensity = Math.max(0.78, Math.min(1.45, intensity * (0.86 + Math.random() * 0.36)));
       flame.seed = Math.random();
-      flame.blueMode = 0.0;
       flame.pos.copyFrom(_worldPt);
       flame.dir
         .set(
@@ -526,7 +511,6 @@ export class VolumetricExhaustSmokeSystem {
         ember.lengthScale = 0.16 + Math.random() * 0.16;
         ember.intensity = Math.max(0.8, Math.min(1.38, intensity * 0.92));
         ember.seed = Math.random();
-        ember.blueMode = 0.0;
         ember.pos.set(
           _worldPt.x + _worldBack.x * 0.06,
           _worldPt.y + _worldBack.y * 0.06,
@@ -646,7 +630,7 @@ export class VolumetricExhaustSmokeSystem {
     this.hasCamPose = true;
     this.material.setVector3('uCameraPos', camPos);
 
-    // 1. Emitir partículas macias nos pneus traseiros em derrapagem/largada e chamas de Nitro nos escapes
+    // 1. Emitir partículas macias nos pneus em derrapagem/largada
     for (let v = 0; v < vehicles.length; v++) {
       const src = vehicles[v];
       const rootPos = src.root.position;
@@ -660,7 +644,6 @@ export class VolumetricExhaustSmokeSystem {
         (carDistSq > 95 * 95 || (fwdDot < -0.25 && carDistSq > 24 * 24))
       ) {
         this.tireAccumByVehicle.set(src.id, 0.5);
-        this.nitroFlameAccumByVehicle.set(src.id, 1.0);
         continue;
       }
 
@@ -674,24 +657,30 @@ export class VolumetricExhaustSmokeSystem {
       _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
       _worldRight.set(_worldFwd.z, 0, -_worldFwd.x).normalize();
 
-      const tips = src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0 ? src.exhaustTipOffsets : QUAD_TIP_OFFSETS;
       const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
 
-      // Fumaça volumétrica nos pontos de contato dos pneus que estão deslizando
-      // (traseiros em drift/travamento/patinagem; dianteiros em subesterço/frenagem forte).
+      // Fumaça volumétrica nos pontos de contato dos pneus que estão deslizando de verdade
+      // (somente com o carro em movimento; dianteiros apenas em travamento/subesterço extremo em alta velocidade).
+      const absSpd = Math.abs(src.speed);
       const wheelspin = src.wheelspinSlip ?? 0;
       const rearSlipVal = Math.max(src.rearSlip ?? src.slipRatio, wheelspin);
       const frontSlipVal = src.frontSlip ?? 0;
       const frontTires =
         src.frontTireOffsets && src.frontTireOffsets.length > 0 ? src.frontTireOffsets : null;
-      if (rearSlipVal > 0.25 || (frontTires && frontSlipVal > 0.25)) {
+      const REAR_SMOKE_THRESHOLD = 0.42;
+      const FRONT_SMOKE_THRESHOLD = 0.58;
+      const rearActive = absSpd > 2.2 && rearSlipVal > REAR_SMOKE_THRESHOLD;
+      const frontActive = Boolean(
+        frontTires && absSpd > 8.0 && frontSlipVal > FRONT_SMOKE_THRESHOLD,
+      );
+      if (rearActive || frontActive) {
         const rootMat = src.root.getWorldMatrix();
-        const rearStrength =
-          rearSlipVal > 0.25 ? Math.max(0.15, Math.min(1, (rearSlipVal - 0.25) / 0.62)) : 0;
-        const frontStrength =
-          frontTires && frontSlipVal > 0.25
-            ? Math.max(0.15, Math.min(1, (frontSlipVal - 0.25) / 0.62))
-            : 0;
+        const rearStrength = rearActive
+          ? Math.max(0.15, Math.min(1, (rearSlipVal - REAR_SMOKE_THRESHOLD) / 0.52))
+          : 0;
+        const frontStrength = frontActive
+          ? Math.max(0.12, Math.min(1, (frontSlipVal - FRONT_SMOKE_THRESHOLD) / 0.40))
+          : 0;
         const slipStrength = Math.max(rearStrength, frontStrength);
         const distScale = src.isPlayer
           ? 1.0
@@ -743,17 +732,13 @@ export class VolumetricExhaustSmokeSystem {
             slot.r = SMOKE_BASE_COLOR.r * tone;
             slot.g = SMOKE_BASE_COLOR.g * tone;
             slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha = (isFront ? 0.30 : 0.38) * (0.55 + 0.45 * strength);
+            slot.peakAlpha = (isFront ? 0.24 : 0.36) * (0.55 + 0.45 * strength);
             slot.heat = 0;
             slot.seed = Math.random();
             slot.drag = 2.1 + Math.random() * 0.5;
             slot.buoyancy = 0.28 + strength * 0.24 + Math.random() * 0.12;
 
-            const absSpd = Math.abs(src.speed);
-            const inheritSpeed =
-              absSpd < 3.0
-                ? Math.max(absSpd * 0.35, 1.4 + Math.random() * 0.5)
-                : absSpd * 0.35 + (Math.random() - 0.5) * 0.25;
+            const inheritSpeed = absSpd * 0.35 + (Math.random() - 0.5) * 0.25;
             const outwardSpeed =
               sideSign * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.30;
             slot.pos.copyFrom(_worldPt);
@@ -777,43 +762,7 @@ export class VolumetricExhaustSmokeSystem {
         }
         this.tireAccumByVehicle.set(src.id, Math.max(0, tireAcc));
       } else {
-        this.tireAccumByVehicle.set(src.id, 0.5);
-      }
-
-      // Chamas azuis contínuas nos escapamentos durante o NITRO
-      if (src.nitroActive) {
-        const prevNitroAcc = this.nitroFlameAccumByVehicle.get(src.id) ?? 1.0;
-        let nitroAcc = prevNitroAcc + dt * 42.0;
-        while (nitroAcc >= 1.0) {
-          nitroAcc -= 1.0;
-          for (let tIdx = 0; tIdx < tips.length; tIdx++) {
-            const tip = tips[tIdx];
-            const flame = this.allocFlameSlot();
-            if (!flame) break;
-
-            _localPt.set(tip[0], tip[1], tip[2]);
-            Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
-
-            flame.active = true;
-            flame.age = 0;
-            flame.life = 0.058 + Math.random() * 0.022;
-            flame.radiusScale = 0.78 + Math.random() * 0.24;
-            flame.lengthScale = 0.62 + Math.random() * 0.34;
-            flame.intensity = 1.05 + Math.random() * 0.3;
-            flame.seed = Math.random();
-            flame.blueMode = 1.0;
-            flame.pos.copyFrom(_worldPt);
-            flame.dir.copyFrom(_worldBack);
-            flame.vel.set(
-              _worldFwd.x * src.speed * 0.98 + _worldBack.x * 2.8,
-              _worldFwd.y * src.speed * 0.98 + _worldBack.y * 2.8,
-              _worldFwd.z * src.speed * 0.98 + _worldBack.z * 2.8,
-            );
-          }
-        }
-        this.nitroFlameAccumByVehicle.set(src.id, nitroAcc);
-      } else {
-        this.nitroFlameAccumByVehicle.set(src.id, 1.0);
+        this.tireAccumByVehicle.set(src.id, 0);
       }
     }
 
@@ -971,7 +920,7 @@ export class VolumetricExhaustSmokeSystem {
       this.flameParams[pIdx] = t;
       this.flameParams[pIdx + 1] = f.seed;
       this.flameParams[pIdx + 2] = f.intensity;
-      this.flameParams[pIdx + 3] = f.blueMode;
+      this.flameParams[pIdx + 3] = 0;
       flameCount++;
     }
 
@@ -994,7 +943,6 @@ export class VolumetricExhaustSmokeSystem {
       this.flamePool[i].active = false;
     }
     this.tireAccumByVehicle.clear();
-    this.nitroFlameAccumByVehicle.clear();
     this.mesh.isVisible = false;
     this.mesh.thinInstanceCount = 0;
     this.flameMesh.isVisible = false;

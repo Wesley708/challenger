@@ -555,7 +555,7 @@ export function createProceduralBajaBuggyRoot(scene: Scene, prefix: string): Tra
   const root = new TransformNode(`${prefix}BajaBuggy_Root`, scene);
 
   const mats = {
-    paint: makeMat(`${prefix}CarPaint_BajaPetrolBlue`, scene, '#2b6d8f', 0.12, 0.42, {
+    paint: makeMat(`${prefix}CarPaint_BajaPetrolBlue`, scene, '#337ea3', 0.44, 0.24, {
       backFaceCulling: false,
     }),
     cageMetal: makeMat(`${prefix}RollCage_MetallicGray`, scene, '#23272e', 0.52, 0.44),

@@ -909,13 +909,13 @@ export function upgradeChallengerSpoilerAndStripes(
 
     // Refine RacingStripe_SatinBlack material across nose, hood, roof, and trunk
     if (node.material instanceof PBRMaterial && node.material.name.includes('RacingStripe')) {
-      node.material.albedoColor = Color3.FromHexString('#090a0d');
-      node.material.metallic = 0.08;
-      node.material.roughness = 0.38;
-      node.material.environmentIntensity = 0.72;
+      node.material.albedoColor = Color3.FromHexString('#0b0d11');
+      node.material.metallic = 0.22;
+      node.material.roughness = 0.36;
+      node.material.environmentIntensity = 0.85;
       node.material.clearCoat.isEnabled = true;
-      node.material.clearCoat.intensity = 0.26;
-      node.material.clearCoat.roughness = 0.28;
+      node.material.clearCoat.intensity = 0.30;
+      node.material.clearCoat.roughness = 0.24;
     }
   }
 
@@ -928,14 +928,14 @@ export function upgradeChallengerSpoilerAndStripes(
   if (!bodyShell) return null;
 
   const spoilerMat = new PBRMaterial(`${prefix}RearSpoiler_SatinBlackMat`, scene);
-  spoilerMat.albedoColor = Color3.FromHexString('#0a0b0e');
-  spoilerMat.metallic = 0.14;
-  spoilerMat.roughness = 0.38;
-  spoilerMat.environmentIntensity = 0.80;
+  spoilerMat.albedoColor = Color3.FromHexString('#0e1015');
+  spoilerMat.metallic = 0.28;
+  spoilerMat.roughness = 0.30;
+  spoilerMat.environmentIntensity = 0.95;
   spoilerMat.enableSpecularAntiAliasing = true;
   spoilerMat.clearCoat.isEnabled = true;
-  spoilerMat.clearCoat.intensity = 0.26;
-  spoilerMat.clearCoat.roughness = 0.26;
+  spoilerMat.clearCoat.intensity = 0.35;
+  spoilerMat.clearCoat.roughness = 0.20;
 
   const positions: number[] = [];
   const indices: number[] = [];
@@ -1083,24 +1083,28 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
     mat.enableSpecularAntiAliasing = true;
 
     if (mat.name.includes('CarPaint_BajaPetrolBlue')) {
-      mat.albedoColor = Color3.FromHexString('#5b9bb8');
-      mat.metallic = 0.06;
-      mat.roughness = 0.56;
-      mat.environmentIntensity = 0.48;
-      mat.directIntensity = 1.22;
-      mat.specularIntensity = 0.65;
-      mat.clearCoat.isEnabled = false;
-    } else if (mat.name.includes('CarPaint_PorscheSilver')) {
-      mat.albedoColor = Color3.FromHexString('#bcc3ce');
-      mat.metallic = 0.38;
-      mat.roughness = 0.23;
-      mat.environmentIntensity = 0.82;
+      mat.albedoColor = Color3.FromHexString('#337ea3');
+      mat.metallic = 0.44;
+      mat.roughness = 0.24;
+      mat.environmentIntensity = 1.30;
       mat.directIntensity = 1.30;
-      mat.specularIntensity = 1.35;
+      mat.specularIntensity = 1.30;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.65;
+      mat.clearCoat.roughness = 0.08;
+      mat.clearCoat.indexOfRefraction = 1.50;
+    } else if (mat.name.includes('CarPaint_PorscheSilver')) {
+      mat.albedoColor = Color3.FromHexString('#c8d0dc');
+      mat.metallic = 0.68;
+      mat.roughness = 0.17;
+      mat.environmentIntensity = 1.55;
+      mat.directIntensity = 1.34;
+      mat.specularIntensity = 1.42;
       mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.72;
-      mat.clearCoat.roughness = 0.09;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.055;
+      mat.clearCoat.indexOfRefraction = 1.50;
     } else if (
       mat.name.includes('CarPaint_PerformanceBlue') ||
       mat.name.includes('CarPaint_SportRed') ||
@@ -1109,126 +1113,136 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       if (mat.name.includes('CarPaint_PerformanceBlue')) {
         mat.albedoColor = Color3.FromHexString('#1d70b8');
       }
-      mat.metallic = 0.26;
-      mat.roughness = 0.30;
-      mat.environmentIntensity = 0.72;
-      mat.directIntensity = 1.28;
-      mat.specularIntensity = 1.32;
+      mat.metallic = 0.46;
+      mat.roughness = 0.19;
+      mat.environmentIntensity = 1.25;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.35;
       mat.backFaceCulling = false;
-      mat.clearCoat.isEnabled = false;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.065;
+      mat.clearCoat.indexOfRefraction = 1.50;
     } else if (
       mat.name.includes('CarPaint_Crimson') ||
       mat.name.endsWith('Paint')
     ) {
       if (mat.name.includes('CarPaint_Crimson')) {
-        mat.albedoColor = Color3.FromHexString('#a6231e');
+        mat.albedoColor = Color3.FromHexString('#b81d18');
       }
-      mat.metallic = 0.2;
-      mat.roughness = 0.266;
-      mat.environmentIntensity = 0.504;
-      mat.directIntensity = 1.26;
-      mat.specularIntensity = 1.26;
-      mat.clearCoat.isEnabled = false;
-    } else if (mat.name.includes('Accent_SportRed')) {
-      mat.albedoColor = Color3.FromHexString('#dc2626');
-      mat.metallic = 0.2;
-      mat.roughness = 0.266;
-      mat.environmentIntensity = 0.504;
-      mat.directIntensity = 1.26;
-      mat.specularIntensity = 1.26;
-      mat.clearCoat.isEnabled = false;
-    } else if (mat.name.includes('Engine_TurboRed')) {
-      mat.albedoColor = Color3.FromHexString('#c92a2a');
-      mat.metallic = 0.18;
-      mat.roughness = 0.276;
-      mat.environmentIntensity = 0.655;
-      mat.directIntensity = 1.26;
-    } else if (mat.name.includes('Wheel_DarkPocket')) {
-      mat.albedoColor = Color3.FromHexString('#14171f');
-      mat.metallic = 0.58;
-      mat.roughness = 0.25;
-      mat.environmentIntensity = 0.72;
-      mat.directIntensity = 1.24;
-      mat.specularIntensity = 1.26;
-    } else if (mat.name.includes('Wheel_MachinedLip')) {
-      mat.albedoColor = Color3.FromHexString('#dce2ec');
-      mat.metallic = 0.94;
-      mat.roughness = 0.13;
-      mat.environmentIntensity = 1.15;
+      mat.metallic = 0.46;
+      mat.roughness = 0.19;
+      mat.environmentIntensity = 1.25;
       mat.directIntensity = 1.32;
       mat.specularIntensity = 1.35;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.065;
+      mat.clearCoat.indexOfRefraction = 1.50;
+    } else if (mat.name.includes('Accent_SportRed')) {
+      mat.albedoColor = Color3.FromHexString('#dc2626');
+      mat.metallic = 0.46;
+      mat.roughness = 0.19;
+      mat.environmentIntensity = 1.25;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.35;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.85;
+      mat.clearCoat.roughness = 0.065;
+    } else if (mat.name.includes('Engine_TurboRed')) {
+      mat.albedoColor = Color3.FromHexString('#c92a2a');
+      mat.metallic = 0.36;
+      mat.roughness = 0.24;
+      mat.environmentIntensity = 0.95;
+      mat.directIntensity = 1.28;
+    } else if (mat.name.includes('Wheel_DarkPocket')) {
+      mat.albedoColor = Color3.FromHexString('#14171f');
+      mat.metallic = 0.68;
+      mat.roughness = 0.22;
+      mat.environmentIntensity = 1.15;
+      mat.directIntensity = 1.28;
+      mat.specularIntensity = 1.34;
+    } else if (mat.name.includes('Wheel_MachinedLip')) {
+      mat.albedoColor = Color3.FromHexString('#dce2ec');
+      mat.metallic = 0.96;
+      mat.roughness = 0.10;
+      mat.environmentIntensity = 1.55;
+      mat.directIntensity = 1.34;
+      mat.specularIntensity = 1.44;
     } else if (mat.name.includes('Wheel_PorscheGunmetal')) {
       mat.albedoColor = Color3.FromHexString('#58606c');
-      mat.metallic = 0.86;
-      mat.roughness = 0.21;
-      mat.environmentIntensity = 1.05;
-      mat.directIntensity = 1.30;
-      mat.specularIntensity = 1.32;
+      mat.metallic = 0.88;
+      mat.roughness = 0.19;
+      mat.environmentIntensity = 1.40;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.38;
       mat.backFaceCulling = false;
     } else if (mat.name.includes('Wheel_ForgedSpoke')) {
       mat.albedoColor = Color3.FromHexString('#87909e');
-      mat.metallic = 0.88;
-      mat.roughness = 0.19;
-      mat.environmentIntensity = 1.05;
-      mat.directIntensity = 1.30;
-      mat.specularIntensity = 1.32;
+      mat.metallic = 0.90;
+      mat.roughness = 0.17;
+      mat.environmentIntensity = 1.40;
+      mat.directIntensity = 1.32;
+      mat.specularIntensity = 1.38;
     } else if (mat.name.includes('Brake_RotorSteel')) {
       mat.albedoColor = Color3.FromHexString('#8b93a0');
-      mat.metallic = 0.90;
-      mat.roughness = 0.27;
-      mat.environmentIntensity = 1.02;
-      mat.directIntensity = 1.26;
-      mat.specularIntensity = 1.25;
+      mat.metallic = 0.92;
+      mat.roughness = 0.25;
+      mat.environmentIntensity = 1.30;
+      mat.directIntensity = 1.28;
+      mat.specularIntensity = 1.32;
     } else if (mat.name.includes('Brake_CaliperRed')) {
       mat.albedoColor = Color3.FromHexString('#cc1410');
-      mat.metallic = 0.34;
-      mat.roughness = 0.26;
-      mat.environmentIntensity = 0.78;
+      mat.metallic = 0.48;
+      mat.roughness = 0.22;
+      mat.environmentIntensity = 1.10;
       mat.directIntensity = 1.32;
-      mat.specularIntensity = 1.28;
+      mat.specularIntensity = 1.34;
     } else if (mat.name.includes('Plate_White') || mat.name.includes('Lamp_WhiteReverse')) {
       mat.environmentIntensity = 0.529;
       mat.directIntensity = 1.26;
     } else if (mat.name.includes('RacingStripe')) {
-      mat.albedoColor = new Color3(0.036, 0.039, 0.046);
-      mat.metallic = 0.0;
-      mat.roughness = 0.76;
-      mat.environmentIntensity = 0.28;
-      mat.specularIntensity = 0.28;
-      mat.directIntensity = 0.95;
-      mat.clearCoat.isEnabled = false;
+      mat.albedoColor = Color3.FromHexString('#0b0d11');
+      mat.metallic = 0.22;
+      mat.roughness = 0.36;
+      mat.environmentIntensity = 0.85;
+      mat.specularIntensity = 0.90;
+      mat.directIntensity = 1.05;
+      mat.clearCoat.isEnabled = true;
+      mat.clearCoat.intensity = 0.30;
+      mat.clearCoat.roughness = 0.24;
     } else if (mat.name.includes('Trim_GlossBlack')) {
       mat.albedoColor = Color3.FromHexString('#111318');
-      mat.metallic = 0.22;
-      mat.roughness = 0.14;
-      mat.environmentIntensity = 0.95;
-      mat.specularIntensity = 1.35;
+      mat.metallic = 0.36;
+      mat.roughness = 0.13;
+      mat.environmentIntensity = 1.15;
+      mat.specularIntensity = 1.38;
       mat.directIntensity = 1.28;
       mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = true;
       mat.clearCoat.intensity = 0.85;
-      mat.clearCoat.roughness = 0.08;
+      mat.clearCoat.roughness = 0.06;
     } else if (
       mat.name.includes('TailPanel_MatteBlack') ||
       mat.name.includes('Trim_DarkAnodized') ||
       mat.name.includes('RearDiffuser')
     ) {
-      mat.albedoColor = new Color3(0.036, 0.039, 0.046);
-      mat.metallic = 0.0;
-      mat.roughness = 0.78;
-      mat.environmentIntensity = 0.28;
-      mat.specularIntensity = 0.28;
-      mat.directIntensity = 0.95;
+      mat.albedoColor = new Color3(0.038, 0.041, 0.048);
+      mat.metallic = 0.06;
+      mat.roughness = 0.72;
+      mat.environmentIntensity = 0.34;
+      mat.specularIntensity = 0.34;
+      mat.directIntensity = 0.98;
       mat.backFaceCulling = false;
       mat.clearCoat.isEnabled = false;
     } else if (mat.name.includes('Interior_Vinyl') || mat.name.includes('Chassis_Steel')) {
       mat.backFaceCulling = false;
     } else if (mat.name.includes('Engine_CastAluminum')) {
       mat.albedoColor = Color3.FromHexString('#9aa3b2');
-      mat.metallic = 0.78;
-      mat.roughness = 0.25;
-      mat.environmentIntensity = 0.907;
-      mat.directIntensity = 1.26;
+      mat.metallic = 0.86;
+      mat.roughness = 0.22;
+      mat.environmentIntensity = 1.35;
+      mat.directIntensity = 1.30;
     } else if (mat.name.includes('Tire_Rubber')) {
       mat.albedoColor = new Color3(0.036, 0.039, 0.046);
       mat.metallic = 0.0;
@@ -1274,11 +1288,11 @@ export function upgradeChallengerPaintAndGlass(rootNode: TransformNode): void {
       mat.metallic = 0.04;
       mat.roughness = 0.16;
     } else if (mat.name.includes('Chrome_Mirror')) {
-      mat.metallic = 0.94;
-      mat.roughness = 0.105;
-      mat.environmentIntensity = 1.071;
-      mat.directIntensity = 1.26;
-      mat.specularIntensity = 1.26;
+      mat.metallic = 0.98;
+      mat.roughness = 0.075;
+      mat.environmentIntensity = 1.75;
+      mat.directIntensity = 1.38;
+      mat.specularIntensity = 1.48;
     }
   }
 }

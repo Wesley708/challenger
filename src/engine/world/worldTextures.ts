@@ -1,7 +1,259 @@
 import { DynamicTexture, Scene, Texture } from '@babylonjs/core';
 import type { GantryTelemetryState } from './worldMap';
+import pbrAsphaltAlbedoUrl from '../../assets/images/pbr_asphalt_albedo_1798389828710.jpg?url';
+import pbrAsphaltNormalUrl from '../../assets/images/pbr_asphalt_normal_1798389829154.jpg?url';
+import pbrGravelAlbedoUrl from '../../assets/images/pbr_gravel_albedo_1798389829856.jpg?url';
+import pbrGrassAlbedoUrl from '../../assets/images/pbr_grass_albedo_1798389830564.jpg?url';
+import pbrConcreteAlbedoUrl from '../../assets/images/pbr_concrete_albedo_1798389830342.jpg?url';
+import pbrSkidmarkAlbedoUrl from '../../assets/images/pbr_skidmark_albedo_1798389831350.jpg?url';
+import pbrDesertSandAlbedoUrl from '../../assets/images/pbr_desert_sand_albedo_1798390107048.jpg?url';
+import pbrAlpineSnowAlbedoUrl from '../../assets/images/pbr_alpine_snow_albedo_1798390106744.jpg?url';
+import pbrFrozenIceAlbedoUrl from '../../assets/images/pbr_frozen_ice_albedo_1798390107309.jpg?url';
+import pbrWaterAlbedoUrl from '../../assets/images/pbr_water_albedo_1798390108731.jpg?url';
+import pbrWaterNormalUrl from '../../assets/images/pbr_water_normal_1798390108338.jpg?url';
+import pbrBarkAlbedoUrl from '../../assets/images/pbr_bark_albedo_1798390108003.jpg?url';
+import pbrConcreteNormalUrl from '../../assets/images/pbr_concrete_normal_1798390207297.jpg?url';
+import pbrGravelNormalUrl from '../../assets/images/pbr_gravel_normal_1798390206618.jpg?url';
+import pbrBrushedMetalAlbedoUrl from '../../assets/images/pbr_brushed_metal_albedo_1798390206658.jpg?url';
+import pbrBrushedMetalNormalUrl from '../../assets/images/pbr_brushed_metal_normal_1798390206306.jpg?url';
+import pbrRubberTireNormalUrl from '../../assets/images/pbr_rubber_tire_normal_1798390207295.jpg?url';
+import pbrWoodPlanksAlbedoUrl from '../../assets/images/pbr_wood_planks_albedo_1798390208923.jpg?url';
+import pbrGrassNormalUrl from '../../assets/images/pbr_grass_normal_1798390293853.jpg?url';
+import pbrDesertSandNormalUrl from '../../assets/images/pbr_desert_sand_normal_1798390292976.jpg?url';
+import pbrAlpineSnowNormalUrl from '../../assets/images/pbr_alpine_snow_normal_1798390294737.jpg?url';
+import pbrCurbNormalUrl from '../../assets/images/pbr_curb_painted_normal_1798390293696.jpg?url';
+import pbrFrozenIceNormalUrl from '../../assets/images/pbr_frozen_ice_normal_1798390294785.jpg?url';
 
 type Ctx = CanvasRenderingContext2D;
+
+function loadImageUrl(url: string, onLoad: (img: HTMLImageElement) => void): void {
+  if (typeof Image === 'undefined') return;
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => onLoad(img);
+  img.src = url;
+}
+
+export function createAsphaltNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrAsphaltNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 2;
+  tex.vScale = 2;
+  tex.level = 0.68;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrGravelTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrGravelAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 160;
+  tex.vScale = 165;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrGrassTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrGrassAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 76;
+  tex.vScale = 82;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrConcreteTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrConcreteAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 1.5;
+  tex.vScale = 1.5;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrDesertSandTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrDesertSandAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 62;
+  tex.vScale = 66;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrAlpineSnowTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrAlpineSnowAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 56;
+  tex.vScale = 60;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrFrozenIceTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrFrozenIceAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 2.5;
+  tex.vScale = 2.5;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrWaterTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrWaterAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 10;
+  tex.vScale = 7;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrWaterNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrWaterNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 12;
+  tex.vScale = 9;
+  tex.level = 0.55;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrBarkTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrBarkAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 1;
+  tex.vScale = 2;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrConcreteNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrConcreteNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 1.5;
+  tex.vScale = 1.5;
+  tex.level = 0.58;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrGravelNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrGravelNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 160;
+  tex.vScale = 165;
+  tex.level = 0.72;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrBrushedMetalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrBrushedMetalAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 2;
+  tex.vScale = 2;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrBrushedMetalNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrBrushedMetalNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 2;
+  tex.vScale = 2;
+  tex.level = 0.35;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrRubberTireNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrRubberTireNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 3;
+  tex.vScale = 1;
+  tex.level = 0.85;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrWoodPlanksTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrWoodPlanksAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 3;
+  tex.vScale = 2;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrGrassNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrGrassNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 76;
+  tex.vScale = 82;
+  tex.level = 0.45;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrDesertSandNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrDesertSandNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 62;
+  tex.vScale = 66;
+  tex.level = 0.58;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrAlpineSnowNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrAlpineSnowNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 56;
+  tex.vScale = 60;
+  tex.level = 0.48;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrCurbNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrCurbNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 1;
+  tex.vScale = 1;
+  tex.level = 0.65;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
+
+export function createPbrFrozenIceNormalTexture(scene: Scene, maxAniso: number): Texture {
+  const tex = new Texture(pbrFrozenIceNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 2.5;
+  tex.vScale = 2.5;
+  tex.level = 0.42;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
+}
 
 const DISPLAY_FONT = '"Lato", "Arial Black", "Impact", "DejaVu Sans", "Liberation Sans", sans-serif';
 const MONO_FONT = '"DejaVu Sans Mono", "SFMono-Regular", Consolas, monospace';
@@ -848,18 +1100,65 @@ export function createLowPolyAsphaltTexture(
 
   const edgeOffset = Math.round(size * 0.022);
   const edgeThick = Math.max(5, Math.round(size * 0.015));
-  paintRect(edgeOffset, 0, edgeThick, size);
-  paintRect(size - edgeOffset - edgeThick, 0, edgeThick, size);
-
   const dashW = Math.max(4, Math.round(size * 0.014));
   const dashH = Math.round(size * 0.25);
-  paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.08), dashW, dashH);
-  paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.58), dashW, dashH);
+
+  const drawRoadLines = () => {
+    paintRect(edgeOffset, 0, edgeThick, size);
+    paintRect(size - edgeOffset - edgeThick, 0, edgeThick, size);
+    paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.08), dashW, dashH);
+    paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.58), dashW, dashH);
+  };
+  drawRoadLines();
 
   albedo.wrapU = Texture.CLAMP_ADDRESSMODE;
   albedo.wrapV = Texture.WRAP_ADDRESSMODE;
   albedo.anisotropicFilteringLevel = maxAniso;
   albedo.update(true);
+
+  // Swap base with photorealistic seamless PBR asphalt (tiled 2x2) while keeping crisp road markings on top
+  loadImageUrl(pbrAsphaltAlbedoUrl, (img) => {
+    try {
+      const half = size * 0.5;
+      ctx.globalCompositeOperation = 'source-over';
+      for (let ty = 0; ty < 2; ty++) {
+        for (let tx = 0; tx < 2; tx++) {
+          ctx.drawImage(img, tx * half, ty * half, half, half);
+        }
+      }
+      // Slight brightness lift so charcoal asphalt stays crisp under sunset & night headlights
+      ctx.fillStyle = 'rgba(130, 138, 152, 0.16)';
+      ctx.fillRect(0, 0, size, size);
+      // Subtle tire wear lanes matching racing line
+      for (const laneU of [0.21, 0.34, 0.66, 0.79]) {
+        const cx = laneU * size;
+        const halfW = size * 0.055;
+        const g = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
+        g.addColorStop(0, 'rgba(30, 34, 42, 0)');
+        g.addColorStop(0.5, 'rgba(18, 22, 28, 0.28)');
+        g.addColorStop(1, 'rgba(30, 34, 42, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - halfW, 0, halfW * 2, size);
+      }
+      // Soft dust along curbs
+      const dw = size * 0.075;
+      let gd = ctx.createLinearGradient(0, 0, dw, 0);
+      gd.addColorStop(0, 'rgba(196, 192, 180, 0.16)');
+      gd.addColorStop(1, 'rgba(196, 192, 180, 0)');
+      ctx.fillStyle = gd;
+      ctx.fillRect(0, 0, dw, size);
+      gd = ctx.createLinearGradient(size, 0, size - dw, 0);
+      gd.addColorStop(0, 'rgba(196, 192, 180, 0.16)');
+      gd.addColorStop(1, 'rgba(196, 192, 180, 0)');
+      ctx.fillStyle = gd;
+      ctx.fillRect(size - dw, 0, dw, size);
+
+      drawRoadLines();
+      albedo.update(true);
+    } catch {
+      // keep procedural asphalt fallback
+    }
+  });
 
   return albedo;
 }
@@ -923,6 +1222,35 @@ export function createSkidMarkTexture(scene: Scene, maxAniso: number): DynamicTe
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
   tex.anisotropicFilteringLevel = maxAniso;
   tex.update(true);
+
+  // Replace procedural skid marks with photorealistic dual tire tread (convert white background to alpha)
+  loadImageUrl(pbrSkidmarkAlbedoUrl, (img) => {
+    try {
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const octx = off.getContext('2d');
+      if (!octx) return;
+      octx.drawImage(img, 0, 0, size, size);
+      const id = octx.getImageData(0, 0, size, size);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+        const a = Math.max(0, Math.min(255, (242 - lum) * 1.45));
+        d[i] = 22;
+        d[i + 1] = 24;
+        d[i + 2] = 30;
+        d[i + 3] = a;
+      }
+      octx.putImageData(id, 0, 0);
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(off, 0, 0, size, size);
+      tex.update(true);
+    } catch {
+      // keep procedural skidmark fallback
+    }
+  });
+
   return tex;
 }
 
@@ -989,20 +1317,22 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
     }
   }
 
+  const paintPlazaOverlays = (overlayRng: () => number) => {
+
   // 3. Rachaduras finas ocasionais
   for (let i = 0; i < 12; i++) {
-    let cx = rng() * W;
-    let cy = rng() * H;
+    let cx = overlayRng() * W;
+    let cy = overlayRng() * H;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    const segs = 4 + Math.floor(rng() * 5);
+    const segs = 4 + Math.floor(overlayRng() * 5);
     for (let s = 0; s < segs; s++) {
-      cx += (rng() - 0.5) * 46;
-      cy += 14 + rng() * 34;
+      cx += (overlayRng() - 0.5) * 46;
+      cy += 14 + overlayRng() * 34;
       ctx.lineTo(cx, cy);
     }
-    ctx.strokeStyle = `rgba(12, 15, 21, ${0.28 + rng() * 0.28})`;
-    ctx.lineWidth = 1.1 + rng() * 0.9;
+    ctx.strokeStyle = `rgba(12, 15, 21, ${0.28 + overlayRng() * 0.28})`;
+    ctx.lineWidth = 1.1 + overlayRng() * 0.9;
     ctx.stroke();
   }
 
@@ -1024,14 +1354,14 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
 
   // 5. Faixas de circulação/desgaste de pneus na via dos boxes (lado direito)
   for (let k = 0; k < 26; k++) {
-    const sx = 258 + rng() * 168;
-    const sy = rng() * H;
-    const len = 120 + rng() * 320;
-    const w = 6 + rng() * 16;
-    const dark = rng() > 0.35;
+    const sx = 258 + overlayRng() * 168;
+    const sy = overlayRng() * H;
+    const len = 120 + overlayRng() * 320;
+    const w = 6 + overlayRng() * 16;
+    const dark = overlayRng() > 0.35;
     const g = ctx.createLinearGradient(sx - w, 0, sx + w, 0);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.5, dark ? `rgba(10, 12, 17, ${0.10 + rng() * 0.12})` : `rgba(190, 196, 206, ${0.04 + rng() * 0.05})`);
+    g.addColorStop(0.5, dark ? `rgba(10, 12, 17, ${0.10 + overlayRng() * 0.12})` : `rgba(190, 196, 206, ${0.04 + overlayRng() * 0.05})`);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     for (const oy of [sy, sy - H, sy + H]) ctx.fillRect(sx - w, oy, w * 2, len);
@@ -1039,10 +1369,10 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
 
   // 6. Manchas de óleo e fuligem sutis
   for (let b = 0; b < 16; b++) {
-    const bx = 240 + rng() * 180;
-    const by = 40 + rng() * (H - 80);
-    const rx = 14 + rng() * 26;
-    const ry = rx * (0.55 + rng() * 0.5);
+    const bx = 240 + overlayRng() * 180;
+    const by = 40 + overlayRng() * (H - 80);
+    const rx = 14 + overlayRng() * 26;
+    const ry = rx * (0.55 + overlayRng() * 0.5);
     ctx.save();
     ctx.translate(bx, by);
     ctx.scale(1, ry / rx);
@@ -1064,8 +1394,8 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
   for (let y = 0; y < H; y += 60) ctx.fillRect(W - 54, y, 12, 30);
   // desgaste da pintura
   for (let k = 0; k < 130; k++) {
-    ctx.fillStyle = `rgba(46, 52, 62, ${0.2 + rng() * 0.35})`;
-    ctx.fillRect(W - 54 + rng() * 12, rng() * H, 1 + rng() * 4, 2 + rng() * 5);
+    ctx.fillStyle = `rgba(46, 52, 62, ${0.2 + overlayRng() * 0.35})`;
+    ctx.fillRect(W - 54 + overlayRng() * 12, overlayRng() * H, 1 + overlayRng() * 4, 2 + overlayRng() * 5);
   }
 
   // 8. Faixa de perigo amarela/preta na borda do pit lane
@@ -1086,7 +1416,7 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
     ctx.fill();
   }
   // sujeira/desgaste sobre a faixa
-  scatterGrime(ctx, W - 32, 0, 28, H, 340, rng, 0.03, 0.10);
+  scatterGrime(ctx, W - 32, 0, 28, H, 340, overlayRng, 0.03, 0.10);
   ctx.restore();
 
   // 9. 4 Boxes de pit stop (alinhados com o complexo de boxes iluminado)
@@ -1152,18 +1482,18 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
 
     // desgaste da tinta amarela
     for (let k = 0; k < 42; k++) {
-      const edgePick = rng();
+      const edgePick = overlayRng();
       let px0: number;
       let py0: number;
       if (edgePick < 0.5) {
-        px0 = bx + rng() * bw;
-        py0 = rng() > 0.5 ? by : by + bh;
+        px0 = bx + overlayRng() * bw;
+        py0 = overlayRng() > 0.5 ? by : by + bh;
       } else {
-        px0 = rng() > 0.5 ? bx : bx + bw;
-        py0 = by + rng() * bh;
+        px0 = overlayRng() > 0.5 ? bx : bx + bw;
+        py0 = by + overlayRng() * bh;
       }
-      ctx.fillStyle = `rgba(52, 58, 69, ${0.35 + rng() * 0.45})`;
-      ctx.fillRect(px0 - 4 + rng() * 8, py0 - 3, 3 + rng() * 8, 2 + rng() * 4);
+      ctx.fillStyle = `rgba(52, 58, 69, ${0.35 + overlayRng() * 0.45})`;
+      ctx.fillRect(px0 - 4 + overlayRng() * 8, py0 - 3, 3 + overlayRng() * 8, 2 + overlayRng() * 4);
     }
   }
 
@@ -1187,12 +1517,31 @@ export function createPlazaTexture(scene: Scene, maxAniso: number): DynamicTextu
   }
 
   // 11. Sujeira geral sutil sobre o piso
-  scatterGrime(ctx, 0, 0, W, H, 5200, rng, 0.015, 0.06);
+  scatterGrime(ctx, 0, 0, W, H, 5200, overlayRng, 0.015, 0.06);
+  };
+
+  paintPlazaOverlays(mulberry32(0x91a2b3c4 ^ 0x4512));
 
   tex.wrapU = Texture.CLAMP_ADDRESSMODE;
   tex.wrapV = Texture.CLAMP_ADDRESSMODE;
   tex.anisotropicFilteringLevel = maxAniso;
   tex.update(true);
+
+  loadImageUrl(pbrConcreteAlbedoUrl, (img) => {
+    const tileW = W / 2;
+    const tileH = H / 6;
+    for (let ty = 0; ty < 6; ty++) {
+      for (let tx = 0; tx < 2; tx++) {
+        ctx.drawImage(img, tx * tileW, ty * tileH, tileW, tileH);
+      }
+    }
+    // Darken bright raw concrete to match industrial pit-lane lighting contrast
+    ctx.fillStyle = 'rgba(18, 22, 30, 0.52)';
+    ctx.fillRect(0, 0, W, H);
+    paintPlazaOverlays(mulberry32(0x91a2b3c4 ^ 0x4512));
+    tex.update(true);
+  });
+
   return tex;
 }
 
@@ -1216,10 +1565,10 @@ export function createCircuitSponsorStripTexture(
   ctx.fillRect(0, 0, width, height);
 
   const panels = [
-    { brand: 'MOPAR', sub: 'HEMI 426', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
-    { brand: 'GOODYEAR', sub: 'RACING EAGLE', bg: '#111827', fg: '#facc15', stripe: '#2563eb' },
-    { brand: 'DODGE R/T', sub: 'MUSCLE DIVISION', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
-    { brand: 'PENNZOIL', sub: 'SYNTHETIC PRO', bg: '#1e1b08', fg: '#fde047', stripe: '#dc2626' },
+    { brand: 'ROTA 426', sub: 'DIVISÃO MOTOR', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
+    { brand: 'TRAÇÃO X', sub: 'PNEUS DE PISTA', bg: '#111827', fg: '#facc15', stripe: '#2563eb' },
+    { brand: 'VELOZ R/T', sub: 'EQUIPE OFICIAL', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
+    { brand: 'OCTANA PRO', sub: 'COMBUSTÍVEL & ÓLEO', bg: '#1e1b08', fg: '#fde047', stripe: '#dc2626' },
   ];
 
   const pw = width / panels.length;

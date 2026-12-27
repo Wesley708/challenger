@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { DriveMode, TransmissionMode } from '../../engine/vehicles/carMechanics';
 
@@ -183,9 +183,6 @@ interface PedalsProps {
   onBrakeChange: (value: number) => void;
   handbrakeActive?: boolean;
   onHandbrakeChange?: (active: boolean) => void;
-  nitroLevel?: number;
-  nitroActive?: boolean;
-  onNitroChange?: (active: boolean) => void;
   compact?: boolean;
 }
 
@@ -196,39 +193,15 @@ export const PedalsControl = React.memo(function PedalsControl({
   onBrakeChange,
   handbrakeActive = false,
   onHandbrakeChange,
-  nitroLevel = 1,
-  nitroActive = false,
-  onNitroChange,
   compact = false,
 }: PedalsProps) {
   const [holdingDrift, setHoldingDrift] = useState(false);
-  const [holdingNitro, setHoldingNitro] = useState(false);
   const [holdingBrake, setHoldingBrake] = useState(false);
   const [holdingGas, setHoldingGas] = useState(false);
-  const lastGasTapMsRef = useRef(0);
-  const doubleTapGasNitroRef = useRef(false);
 
   const isDrifting = handbrakeActive || holdingDrift;
-  const isNitroBoost = nitroActive || (holdingNitro && nitroLevel > 0.15);
-  const hasNitro = nitroLevel > 0.15 || nitroActive;
   const isBraking = brakeActive > 0.05 || holdingBrake;
   const isGassing = throttleActive > 0.05 || holdingGas;
-
-  useEffect(() => {
-    if (doubleTapGasNitroRef.current && nitroLevel <= 0.001) {
-      doubleTapGasNitroRef.current = false;
-      onNitroChange?.(false);
-    }
-  }, [nitroLevel, onNitroChange]);
-
-  const cancelDoubleTapNitro = () => {
-    if (doubleTapGasNitroRef.current) {
-      doubleTapGasNitroRef.current = false;
-      if (!holdingNitro) {
-        onNitroChange?.(false);
-      }
-    }
-  };
 
   const bindHold = (
     setHeld: (held: boolean) => void,
@@ -265,81 +238,16 @@ export const PedalsControl = React.memo(function PedalsControl({
 
   return (
     <div className={`select-none touch-none flex items-end ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}>
-      {/* Stacked NITRO + DRIFT Column (Zero Extra Horizontal Width on Mobile) */}
-      {(onNitroChange || onHandbrakeChange) && (
+      {onHandbrakeChange && (
         <div className={`flex flex-col items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-          {onNitroChange && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setHoldingNitro(true);
-                onNitroChange(true);
-              }}
-              onPointerUp={(e) => {
-                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                }
-                setHoldingNitro(false);
-                onNitroChange(false);
-              }}
-              onPointerCancel={() => {
-                setHoldingNitro(false);
-                onNitroChange(false);
-              }}
-              onLostPointerCapture={() => {
-                setHoldingNitro(false);
-                onNitroChange(false);
-              }}
-              aria-label="Ativar Nitro Boost"
-              title="Nitro Boost (Shift ou N)"
-              className={`touch-none select-none flex flex-col items-center justify-center rounded-2xl border transition-all duration-75 cursor-pointer ${
-                compact
-                  ? 'w-[50px] h-[48px] gap-0.5 px-1'
-                  : 'w-[58px] h-[58px] sm:w-[64px] sm:h-[66px] gap-1 px-1.5'
-              } ${
-                isNitroBoost
-                  ? 'scale-95 bg-cyan-400/40 border-cyan-200 text-white shadow-[0_0_22px_rgba(34,211,238,0.75),inset_0_1px_1px_rgba(255,255,255,0.65)]'
-                  : hasNitro
-                    ? 'bg-[#0b2538]/68 border-cyan-300/60 text-cyan-50 hover:bg-[#0e344d]/78 shadow-[0_6px_20px_rgba(0,0,0,0.34),0_0_12px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)]'
-                    : 'bg-[#0f172a]/45 border-white/25 text-white/45 shadow-[0_6px_16px_rgba(0,0,0,0.28)]'
-              }`}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                className={compact ? 'w-4 h-4' : 'w-5 h-5'}
-                fill="none"
-              >
-                <path
-                  d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z"
-                  fill="currentColor"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <span
-                className={`${
-                  compact ? 'text-[7.5px]' : 'text-[8.5px] sm:text-[9.5px]'
-                } font-display font-bold tracking-[0.12em] uppercase leading-none`}
-              >
-                NITRO
-              </span>
-            </button>
-          )}
-
-          {onHandbrakeChange && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                cancelDoubleTapNitro();
-                setHoldingDrift(true);
-                onHandbrakeChange(true);
-              }}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setHoldingDrift(true);
+              onHandbrakeChange(true);
+            }}
               onPointerUp={(e) => {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
@@ -404,7 +312,6 @@ export const PedalsControl = React.memo(function PedalsControl({
                 DRIFT
               </span>
             </button>
-          )}
         </div>
       )}
 
@@ -413,7 +320,7 @@ export const PedalsControl = React.memo(function PedalsControl({
         type="button"
         aria-label="Pedal do Freio"
         title="Freio (S ou ↓)"
-        {...bindHold(setHoldingBrake, onBrakeChange, cancelDoubleTapNitro)}
+        {...bindHold(setHoldingBrake, onBrakeChange)}
         className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer ${
           compact ? 'w-[58px] h-[78px] p-2' : 'w-[68px] h-[90px] sm:w-[76px] sm:h-[100px] p-2.5'
         } ${
@@ -449,20 +356,8 @@ export const PedalsControl = React.memo(function PedalsControl({
       <button
         type="button"
         aria-label="Pedal do Acelerador"
-        title="Acelerador (W / ↑ — Toque duplo para Nitro)"
-        {...bindHold(
-          setHoldingGas,
-          onThrottleChange,
-          () => {
-            const now = performance.now();
-            if (now - lastGasTapMsRef.current <= 320 && nitroLevel > 0.15) {
-              doubleTapGasNitroRef.current = true;
-              onNitroChange?.(true);
-            }
-            lastGasTapMsRef.current = now;
-          },
-          cancelDoubleTapNitro,
-        )}
+        title="Acelerador (W / ↑)"
+        {...bindHold(setHoldingGas, onThrottleChange)}
         className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer overflow-hidden ${
           compact ? 'w-[56px] h-[112px] p-2' : 'w-[66px] h-[134px] sm:w-[74px] sm:h-[148px] p-2.5'
         } ${

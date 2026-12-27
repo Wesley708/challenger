@@ -167,6 +167,15 @@ export class StreetLampLights {
   private readonly _camFwd = new Vector3(0, 0, 1);
   private readonly _tmpColor = new Color3();
   private _enabled = false;
+  private _lastBulbInt = -1;
+  private _haloCount = 0;
+  private _coneCount = 0;
+  private _lastCamSelX = 1e9;
+  private _lastCamSelZ = 1e9;
+  private _lastFocusSelX = 1e9;
+  private _lastFocusSelZ = 1e9;
+  private _haloMeshEnabled = false;
+  private _coneMeshEnabled = false;
 
   constructor(scene: Scene, sites: StreetLampSite[], _heightAt?: (x: number, z: number) => number) {
     ensureShaders();
@@ -274,6 +283,7 @@ export class StreetLampLights {
       light.diffuse = new Color3(1, 0.6, 0.26);
       light.specular = new Color3(0.6, 0.36, 0.16);
       light.shadowEnabled = false;
+      light.renderPriority = 4;
       light.setEnabled(false);
       this.lights.push(light);
     }
@@ -331,25 +341,43 @@ export class StreetLampLights {
     if (this.sites.length === 0) return;
     const k = Math.max(0, Math.min(1, Number.isFinite(nightFactor) ? nightFactor : 0));
 
-    // Lamp bulb emissive: dim by day, blazing by night.
+    // Lamp bulb emissive: dim by day, blazing by night (skip write if unchanged).
     if (this.bulbMaterial) {
-      this.bulbMaterial.emissiveIntensity = 0.55 + k * 2.65;
+      const targetBulbInt = 0.55 + k * 2.65;
+      if (Math.abs(targetBulbInt - this._lastBulbInt) > 0.005) {
+        this._lastBulbInt = targetBulbInt;
+        this.bulbMaterial.emissiveIntensity = targetBulbInt;
+      }
     }
 
     const on = k > 0.02;
     if (!on || !camera) {
       if (this._enabled) {
         this._enabled = false;
-        this.haloMesh?.setEnabled(false);
-        this.coneMesh?.setEnabled(false);
+        if (this._haloMeshEnabled) {
+          this._haloMeshEnabled = false;
+          this.haloMesh?.setEnabled(false);
+        }
+        if (this._coneMeshEnabled) {
+          this._coneMeshEnabled = false;
+          this.coneMesh?.setEnabled(false);
+        }
         for (const l of this.lights) {
           l.intensity = 0;
-          l.setEnabled(false);
+          if (l.isEnabled()) l.setEnabled(false);
         }
       }
       return;
     }
-    this._enabled = true;
+    if (!this._enabled) {
+      this._enabled = true;
+      this._lastCamSelX = 1e9;
+      this._lastFocusSelX = 1e9;
+      // Enable pooled lights once on entering night so driving past lamps never recompiles shaders.
+      for (const l of this.lights) {
+        if (!l.isEnabled()) l.setEnabled(true);
+      }
+    }
 
     // Camera basis for billboards
     const view = camera.getViewMatrix();
@@ -363,9 +391,14 @@ export class StreetLampLights {
 
     const camPos = camera.position;
 
-    // --- Halos (nearest to camera) ---
-    if (this.haloMesh && this.haloMat) {
-      const hc = this.selectNearest(
+    const camMoved =
+      (camPos.x - this._lastCamSelX) * (camPos.x - this._lastCamSelX) +
+        (camPos.z - this._lastCamSelZ) * (camPos.z - this._lastCamSelZ) >
+      2.25;
+    if (camMoved) {
+      this._lastCamSelX = camPos.x;
+      this._lastCamSelZ = camPos.z;
+      this._haloCount = this.selectNearest(
         camPos.x,
         camPos.z,
         MAX_HALOS,
@@ -373,6 +406,19 @@ export class StreetLampLights {
         this._selHaloIdx,
         this._selHaloD2,
       );
+      this._coneCount = this.selectNearest(
+        camPos.x,
+        camPos.z,
+        MAX_CONES,
+        115,
+        this._selConeIdx,
+        this._selConeD2,
+      );
+    }
+
+    // --- Halos (nearest to camera) ---
+    if (this.haloMesh && this.haloMat) {
+      const hc = this._haloCount;
       const size = HALO_SIZE;
       const right = this._camRight;
       const up = this._camUp;
@@ -407,64 +453,79 @@ export class StreetLampLights {
         this.haloParams[p + 3] = fade;
       }
       this.haloMat.setFloat('uIntensity', k);
-      this.haloMesh.thinInstanceBufferUpdated('matrix');
-      this.haloMesh.thinInstanceBufferUpdated('aLamp');
+      if (hc > 0) {
+        this.haloMesh.thinInstanceBufferUpdated('matrix');
+        this.haloMesh.thinInstanceBufferUpdated('aLamp');
+      }
       this.haloMesh.thinInstanceCount = hc;
-      this.haloMesh.setEnabled(hc > 0);
+      const showHalos = hc > 0;
+      if (showHalos !== this._haloMeshEnabled) {
+        this._haloMeshEnabled = showHalos;
+        this.haloMesh.setEnabled(showHalos);
+      }
     }
 
-    // --- Volumetric cones (nearest to camera) ---
+    // --- Volumetric cones (nearest to camera, only upload when selection refreshes) ---
     if (this.coneMesh && this.coneMat) {
-      const cc = this.selectNearest(
-        camPos.x,
-        camPos.z,
-        MAX_CONES,
-        115,
-        this._selConeIdx,
-        this._selConeD2,
-      );
-      for (let i = 0; i < cc; i++) {
-        const s = this.sites[this._selConeIdx[i]];
-        const tint = TONE_COLORS[s.tone] ?? TONE_COLORS[0];
-        const d = Math.sqrt(this._selConeD2[i]);
-        const fade = 1 - Math.min(1, Math.max(0, (d - 62) / 53));
-        const h = Math.max(1.5, s.y - s.groundY);
-        const rBase = h * CONE_RADIUS_FACTOR;
-        const sx = rBase * 2;
-        const o = i * 16;
-        const m = this.coneMatrices;
-        m[o] = sx;
-        m[o + 1] = 0;
-        m[o + 2] = 0;
-        m[o + 3] = 0;
-        m[o + 4] = 0;
-        m[o + 5] = h;
-        m[o + 6] = 0;
-        m[o + 7] = 0;
-        m[o + 8] = 0;
-        m[o + 9] = 0;
-        m[o + 10] = sx;
-        m[o + 11] = 0;
-        m[o + 12] = s.x;
-        m[o + 13] = s.groundY + 0.02;
-        m[o + 14] = s.z;
-        m[o + 15] = 1;
-        const p = i * 4;
-        this.coneParams[p] = tint[0];
-        this.coneParams[p + 1] = tint[1];
-        this.coneParams[p + 2] = tint[2];
-        this.coneParams[p + 3] = fade;
+      const cc = this._coneCount;
+      if (camMoved) {
+        for (let i = 0; i < cc; i++) {
+          const s = this.sites[this._selConeIdx[i]];
+          const tint = TONE_COLORS[s.tone] ?? TONE_COLORS[0];
+          const d = Math.sqrt(this._selConeD2[i]);
+          const fade = 1 - Math.min(1, Math.max(0, (d - 62) / 53));
+          const h = Math.max(1.5, s.y - s.groundY);
+          const rBase = h * CONE_RADIUS_FACTOR;
+          const sx = rBase * 2;
+          const o = i * 16;
+          const m = this.coneMatrices;
+          m[o] = sx;
+          m[o + 1] = 0;
+          m[o + 2] = 0;
+          m[o + 3] = 0;
+          m[o + 4] = 0;
+          m[o + 5] = h;
+          m[o + 6] = 0;
+          m[o + 7] = 0;
+          m[o + 8] = 0;
+          m[o + 9] = 0;
+          m[o + 10] = sx;
+          m[o + 11] = 0;
+          m[o + 12] = s.x;
+          m[o + 13] = s.groundY + 0.02;
+          m[o + 14] = s.z;
+          m[o + 15] = 1;
+          const p = i * 4;
+          this.coneParams[p] = tint[0];
+          this.coneParams[p + 1] = tint[1];
+          this.coneParams[p + 2] = tint[2];
+          this.coneParams[p + 3] = fade;
+        }
+        if (cc > 0) {
+          this.coneMesh.thinInstanceBufferUpdated('matrix');
+          this.coneMesh.thinInstanceBufferUpdated('aLamp');
+        }
       }
       this.coneMat.setFloat('uIntensity', k);
       this.coneMat.setVector3('uCamPos', camPos);
-      this.coneMesh.thinInstanceBufferUpdated('matrix');
-      this.coneMesh.thinInstanceBufferUpdated('aLamp');
       this.coneMesh.thinInstanceCount = cc;
-      this.coneMesh.setEnabled(cc > 0);
+      const showCones = cc > 0;
+      if (showCones !== this._coneMeshEnabled) {
+        this._coneMeshEnabled = showCones;
+        this.coneMesh.setEnabled(showCones);
+      }
     }
 
     // --- Real pooled PointLights snapped to the nearest lamps around the focus (player car) ---
-    this.selectNearest(focus.x, focus.z, LIGHT_COUNT, 52, this._selLightIdx, this._selLightD2);
+    const focusMoved =
+      (focus.x - this._lastFocusSelX) * (focus.x - this._lastFocusSelX) +
+        (focus.z - this._lastFocusSelZ) * (focus.z - this._lastFocusSelZ) >
+      1.44;
+    if (focusMoved) {
+      this._lastFocusSelX = focus.x;
+      this._lastFocusSelZ = focus.z;
+      this.selectNearest(focus.x, focus.z, LIGHT_COUNT, 52, this._selLightIdx, this._selLightD2);
+    }
     for (let i = 0; i < LIGHT_COUNT; i++) {
       const light = this.lights[i];
       let lampIdx = this.lightLampIdx[i];
@@ -503,10 +564,8 @@ export class StreetLampLights {
         light.diffuse.copyFrom(this._tmpColor);
         light.specular.set(tint[0] * 0.5, tint[1] * 0.5, tint[2] * 0.5);
         light.intensity = k * 150;
-        light.setEnabled(true);
       } else {
         light.intensity = 0;
-        light.setEnabled(false);
       }
     }
     void dt;

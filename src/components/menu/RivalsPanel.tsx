@@ -76,7 +76,7 @@ export function RivalsPanel({ npc }: { npc: NpcBindings }) {
           </button>
         </div>
         <p className="ch-card-hint" style={{ marginTop: 8 }}>
-          O painel completo permite editar velocidade, aceleração, agressividade, traçado, nitro e cada
+          O painel completo permite editar velocidade, aceleração, agressividade, traçado e cada
           piloto individualmente. Tudo é salvo automaticamente.
         </p>
       </div>

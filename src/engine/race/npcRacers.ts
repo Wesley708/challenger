@@ -1318,7 +1318,6 @@ export class NpcRacerManager {
       steerInput: 0,
       handbrake: false,
       revBlip: false,
-      nitro: false,
       slipstreamDraft: 0,
     },
   };
@@ -1664,7 +1663,6 @@ export class NpcRacerManager {
       steerLinearity: 0.38,
       handbrakePowerScale: 1.0,
       offRoadGripScale: 1.0,
-      nitroPowerScale: 1.0,
       suspensionStiffnessScale: 1.0,
       topSpeedScale: clamp(this.tuning.topSpeedScale * indTop * (1.0 + nemesisCatchup * 0.45), 0.7, 1.4),
       engineTorqueScale: clamp(this.tuning.accelerationScale * indAccel * (1.0 + nemesisCatchup * 1.30), 0.6, 1.6),
@@ -1841,13 +1839,16 @@ export class NpcRacerManager {
           if (!painted) {
             painted = m.clone(`${prefix}Paint`);
             painted.albedoColor = Color3.FromHexString(spec.cssHex);
-            painted.roughness = 0.266;
-            painted.metallic = 0.2;
-            painted.environmentIntensity = 0.504;
-            painted.directIntensity = 1.26;
-            painted.specularIntensity = 1.26;
+            painted.metallic = 0.46;
+            painted.roughness = 0.19;
+            painted.environmentIntensity = 1.25;
+            painted.directIntensity = 1.32;
+            painted.specularIntensity = 1.35;
             painted.enableSpecularAntiAliasing = true;
-            painted.clearCoat.isEnabled = false;
+            painted.clearCoat.isEnabled = true;
+            painted.clearCoat.intensity = 0.85;
+            painted.clearCoat.roughness = 0.065;
+            painted.clearCoat.indexOfRefraction = 1.50;
             customMatCache.set(m.name, painted);
           }
           node.material = painted;
@@ -1936,7 +1937,6 @@ export class NpcRacerManager {
         steerInput: 0,
         handbrake: true,
         revBlip: false,
-        nitro: false,
         slipstreamDraft: 0,
       };
       controller.setNightFactor(this.nightFactor);
@@ -2068,7 +2068,6 @@ export class NpcRacerManager {
     this.playerAiState.lastInput.steerInput = 0;
     this.playerAiState.lastInput.handbrake = false;
     this.playerAiState.lastInput.revBlip = false;
-    this.playerAiState.lastInput.nitro = false;
     this.playerAiState.lastInput.slipstreamDraft = 0;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
@@ -2101,7 +2100,6 @@ export class NpcRacerManager {
       outInput.steerInput = 0;
       outInput.handbrake = false;
       outInput.revBlip = false;
-      outInput.nitro = false;
       outInput.slipstreamDraft = 0;
       return;
     }
@@ -2223,7 +2221,6 @@ export class NpcRacerManager {
       outInput.steerInput = reverseSteer;
       outInput.handbrake = false;
       outInput.revBlip = false;
-      outInput.nitro = false;
       outInput.slipstreamDraft = 0;
       return;
     }
@@ -2243,7 +2240,6 @@ export class NpcRacerManager {
       outInput.steerInput = rejoinSteer;
       outInput.handbrake = false;
       outInput.revBlip = false;
-      outInput.nitro = false;
       outInput.slipstreamDraft = 0;
       return;
     }
@@ -2711,26 +2707,16 @@ export class NpcRacerManager {
     const brakeAvailNow =
       brakePhys * brakingBias * clamp(1.0 - 0.30 * latUseNow, 0.62, 1.0);
 
-    // Nitro: only on long straights, aligned and with charge
+    // Slipstream straight boost on long straights
     const autoStraightFactor = clamp(
       (curr.targetSpeed * gripScaleAt(curr.targetSpeed)) / topProfile - 0.76,
       0,
       1,
     );
     const straightFactor = autoStraightFactor / 0.20;
-    const hasNitroCharge = ctrl.nitroActive ? ctrl.nitro > 0.004 : ctrl.nitro > 0.14;
-    const wantsNitro =
-      hasNitroCharge &&
-      !opts.isLaunchPhase &&
-      straightFactor > 0.55 &&
-      Math.abs(outInput.steerInput) < 0.20 &&
-      ctrl.speed > 10.0 &&
-      this.tuning.throttleLimit >= 0.85;
-
     const effTop = clamp(opts.baseTopSpeedMs * opts.topSpeedScale * opts.nemesisTopScale, 28, 170);
     const slipBonus = hasSlipstream ? 0.025 * clamp(effectiveSlipstreamScale, 0.5, 1.8) : 0;
-    const nitroBonus = wantsNitro || ctrl.nitroActive ? 0.085 : 0;
-    const straightBoost = clamp(straightFactor, 0, 1) * (nitroBonus + slipBonus);
+    const straightBoost = clamp(straightFactor, 0, 1) * slipBonus;
     let goalSpeed = Math.min(
       effTop * (1 + straightBoost),
       plannedSpeed * (1 + straightBoost * 0.85),
@@ -2948,11 +2934,9 @@ export class NpcRacerManager {
       steerInput = clamp(steerInput + Math.sin(this.raceElapsed * 11.0) * 0.16, -1, 1);
     }
 
-    const nitroActiveCmd = wantsNitro && outInput.brake <= 0.05 && targetThrottle >= 0.82;
     outInput.steerInput = steerInput;
     outInput.handbrake = false;
     outInput.revBlip = false;
-    outInput.nitro = nitroActiveCmd;
     outInput.slipstreamDraft = hasSlipstream ? clamp(effectiveSlipstreamScale, 0, 1.65) : 0;
   }
 
@@ -3016,7 +3000,6 @@ export class NpcRacerManager {
         }
         npc.gridRevBlip = revBlip;
         npc.lastInput.revBlip = revBlip;
-        npc.lastInput.nitro = false;
         npc.lastInput.slipstreamDraft = 0;
         ctrl.prePhysicsStep(safeDt, npc.lastInput, this.npcFlags);
         continue;
@@ -3149,7 +3132,6 @@ export class NpcRacerManager {
       outInput.steerInput = 0;
       outInput.handbrake = false;
       outInput.revBlip = false;
-      outInput.nitro = false;
       outInput.slipstreamDraft = 0;
       return;
     }
@@ -3160,7 +3142,6 @@ export class NpcRacerManager {
       this.playerAiState.lastInput.throttle = clamp(outInput.throttle, 0, 1);
       this.playerAiState.lastInput.handbrake = false;
       this.playerAiState.lastInput.revBlip = false;
-      this.playerAiState.lastInput.nitro = false;
       this.playerAiState.lastInput.slipstreamDraft = 0;
       this.playerAiState.passOffset = null;
       this.playerAiState.passSide = 0;
@@ -3256,7 +3237,6 @@ export class NpcRacerManager {
     outInput.steerInput = this.playerAiState.lastInput.steerInput;
     outInput.handbrake = this.playerAiState.lastInput.handbrake;
     outInput.revBlip = this.playerAiState.lastInput.revBlip;
-    outInput.nitro = this.playerAiState.lastInput.nitro;
     outInput.slipstreamDraft = this.playerAiState.lastInput.slipstreamDraft;
   }
 

@@ -219,17 +219,18 @@ export function aplicarEstiloLowPoly(
           const isUrusBlackPaint = nome.includes('carpaint_urusnero');
 
           if (isUrusBlackPaint) {
-            // Black Urus: deep jet-black base + mirror clearcoat (generic paint branch would flatten it).
-            mat.albedoColor = Color3.FromHexString('#07090d');
-            mat.metallic = 0.36;
-            mat.roughness = 0.08;
-            mat.environmentIntensity = 1.52;
+            // Black Urus: deep jet-black metallic obsidian base + mirror clearcoat.
+            mat.albedoColor = Color3.FromHexString('#0a0d12');
+            mat.metallic = 0.50;
+            mat.roughness = 0.11;
+            mat.environmentIntensity = 1.65;
             mat.directIntensity = 1.36;
-            mat.specularIntensity = 1.5;
+            mat.specularIntensity = 1.48;
             mat.backFaceCulling = true;
             mat.clearCoat.isEnabled = true;
             mat.clearCoat.intensity = 1.0;
-            mat.clearCoat.roughness = 0.022;
+            mat.clearCoat.roughness = 0.03;
+            mat.clearCoat.indexOfRefraction = 1.52;
           } else if (isGlass) {
             if (nome.includes('cabin_glass_smoked')) {
               mat.albedoColor = Color3.FromHexString('#0a0d12');
@@ -262,26 +263,50 @@ export function aplicarEstiloLowPoly(
             }
           } else if (isGlossBlack) {
             mat.albedoColor = Color3.FromHexString('#111318');
-            mat.metallic = 0.22;
-            mat.roughness = 0.14;
-            mat.environmentIntensity = 0.95;
-            mat.specularIntensity = 1.35;
+            mat.metallic = 0.36;
+            mat.roughness = 0.13;
+            mat.environmentIntensity = 1.15;
+            mat.specularIntensity = 1.38;
             mat.directIntensity = 1.28;
             mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = true;
             mat.clearCoat.intensity = 0.85;
-            mat.clearCoat.roughness = 0.08;
+            mat.clearCoat.roughness = 0.06;
           } else if (isBumperOrDiffuser) {
-            mat.albedoColor = new Color3(0.036, 0.039, 0.046);
-            mat.roughness = 0.78;
-            mat.metallic = 0.0;
-            mat.environmentIntensity = 0.28;
-            mat.specularIntensity = 0.28;
-            mat.directIntensity = 0.95;
+            mat.albedoColor = new Color3(0.038, 0.041, 0.048);
+            mat.roughness = 0.72;
+            mat.metallic = 0.06;
+            mat.environmentIntensity = 0.34;
+            mat.specularIntensity = 0.34;
+            mat.directIntensity = 0.98;
             mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = false;
           } else if (isPaint) {
-            if (
+            if (nome.includes('carpaint_porschesilver')) {
+              mat.albedoColor = Color3.FromHexString('#c8d0dc');
+              mat.metallic = 0.68;
+              mat.roughness = 0.17;
+              mat.environmentIntensity = 1.55;
+              mat.directIntensity = 1.34;
+              mat.specularIntensity = 1.42;
+              mat.backFaceCulling = false;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 0.85;
+              mat.clearCoat.roughness = 0.055;
+              mat.clearCoat.indexOfRefraction = 1.50;
+            } else if (nome.includes('carpaint_bajapetrolblue')) {
+              mat.albedoColor = Color3.FromHexString('#337ea3');
+              mat.metallic = 0.44;
+              mat.roughness = 0.24;
+              mat.environmentIntensity = 1.30;
+              mat.directIntensity = 1.30;
+              mat.specularIntensity = 1.30;
+              mat.backFaceCulling = false;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 0.65;
+              mat.clearCoat.roughness = 0.08;
+              mat.clearCoat.indexOfRefraction = 1.50;
+            } else if (
               nome.includes('carpaint_performanceblue') ||
               nome.includes('carpaint_sportred') ||
               nome.includes('carpaint_nardogray')
@@ -289,29 +314,40 @@ export function aplicarEstiloLowPoly(
               if (nome.includes('carpaint_performanceblue')) {
                 mat.albedoColor = Color3.FromHexString('#1d70b8');
               }
-              mat.roughness = 0.30;
-              mat.metallic = 0.26;
-              mat.environmentIntensity = 0.72;
-              mat.directIntensity = 1.28;
-              mat.specularIntensity = 1.32;
+              mat.metallic = 0.46;
+              mat.roughness = 0.19;
+              mat.environmentIntensity = 1.25;
+              mat.directIntensity = 1.32;
+              mat.specularIntensity = 1.35;
               mat.backFaceCulling = false;
-              mat.clearCoat.isEnabled = false;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 0.85;
+              mat.clearCoat.roughness = 0.065;
+              mat.clearCoat.indexOfRefraction = 1.50;
             } else {
-              mat.roughness = 0.266;
-              mat.metallic = 0.2;
-              mat.environmentIntensity = 0.504;
-              mat.directIntensity = 1.26;
-              mat.specularIntensity = 1.26;
-              mat.clearCoat.isEnabled = false;
+              if (nome.includes('carpaint_crimson')) {
+                mat.albedoColor = Color3.FromHexString('#b81d18');
+              }
+              mat.metallic = 0.46;
+              mat.roughness = 0.19;
+              mat.environmentIntensity = 1.25;
+              mat.directIntensity = 1.32;
+              mat.specularIntensity = 1.35;
+              mat.clearCoat.isEnabled = true;
+              mat.clearCoat.intensity = 0.85;
+              mat.clearCoat.roughness = 0.065;
+              mat.clearCoat.indexOfRefraction = 1.50;
             }
           } else if (isStripe) {
-            mat.albedoColor = new Color3(0.036, 0.039, 0.046);
-            mat.roughness = 0.76;
-            mat.metallic = 0.0;
-            mat.environmentIntensity = 0.28;
-            mat.specularIntensity = 0.28;
-            mat.directIntensity = 0.95;
-            mat.clearCoat.isEnabled = false;
+            mat.albedoColor = Color3.FromHexString('#0b0d11');
+            mat.roughness = 0.36;
+            mat.metallic = 0.22;
+            mat.environmentIntensity = 0.85;
+            mat.specularIntensity = 0.90;
+            mat.directIntensity = 1.05;
+            mat.clearCoat.isEnabled = true;
+            mat.clearCoat.intensity = 0.30;
+            mat.clearCoat.roughness = 0.24;
           } else if (isTire) {
             mat.albedoColor = new Color3(0.036, 0.039, 0.046);
             mat.roughness = 0.84;
@@ -327,12 +363,16 @@ export function aplicarEstiloLowPoly(
             mat.directIntensity = 1.26;
             mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = false;
-          } else if (!isLamp && !isMetalHardware) {
-            mat.roughness = 0.266;
-            mat.metallic = 0.2;
-            mat.environmentIntensity = 0.504;
-            mat.directIntensity = 1.26;
-            mat.specularIntensity = 1.26;
+          } else if (isMetalHardware) {
+            mat.environmentIntensity = Math.max(mat.environmentIntensity || 1.0, 1.35);
+            mat.directIntensity = Math.max(mat.directIntensity || 1.0, 1.30);
+            mat.specularIntensity = Math.max(mat.specularIntensity || 1.0, 1.35);
+          } else if (!isLamp) {
+            mat.roughness = 0.24;
+            mat.metallic = 0.38;
+            mat.environmentIntensity = 0.95;
+            mat.directIntensity = 1.28;
+            mat.specularIntensity = 1.30;
             mat.clearCoat.isEnabled = false;
           }
         } else {
@@ -557,13 +597,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#9a7f9e'),
     fogColor: Color3.FromHexString('#937c9a'),
     fogDensity: 0.0015,
-    envIntensity: 0.24,
+    envIntensity: 0.19,
     hemiDiffuse: Color3.FromHexString('#7c81bb'),
     hemiGround: Color3.FromHexString('#342f45'),
-    hemiIntensity: 0.68,
+    hemiIntensity: 0.50,
     keyDiffuse: Color3.FromHexString('#f2a08c'),
     keySpecular: Color3.FromHexString('#ffc7b0'),
-    keyIntensity: 1.25,
+    keyIntensity: 1.08,
     skyTop: Color3.FromHexString('#191d47'),
     skyUpper: Color3.FromHexString('#2a2a63'),
     skyMid: Color3.FromHexString('#8a629b'),
@@ -581,13 +621,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#e89a6c'),
     fogColor: Color3.FromHexString('#da9678'),
     fogDensity: 0.0012,
-    envIntensity: 0.295,
+    envIntensity: 0.245,
     hemiDiffuse: Color3.FromHexString('#9298c8'),
     hemiGround: Color3.FromHexString('#40364a'),
-    hemiIntensity: 0.74,
+    hemiIntensity: 0.59,
     keyDiffuse: Color3.FromHexString('#ffab6a'),
     keySpecular: Color3.FromHexString('#ffd1a8'),
-    keyIntensity: 1.95,
+    keyIntensity: 1.48,
     skyTop: Color3.FromHexString('#28305f'),
     skyUpper: Color3.FromHexString('#4a4d8a'),
     skyMid: Color3.FromHexString('#ab7694'),
@@ -605,13 +645,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#8fb4d6'),
     fogColor: Color3.FromHexString('#a2bed9'),
     fogDensity: 0.00095,
-    envIntensity: 0.32,
+    envIntensity: 0.30,
     hemiDiffuse: Color3.FromHexString('#9cb4cf'),
     hemiGround: Color3.FromHexString('#4a453c'),
-    hemiIntensity: 0.66,
+    hemiIntensity: 0.64,
     keyDiffuse: Color3.FromHexString('#ffe1b3'),
     keySpecular: Color3.FromHexString('#ffe7c6'),
-    keyIntensity: 2.2,
+    keyIntensity: 1.92,
     skyTop: Color3.FromHexString('#1b4d9c'),
     skyUpper: Color3.FromHexString('#3871bf'),
     skyMid: Color3.FromHexString('#6d9ed9'),
@@ -725,13 +765,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#aab3c4'),
     fogColor: Color3.FromHexString('#bbb29e'),
     fogDensity: 0.0007,
-    envIntensity: 0.335,
+    envIntensity: 0.33,
     hemiDiffuse: Color3.FromHexString('#a5abb8'),
     hemiGround: Color3.FromHexString('#4b4032'),
     hemiIntensity: 0.67,
     keyDiffuse: Color3.FromHexString('#f8d9a4'),
     keySpecular: Color3.FromHexString('#ffdfae'),
-    keyIntensity: 2.3,
+    keyIntensity: 2.22,
     skyTop: Color3.FromHexString('#1c3f86'),
     skyUpper: Color3.FromHexString('#3360a6'),
     skyMid: Color3.FromHexString('#7e9cc9'),
@@ -749,13 +789,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#d99c66'),
     fogColor: Color3.FromHexString('#cf9b6f'),
     fogDensity: 0.00082,
-    envIntensity: 0.32,
+    envIntensity: 0.315,
     hemiDiffuse: Color3.FromHexString('#8b7aa8'),
     hemiGround: Color3.FromHexString('#3a2b36'),
-    hemiIntensity: 0.685,
+    hemiIntensity: 0.665,
     keyDiffuse: Color3.FromHexString('#f0a45c'),
     keySpecular: Color3.FromHexString('#f6c489'),
-    keyIntensity: 2.65,
+    keyIntensity: 2.34,
     skyTop: Color3.FromHexString('#262a58'),
     skyUpper: Color3.FromHexString('#352e66'),
     skyMid: Color3.FromHexString('#b0694a'),
@@ -773,13 +813,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: new Color3(0.819, 0.549, 0.378),
     fogColor: Color3.FromHexString('#d18c60'),
     fogDensity: 0.0009,
-    envIntensity: 0.308,
+    envIntensity: 0.29,
     hemiDiffuse: Color3.FromHexString('#7e609f'),
     hemiGround: Color3.FromHexString('#302132'),
-    hemiIntensity: 0.693,
+    hemiIntensity: 0.64,
     keyDiffuse: Color3.FromHexString('#e6994d'),
     keySpecular: Color3.FromHexString('#e6b87a'),
-    keyIntensity: 2.831,
+    keyIntensity: 2.24,
     skyTop: Color3.FromHexString('#271a3b'),
     skyUpper: Color3.FromHexString('#271a3b'),
     skyMid: Color3.FromHexString('#c3603c'),
@@ -797,13 +837,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#b85c46'),
     fogColor: Color3.FromHexString('#b45f4a'),
     fogDensity: 0.00098,
-    envIntensity: 0.265,
+    envIntensity: 0.245,
     hemiDiffuse: Color3.FromHexString('#7a5288'),
     hemiGround: Color3.FromHexString('#2e1f31'),
-    hemiIntensity: 0.62,
+    hemiIntensity: 0.57,
     keyDiffuse: Color3.FromHexString('#e87842'),
     keySpecular: Color3.FromHexString('#eda069'),
-    keyIntensity: 2.2,
+    keyIntensity: 1.72,
     skyTop: Color3.FromHexString('#20143c'),
     skyUpper: Color3.FromHexString('#2e1848'),
     skyMid: Color3.FromHexString('#a03f45'),
@@ -821,13 +861,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#6f3f5c'),
     fogColor: Color3.FromHexString('#744158'),
     fogDensity: 0.00105,
-    envIntensity: 0.215,
+    envIntensity: 0.19,
     hemiDiffuse: Color3.FromHexString('#5c4783'),
     hemiGround: Color3.FromHexString('#201930'),
-    hemiIntensity: 0.55,
+    hemiIntensity: 0.48,
     keyDiffuse: Color3.FromHexString('#cf6f58'),
     keySpecular: Color3.FromHexString('#dd9b76'),
-    keyIntensity: 1.05,
+    keyIntensity: 1.18,
     skyTop: Color3.FromHexString('#140e2e'),
     skyUpper: Color3.FromHexString('#23164a'),
     skyMid: Color3.FromHexString('#7a3560'),
@@ -845,13 +885,13 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     clearColor: Color3.FromHexString('#1f2548'),
     fogColor: Color3.FromHexString('#20264a'),
     fogDensity: 0.00105,
-    envIntensity: 0.155,
+    envIntensity: 0.145,
     hemiDiffuse: Color3.FromHexString('#3f4576'),
     hemiGround: Color3.FromHexString('#151626'),
-    hemiIntensity: 0.42,
+    hemiIntensity: 0.39,
     keyDiffuse: Color3.FromHexString('#556088'),
     keySpecular: Color3.FromHexString('#6c7896'),
-    keyIntensity: 0.78,
+    keyIntensity: 0.82,
     skyTop: Color3.FromHexString('#081028'),
     skyUpper: Color3.FromHexString('#111a40'),
     skyMid: Color3.FromHexString('#2c2a58'),
@@ -1093,20 +1133,24 @@ export function evaluateDayNightState(rawHour: number, out: DayNightState): void
     writeStateChannel(out, c, value);
   }
 
-  // DirectionalLight follows Sun by day and soft cool Moonlight by night, keeping relief shadows clean
+  // DirectionalLight smoothly hands off between Sun and Moonlight across the horizon
+  // (no sudden 180-degree shadow flip or hard V-shaped brightness dip at sunrise/sunset).
   const sunElev = out.sunDir.y;
-  const activeVec = sunElev >= 0 ? out.sunDir : out.moonDir;
-  const minElev = sunElev >= 0 ? 0.125 : 0.17;
-  const srcY = Math.max(minElev, activeVec.y);
-  const len = Math.hypot(activeVec.x, srcY, activeVec.z) || 1;
-  const srcX = activeVec.x / len;
+  const handoffT = smoothstep01((sunElev + 0.08) / 0.16); // 0 = moon, 1 = sun
+  const blendX = out.moonDir.x + (out.sunDir.x - out.moonDir.x) * handoffT;
+  const blendY = out.moonDir.y + (out.sunDir.y - out.moonDir.y) * handoffT;
+  const blendZ = out.moonDir.z + (out.sunDir.z - out.moonDir.z) * handoffT;
+  const minElev = 0.17 + (0.125 - 0.17) * handoffT;
+  const srcY = Math.max(minElev, blendY);
+  const len = Math.hypot(blendX, srcY, blendZ) || 1;
+  const srcX = blendX / len;
   const srcNormY = srcY / len;
-  const srcZ = activeVec.z / len;
+  const srcZ = blendZ / len;
   out.lightDir.set(-srcX, -srcNormY, -srcZ);
   out.lightOffset.set(srcX * 105.0, srcNormY * 105.0, srcZ * 105.0);
 
-  // Subtle intensity dip at exact horizon crossover so shadow handoff is seamless
-  const horizonFade = Math.min(1.0, Math.max(0.28, Math.abs(sunElev) / 0.055));
+  // Soft cosine-like dip during horizon crossover keeps exposure transitions silky smooth
+  const horizonFade = 0.42 + 0.58 * smoothstep01(Math.abs(sunElev) / 0.14);
   out.keyIntensity *= horizonFade;
 
   // Stars: emerge during civil twilight (18:21) and dissolve through dawn (05:09 -> 06:15)
@@ -2198,44 +2242,49 @@ export function createSunsetEnvironmentCube(scene: Scene, isLowRes = false, hour
             b = midB + (topB - midB) * k;
           }
 
-          // Horizon scattering glow on the sun side (flattens out at night)
+          // Horizon scattering glow on the sun side + crisp studio horizon belt for metallic panels
           const sunDirDot = Math.max(0, dx * sunC.x + dy * sunC.y + dz * sunC.z);
           const glow = Math.pow(sunDirDot, 5) * 0.55 * sunRise * Math.min(1, sunPower + 0.15);
           r += 255 * glow * 0.95;
           g += 170 * glow * 0.85;
           b += 90 * glow * 0.6;
 
+          const horizonRim = Math.exp(-elev * 12.0) * 0.14 * (1 - nightAmt * 0.55);
+          r = r * (1 - horizonRim) + Math.min(255, horR * 1.08 + 16) * horizonRim;
+          g = g * (1 - horizonRim) + Math.min(255, horG * 1.08 + 15) * horizonRim;
+          b = b * (1 - horizonRim) + Math.min(255, horB * 1.08 + 14) * horizonRim;
+
           const ridge =
             0.055 +
             0.032 * Math.abs(Math.sin(az * 4.5 + 0.6)) +
             0.014 * Math.cos(az * 11.0);
           if (elev < ridge) {
-            const mMix = 0.55 * (1 - nightAmt * 0.55);
-            r = r * (1 - mMix) + (midR * 0.82) * mMix;
+            const mMix = 0.50 * (1 - nightAmt * 0.55);
+            r = r * (1 - mMix) + (midR * 0.80) * mMix;
             g = g * (1 - mMix) + (midG * 0.74) * mMix;
-            b = b * (1 - mMix) + (midB * 0.68) * mMix;
+            b = b * (1 - mMix) + (midB * 0.70) * mMix;
           }
         } else {
-          const gMix = Math.min(1, -elev * 2.4);
-          // Below horizon: sky-below tint fading into the terrain ground color
-          r = belR * (1 - gMix) + gndR * gMix;
-          g = belG * (1 - gMix) + gndG * gMix;
-          b = belB * (1 - gMix) + gndB * gMix;
+          const gMix = Math.min(1, -elev * 2.6);
+          // Below horizon: balanced ground bounce keeps lower body panels from turning muddy brown
+          r = belR * (1 - gMix) + gndR * 0.88 * gMix;
+          g = belG * (1 - gMix) + gndG * 0.88 * gMix;
+          b = belB * (1 - gMix) + gndB * 0.88 * gMix;
         }
 
         const sunDot = Math.max(0, dx * sunC.x + dy * sunC.y + dz * sunC.z);
         const sunSpec =
-          (Math.pow(sunDot, 72) * 195 + Math.pow(sunDot, 8) * 58) * sunRise * Math.min(1.2, sunPower);
+          (Math.pow(sunDot, 76) * 200 + Math.pow(sunDot, 9) * 56) * sunRise * Math.min(1.2, sunPower);
         const moonDot = Math.max(0, dx * moonC.x + dy * moonC.y + dz * moonC.z);
-        const moonSpec = Math.pow(moonDot, 64) * 66 * nightAmt;
+        const moonSpec = Math.pow(moonDot, 68) * 72 * nightAmt;
         const lampRing =
-          dy > 0.36 && dy < 0.78
-            ? Math.pow(Math.max(0, Math.cos(az * 6.0)), 18) * 32 * (1 - nightAmt * 0.85)
+          dy > 0.34 && dy < 0.78
+            ? Math.pow(Math.max(0, Math.cos(az * 6.0)), 16) * 32 * (1 - nightAmt * 0.75)
             : 0;
 
-        buf[idx] = Math.min(255, Math.round(r + sunSpec + moonSpec * 0.75 + lampRing));
-        buf[idx + 1] = Math.min(255, Math.round(g + sunSpec * 0.72 + moonSpec * 0.86 + lampRing * 0.78));
-        buf[idx + 2] = Math.min(255, Math.round(b + sunSpec * 0.38 + moonSpec + lampRing * 0.55));
+        buf[idx] = Math.min(255, Math.max(0, Math.round(r + sunSpec + moonSpec * 0.75 + lampRing)));
+        buf[idx + 1] = Math.min(255, Math.max(0, Math.round(g + sunSpec * 0.74 + moonSpec * 0.86 + lampRing * 0.80)));
+        buf[idx + 2] = Math.min(255, Math.max(0, Math.round(b + sunSpec * 0.42 + moonSpec + lampRing * 0.58)));
         buf[idx + 3] = 255;
         idx += 4;
       }

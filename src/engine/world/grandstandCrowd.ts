@@ -1096,7 +1096,7 @@ export class GrandstandCrowd {
     }
     const ds = absSpeed - this.prevSpeed;
     if (step > 0 && ds > 0.09 && absSpeed > 7) {
-      // throttle stab / launch / nitro kick
+      // throttle stab / launch kick
       this.boostPulse = Math.min(0.8, this.boostPulse + Math.min(0.45, ds * 3.2));
     }
     this.boostPulse *= Math.exp(-step * 1.35);

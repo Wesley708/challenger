@@ -1168,7 +1168,7 @@ export class V8SoundEngine {
     this.pendingBackfireFlashes = [];
     this.loopsActive = true;
 
-    // Procedural world/interaction SFX layer (collisions, props, rivals, nitro, race chimes)
+    // Procedural world/interaction SFX layer (collisions, props, rivals, race chimes)
     try {
       if (this.worldSfx) {
         this.worldSfx.dispose();
@@ -1807,7 +1807,6 @@ export class V8SoundEngine {
     rivals?: NpcAudioSource[],
     listener?: AudioListenerState,
     wallScrape = 0,
-    nitroActive = false,
     carX = 0,
     carZ = 0,
     hasCarPose = false,
@@ -1838,7 +1837,7 @@ export class V8SoundEngine {
     if (!Number.isFinite(maxSpeedMs) || maxSpeedMs <= 0) maxSpeedMs = 64.5;
     if (!Number.isFinite(wallScrape)) wallScrape = 0;
 
-    // World interaction SFX (worldSfx.ts): impacts, props, scrape sparks, rivals, nitro, chimes
+    // World interaction SFX (worldSfx.ts): impacts, props, scrape sparks, rivals, chimes
     if (this.worldSfx) {
       const ws = this.worldSfxState;
       ws.speedMs = speedMs;
@@ -1850,7 +1849,6 @@ export class V8SoundEngine {
       ws.curbBlend = curbBlend;
       ws.offRoadBlend = offRoadBlend;
       ws.wallScrape = wallScrape;
-      ws.nitroActive = nitroActive;
       ws.isInteriorCamera = isInteriorCamera === undefined ? this.isInteriorCamera : isInteriorCamera;
       ws.rivals = rivals;
       ws.listener = listener;
@@ -2066,18 +2064,17 @@ export class V8SoundEngine {
       const speedKmh = Math.abs(absSpeed * 3.6);
       const maxKmh = Math.max(170, safeMaxSpeed * 3.6);
       // Wind now starts building at ~42 km/h so the "air rushing past" cue is present from
-      // mid speed, with a faster (exponent 1.45) and louder ramp at the top end + nitro boost.
+      // mid speed, with a faster (exponent 1.45) and louder ramp at the top end.
       const windSpan = Math.max(40, maxKmh - 42);
       const windNorm = Number.isFinite(speedKmh)
         ? Math.max(0, Math.min(1, (speedKmh - 42) / windSpan))
         : 0;
       const perspectiveWindScale = this.isInteriorCamera ? 0.72 : 1.0;
-      const nitroWind = nitroActive ? 1.22 : 1.0;
       const buffeting =
         1.0 +
         (0.05 + 0.08 * windNorm) *
           (Math.sin(now * 3.1 + Math.sin(now * 1.3) * 0.9) * 0.6 + Math.sin(now * 5.7) * 0.4);
-      const windVolRaw = Math.pow(windNorm, 1.45) * 0.86 * buffeting * nitroWind;
+      const windVolRaw = Math.pow(windNorm, 1.45) * 0.86 * buffeting;
       const windVol = Number.isFinite(windVolRaw)
         ? Math.max(0, Math.min(0.84, windVolRaw)) * perspectiveWindScale
         : 0;
@@ -2092,7 +2089,7 @@ export class V8SoundEngine {
         this.windChannel.source.playbackRate.setTargetAtTime(windRate, now, 0.06);
       }
       if (this.windLowpass) {
-        const lpHz = 380 + Math.min(1.15, windNorm) * 4600 + (nitroActive ? 900 : 0);
+        const lpHz = 380 + Math.min(1.15, windNorm) * 4600;
         if (Math.abs(lpHz - this.windCachedLp) > 60) {
           this.windCachedLp = lpHz;
           this.windLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
@@ -2107,7 +2104,7 @@ export class V8SoundEngine {
       }
       if (this.windHighshelf) {
         const clampedWind = Math.min(1, windNorm);
-        const shelfGain = 0.5 + clampedWind * 14.0 + (nitroActive ? 2.5 : 0);
+        const shelfGain = 0.5 + clampedWind * 14.0;
         if (Math.abs(shelfGain - this.windCachedShelfGain) > 0.8) {
           this.windCachedShelfGain = shelfGain;
           this.windHighshelf.gain.setTargetAtTime(shelfGain, now, 0.07);

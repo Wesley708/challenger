@@ -487,14 +487,17 @@ export class ArcadeRaycastVehicle {
       this.wheelOmega[i] = omega;
     }
 
+    const speedMoveGate = clamp((Math.abs(this.speed) - 1.2) / 3.0, 0, 1);
     const wheelspinSlip = clamp(
-      (Math.max(0, params.engineAccelMps2) / 14.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) +
-        (avgOffRoad * 0.28 * clamp(Math.abs(params.engineAccelMps2) / 8, 0, 1)),
+      ((Math.max(0, params.engineAccelMps2) / 16.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) +
+        avgOffRoad * 0.28 * clamp(Math.abs(params.engineAccelMps2) / 8, 0, 1)) *
+        speedMoveGate,
       0,
       1,
     );
     const slipRatio = clamp(
-      Math.hypot(this.latVel, wheelspinSlip * 5.0) / Math.max(4.5, Math.abs(this.speed) * 0.65 + 4.5),
+      (Math.hypot(this.latVel, wheelspinSlip * 5.0) / Math.max(4.5, Math.abs(this.speed) * 0.65 + 4.5)) *
+        speedMoveGate,
       0,
       1,
     );

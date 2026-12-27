@@ -23,7 +23,6 @@ interface FlameJet {
   intensity: number;
   width: number;
   length: number;
-  nitro: boolean;
   seed: number;
   spreadX: number;
   spreadY: number;
@@ -56,6 +55,7 @@ const _upDir = new Vector3();
 const _tmpV = new Vector3();
 const _localTip = new Vector3();
 const _localBack = new Vector3(0, 0, -1);
+const _flameWarm = new Color3(1.0, 0.44, 0.14);
 
 function registerFlameShaders() {
   if (Effect.ShadersStore['exhaustFlameVertexShader']) return;
@@ -122,8 +122,7 @@ function registerFlameShaders() {
       if (intensity < 0.01) discard;
 
       bool isEmber = mode >= 3.5;
-      bool isNitro = mode >= 1.5 && mode < 3.5;
-      bool isCore = (mode >= 0.5 && mode < 1.5) || (mode >= 2.5 && mode < 3.5);
+      bool isCore = mode >= 0.5 && mode < 1.5;
 
       float t = clamp(vAxial, 0.0, 1.0);
       float ang = vUv.x * 6.2831853;
@@ -145,12 +144,6 @@ function registerFlameShaders() {
         // Short warm speck streaking backwards
         col = mix(vec3(1.0, 0.86, 0.55), vec3(1.0, 0.32, 0.06), smoothstep(0.0, 1.0, t));
         alpha = intensity * fade * 0.8;
-      } else if (isNitro) {
-        // Nitro: blue-violet collar with blazing white-hot core
-        vec3 outerCol = mix(vec3(0.28, 0.42, 1.25), vec3(0.55, 0.35, 1.15), t);
-        vec3 coreCol = mix(vec3(0.95, 0.98, 1.15), vec3(0.55, 0.78, 1.30), smoothstep(0.25, 1.0, t));
-        col = isCore ? coreCol : outerCol;
-        alpha = intensity * fade * turb * (isCore ? 1.0 : 0.55);
       } else {
         // Backfire: blue-ish root -> yellow/white core -> orange/red outer tail
         float rootBlue = 1.0 - smoothstep(0.0, 0.22, t);
@@ -181,14 +174,13 @@ export class ExhaustFlamesSystem {
   private readonly embers: Ember[] = [];
   private readonly matrices: Float32Array;
   private readonly params: Float32Array;
-  private readonly emitAcc = new Map<string, { backfire: number; nitro: number }>();
+  private readonly emitAcc = new Map<string, number>();
   private jetCursor = 0;
   private emberCursor = 0;
   private timeSec = 0;
   private lightA: PointLight;
   private lightB: PointLight;
   private playerBackfireEnv = 0;
-  private playerNitroEnv = 0;
   private lightFlickerPhase = 0;
 
   constructor(scene: Scene, isMobile: boolean, isSoftwareGl: boolean) {
@@ -257,7 +249,6 @@ export class ExhaustFlamesSystem {
         intensity: 1,
         width: 0.18,
         length: 0.8,
-        nitro: false,
         seed: 0,
         spreadX: 0,
         spreadY: 0,
@@ -288,9 +279,11 @@ export class ExhaustFlamesSystem {
       l.intensity = 0;
       l.range = 7.2;
       l.shadowEnabled = false;
+      l.renderPriority = 2;
       l.diffuse = new Color3(1, 0.5, 0.2);
       l.specular = new Color3(1, 0.55, 0.25);
-      l.setEnabled(false);
+      // Keep enabled at intensity 0 so toggling backfire never dirties scene light shaders.
+      l.setEnabled(true);
     }
 
     // Road/terrain PBR materials cap lights at 4 by default; give them room for the two flame
@@ -320,19 +313,17 @@ export class ExhaustFlamesSystem {
     this.jetCursor = 0;
     this.emberCursor = 0;
     this.playerBackfireEnv = 0;
-    this.playerNitroEnv = 0;
     this.mesh.isVisible = false;
     this.mesh.thinInstanceCount = 0;
     this.lightA.intensity = 0;
     this.lightB.intensity = 0;
-    this.lightA.setEnabled(false);
-    this.lightB.setEnabled(false);
+    this.lightA.position.set(0, -50, 0);
+    this.lightB.position.set(0, -50, 0);
   }
 
   private spawnJet(
     src: ExhaustVehicleSource,
     tip: readonly [number, number, number],
-    nitro: boolean,
     intensity: number,
     speed: number,
   ) {
@@ -352,11 +343,10 @@ export class ExhaustFlamesSystem {
     jet.ly = tip[1];
     jet.lz = tip[2] + (Math.random() - 0.5) * 0.04;
     jet.age = 0;
-    jet.life = nitro ? 0.045 + Math.random() * 0.035 : 0.04 + Math.random() * 0.055;
-    jet.intensity = intensity * (nitro ? 0.62 + Math.random() * 0.18 : 0.30 + Math.random() * 0.18);
-    jet.width = nitro ? 0.10 + Math.random() * 0.05 : 0.07 + Math.random() * 0.04;
-    jet.length = nitro ? 0.60 + Math.random() * 0.35 : 0.24 + Math.random() * 0.22;
-    jet.nitro = nitro;
+    jet.life = 0.04 + Math.random() * 0.055;
+    jet.intensity = intensity * (0.30 + Math.random() * 0.18);
+    jet.width = 0.07 + Math.random() * 0.04;
+    jet.length = 0.24 + Math.random() * 0.22;
     jet.seed = Math.random();
     jet.spreadX = (Math.random() - 0.5) * 0.22;
     jet.spreadY = (Math.random() - 0.5) * 0.16;
@@ -405,7 +395,7 @@ export class ExhaustFlamesSystem {
     let spawnedThisFrame = 0;
     const maxSpawnsPerFrame = 16;
 
-    // --- 1. Emit new jets / embers from heatBurst (backfire) and active nitro ---
+    // --- 1. Emit new jets / embers from heatBurst (backfire) ---
     for (let s = 0; s < sources.length; s++) {
       const src = sources[s];
       const shell = src.bodyShell ?? src.root;
@@ -415,56 +405,26 @@ export class ExhaustFlamesSystem {
       if (!tips || tips.length === 0) continue;
 
       const heat = Number.isFinite(src.heatBurst) ? Math.max(0, Math.min(1, src.heatBurst)) : 0;
-      const nitro = Boolean(src.nitroActive);
-      if (heat < 0.05 && !nitro) {
-        const acc = this.emitAcc.get(src.id);
-        if (acc) {
-          acc.backfire = 0;
-          acc.nitro = 0;
-        }
+      if (heat < 0.05) {
+        this.emitAcc.set(src.id, 0);
         continue;
       }
 
-      let acc = this.emitAcc.get(src.id);
-      if (!acc) {
-        acc = { backfire: 0, nitro: 0 };
-        this.emitAcc.set(src.id, acc);
-      }
-
+      let backfireAcc = this.emitAcc.get(src.id) ?? 0;
       const isPlayer = src.isPlayer;
       const emberProb = isPlayer ? 0.18 : 0.10;
-
-      if (heat >= 0.05) {
-        const rate = (16 + heat * 26) * (isPlayer ? 1 : 0.5);
-        acc.backfire += safeDt * rate;
-        while (acc.backfire >= 1 && spawnedThisFrame < maxSpawnsPerFrame) {
-          acc.backfire -= 1;
-          const tip = tips[Math.floor(Math.random() * tips.length)];
-          this.spawnJet(src, tip, false, Math.min(0.8, 0.4 + heat * 0.42), src.speed);
-          spawnedThisFrame++;
-          if (Math.random() < emberProb) {
-            this.spawnEmber(src, tip, Math.min(1, 0.42 + heat * 0.5));
-          }
+      const rate = (16 + heat * 26) * (isPlayer ? 1 : 0.5);
+      backfireAcc += safeDt * rate;
+      while (backfireAcc >= 1 && spawnedThisFrame < maxSpawnsPerFrame) {
+        backfireAcc -= 1;
+        const tip = tips[Math.floor(Math.random() * tips.length)];
+        this.spawnJet(src, tip, Math.min(0.8, 0.4 + heat * 0.42), src.speed);
+        spawnedThisFrame++;
+        if (Math.random() < emberProb) {
+          this.spawnEmber(src, tip, Math.min(1, 0.42 + heat * 0.5));
         }
-      } else {
-        acc.backfire = 0;
       }
-
-      if (nitro) {
-        const rate = isPlayer ? 58 : 22;
-        acc.nitro += safeDt * rate;
-        while (acc.nitro >= 1 && spawnedThisFrame < maxSpawnsPerFrame) {
-          acc.nitro -= 1;
-          const tip = tips[Math.floor(Math.random() * tips.length)];
-          this.spawnJet(src, tip, true, 0.72, src.speed);
-          spawnedThisFrame++;
-          if (Math.random() < emberProb * 0.18) {
-            this.spawnEmber(src, tip, 0.45);
-          }
-        }
-      } else {
-        acc.nitro = 0;
-      }
+      this.emitAcc.set(src.id, backfireAcc);
     }
 
     // --- 2. Advance embers ---
@@ -491,7 +451,6 @@ export class ExhaustFlamesSystem {
     // --- 3. Build thin-instance buffers (all flames + embers in one draw call) ---
     let count = 0;
     let playerBackfireWrite = 0;
-    let playerNitroWrite = 0;
     const maxInst = this.maxInstances;
 
     const writeInstance = (
@@ -601,7 +560,7 @@ export class ExhaustFlamesSystem {
         jet.intensity,
         jet.seed,
         lifeT,
-        jet.nitro ? 2 : 0,
+        0,
       );
       // Inner hot core
       writeInstance(
@@ -622,12 +581,11 @@ export class ExhaustFlamesSystem {
         jet.intensity,
         jet.seed + 0.37,
         lifeT,
-        jet.nitro ? 3 : 1,
+        1,
       );
       if (jet.src.isPlayer && Math.abs(jet.ly) < 2) {
         // approximate player cluster intensities (tips y~0.25)
-        if (jet.nitro) playerNitroWrite = Math.max(playerNitroWrite, jet.intensity * (1 - lifeT));
-        else playerBackfireWrite = Math.max(playerBackfireWrite, jet.intensity * (1 - lifeT));
+        playerBackfireWrite = Math.max(playerBackfireWrite, jet.intensity * (1 - lifeT));
       }
     }
 
@@ -680,14 +638,11 @@ export class ExhaustFlamesSystem {
     // --- 4. Pooled point lights following the player's exhaust clusters ---
     this.playerBackfireEnv +=
       (playerBackfireWrite - this.playerBackfireEnv) * (1 - Math.exp(-22 * safeDt));
-    this.playerNitroEnv += (playerNitroWrite - this.playerNitroEnv) * (1 - Math.exp(-22 * safeDt));
     this.lightFlickerPhase += safeDt * (17 + this.playerBackfireEnv * 24);
 
     const playerSrc = sources.find((s) => s.isPlayer);
     const nightBoost = 0.22 + 0.30 * Math.max(0, Math.min(1, nightFactor));
-    const env = Math.max(this.playerBackfireEnv * 1.15, 0.0);
-    const nEnv = this.playerNitroEnv;
-    const flamePower = Math.max(env, nEnv * 0.95);
+    const flamePower = Math.max(this.playerBackfireEnv * 1.15, 0.0);
 
     if (playerSrc && flamePower > 0.01) {
       const shell = playerSrc.bodyShell ?? playerSrc.root;
@@ -704,32 +659,22 @@ export class ExhaustFlamesSystem {
         Vector3.TransformCoordinatesToRef(_localTip, wm, _tipWorld);
         this.lightB.position.copyFrom(_tipWorld);
 
-        // Determine dominant color: nitro blue-white vs backfire orange
-        const nitroMix = nEnv > env ? 1 : Math.min(1, nEnv / Math.max(0.001, env + nEnv));
         const flicker =
           0.82 +
           0.18 * Math.sin(this.lightFlickerPhase) +
           0.10 * Math.sin(this.lightFlickerPhase * 1.9 + 0.7);
         const baseIntensity = (5.5 + 5 * flamePower) * flamePower * nightBoost * Math.max(0.35, flicker);
 
-        const warm = new Color3(1.0, 0.44, 0.14);
-        const cool = new Color3(0.52, 0.7, 1.0);
-        const col = Color3.Lerp(warm, cool, nitroMix);
         for (const l of [this.lightA, this.lightB]) {
-          l.diffuse.copyFrom(col);
-          l.specular.copyFrom(col);
+          l.diffuse.copyFrom(_flameWarm);
+          l.specular.copyFrom(_flameWarm);
           l.intensity = baseIntensity;
           l.range = 7.2;
-          l.setEnabled(true);
         }
       }
-    } else {
-      if (this.lightA.isEnabled()) {
-        this.lightA.intensity = 0;
-        this.lightB.intensity = 0;
-        this.lightA.setEnabled(false);
-        this.lightB.setEnabled(false);
-      }
+    } else if (this.lightA.intensity > 0 || this.lightB.intensity > 0) {
+      this.lightA.intensity = 0;
+      this.lightB.intensity = 0;
     }
     void _mat4;
     void _localBack;

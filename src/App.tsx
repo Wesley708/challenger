@@ -99,8 +99,6 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   raceFinished: false,
   isVictory: false,
   latAccel: 0,
-  nitro: 1,
-  nitroActive: false,
   npcDots: [],
   standings: [],
   finishSummary: null,
@@ -452,7 +450,6 @@ export default function App() {
           brake: 0,
           steerInput: 0,
           handbrake: false,
-          nitro: false,
         });
         studio.setPaused(false);
         studio.resetCar();
@@ -645,7 +642,6 @@ export default function App() {
           brake: 0,
           steerInput: 0,
           handbrake: false,
-          nitro: false,
         });
       }
       sceneRef.current?.setPaused(next);
@@ -661,7 +657,6 @@ export default function App() {
       brake: 0,
       steerInput: 0,
       handbrake: false,
-      nitro: false,
     });
     sceneRef.current?.setPaused(false);
     sceneRef.current?.resetCar();
@@ -682,7 +677,6 @@ export default function App() {
       brake: 0,
       steerInput: 0,
       handbrake: false,
-      nitro: false,
     });
     sceneRef.current?.setPaused(false);
     sceneRef.current?.resetCar();
@@ -703,7 +697,6 @@ export default function App() {
       brake: 0,
       steerInput: 0,
       handbrake: false,
-      nitro: false,
     });
     sceneRef.current?.setPaused(false);
     sceneRef.current?.resetCar();
@@ -725,7 +718,6 @@ export default function App() {
             brake: 0,
             steerInput: 0,
             handbrake: false,
-            nitro: false,
           });
           studio.setPaused(false);
           studio.resetCar();
@@ -753,10 +745,6 @@ export default function App() {
   const handleHandbrakeChange = useCallback((handbrake: boolean) => {
     setHandbrakeHeld(handbrake);
     sceneRef.current?.setVirtualInput({ handbrake });
-  }, []);
-
-  const handleNitroChange = useCallback((nitro: boolean) => {
-    sceneRef.current?.setVirtualInput({ nitro });
   }, []);
 
   // While the main menu covers the game the 20 Hz telemetry stream must not re-render the app
@@ -1197,8 +1185,6 @@ export default function App() {
             gear={telemetry.gear}
             gearLabel={telemetry.gearLabel}
             throttle={telemetry.throttle}
-            nitro={telemetry.nitro}
-            nitroActive={telemetry.nitroActive}
             driveMode={flags.driveMode}
             transmissionMode={flags.transmissionMode}
             onCycleDriveMode={cycleDriveMode}
@@ -1220,9 +1206,6 @@ export default function App() {
               onBrakeChange={handleBrakeChange}
               handbrakeActive={handbrakeHeld}
               onHandbrakeChange={handleHandbrakeChange}
-              nitroLevel={telemetry.nitro}
-              nitroActive={telemetry.nitroActive}
-              onNitroChange={handleNitroChange}
               compact={compactHud}
             />
           </div>

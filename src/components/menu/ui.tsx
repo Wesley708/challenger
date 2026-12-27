@@ -58,7 +58,6 @@ const DRIVING_KEYS: KeyRow[] = [
   { keys: ['S', '↓'], action: 'Frear / ré' },
   { keys: ['A', 'D', '←', '→'], action: 'Virar' },
   { keys: ['Espaço'], action: 'Freio de mão' },
-  { keys: ['Shift', 'N'], action: 'Nitro', note: 'ou 2× W' },
   { keys: ['R'], action: 'Acelerada em ponto morto' },
   { keys: ['F', 'Z'], action: 'Subir / descer marcha', note: 'manual' },
 ];

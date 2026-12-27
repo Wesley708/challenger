@@ -26,6 +26,7 @@ import {
   ShaderMaterial,
   ShadowGenerator,
   StandardMaterial,
+  Texture,
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
@@ -41,6 +42,8 @@ import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from '../effe
 import { SkidMarkSystem, type SkidVehicleSource } from '../effects/skidMarks';
 import { SpeedLinesSystem } from '../effects/speedLines';
 import { SpeedRushSystem } from '../effects/speedRush';
+import { SpeedBlurSystem } from '../effects/speedBlur';
+import { VolumetricLightSystem } from '../effects/volumetricLight';
 import { DragDebrisSystem } from '../effects/dragDebris';
 import { VictoryConfettiSystem } from '../effects/victoryConfetti';
 import { WheelMotionBlurSystem } from '../effects/wheelMotionBlur';
@@ -212,8 +215,8 @@ export class ChallengerStudioScene {
   private contactShadow!: Mesh;
   private contactShadowOffsetZ = 0;
   private tireContactShadows: Mesh[] = [];
-  private waterTex: DynamicTexture | null = null;
-  private waterBumpTex: DynamicTexture | null = null;
+  private waterTex: Texture | null = null;
+  private waterBumpTex: Texture | null = null;
   private skyMat: ShaderMaterial | null = null;
   private hazeMats: ShaderMaterial[] = [];
   private skyAtmosphere: SkyAtmosphereController | null = null;
@@ -222,6 +225,7 @@ export class ChallengerStudioScene {
   private victoryConfetti: VictoryConfettiSystem | null = null;
   private victoryCheerTimer = 0;
   private timeOfDay = 17.5;
+  private targetTimeOfDay = 17.5;
   private envHourBucket = 17.5;
   private readonly dayNightState: DayNightState = createEmptyDayNightState();
   private elapsedSec = 0;
@@ -231,6 +235,8 @@ export class ChallengerStudioScene {
   private skidMarkSystem: SkidMarkSystem | null = null;
   private speedLinesSystem: SpeedLinesSystem | null = null;
   private speedRushSystem: SpeedRushSystem | null = null;
+  private speedBlurSystem: SpeedBlurSystem | null = null;
+  private volumetricLightSystem: VolumetricLightSystem | null = null;
   private dragDebrisSystem: DragDebrisSystem | null = null;
   private exhaustFlames: ExhaustFlamesSystem | null = null;
   private prevPlayerGear = 1;
@@ -293,15 +299,12 @@ export class ChallengerStudioScene {
   private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
-  private lastThrottleTapMs = 0;
-  private doubleTapNitroLatched = false;
   private readonly rawInputBuf: CarInputState = {
     throttle: 0,
     brake: 0,
     steerInput: 0,
     handbrake: false,
     revBlip: false,
-    nitro: false,
     slipstreamDraft: 0,
   };
 
@@ -324,7 +327,6 @@ export class ChallengerStudioScene {
   private cameraYawLag = 0;
   private camLatOffset = 0;
   private camAccelOffset = 0;
-  private camNitroFov = 0;
   private camImpactShake = 0;
   private camImpactSide = 0;
   private camShakePhase = 0;
@@ -373,7 +375,6 @@ export class ChallengerStudioScene {
     steerInput: 0,
     handbrake: false,
     revBlip: false,
-    nitro: false,
     slipstreamDraft: 0,
   };
   private readonly autopilotFlagsBuf: CarControlFlags = {
@@ -411,7 +412,6 @@ export class ChallengerStudioScene {
     steerInput: 0,
     handbrake: false,
     revBlip: false,
-    nitro: false,
   };
   private latestDt = 1 / 60;
   private latestTelemetry: CarTelemetry | null = null;
@@ -603,10 +603,12 @@ export class ChallengerStudioScene {
       }
 
       // --- 3. ILUMINAÇÃO DINÂMICA (PÔR DO SOL NA ABERTURA 17:30) ---
+      this.scene.requireLightSorting = true;
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
       hemi.diffuse = Color3.FromHexString('#8c6bb1');
       hemi.groundColor = Color3.FromHexString('#352538');
       hemi.intensity = 0.7695;
+      hemi.renderPriority = 9;
       this.hemiLight = hemi;
 
       this.keyLight = new DirectionalLight('sunLight', this.lightDir.clone(), this.scene);
@@ -614,6 +616,7 @@ export class ChallengerStudioScene {
       this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
       this.keyLight.specular = Color3.FromHexString('#ffcc88');
       this.keyLight.intensity = 3.146;
+      this.keyLight.renderPriority = 10;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
       this.keyLight.shadowMinZ = 35;
@@ -787,8 +790,8 @@ export class ChallengerStudioScene {
         this.isSoftwareGl,
       );
 
-      // 3. Peripheral high-speed wind streaks (> 68 km/h) + speed tunnel overlay + drag debris
-      this.speedLinesSystem = new SpeedLinesSystem(this.scene);
+      // 3. Real 3D airborne particles (> 150 km/h) + peripheral speed atmosphere + drag debris
+      this.speedLinesSystem = new SpeedLinesSystem(this.scene, this.isMobile, this.isSoftwareGl);
       this.speedRushSystem = new SpeedRushSystem(this.scene);
       this.dragDebrisSystem = new DragDebrisSystem(this.scene, this.isMobile, this.isSoftwareGl);
       if (import.meta.env.DEV) {
@@ -799,7 +802,7 @@ export class ChallengerStudioScene {
           dragDebris: this.dragDebrisSystem,
         };
       }
-      // 4. Layered additive exhaust flames + embers + pooled point lights (backfire & nitro)
+      // 4. Layered additive exhaust flames + embers + pooled point lights (backfire)
       this.exhaustFlames = new ExhaustFlamesSystem(
         this.scene,
         this.isMobile,
@@ -857,6 +860,29 @@ export class ChallengerStudioScene {
         this.pipeline.samples = 1;
         this.pipeline.prepare();
         this.pipeline.automaticBuild = true;
+      }
+
+      // Volumetric sun/moon god-rays (before speed blur so high-speed blur smears light shafts naturally)
+      this.volumetricLightSystem = new VolumetricLightSystem(
+        this.engine,
+        this.camera,
+        this.isMobile,
+        this.isSoftwareGl,
+      );
+
+      // Radial screen-edge speed blur (attached after pipeline so tone mapping & bloom stay clean)
+      this.speedBlurSystem = new SpeedBlurSystem(
+        this.engine,
+        this.camera,
+        this.isMobile,
+        this.isSoftwareGl,
+      );
+      if (import.meta.env.DEV) {
+        const fx = (window as unknown as { __rushFx?: Record<string, unknown> }).__rushFx;
+        if (fx) {
+          fx.volumetricLight = this.volumetricLightSystem;
+          fx.speedBlur = this.speedBlurSystem;
+        }
       }
 
       // 7. Load 1970 Dodge Challenger R/T GLB
@@ -941,8 +967,7 @@ export class ChallengerStudioScene {
       telemetry.speedKmh === 0 &&
       Math.abs(telemetry.steerDeg) < 0.5 &&
       !throttleAct &&
-      !brakeAct &&
-      !telemetry.nitroActive;
+      !brakeAct;
     const emitIntervalMs = isIdleReady && this.cachedStandings.length > 0 ? 250 : 50;
     const willEmitTelemetry =
       phaseChanged || controlsChanged || now - this.lastTelemetryEmit >= emitIntervalMs;
@@ -1127,12 +1152,7 @@ export class ChallengerStudioScene {
     this.latestTelemetry = telemetry;
 
     const absSpeed = Math.abs(this.controller.speed);
-    const burnoutSmoke =
-      input.throttle > 0.65 && input.brake > 0.5
-        ? 0.78
-        : input.handbrake && absSpeed > 5.0
-          ? 0.85
-          : 0;
+    const burnoutSmoke = input.handbrake && absSpeed > 5.0 ? 0.85 : 0;
     const playerSlipRatio = Math.max(this.controller.slipRatio, burnoutSmoke);
     const driftSlipFactor =
       playerSlipRatio > 0.25 ? clamp((playerSlipRatio - 0.25) / 0.65, 0.15, 1) : 0;
@@ -1193,7 +1213,6 @@ export class ChallengerStudioScene {
       this.npcManager?.getAudioSources(),
       this.audioListenerBuf,
       this.controller.wallScrape,
-      this.controller.nitroActive,
       this.controller.pos.x,
       this.controller.pos.z,
       true,
@@ -1350,7 +1369,6 @@ export class ChallengerStudioScene {
           rearSlip: rearTireSlip,
           frontTireOffsets,
           heatBurst: this.playerHeatBurst,
-          nitroActive: this.controller.nitroActive,
           isPlayer: true,
           exhaustTipOffsets: this.controller.spec.exhaustTips,
           rearTireOffsets: this.controller.spec.rearTireSmokeOffsets,
@@ -1369,7 +1387,6 @@ export class ChallengerStudioScene {
         playerSrc.rearSlip = rearTireSlip;
         playerSrc.frontTireOffsets = frontTireOffsets;
         playerSrc.heatBurst = this.playerHeatBurst;
-        playerSrc.nitroActive = this.controller.nitroActive;
         playerSrc.exhaustTipOffsets = this.controller.spec.exhaustTips;
         playerSrc.rearTireOffsets = this.controller.spec.rearTireSmokeOffsets;
       }
@@ -1542,35 +1559,37 @@ export class ChallengerStudioScene {
           this.racePhase === 'racing') ||
         (import.meta.env.DEV && typeof devSpeedOverride === 'number');
       // DEV-only override so the speed FX can be inspected at fixed speeds without driving
-      // (window.__rushDebugSpeedKmh = 200; window.__rushDebugNitro = true). No effect in prod.
+      // (window.__rushDebugSpeedKmh = 200). No effect in prod.
       const debugSpeed =
         import.meta.env.DEV && typeof window !== 'undefined'
           ? (window as unknown as { __rushDebugSpeedKmh?: number }).__rushDebugSpeedKmh
           : undefined;
-      const debugNitro =
-        import.meta.env.DEV && typeof window !== 'undefined'
-          ? Boolean((window as unknown as { __rushDebugNitro?: boolean }).__rushDebugNitro)
-          : false;
       const fxSpeedKmh =
         typeof debugSpeed === 'number' && Number.isFinite(debugSpeed)
           ? debugSpeed
           : Math.abs(this.controller.speed) * 3.6;
-      const fxNitro = this.controller.nitroActive || debugNitro;
       this.speedLinesSystem.update(
         dt,
         this.camera,
         aspect,
         fxSpeedKmh,
         showWindLines,
-        fxNitro,
+        this.dayNightState.nightFactor,
       );
-      this.speedRushSystem?.update(dt, this.camera, aspect, fxSpeedKmh, showWindLines, fxNitro);
+      this.speedRushSystem?.update(dt, this.camera, aspect, fxSpeedKmh, showWindLines);
+      this.volumetricLightSystem?.update(dt, aspect, this.dayNightState, !this.isSoftwareGl);
+      this.speedBlurSystem?.update(
+        dt,
+        aspect,
+        fxSpeedKmh,
+        showWindLines,
+        this.cameraPreset === 'hood',
+      );
       this.dragDebrisSystem?.update(
         dt,
         this.camera,
         fxSpeedKmh,
         showWindLines,
-        fxNitro,
         this.controller.surfaceOffRoad > 0.25,
       );
     }
@@ -1735,35 +1754,17 @@ export class ChallengerStudioScene {
           this.shiftDown();
         }
       }
-      if ((e.code === 'KeyW' || e.code === 'ArrowUp') && this.racePhase === 'racing') {
-        const now = performance.now();
-        if (now - this.lastThrottleTapMs <= 300 && (this.controller?.nitro ?? 0) > 0.15) {
-          this.doubleTapNitroLatched = true;
-        }
-        this.lastThrottleTapMs = now;
-      } else if (e.code === 'KeyS' || e.code === 'ArrowDown' || e.code === 'Space') {
-        this.doubleTapNitroLatched = false;
-      }
     }
     this.keys.add(e.code);
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
-    if (
-      (e.code === 'KeyW' || e.code === 'ArrowUp') &&
-      !this.keys.has('KeyW') &&
-      !this.keys.has('ArrowUp')
-    ) {
-      this.doubleTapNitroLatched = false;
-    }
   };
 
   private onBlur = () => {
     this.keys.clear();
     this.virtualInput = {};
-    this.doubleTapNitroLatched = false;
-    this.lastThrottleTapMs = 0;
     this.releaseChaseOrbitPointer();
   };
 
@@ -1808,8 +1809,7 @@ export class ChallengerStudioScene {
     });
 
     if (carId === 'urus') {
-      // Final guarantee for the black Urus: keep the paint deep black with a mirror clearcoat
-      // even after the generic low-poly car material pass.
+      // Final guarantee for the black Urus: deep jet-black metallic obsidian paint with mirror clearcoat.
       const tuned = new Set<PBRMaterial>();
       for (const mesh of playerRoot.getChildMeshes(false)) {
         const mat = mesh.material;
@@ -1817,22 +1817,23 @@ export class ChallengerStudioScene {
         tuned.add(mat);
         const nome = (mat.name || '').toLowerCase();
         if (nome.includes('carpaint_urusnero')) {
-          mat.albedoColor = Color3.FromHexString('#07090d');
-          mat.metallic = 0.36;
-          mat.roughness = 0.08;
-          mat.environmentIntensity = 1.52;
+          mat.albedoColor = Color3.FromHexString('#0a0d12');
+          mat.metallic = 0.50;
+          mat.roughness = 0.11;
+          mat.environmentIntensity = 1.65;
           mat.directIntensity = 1.36;
-          mat.specularIntensity = 1.5;
+          mat.specularIntensity = 1.48;
           mat.backFaceCulling = true;
           mat.clearCoat.isEnabled = true;
           mat.clearCoat.intensity = 1.0;
-          mat.clearCoat.roughness = 0.022;
+          mat.clearCoat.roughness = 0.03;
+          mat.clearCoat.indexOfRefraction = 1.52;
         }
       }
     }
 
     if (carId === 'baja_buggy') {
-      const BAJA_BRIGHTNESS_BOOST = 1.3;
+      const BAJA_BRIGHTNESS_BOOST = 1.15;
       const seenMats = new Set<PBRMaterial>();
       for (const mesh of playerRoot.getChildMeshes(false)) {
         const mat = mesh.material;
@@ -2049,7 +2050,6 @@ export class ChallengerStudioScene {
     this.cameraYawLag = 0;
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
-    this.camNitroFov = 0;
     this.camTrackVibPhase = 0;
     this.camRoadVibPhase = 0;
     this.camera.rotation.z = 0;
@@ -2136,7 +2136,7 @@ export class ChallengerStudioScene {
   }
 
   public getTimeOfDay(): number {
-    return this.timeOfDay;
+    return this.targetTimeOfDay;
   }
 
   public setGraphicsQuality(id: GraphicsQualityId): void {
@@ -2192,7 +2192,6 @@ export class ChallengerStudioScene {
     this.cameraYawLag = 0;
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
-    this.camNitroFov = 0;
     this.camTrackVibPhase = 0;
     this.camRoadVibPhase = 0;
     this.camera.rotation.z = 0;
@@ -2292,12 +2291,16 @@ export class ChallengerStudioScene {
   }
 
   public setTimeOfDay(hour: number): void {
-    this.timeOfDay = ((hour % 24) + 24) % 24;
-    this.applyDayNightCycle(true);
+    const normalized = ((hour % 24) + 24) % 24;
+    this.targetTimeOfDay = normalized;
+    if (this.paused) {
+      this.timeOfDay = normalized;
+      this.applyDayNightCycle(true);
+    }
   }
 
   public adjustTimeOfDay(delta: number): void {
-    this.setTimeOfDay(this.timeOfDay + delta);
+    this.setTimeOfDay(this.targetTimeOfDay + delta);
   }
 
   public getNightFactor(): number {
@@ -2352,12 +2355,11 @@ export class ChallengerStudioScene {
   /** Rebuilds the PBR reflection cubemap when the time of day has moved noticeably. */
   private refreshEnvironmentCubeIfNeeded(): void {
     if (this.disposed) return;
+    // Never rebuild the CPU prefiltered cubemap while actively racing (causes ~45-120 ms freeze).
+    if (this.racePhase === 'racing' && !this.paused) return;
     let dh = Math.abs(this.timeOfDay - this.envHourBucket);
     if (dh > 12) dh = 24 - dh;
-    // Reflections are a smooth gradient that changes slowly with the sun: rebuilding the CPU
-    // cubemap every 0.75 game-hours meant a ~45 ms main-thread spike + a fresh cubemap upload
-    // every ~45 s of real racing. Every 1.5 h (~90 s) is visually indistinguishable.
-    if (dh < 1.5) return;
+    if (dh < 2.0) return;
     this.envHourBucket = this.timeOfDay;
     try {
       const previous = this.scene.environmentTexture;
@@ -2623,6 +2625,8 @@ export class ChallengerStudioScene {
     this.skidMarkSystem?.reset();
     this.speedLinesSystem?.reset();
     this.speedRushSystem?.reset();
+    this.speedBlurSystem?.reset();
+    this.volumetricLightSystem?.reset();
     this.dragDebrisSystem?.reset();
     this.prevPlayerGear = 1;
     this.prevPlayerRpm = 840;
@@ -2681,12 +2685,8 @@ export class ChallengerStudioScene {
     this.cameraYawLag = 0;
     this.camLatOffset = 0;
     this.camAccelOffset = 0;
-    this.camNitroFov = 0;
     this.camTrackVibPhase = 0;
     this.camRoadVibPhase = 0;
-    this.virtualInput.nitro = false;
-    this.doubleTapNitroLatched = false;
-    this.lastThrottleTapMs = 0;
     this.camera.rotation.z = 0;
     this.hasPrevCamCarPos = false;
     this.preRaceCamMode = 'hero';
@@ -2704,20 +2704,12 @@ export class ChallengerStudioScene {
   }
 
   private readInput(): CarInputState {
-    if (this.controller && this.controller.nitro <= 0.001) {
-      this.doubleTapNitroLatched = false;
-    }
     const throttleKey = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
     const brakeKey = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
     const leftKey = this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0;
     const rightKey = this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0;
     const spaceKey = this.keys.has('Space');
     const revKey = this.keys.has('KeyR');
-    const nitroKey =
-      this.keys.has('ShiftLeft') ||
-      this.keys.has('ShiftRight') ||
-      this.keys.has('KeyN') ||
-      this.doubleTapNitroLatched;
     const slipstreamDraft =
       this.npcManager && this.controller && this.racePhase === 'racing'
         ? this.npcManager.getPlayerSlipstreamDraft(
@@ -2733,7 +2725,6 @@ export class ChallengerStudioScene {
     this.rawInputBuf.steerInput = clamp(leftKey - rightKey + (this.virtualInput.steerInput ?? 0), -1, 1);
     this.rawInputBuf.handbrake = spaceKey || Boolean(this.virtualInput.handbrake);
     this.rawInputBuf.revBlip = revKey || Boolean(this.virtualInput.revBlip);
-    this.rawInputBuf.nitro = nitroKey || Boolean(this.virtualInput.nitro);
     this.rawInputBuf.slipstreamDraft = slipstreamDraft;
     return this.rawInputBuf;
   }
@@ -2914,11 +2905,10 @@ export class ChallengerStudioScene {
           ? (this.camImpactSide * 0.020 + Math.sin(this.camShakePhase * 0.9) * 0.011) * this.camImpactShake
           : 0;
 
-      // Aerodynamic micro-shake above ~130 km/h, scaled by speed and boosted on nitro
+      // Aerodynamic micro-shake above ~130 km/h, scaled by speed
       const speedKmhAbs = Math.abs(speed) * 3.6;
       const aeroNorm = preRaceView ? 0 : clamp((speedKmhAbs - 130) / 120, 0, 1);
-      const nitroShakeMul = this.controller.nitroActive ? 1.55 : 1.0;
-      const aeroShake = aeroNorm * (0.60 + 0.40 * aeroNorm) * 0.016 * nitroShakeMul * (1 - lookBlend);
+      const aeroShake = aeroNorm * (0.60 + 0.40 * aeroNorm) * 0.016 * (1 - lookBlend);
       let aeroLat = 0;
       let aeroVert = 0;
       let aeroRoll = 0;
@@ -3004,15 +2994,8 @@ export class ChallengerStudioScene {
       const maxCarSpeedMs =
         this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
       const speedNorm = preRaceView ? 0 : clamp(Math.abs(speed) / maxCarSpeedMs, 0, 1);
-      const targetNitroFov = !preRaceView && this.controller.nitroActive ? 0.095 : 0;
-      this.camNitroFov = damp(
-        this.camNitroFov,
-        targetNitroFov,
-        this.controller.nitroActive ? 8.5 : 4.2,
-        dt,
-      );
       const speedFov = 0.82 + (1.24 - 0.82) * Math.pow(speedNorm, 0.88);
-      const rawTargetFov = clamp(speedFov + this.camNitroFov, 0.82, 1.34);
+      const rawTargetFov = clamp(speedFov, 0.82, 1.34);
       const targetFov = rawTargetFov + (0.82 - rawTargetFov) * (lookBlend * 0.65);
       this.camera.fov = damp(this.camera.fov, targetFov, 6.5, dt);
 
@@ -3135,8 +3118,7 @@ export class ChallengerStudioScene {
       const hoodRacing = this.racePhase === 'racing';
       const hoodSpeedKmh = Math.abs(speed) * 3.6;
       const hoodAeroNorm = hoodRacing ? clamp((hoodSpeedKmh - 130) / 120, 0, 1) : 0;
-      const hoodNitroMul = this.controller.nitroActive ? 1.55 : 1.0;
-      const hoodAeroShake = hoodAeroNorm * (0.60 + 0.40 * hoodAeroNorm) * 0.006 * hoodNitroMul;
+      const hoodAeroShake = hoodAeroNorm * (0.60 + 0.40 * hoodAeroNorm) * 0.006;
       let hoodAeroLat = 0;
       let hoodAeroVert = 0;
       let hoodAeroRoll = 0;
@@ -3179,18 +3161,11 @@ export class ChallengerStudioScene {
       this.camera.inertialAlphaOffset = 0;
       this.camera.inertialBetaOffset = 0;
       this.camera.inertialRadiusOffset = 0;
-      const hoodNitroTarget = this.racePhase === 'racing' && this.controller.nitroActive ? 0.095 : 0;
-      this.camNitroFov = damp(
-        this.camNitroFov,
-        hoodNitroTarget,
-        this.controller.nitroActive ? 8.5 : 4.2,
-        dt,
-      );
       const hoodMaxCarSpeedMs =
         this.controller.spec.gearMaxSpeeds[this.controller.spec.gearMaxSpeeds.length - 1] ?? 64.5;
       const hoodSpeedNorm = hoodRacing ? clamp(Math.abs(speed) / hoodMaxCarSpeedMs, 0, 1) : 0;
       const hoodFovDeg = (isPortrait ? 60 : 53) + hoodSpeedNorm * 12.5;
-      this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD + this.camNitroFov, 6.5, dt);
+      this.camera.fov = damp(this.camera.fov, hoodFovDeg * DEG2RAD, 6.5, dt);
       const hoodSteerNorm = clamp(
         (telemetry?.steerDeg ?? 0) / Math.max(1, this.controller.spec.maxSteerDeg),
         -1,
@@ -3355,54 +3330,46 @@ export class ChallengerStudioScene {
       this.drsStepsCache = steps;
     }
 
-    if (this.drsLowPerfSec >= 0.6) {
+    if (this.drsLowPerfSec >= 2.2) {
       const lowerStep = steps.find((step) => step < this.drsRatio - 0.01);
       if (lowerStep !== undefined) {
         this.drsRatio = lowerStep;
         this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel() / this.drsRatio);
-        this.drsCooldownSec = 0.9;
-      } else if (this.pipeline && this.pipeline.bloomEnabled && !this.drsBloomDisabled) {
-        // Already at the resolution floor: shed the most expensive effect first.
-        this.drsBloomDisabled = true;
-        this.pipeline.bloomEnabled = false;
-        this.pipeline.prepare();
-        this.drsCooldownSec = 1.1;
+        this.drsCooldownSec = 3.2;
       } else if (this.shadowGenerator && preset.shadows && !this.drsShadowThrottled && preset.shadowRefreshRate < 2) {
         this.drsShadowThrottled = true;
         this.applyShadowState();
-        this.drsCooldownSec = 1.1;
+        this.drsCooldownSec = 3.2;
+      } else if (this.pipeline && this.pipeline.bloomEnabled && !this.drsBloomDisabled) {
+        // Shed bloom without calling pipeline.prepare() repeatedly.
+        this.drsBloomDisabled = true;
+        this.pipeline.bloomEnabled = false;
+        this.drsCooldownSec = 3.5;
       } else if (this.glowLayer && preset.glow && !this.drsGlowDisabled) {
         this.drsGlowDisabled = true;
         this.glowLayer.isEnabled = false;
-        this.drsCooldownSec = 1.1;
+        this.drsCooldownSec = 3.5;
       } else if (this.shadowGenerator && preset.shadows && !this.drsShadowsDisabled) {
         this.drsShadowsDisabled = true;
         this.applyShadowState();
-        this.drsCooldownSec = 1.1;
+        this.drsCooldownSec = 3.5;
       }
       this.drsLowPerfSec = 0;
       this.drsHighPerfSec = 0;
-    } else if (this.drsHighPerfSec >= 4.0) {
-      // Restore sacrificed quality first, then step resolution back up.
+    } else if (this.drsHighPerfSec >= 8.0) {
+      // Restore sacrificed quality slowly to prevent stutter oscillation mid-race.
       if (this.drsShadowsDisabled) {
         this.drsShadowsDisabled = false;
         this.applyShadowState();
-        this.drsCooldownSec = 1.4;
+        this.drsCooldownSec = 4.0;
       } else if (this.drsGlowDisabled) {
         this.drsGlowDisabled = false;
         if (this.glowLayer) this.glowLayer.isEnabled = preset.glow;
-        this.drsCooldownSec = 1.4;
+        this.drsCooldownSec = 4.0;
       } else if (this.drsShadowThrottled) {
         this.drsShadowThrottled = false;
         this.applyShadowState();
-        this.drsCooldownSec = 1.4;
-      } else if (this.drsBloomDisabled) {
-        this.drsBloomDisabled = false;
-        if (this.pipeline) {
-          this.pipeline.bloomEnabled = preset.bloom;
-          this.pipeline.prepare();
-        }
-        this.drsCooldownSec = 1.4;
+        this.drsCooldownSec = 4.0;
       } else if (this.drsRatio < 1) {
         let upper: number | undefined;
         for (let si = steps.length - 1; si >= 0; si--) {
@@ -3414,7 +3381,7 @@ export class ChallengerStudioScene {
         if (upper !== undefined) {
           this.drsRatio = upper;
           this.engine.setHardwareScalingLevel(this.getBaseHardwareScalingLevel() / this.drsRatio);
-          this.drsCooldownSec = 1.6;
+          this.drsCooldownSec = 4.5;
         }
       }
       this.drsHighPerfSec = 0;
@@ -3435,7 +3402,16 @@ export class ChallengerStudioScene {
     this.updateDynamicResolution(rawDt);
     const rawClampedDt = Math.min(Math.max(rawDt, 1 / 120), 0.05);
     // Relógio do jogo: 1 hora = 60 segundos reais (pausa apenas quando o jogo está pausado)
-    this.timeOfDay = (this.timeOfDay + rawClampedDt / 60) % 24;
+    this.targetTimeOfDay = (this.targetTimeOfDay + rawClampedDt / 60) % 24;
+    // Transição suave ao mudar a hora manualmente (menor arco circular de 24 h)
+    let hourDiff = ((this.targetTimeOfDay - this.timeOfDay + 36) % 24) - 12;
+    if (Math.abs(hourDiff) < 0.0005) {
+      this.timeOfDay = this.targetTimeOfDay;
+    } else {
+      const glide = 1 - Math.exp(-rawClampedDt * 2.2);
+      hourDiff *= glide;
+      this.timeOfDay = (((this.timeOfDay + hourDiff) % 24) + 24) % 24;
+    }
     this.applyDayNightCycle(false);
     const dt = rawClampedDt;
     this.latestDt = dt;
@@ -3510,7 +3486,6 @@ export class ChallengerStudioScene {
         this.effectiveInputBuf.steerInput = rawInput.steerInput;
         this.effectiveInputBuf.handbrake = true;
         this.effectiveInputBuf.revBlip = rawInput.revBlip || rawInput.throttle > 0.08;
-        this.effectiveInputBuf.nitro = false;
         this.effectiveInputBuf.slipstreamDraft = 0;
         effectiveInput = this.effectiveInputBuf;
       } else if (this.raceFinished) {
@@ -3538,7 +3513,6 @@ export class ChallengerStudioScene {
           this.effectiveInputBuf.steerInput = 0;
           this.effectiveInputBuf.handbrake = false;
           this.effectiveInputBuf.revBlip = false;
-          this.effectiveInputBuf.nitro = false;
           this.effectiveInputBuf.slipstreamDraft = 0;
         }
         effectiveInput = this.effectiveInputBuf;
@@ -3708,6 +3682,10 @@ export class ChallengerStudioScene {
     this.speedLinesSystem = null;
     this.speedRushSystem?.dispose();
     this.speedRushSystem = null;
+    this.speedBlurSystem?.dispose();
+    this.speedBlurSystem = null;
+    this.volumetricLightSystem?.dispose();
+    this.volumetricLightSystem = null;
     this.dragDebrisSystem?.dispose();
     this.dragDebrisSystem = null;
     this.wheelMotionBlur.dispose();

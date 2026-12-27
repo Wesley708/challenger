@@ -2046,10 +2046,10 @@ function createCircuitSponsorStripTexture(
   ctx.fillRect(0, 0, width, height);
 
   const panels = [
-    { brand: 'MOPAR', sub: 'HEMI 426', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
-    { brand: 'GOODYEAR', sub: 'RACING EAGLE', bg: '#111827', fg: '#facc15', stripe: '#2563eb' },
-    { brand: 'DODGE R/T', sub: 'MUSCLE DIVISION', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
-    { brand: 'PENNZOIL', sub: 'SYNTHETIC PRO', bg: '#1e1b08', fg: '#fde047', stripe: '#dc2626' },
+    { brand: 'ROTA 426', sub: 'DIVISÃO MOTOR', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
+    { brand: 'TRAÇÃO X', sub: 'PNEUS DE PISTA', bg: '#111827', fg: '#facc15', stripe: '#2563eb' },
+    { brand: 'VELOZ R/T', sub: 'EQUIPE OFICIAL', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
+    { brand: 'OCTANA PRO', sub: 'COMBUSTÍVEL & ÓLEO', bg: '#1e1b08', fg: '#fde047', stripe: '#dc2626' },
   ];
 
   const pw = width / panels.length;
@@ -3006,7 +3006,7 @@ export function buildDrivingWorld(
     if (px > -34.5 - structMargin && px < 33.0 + structMargin && pz > -36.0 - structMargin && pz < 40.5 + structMargin) {
       return true;
     }
-    // Hemi 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
+    // Rota 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
     if (px > -30.5 - structMargin && px < -13.5 + structMargin && pz > -87.5 - structMargin && pz < -68.5 + structMargin) {
       return true;
     }
@@ -5520,7 +5520,7 @@ export function buildDrivingWorld(
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
 
-  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · HEMI 426 SPEED SHOP")
+  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · ROTA 426 SPEED SHOP")
   // 9. Blender CLI High-Fidelity 4-Bay Pit Garage Complex with Cool Interior LED Lights & Equipment
   const garageNode = new TransformNode('PitGarageComplex', scene);
   garageNode.parent = worldRoot;
@@ -6451,7 +6451,7 @@ export function buildDrivingWorld(
   applyThinInstances(bolCapMesh, bolInst, true, false);
   destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
 
-  // 15. Streamlined 1970 Art-Deco "HEMI 426 DINER" & Vintage Gas Pumps (-22, z=-78)
+  // 15. Streamlined 1970 Art-Deco "ROTA 426 DINER" & Vintage Gas Pumps (-22, z=-78)
   const diner = new TransformNode('DinerStop', scene);
   diner.parent = worldRoot;
   const dinerY = groundHeightAt(-22, -78);
@@ -6545,7 +6545,7 @@ export function buildDrivingWorld(
   const dinerSignTex = createSignTexture(
     scene,
     'dinerSignTex',
-    'HEMI 426 DINER',
+    'ROTA 426 DINER',
     'COMBUSTÍVEL 98 OCTANAS · LANCHES 24H',
     '#991b1b',
     maxAniso,

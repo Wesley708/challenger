@@ -865,7 +865,7 @@ export interface DesertLandscapeSlot {
  * `getDesertOffsetPose(progress, lateral)` to anchor landmarks beside each straight.
  */
 export const DESERT_LANDSCAPE_SLOTS: ReadonlyArray<DesertLandscapeSlot> = [
-  { id: 'pit-straight', name: 'Reta da Largada', progressStart: 0.985, progressEnd: 0.04, side: 'both', hint: 'Pit complex, arquibancadas, restaurante de estrada HEMI 426' },
+  { id: 'pit-straight', name: 'Reta da Largada', progressStart: 0.985, progressEnd: 0.04, side: 'both', hint: 'Pit complex, arquibancadas, restaurante de estrada ROTA 426' },
   { id: 'sweeper-dunes', name: 'Sweeper das Dunas', progressStart: 0.06, progressEnd: 0.21, side: 'left', hint: 'T1 dupla ápice — dunas e cordilheira de mesas ao fundo' },
   { id: 'north-chicane', name: 'Chicane do Miradouro', progressStart: 0.22, progressEnd: 0.31, side: 'left', hint: 'Chicane rápida — arco de pedra / miradouro' },
   { id: 'east-mesas', name: 'Reta das Mesas', progressStart: 0.32, progressEnd: 0.475, side: 'right', hint: 'Reta leste longa (~390 m) — mesas gigantes, parque eólico' },

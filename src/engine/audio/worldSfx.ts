@@ -11,7 +11,6 @@ import { isOverBridgeDeck } from '../world/mapLayout';
  *  - Tire squeal / rubber scrub reinforcement, off-road gravel rattle
  *  - Race chimes (start lights, lap / best lap / final lap / position change / finish line)
  *  - Rival pass-by whoosh + muffled engine voices (max 4 voices, no worklet)
- *  - Nitro ignition burst + sustain + blow-off on release
  *
  * All synthesis is procedural (shared noise buffer + oscillators + biquads), no assets,
  * no per-frame allocations in update(), short envelopes and a fixed one-shot voice budget.
@@ -50,7 +49,6 @@ export interface WorldSfxState {
   curbBlend: number;
   offRoadBlend: number;
   wallScrape: number;
-  nitroActive: boolean;
   isInteriorCamera: boolean;
   hasPose: boolean;
   playerX: number;
@@ -70,7 +68,6 @@ export function createWorldSfxState(): WorldSfxState {
     curbBlend: 0,
     offRoadBlend: 0,
     wallScrape: 0,
-    nitroActive: false,
     isInteriorCamera: false,
     hasPose: false,
     playerX: 0,
@@ -173,12 +170,6 @@ export class WorldSfx {
   private gravelLfo: OscillatorNode | null = null;
   private gravelLfoDepth: GainNode | null = null;
 
-  private nitroSrc: AudioBufferSourceNode | null = null;
-  private nitroBand: BiquadFilterNode | null = null;
-  private nitroAmp: GainNode | null = null;
-  private nitroLowOsc: OscillatorNode | null = null;
-  private nitroLowGain: GainNode | null = null;
-
   private rivalSlots: RivalSlot[] = [];
 
   // ---- bookkeeping (no allocations in update) ----
@@ -188,7 +179,6 @@ export class WorldSfx {
   private lastAt = new Map<string, number>();
 
   private flickerPhase = 0;
-  private prevNitro = false;
   private prevAbsSpeed = 0;
   private prevCurb = 0;
   private seamPhase = 0;
@@ -348,27 +338,6 @@ export class WorldSfx {
     this.gravelLfoDepth.connect(this.gravelAmp.gain);
     this.gravelSrc.start(t);
     this.gravelLfo.start(t);
-
-    // --- nitro sustain: jet noise + low rumble ---
-    this.nitroSrc = startNoise();
-    this.nitroBand = ctx.createBiquadFilter();
-    this.nitroBand.type = 'bandpass';
-    this.nitroBand.frequency.value = 1500;
-    this.nitroBand.Q.value = 0.65;
-    this.nitroAmp = ctx.createGain();
-    this.nitroAmp.gain.value = 0;
-    this.nitroLowOsc = ctx.createOscillator();
-    this.nitroLowOsc.type = 'sine';
-    this.nitroLowOsc.frequency.value = 60;
-    this.nitroLowGain = ctx.createGain();
-    this.nitroLowGain.gain.value = 0;
-    this.nitroSrc.connect(this.nitroBand);
-    this.nitroBand.connect(this.nitroAmp);
-    this.nitroAmp.connect(this.master);
-    this.nitroLowOsc.connect(this.nitroLowGain);
-    this.nitroLowGain.connect(this.master);
-    this.nitroSrc.start(t);
-    this.nitroLowOsc.start(t);
   }
 
   private buildRivalVoices(): void {
@@ -836,35 +805,6 @@ export class WorldSfx {
   }
 
   // ===========================================================================
-  // Public triggers — nitro
-  // ===========================================================================
-
-  public triggerNitroStart(): void {
-    if (!this.ready || this.disposed) return;
-    if (!this.allow('nitroStart', 0.25)) return;
-    const t0 = this.now();
-    this.runEvent(0, 'nitroStart', (out) => {
-      this.addNoise(out, 'bandpass', 280, 2600, 0.9, t0, 0.022, 0.3, 0.32, 1.0);
-      this.addNoise(out, 'highpass', 3200, 3200, 0.7, t0 + 0.01, 0.02, 0.28, 0.1, 1.1);
-      this.addTone(out, 'sine', 56, 92, t0, 0.02, 0.26, 0.27);
-      this.addTone(out, 'sawtooth', 64, 128, t0, 0.02, 0.2, 0.035);
-      return this.addNoise(out, 'bandpass', 1400, 3200, 0.8, t0 + 0.05, 0.02, 0.34, 0.1, 1.0);
-    });
-  }
-
-  public triggerBlowOff(): void {
-    if (!this.ready || this.disposed) return;
-    if (!this.allow('nitroOff', 0.2)) return;
-    const t0 = this.now();
-    this.runEvent(0, 'blowOff', (out) => {
-      this.addNoise(out, 'highpass', 1500, 1500, 0.75, t0, 0.008, 0.32, 0.17, 1.15);
-      this.addNoise(out, 'bandpass', 950, 1400, 2.0, t0 + 0.01, 0.01, 0.18, 0.1, 1.0);
-      this.addTone(out, 'sine', 460, 190, t0, 0.008, 0.09, 0.035);
-      return this.addNoise(out, 'bandpass', 2400, 4600, 1.4, t0 + 0.04, 0.02, 0.26, 0.07, 1.0);
-    });
-  }
-
-  // ===========================================================================
   // Bridge joints / timber plank seams
   // ===========================================================================
 
@@ -1207,24 +1147,6 @@ export class WorldSfx {
       }
     }
 
-    // --- nitro: ignition burst on engage, sustain loop, blow-off on release ---
-    const nitroNow = Boolean(s.nitroActive);
-    if (nitroNow && !this.prevNitro) this.triggerNitroStart();
-    if (!nitroNow && this.prevNitro) this.triggerBlowOff();
-    this.prevNitro = nitroNow;
-    if (this.nitroAmp && this.nitroBand && this.nitroLowGain && this.nitroLowOsc) {
-      const nScale = s.isInteriorCamera ? 0.6 : 1.0;
-      const thr = clamp(finiteOr(s.throttle, 0), 0, 1);
-      // Stronger jet rush (was 0.055+0.03*thr, barely audible next to the V8): scales with speed.
-      const target = nitroNow ? (0.085 + thr * 0.045 + 0.035 * speedNorm) * nScale : 0;
-      this.nitroAmp.gain.setTargetAtTime(target, now, nitroNow ? 0.07 : 0.12);
-      this.nitroLowGain.gain.setTargetAtTime(nitroNow ? 0.075 * (0.7 + 0.3 * speedNorm) * nScale : 0, now, 0.1);
-      if (nitroNow) {
-        this.nitroBand.frequency.setTargetAtTime(1050 + speedNorm * 1500 + thr * 500, now, 0.1);
-        this.nitroLowOsc.frequency.setTargetAtTime(54 + speedNorm * 18, now, 0.1);
-      }
-    }
-
     // --- bridge expansion joints & timber deck plank seams ---
     if (s.hasPose) {
       const px = finiteOr(s.playerX, 0);
@@ -1296,8 +1218,6 @@ export class WorldSfx {
     stop(this.scrubSrc);
     stop(this.gravelSrc);
     stop(this.gravelLfo);
-    stop(this.nitroSrc);
-    stop(this.nitroLowOsc);
     for (let i = 0; i < this.rivalSlots.length; i++) {
       const slot = this.rivalSlots[i];
       stop(slot.osc1);

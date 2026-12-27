@@ -65,7 +65,6 @@ export interface CarHandlingTuning {
   launchWheelspinScale: number;
   brakeForceScale: number;
   trailBrakeTurnIn: number;
-  nitroPowerScale: number;
   suspensionStiffnessScale: number;
   weightTransferScale: number;
 }
@@ -89,7 +88,6 @@ export const DEFAULT_HANDLING_TUNING: CarHandlingTuning = {
   launchWheelspinScale: 0.3,
   brakeForceScale: 1.15,
   trailBrakeTurnIn: 0.9,
-  nitroPowerScale: 1.05,
   suspensionStiffnessScale: 0.9,
   weightTransferScale: 0.82,
 };
@@ -120,7 +118,6 @@ export function normalizeHandlingTuning(
     launchWheelspinScale: clampTuningVal(src.launchWheelspinScale, DEFAULT_HANDLING_TUNING.launchWheelspinScale, 0.0, 1.6),
     brakeForceScale: clampTuningVal(src.brakeForceScale, DEFAULT_HANDLING_TUNING.brakeForceScale, 0.6, 1.6),
     trailBrakeTurnIn: clampTuningVal(src.trailBrakeTurnIn, DEFAULT_HANDLING_TUNING.trailBrakeTurnIn, 0.0, 1.8),
-    nitroPowerScale: clampTuningVal(src.nitroPowerScale, DEFAULT_HANDLING_TUNING.nitroPowerScale, 0.5, 1.8),
     suspensionStiffnessScale: clampTuningVal(src.suspensionStiffnessScale, DEFAULT_HANDLING_TUNING.suspensionStiffnessScale, 0.5, 1.8),
     weightTransferScale: clampTuningVal(src.weightTransferScale, DEFAULT_HANDLING_TUNING.weightTransferScale, 0.4, 1.6),
   };
@@ -132,7 +129,6 @@ export interface CarInputState {
   steerInput: number; // -1 (right) .. +1 (left)
   handbrake: boolean;
   revBlip: boolean;
-  nitro?: boolean;
   slipstreamDraft?: number;
 }
 
@@ -220,8 +216,6 @@ export interface CarTelemetry {
   raceFinished: boolean;
   isVictory: boolean;
   latAccel: number;
-  nitro: number; // 0..1
-  nitroActive: boolean;
   npcDots: RaceNpcDot[];
   standings: RaceStandingEntry[];
   /** Resumo de chegada (preenchido apenas quando raceFinished). */

@@ -1,5 +1,5 @@
 import React from 'react';
-import { CircleHelp, Flag, Gauge, Map as MapIcon, Sparkles, Trophy, Users, Zap } from 'lucide-react';
+import { CircleHelp, Flag, Gauge, Map as MapIcon, Sparkles, Trophy, Users } from 'lucide-react';
 import { MAPS, MAP_IDS } from '../../engine/world/mapDefs';
 import { ControlsTable } from './ui';
 
@@ -50,7 +50,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
             <li className="ch-howto-step">
               <span className="ch-howto-num">3</span>
               <span>
-                Use <b>nitro</b> nas retas e o <b>freio de mão</b> para fazer o carro girar nas curvas.
+                Use o vácuo nas retas e o <b>freio de mão</b> para fazer o carro girar nas curvas.
               </span>
             </li>
             <li className="ch-howto-step">
@@ -75,15 +75,6 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
               </span>
               <span>
                 <b>Modo de condução (M):</b> Normal, Sport e Drift — muda a aderência e a resposta do chassi.
-              </span>
-            </li>
-            <li className="ch-howto-step">
-              <span className="ch-howto-num">
-                <Zap size={11} />
-              </span>
-              <span>
-                <b>Nitro:</b> Shift/N ou toque duplo no acelerador. Enche com o tempo e recupera velocidade
-                máxima.
               </span>
             </li>
             <li className="ch-howto-step">

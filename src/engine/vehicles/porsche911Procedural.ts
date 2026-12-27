@@ -484,8 +484,10 @@ export function createProceduralPorsche911Root(scene: Scene, prefix: string): Tr
   const root = new TransformNode(`${prefix}Porsche_930_Turbo_Root`, scene);
 
   const mats = {
-    paint: makeMat(`${prefix}CarPaint_PorscheSilver`, scene, '#c5cedb', 0.32, 0.24, {
+    paint: makeMat(`${prefix}CarPaint_PorscheSilver`, scene, '#c8d0dc', 0.68, 0.17, {
       backFaceCulling: true,
+      envIntensity: 1.55,
+      directIntensity: 1.34,
     }),
     trimBlack: makeMat(`${prefix}Trim_MatteRubber`, scene, '#14161b', 0.06, 0.74, {
       backFaceCulling: false,

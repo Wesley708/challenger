@@ -72,8 +72,12 @@ function registerCollisionSparkShaders() {
 
     void main(void) {
       mat4 instanceWorld = mat4(world0, world1, world2, world3);
-      vec4 worldPos = instanceWorld * vec4(position, 1.0);
-      vAxial = clamp(position.z + 0.5, 0.0, 1.0);
+      float axial = clamp(position.z + 0.5, 0.0, 1.0);
+      // Taper each spark into a needle: razor-thin ember tail swelling gently to a hot tip
+      float taper = mix(0.18, 1.0, smoothstep(0.0, 0.85, axial));
+      vec3 taperedPos = vec3(position.x * taper, position.y * taper, position.z);
+      vec4 worldPos = instanceWorld * vec4(taperedPos, 1.0);
+      vAxial = axial;
       vSparkParam = aSparkParam;
       gl_Position = viewProjection * worldPos;
     }
@@ -90,23 +94,28 @@ function registerCollisionSparkShaders() {
       float seed = vSparkParam.y;
       float intensity = vSparkParam.z;
 
-      float lifeFade = pow(1.0 - smoothstep(0.05, 1.0, ageNorm), 1.35);
-      float headWeight = smoothstep(0.0, 0.72, vAxial);
-      float flicker = 0.78 + 0.22 * sin(ageNorm * 58.0 + seed * 41.0);
-      float alpha = clamp(lifeFade * (0.35 + 0.65 * headWeight) * flicker * intensity, 0.0, 1.0);
-      if (alpha < 0.015) {
+      // Crisp birth flash followed by organic cooling fade & subtle high-frequency air flicker
+      float birthFade = smoothstep(0.0, 0.06, ageNorm);
+      float coolFade = pow(1.0 - smoothstep(0.08, 1.0, ageNorm), 1.65);
+      float headWeight = pow(smoothstep(0.0, 0.88, vAxial), 1.25);
+      float flicker = 0.72 + 0.28 * sin(ageNorm * (42.0 + seed * 38.0) + seed * 51.0);
+      float alpha = clamp(birthFade * coolFade * (0.20 + 0.80 * headWeight) * flicker * intensity, 0.0, 1.0);
+      if (alpha < 0.012) {
         discard;
       }
 
-      // Bright orange sparks (#ff6600) with warm ember tail and hot core
-      vec3 emberTail = vec3(1.00, 0.22, 0.01);
-      vec3 brightOrange = vec3(1.00, 0.42, 0.02);
-      vec3 goldCore = vec3(1.00, 0.72, 0.18);
+      // Physical blackbody cooling: hot white-yellow core -> bright amber-orange -> deep ember red
+      float heat = clamp((1.0 - ageNorm * 0.92) * (0.45 + 0.55 * vAxial), 0.0, 1.0);
+      vec3 emberRed = vec3(0.85, 0.12, 0.01);
+      vec3 warmOrange = vec3(1.00, 0.44, 0.04);
+      vec3 hotGold = vec3(1.00, 0.80, 0.34);
+      vec3 whiteCore = vec3(1.00, 0.95, 0.78);
 
-      vec3 col = mix(emberTail, brightOrange, smoothstep(0.05, 0.50, vAxial));
-      col = mix(col, goldCore, smoothstep(0.60, 0.98, vAxial) * (1.0 - ageNorm * 0.55));
+      vec3 col = mix(emberRed, warmOrange, smoothstep(0.08, 0.42, heat));
+      col = mix(col, hotGold, smoothstep(0.42, 0.76, heat));
+      col = mix(col, whiteCore, smoothstep(0.76, 1.0, heat) * smoothstep(0.65, 1.0, vAxial));
 
-      gl_FragColor = vec4(col * (1.75 + intensity * 0.90), alpha);
+      gl_FragColor = vec4(col * (1.25 + heat * 1.10 * intensity), alpha);
     }
   `;
 }
@@ -142,7 +151,7 @@ export class CollisionSparksSystem {
     // Tapered low-poly streak aligned along local Z (-0.5..+0.5)
     this.mesh = MeshBuilder.CreateBox(
       'collisionSparkParticles',
-      { width: 0.036, height: 0.036, depth: 1.0 },
+      { width: 0.0108, height: 0.0108, depth: 1.0 },
       scene,
     );
     this.mesh.disableEdgesRendering();
@@ -212,29 +221,32 @@ export class CollisionSparksSystem {
       const slot = this.allocSlot();
       if (!slot) break;
 
-      const spreadTan = (Math.random() - 0.5) * 1.4;
-      const outPush = 1.6 + Math.random() * (4.4 + strength * 3.8);
-      const backTrail = carSpeed > 1.5 ? -(carSpeed * (0.22 + Math.random() * 0.34)) : 0;
-      const upKick = 1.4 + Math.random() * (4.2 + strength * 2.8);
+      const spreadTan = (Math.random() - 0.5) * 1.9;
+      const outPush = 1.1 + Math.random() * (4.6 + strength * 3.6);
+      const backTrail = carSpeed > 1.5 ? -(carSpeed * (0.16 + Math.random() * 0.42)) : 0;
+      const upKick = 0.6 + Math.random() * (3.9 + strength * 2.4);
+      const isLingeringEmber = Math.random() < 0.3;
 
       slot.active = true;
       slot.age = 0;
-      slot.life = 0.24 + Math.random() * 0.38;
-      slot.thickness = 0.72 + Math.random() * 0.65;
-      slot.baseLength = 0.16 + Math.random() * 0.14;
-      slot.intensity = 0.95 + Math.random() * 0.55;
+      slot.life = isLingeringEmber
+        ? 0.30 + Math.random() * 0.24
+        : 0.14 + Math.random() * 0.18;
+      slot.thickness = 0.62 + Math.random() * 0.58;
+      slot.baseLength = 0.048 + Math.random() * 0.042;
+      slot.intensity = 0.70 + Math.random() * 0.62;
       slot.seed = Math.random();
 
       slot.pos.set(
-        ev.worldX + tx * (Math.random() - 0.5) * 0.35 + nx * 0.04,
-        ev.worldY + (Math.random() - 0.5) * 0.18,
-        ev.worldZ + tz * (Math.random() - 0.5) * 0.35 + nz * 0.04,
+        ev.worldX + tx * (Math.random() - 0.5) * 0.30 + nx * 0.03,
+        ev.worldY + (Math.random() - 0.5) * 0.16,
+        ev.worldZ + tz * (Math.random() - 0.5) * 0.30 + nz * 0.03,
       );
 
       slot.vel.set(
-        ev.carVx * 0.48 + nx * outPush + tx * spreadTan * 2.8 + travelX * backTrail,
+        ev.carVx * 0.46 + nx * outPush + tx * spreadTan * 2.6 + travelX * backTrail,
         upKick,
-        ev.carVz * 0.48 + nz * outPush + tz * spreadTan * 2.8 + travelZ * backTrail,
+        ev.carVz * 0.46 + nz * outPush + tz * spreadTan * 2.6 + travelZ * backTrail,
       );
     }
   }
@@ -253,7 +265,7 @@ export class CollisionSparksSystem {
         continue;
       }
 
-      const drag = Math.exp(-1.35 * dt);
+      const drag = Math.exp(-(1.2 + s.seed * 0.85) * dt);
       s.vel.x *= drag;
       s.vel.z *= drag;
       s.vel.y = s.vel.y * drag + SPARK_GRAVITY * dt;
@@ -262,13 +274,16 @@ export class CollisionSparksSystem {
       s.pos.y += s.vel.y * dt;
       s.pos.z += s.vel.z * dt;
 
-      // Ground bounce so bright orange sparks skitter across the asphalt
-      const groundY = driveSurfaceHeightAtToRef(s.pos.x, s.pos.z, _sparkSurfSample).y + 0.025;
+      // Ground bounce with realistic scatter so sparks skitter organically across the asphalt
+      const groundY = driveSurfaceHeightAtToRef(s.pos.x, s.pos.z, _sparkSurfSample).y + 0.018;
       if (s.pos.y <= groundY && s.vel.y < 0) {
         s.pos.y = groundY;
-        s.vel.y = -s.vel.y * (0.35 + Math.random() * 0.20);
-        s.vel.x *= 0.85;
-        s.vel.z *= 0.85;
+        const bounceRest = 0.24 + Math.random() * 0.28;
+        s.vel.y = -s.vel.y * bounceRest;
+        s.vel.x *= 0.78 + Math.random() * 0.12;
+        s.vel.z *= 0.78 + Math.random() * 0.12;
+        s.vel.x += (Math.random() - 0.5) * 0.85;
+        s.vel.z += (Math.random() - 0.5) * 0.85;
       }
 
       const dx = s.pos.x - camPos.x;
@@ -301,8 +316,8 @@ export class CollisionSparksSystem {
       Quaternion.FromRotationMatrixToRef(_rotMat, _rotQuat);
 
       const t = s.age / s.life;
-      const stretch = s.baseLength + Math.min(velLen, 34) * 0.024;
-      const thick = s.thickness * (1.0 - t * 0.45);
+      const stretch = (s.baseLength + Math.min(velLen, 36) * 0.0072) * (1.0 - t * 0.28);
+      const thick = s.thickness * (1.0 - t * 0.58);
       _scaleVec.set(thick, thick, stretch);
       Matrix.ComposeToRef(_scaleVec, _rotQuat, s.pos, _mat4);
       _mat4.copyToArray(this.matrices, activeCount * 16);

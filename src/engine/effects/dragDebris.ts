@@ -15,7 +15,7 @@ import {
  * physically correct; the car simply overtakes them. One thin-instance draw call, zero per-frame
  * allocations (matrices are written into a preallocated Float32Array).
  *
- * Density ramps from ~55 km/h, doubles off-road and gets denser with nitro.
+ * Density ramps from ~55 km/h and increases off-road.
  */
 
 const MAX_DEBRIS_DESKTOP = 64;
@@ -148,7 +148,6 @@ export class DragDebrisSystem {
     camera: Camera,
     speedKmh: number,
     enabled: boolean,
-    nitroActive: boolean,
     offRoad: boolean,
   ): void {
     const safeSpeed = Number.isFinite(speedKmh) ? Math.max(0, speedKmh) : 0;
@@ -197,8 +196,8 @@ export class DragDebrisSystem {
       }
     }
 
-    // --- spawn: rate scales with speed, off-road and nitro ---
-    const density = (offRoad ? 1.55 : 1.0) * (nitroActive ? 1.55 : 1.0);
+    // --- spawn: rate scales with speed and off-road ---
+    const density = offRoad ? 1.55 : 1.0;
     const rate = 26 * density * Math.pow(speedNorm, 0.7);
     this.spawnAcc += rate * Math.min(0.05, Math.max(0, dt));
     const spread = offRoad ? 1.35 : 1.0;
@@ -266,7 +265,7 @@ export class DragDebrisSystem {
     this.activeCount = Math.max(1, active);
     this.mesh.thinInstanceCount = this.activeCount;
     this.mesh.thinInstanceBufferUpdated('matrix');
-    this.material.alpha = Math.min(0.92, 0.34 + 0.58 * this.intensity + (nitroActive ? 0.08 : 0));
+    this.material.alpha = Math.min(0.92, 0.34 + 0.58 * this.intensity);
   }
 
   public dispose(): void {

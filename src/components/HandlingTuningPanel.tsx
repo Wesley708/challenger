@@ -141,7 +141,7 @@ const HANDLING_SECTIONS: SectionDef[] = [
   },
   {
     id: 'powertrain',
-    title: 'Motor, Freios e Nitro',
+    title: 'Motor e Freios',
     items: [
       {
         key: 'engineTorqueScale',
@@ -184,15 +184,6 @@ const HANDLING_SECTIONS: SectionDef[] = [
         label: 'Entrada de Curva no Freio',
         hint: 'Mordida dianteira ao frear entrando na curva.',
         min: 0.0,
-        max: 1.8,
-        step: 0.05,
-        format: pct,
-      },
-      {
-        key: 'nitroPowerScale',
-        label: 'Potência do Nitro',
-        hint: 'Aceleração e ganho de final ao usar o Nitro.',
-        min: 0.5,
         max: 1.8,
         step: 0.05,
         format: pct,

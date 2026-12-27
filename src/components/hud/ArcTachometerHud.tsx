@@ -170,8 +170,6 @@ export interface ArcTachometerHudProps {
   gear: number;
   gearLabel: string;
   throttle?: number;
-  nitro?: number;
-  nitroActive?: boolean;
   driveMode?: DriveMode;
   transmissionMode?: TransmissionMode;
   onCycleDriveMode?: () => void;
@@ -184,8 +182,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
   gear,
   gearLabel,
   throttle: _throttle = 0,
-  nitro = 1,
-  nitroActive = false,
   driveMode = 'normal',
   transmissionMode = 'auto',
   onCycleDriveMode,
@@ -334,50 +330,6 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
           {driveMode.toUpperCase()}
         </span>
       </button>
-
-      {/* Functional NITRO Boost Bar */}
-      <div
-        className={`mt-0.5 flex items-center gap-2 ${
-          compact ? 'w-[144px]' : 'w-[178px] sm:w-[190px]'
-        }`}
-      >
-        <span
-          className={`${
-            compact ? 'text-[8.5px]' : 'text-[9.5px]'
-          } font-display font-extrabold italic tracking-[0.16em] uppercase shrink-0 transition-colors ${
-            nitroActive
-              ? 'text-cyan-200'
-              : nitro > 0.15
-                ? 'text-sky-200/95'
-                : 'text-white/45'
-          }`}
-          style={{
-            textShadow: nitroActive
-              ? '0 0 10px rgba(34, 211, 238, 0.95)'
-              : '0 1px 4px rgba(0, 0, 0, 0.85)',
-          }}
-        >
-          NITRO
-        </span>
-        <div
-          className={`relative flex-1 overflow-hidden rounded-full border transition-all ${
-            compact ? 'h-2' : 'h-2.5'
-          } ${
-            nitroActive
-              ? 'border-cyan-200/90 bg-slate-950/65 shadow-[0_0_14px_rgba(34,211,238,0.72)]'
-              : 'border-white/30 bg-slate-950/55 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6)]'
-          }`}
-        >
-          <div
-            className={`h-full rounded-full transition-[width] duration-75 ${
-              nitroActive
-                ? 'bg-gradient-to-r from-sky-300 via-cyan-300 to-white shadow-[0_0_12px_rgba(125,211,252,0.95)]'
-                : 'bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-300'
-            }`}
-            style={{ width: `${(Math.max(0, Math.min(1, nitro)) * 100).toFixed(1)}%` }}
-          />
-        </div>
-      </div>
     </div>
   );
 });

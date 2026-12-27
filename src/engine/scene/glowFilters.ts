@@ -26,6 +26,7 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     lower.includes('cloud') ||
     lower.includes('smoke') ||
     lower.includes('speedline') ||
+    lower.includes('airparticle') ||
     lower.includes('motionblur') ||
     lower.includes('flame') ||
     lower.includes('collisionspark') ||
@@ -132,6 +133,7 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     lower.includes('cloud') ||
     lower.includes('smoke') ||
     lower.includes('speedline') ||
+    lower.includes('airparticle') ||
     lower.includes('motionblur') ||
     lower.includes('flame') ||
     lower.includes('collisionspark') ||
