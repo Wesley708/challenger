@@ -314,13 +314,13 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     headlightPos: [0.58, 0.54, 2.48],
     taillightZ: -2.65,
     taillightY: 0.58,
-    // BodyShell-local mouth centres of the quad exhaust (Exhaust_RearDualBores/Tips meshes):
-    // tube centre y=0.296; outer pair rim z=-2.448, inner pair rim z=-2.468 (spawn 1.8 cm inside).
+    // BodyShell-local mouth centres of the quad exhaust (Exhaust_RearDualTips meshes):
+    // tube centre y=0.296; outer pair rim z=-2.448, inner pair rim z=-2.468.
     exhaustTips: [
-      [-0.562, 0.296, -2.43],
-      [-0.458, 0.296, -2.45],
-      [0.458, 0.296, -2.45],
-      [0.562, 0.296, -2.43],
+      [-0.562, 0.296, -2.442],
+      [-0.458, 0.296, -2.462],
+      [0.458, 0.296, -2.462],
+      [0.562, 0.296, -2.442],
     ],
     rearTireSmokeOffsets: [
       [-0.92, 0.06, -1.38],
@@ -367,13 +367,11 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     headlightPos: [0.54, 0.62, 2.08],
     taillightZ: -1.97,
     taillightY: 0.86,
-    // BodyShell-local mouth centres of the quad exhaust (Exhaust_RearDualBores/Tips meshes):
-    // inner tubes x=±0.460, outer tubes x=±0.510, centre y=0.260, sleeve rim z=-1.976.
+    // BodyShell-local mouth centres of the dual exhaust (Exhaust_RearDualTips mesh):
+    // 2 round tips centered at x=±0.485, y=0.260, sleeve rim z=-1.976.
     exhaustTips: [
-      [-0.510, 0.260, -1.955],
-      [-0.460, 0.260, -1.955],
-      [0.460, 0.260, -1.955],
-      [0.510, 0.260, -1.955],
+      [-0.485, 0.260, -1.970],
+      [0.485, 0.260, -1.970],
     ],
     rearTireSmokeOffsets: [
       [-0.816, 0.06, -1.33],
@@ -420,8 +418,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -1.968,
     taillightY: 0.815,
     exhaustTips: [
-      [-0.56, 0.655, -2.03],
-      [0.56, 0.655, -2.03],
+      [-0.560, 0.655, -2.038],
+      [0.560, 0.655, -2.038],
     ],
     rearTireSmokeOffsets: [
       [-0.98, 0.06, -1.32],
@@ -468,8 +466,8 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     taillightZ: -2.090,
     taillightY: 0.581,
     exhaustTips: [
-      [0.555, 0.264, -2.155],
-      [-0.555, 0.264, -2.155],
+      [0.555, 0.264, -2.160],
+      [-0.555, 0.264, -2.160],
     ],
     rearTireSmokeOffsets: [
       [-0.868, 0.06, -1.163],

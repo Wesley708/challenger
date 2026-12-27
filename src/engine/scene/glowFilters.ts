@@ -44,7 +44,12 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     lower.includes('_checker_') ||
     lower.includes('_ledf') ||
     lower.includes('_ledb') ||
-    lower.includes('towersign')
+    lower.includes('towersign') ||
+    lower.includes('flood') ||
+    lower.includes('ledstrip') ||
+    matLower.includes('flood') ||
+    matLower.includes('ledstrip') ||
+    matLower.includes('flag')
   ) {
     return false;
   }
@@ -157,6 +162,11 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     lower.includes('_ledf') ||
     lower.includes('_ledb') ||
     lower.includes('towersign') ||
+    lower.includes('flood') ||
+    lower.includes('ledstrip') ||
+    matLower.includes('flood') ||
+    matLower.includes('ledstrip') ||
+    matLower.includes('flag') ||
     lower.includes('horizongroundmesh') ||
     lower.includes('pebble')
   ) {

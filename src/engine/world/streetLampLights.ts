@@ -1,4 +1,5 @@
 import {
+  AbstractMesh,
   Camera,
   Color3,
   Constants,
@@ -11,17 +12,20 @@ import {
   Scene,
   ShaderMaterial,
   Vector3,
+  VertexBuffer,
 } from '@babylonjs/core';
 
 /**
- * Street-lamp volumetric lighting system:
+ * Street-lamp lighting system:
  *  - All street lamps stay ON continuously across the entire track at night (nightFactor > 0.02)
  *    and turn completely OFF during the day (nightFactor <= 0.02).
+ *  - Ground light pools: terrain-conforming additive light pools under ALL intact lamps across
+ *    the entire circuit so every lamp visibly illuminates the road at all distances.
  *  - Volumetric light shafts: soft additive translucent cones streaming down from ALL intact lamps
  *    across the entire circuit (single thin-instance draw call, proper alpha blending).
- *  - Tight pinpoint bulb bloom: subtle soft glare right around each bulb head (no hard/large yellow disc).
+ *  - Tight pinpoint bulb bloom: subtle soft glare right around each bulb head.
  *  - Real pooled PointLights smoothly blended around & ahead of the player car for physical PBR
- *    illumination on asphalt, curbs, barriers, and car paint.
+ *    highlights on asphalt, curbs, barriers, and car paint.
  */
 export interface StreetLampSite {
   /** World position of the lamp bulb (the light source). */
@@ -35,8 +39,13 @@ export interface StreetLampSite {
 }
 
 const LIGHT_COUNT = 4;
+const CAR_LIGHT_COUNT = 2;
 const HALO_SIZE = 1.45;
 const CONE_RADIUS_FACTOR = 0.56;
+const POOL_RADIUS_FACTOR = 2.32;
+const POOL_GRID = 6;
+const POOL_VERTS_PER_LAMP = (POOL_GRID + 1) * (POOL_GRID + 1);
+const POOL_INDICES_PER_LAMP = POOL_GRID * POOL_GRID * 6;
 
 const TONE_COLORS: ReadonlyArray<readonly [number, number, number]> = [
   [1.0, 0.66, 0.32], // warm sodium amber
@@ -81,7 +90,7 @@ function ensureShaders(): void {
       if (d >= 1.0) discard;
       float core = exp(-d * d * 42.0) * 0.75 + exp(-d * d * 12.0) * 0.28;
       core *= 1.0 - smoothstep(0.32, 0.92, d);
-      float a = core * vHalo.a * uIntensity;
+      float a = core * vHalo.a * 0.48 * uIntensity;
       if (a < 0.002) discard;
       gl_FragColor = vec4(vHalo.rgb, a);
     }
@@ -126,12 +135,48 @@ function ensureShaders(): void {
       float ndv = abs(dot(normalize(vConeNormal), V));
       float radial = pow(ndv, 2.35);
       // Softly fade near ground (uv.y = 0) and right at lamp apex (uv.y = 1) for pure volumetric mist.
-      float bottomFade = smoothstep(0.0, 0.34, vConeUv.y);
+      float bottomFade = smoothstep(0.02, 0.28, vConeUv.y);
       float topFade = smoothstep(1.0, 0.88, vConeUv.y);
       float shaftGradient = 0.14 + 0.86 * pow(vConeUv.y, 1.25);
-      float a = radial * bottomFade * topFade * shaftGradient * 0.24 * vCone.a * uIntensity;
+      float a = radial * bottomFade * topFade * shaftGradient * 0.1056 * vCone.a * uIntensity;
       if (a < 0.002) discard;
       gl_FragColor = vec4(vCone.rgb, a);
+    }
+  `;
+
+  Effect.ShadersStore['streetLampPoolVertexShader'] = `
+    precision highp float;
+    attribute vec3 position;
+    attribute vec2 uv;
+    attribute vec4 color;
+    uniform mat4 worldViewProjection;
+    varying vec2 vPoolUv;
+    varying vec4 vPoolColor;
+    void main(void) {
+      vPoolUv = uv;
+      vPoolColor = color;
+      gl_Position = worldViewProjection * vec4(position, 1.0);
+    }
+  `;
+
+  Effect.ShadersStore['streetLampPoolFragmentShader'] = `
+    precision highp float;
+    varying vec2 vPoolUv;
+    varying vec4 vPoolColor;
+    uniform float uIntensity;
+    void main(void) {
+      vec2 p = vPoolUv * 2.0 - 1.0;
+      float d2 = dot(p, p);
+      if (d2 >= 1.0) discard;
+      float r = sqrt(d2);
+      float invSq = 1.0 / pow(1.0 + d2 * 4.4, 1.45);
+      float core = exp(-d2 * 7.0) * 0.42;
+      float edgeFade = 1.0 - smoothstep(0.55, 1.0, r);
+      float falloff = (invSq * 0.68 + core) * edgeFade;
+      float a = falloff * vPoolColor.a * 0.2304 * uIntensity;
+      if (a < 0.002) discard;
+      vec3 col = mix(vPoolColor.rgb, vec3(1.0, 0.92, 0.78), core * 0.45);
+      gl_FragColor = vec4(col, a);
     }
   `;
 }
@@ -139,6 +184,7 @@ function ensureShaders(): void {
 export class StreetLampLights {
   private readonly scene: Scene;
   private readonly sites: StreetLampSite[];
+  private readonly heightAt: ((x: number, z: number) => number) | null;
   private readonly brokenFlags: Uint8Array;
 
   private haloMesh: Mesh | null = null;
@@ -151,13 +197,21 @@ export class StreetLampLights {
   private readonly coneMatrices: Float32Array;
   private readonly coneParams: Float32Array;
 
+  private groundPoolMesh: Mesh | null = null;
+  private groundPoolMat: ShaderMaterial | null = null;
+
   private readonly lights: PointLight[] = [];
   private readonly lightLampIdx: number[] = [];
+  private readonly carLights: PointLight[] = [];
+  private readonly carLightLampIdx: number[] = [];
+  private readonly carMeshGroups = new Map<string, AbstractMesh[]>();
 
   private bulbMaterial: PBRMaterial | null = null;
 
   private readonly _selLightIdx = new Int32Array(LIGHT_COUNT);
   private readonly _selLightD2 = new Float64Array(LIGHT_COUNT);
+  private readonly _selCarLightIdx = new Int32Array(CAR_LIGHT_COUNT);
+  private readonly _selCarLightD2 = new Float64Array(CAR_LIGHT_COUNT);
 
   private readonly _invView = new Matrix();
   private readonly _camRight = new Vector3(1, 0, 0);
@@ -170,16 +224,18 @@ export class StreetLampLights {
   private _targetBulbInt = 0;
   private _staticDirty = true;
   private _coneCount = 0;
+  private _groundPoolCount = 0;
   private _lastFocusSelX = 1e9;
   private _lastFocusSelZ = 1e9;
   private _haloMeshEnabled = false;
   private _coneMeshEnabled = false;
+  private _groundPoolMeshEnabled = false;
 
-  constructor(scene: Scene, sites: StreetLampSite[], _heightAt?: (x: number, z: number) => number) {
+  constructor(scene: Scene, sites: StreetLampSite[], heightAt?: (x: number, z: number) => number) {
     ensureShaders();
     this.scene = scene;
     this.sites = sites;
-    void _heightAt;
+    this.heightAt = heightAt ?? null;
     this.brokenFlags = new Uint8Array(sites.length);
 
     const n = Math.max(1, sites.length);
@@ -192,13 +248,33 @@ export class StreetLampLights {
 
     this.buildHalos();
     this.buildCones();
+    this.buildGroundPools();
     this.buildLights();
     this.rebuildStaticBuffers();
 
     for (let i = 0; i < LIGHT_COUNT; i++) this.lightLampIdx.push(-1);
+    for (let i = 0; i < CAR_LIGHT_COUNT; i++) this.carLightLampIdx.push(-1);
 
     // Start off until update() observes current nightFactor.
     this.update(0, scene.activeCamera, Vector3.Zero(), 0.016);
+  }
+
+  /** Registers player or rival car meshes so the dedicated overhead streetlamp lights illuminate cars directly. */
+  public registerCarMeshes(ownerId: string, meshes: AbstractMesh[]): void {
+    const valid = meshes.filter((m) => m && !m.isDisposed());
+    this.carMeshGroups.set(ownerId, valid);
+    const flat: AbstractMesh[] = [];
+    for (const group of this.carMeshGroups.values()) {
+      for (const m of group) {
+        if (m && !m.isDisposed()) flat.push(m);
+      }
+    }
+    for (const cl of this.carLights) {
+      cl.includedOnlyMeshes = flat;
+    }
+    for (const wl of this.lights) {
+      wl.excludedMeshes = flat;
+    }
   }
 
   public setBulbMaterial(mat: PBRMaterial | null): void {
@@ -229,6 +305,12 @@ export class StreetLampLights {
         if (this.lightLampIdx[i] === instanceIndex) {
           this.lightLampIdx[i] = -1;
           if (this.lights[i]) this.lights[i].intensity = 0;
+        }
+      }
+      for (let i = 0; i < CAR_LIGHT_COUNT; i++) {
+        if (this.carLightLampIdx[i] === instanceIndex) {
+          this.carLightLampIdx[i] = -1;
+          if (this.carLights[i]) this.carLights[i].intensity = 0;
         }
       }
     }
@@ -313,21 +395,65 @@ export class StreetLampLights {
     this.coneMat = mat;
   }
 
+  private buildGroundPools(): void {
+    const mat = new ShaderMaterial(
+      'streetLampPoolMat',
+      this.scene,
+      { vertex: 'streetLampPool', fragment: 'streetLampPool' },
+      {
+        attributes: ['position', 'uv', 'color'],
+        uniforms: ['worldViewProjection', 'uIntensity'],
+        needAlphaBlending: true,
+      },
+    );
+    mat.alphaMode = Constants.ALPHA_ADD;
+    mat.disableDepthWrite = true;
+    mat.backFaceCulling = false;
+    mat.fogEnabled = false;
+    mat.zOffset = -4;
+    mat.setFloat('uIntensity', 0);
+
+    const mesh = new Mesh('streetLampGroundPools', this.scene);
+    mesh.disableEdgesRendering();
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.doNotSyncBoundingInfo = true;
+    mesh.material = mat;
+    mesh.setEnabled(false);
+
+    this.groundPoolMesh = mesh;
+    this.groundPoolMat = mat;
+  }
+
   private buildLights(): void {
     for (let i = 0; i < LIGHT_COUNT; i++) {
       const light = new PointLight(`streetLampLight_${i}`, new Vector3(0, 400, 0), this.scene);
       light.intensity = 0;
       light.range = 46;
       light.diffuse = new Color3(1, 0.66, 0.32);
-      light.specular = new Color3(0.6, 0.4, 0.2);
+      light.specular = new Color3(1.15, 0.76, 0.37);
       light.shadowEnabled = false;
-      light.renderPriority = 4;
+      light.renderPriority = 7;
       light.setEnabled(false);
       this.lights.push(light);
     }
+    // Dedicated car-only overhead streetlamp lights illuminate cars clearly without brightening the road.
+    for (let i = 0; i < CAR_LIGHT_COUNT; i++) {
+      const light = new PointLight(`streetLampCarLight_${i}`, new Vector3(0, 400, 0), this.scene);
+      light.intensity = 0;
+      light.range = 36;
+      light.diffuse = new Color3(1, 0.66, 0.32);
+      light.specular = new Color3(1.0, 0.72, 0.36);
+      light.shadowEnabled = false;
+      light.renderPriority = 10;
+      light.includedOnlyMeshes = [];
+      light.setEnabled(false);
+      this.carLights.push(light);
+    }
   }
 
-  /** Rebuilds volumetric cone thin-instance buffers for ALL intact lamps across the circuit. */
+  /** Rebuilds volumetric cone & ground light-pool buffers for ALL intact lamps across the circuit. */
   private rebuildStaticBuffers(): void {
     this._staticDirty = false;
     const sites = this.sites;
@@ -368,6 +494,7 @@ export class StreetLampLights {
     }
 
     this._coneCount = cc;
+    this._groundPoolCount = cc;
 
     if (this.coneMesh) {
       if (cc > 0) {
@@ -375,6 +502,91 @@ export class StreetLampLights {
         this.coneMesh.thinInstanceBufferUpdated('aLamp');
       }
       this.coneMesh.thinInstanceCount = cc;
+    }
+
+    if (this.groundPoolMesh) {
+      if (cc > 0) {
+        const poolPos = new Float32Array(cc * POOL_VERTS_PER_LAMP * 3);
+        const poolUv = new Float32Array(cc * POOL_VERTS_PER_LAMP * 2);
+        const poolCol = new Float32Array(cc * POOL_VERTS_PER_LAMP * 4);
+        const poolIdx = new Uint32Array(cc * POOL_INDICES_PER_LAMP);
+        const stride = POOL_GRID + 1;
+        let lampOrdinal = 0;
+
+        for (let i = 0; i < sites.length; i++) {
+          if (this.brokenFlags[i]) continue;
+          const s = sites[i];
+          const tint = TONE_COLORS[s.tone] ?? TONE_COLORS[0];
+          const h = Math.max(1.5, s.y - s.groundY);
+          const rPool = Math.max(9.5, h * POOL_RADIUS_FACTOR);
+          const isBridge = s.tone === 1;
+          const baseVert = lampOrdinal * POOL_VERTS_PER_LAMP;
+          let vp = baseVert * 3;
+          let vu = baseVert * 2;
+          let vc = baseVert * 4;
+
+          for (let iz = 0; iz <= POOL_GRID; iz++) {
+            const v = iz / POOL_GRID;
+            const wz = s.z + (v * 2 - 1) * rPool;
+            const bridgeSpineY = isBridge && this.heightAt ? this.heightAt(s.x, wz) : s.groundY;
+            for (let ix = 0; ix <= POOL_GRID; ix++) {
+              const u = ix / POOL_GRID;
+              const wx = s.x + (u * 2 - 1) * rPool;
+              const rawY = this.heightAt ? this.heightAt(wx, wz) : s.groundY;
+              let vy = rawY + 0.075;
+              let edgeMask = 1.0;
+              if (isBridge) {
+                const drop = bridgeSpineY - rawY;
+                if (drop > 0.25) {
+                  edgeMask = Math.max(0, 1 - (drop - 0.25) / 0.45);
+                  vy = Math.max(rawY, bridgeSpineY - 0.2) + 0.075;
+                }
+              }
+              poolPos[vp] = wx;
+              poolPos[vp + 1] = vy;
+              poolPos[vp + 2] = wz;
+              poolUv[vu] = u;
+              poolUv[vu + 1] = v;
+              poolCol[vc] = tint[0];
+              poolCol[vc + 1] = tint[1];
+              poolCol[vc + 2] = tint[2];
+              poolCol[vc + 3] = edgeMask;
+              vp += 3;
+              vu += 2;
+              vc += 4;
+            }
+          }
+
+          let ii = lampOrdinal * POOL_INDICES_PER_LAMP;
+          for (let iz = 0; iz < POOL_GRID; iz++) {
+            for (let ix = 0; ix < POOL_GRID; ix++) {
+              const i0 = baseVert + iz * stride + ix;
+              const i1 = i0 + 1;
+              const i2 = i0 + stride;
+              const i3 = i2 + 1;
+              poolIdx[ii++] = i0;
+              poolIdx[ii++] = i2;
+              poolIdx[ii++] = i1;
+              poolIdx[ii++] = i1;
+              poolIdx[ii++] = i2;
+              poolIdx[ii++] = i3;
+            }
+          }
+
+          lampOrdinal++;
+        }
+
+        this.groundPoolMesh.setVerticesData(VertexBuffer.PositionKind, poolPos, false);
+        this.groundPoolMesh.setVerticesData(VertexBuffer.UVKind, poolUv, false);
+        this.groundPoolMesh.setVerticesData(VertexBuffer.ColorKind, poolCol, false);
+        this.groundPoolMesh.setIndices(poolIdx);
+      } else {
+        this.groundPoolMesh.setIndices([]);
+        if (this._groundPoolMeshEnabled) {
+          this._groundPoolMeshEnabled = false;
+          this.groundPoolMesh.setEnabled(false);
+        }
+      }
     }
   }
 
@@ -434,7 +646,7 @@ export class StreetLampLights {
     const nightBlend = on ? Math.max(0, Math.min(1, (k - 0.02) / 0.98)) : 0;
 
     // Lamp bulb emissive: completely OFF by day, blazing ON across the entire track by night.
-    const targetBulbInt = on ? nightBlend * 3.2 : 0;
+    const targetBulbInt = on ? nightBlend * 1.536 : 0;
     this._targetBulbInt = targetBulbInt;
     if (this.bulbMaterial) {
       if (this.bulbMaterial.isFrozen) this.bulbMaterial.unfreeze();
@@ -455,9 +667,17 @@ export class StreetLampLights {
           this._coneMeshEnabled = false;
           this.coneMesh?.setEnabled(false);
         }
+        if (this._groundPoolMeshEnabled) {
+          this._groundPoolMeshEnabled = false;
+          this.groundPoolMesh?.setEnabled(false);
+        }
         for (const l of this.lights) {
           l.intensity = 0;
           if (l.isEnabled()) l.setEnabled(false);
+        }
+        for (const cl of this.carLights) {
+          cl.intensity = 0;
+          if (cl.isEnabled()) cl.setEnabled(false);
         }
       }
       return;
@@ -469,6 +689,9 @@ export class StreetLampLights {
       // Enable pooled lights once on entering night so driving past lamps never recompiles shaders.
       for (const l of this.lights) {
         if (!l.isEnabled()) l.setEnabled(true);
+      }
+      for (const cl of this.carLights) {
+        if (!cl.isEnabled()) cl.setEnabled(true);
       }
     }
 
@@ -559,10 +782,20 @@ export class StreetLampLights {
       }
     }
 
-    // --- Real pooled PointLights biased slightly forward of the car to light the road naturally ---
+    // --- Ground light pools (ALL intact lamps across the entire map, always visible at night) ---
+    if (this.groundPoolMesh && this.groundPoolMat) {
+      this.groundPoolMat.setFloat('uIntensity', nightBlend);
+      const showPools = this._groundPoolCount > 0;
+      if (showPools !== this._groundPoolMeshEnabled) {
+        this._groundPoolMeshEnabled = showPools;
+        this.groundPoolMesh.setEnabled(showPools);
+      }
+    }
+
+    // --- Real pooled PointLights biased slightly forward of the car for road PBR highlights ---
     const fwdLen = Math.hypot(lookX, lookZ) || 1;
-    const lookAnchorX = focus.x + (lookX / fwdLen) * 14;
-    const lookAnchorZ = focus.z + (lookZ / fwdLen) * 14;
+    const lookAnchorX = focus.x + (lookX / fwdLen) * 5;
+    const lookAnchorZ = focus.z + (lookZ / fwdLen) * 5;
 
     const focusMoved =
       (lookAnchorX - this._lastFocusSelX) * (lookAnchorX - this._lastFocusSelX) +
@@ -578,6 +811,14 @@ export class StreetLampLights {
         66,
         this._selLightIdx,
         this._selLightD2,
+      );
+      this.selectNearestLights(
+        focus.x,
+        focus.z,
+        CAR_LIGHT_COUNT,
+        42,
+        this._selCarLightIdx,
+        this._selCarLightD2,
       );
     }
     for (let i = 0; i < LIGHT_COUNT; i++) {
@@ -615,15 +856,64 @@ export class StreetLampLights {
         const dx = ls.x - lookAnchorX;
         const dz = ls.z - lookAnchorZ;
         const dist = Math.sqrt(dx * dx + dz * dz);
-        const proxFade = 1 - Math.min(1, Math.max(0, (dist - 44) / 28));
+        const proxFade = 1 - Math.min(1, Math.max(0, (dist - 36) / 36));
         const tint = TONE_COLORS[ls.tone] ?? TONE_COLORS[0];
         this._tmpColor.set(tint[0], tint[1], tint[2]);
         light.position.set(ls.x, ls.y - 0.05, ls.z);
         light.diffuse.copyFrom(this._tmpColor);
-        light.specular.set(tint[0] * 0.5, tint[1] * 0.5, tint[2] * 0.5);
-        light.intensity = nightBlend * proxFade * 115;
+        light.specular.set(tint[0] * 1.15, tint[1] * 1.15, tint[2] * 1.15);
+        light.intensity = nightBlend * proxFade * 34.56;
       } else {
         light.intensity = 0;
+      }
+    }
+
+    // --- Dedicated car-only overhead streetlamp lights (physically brighter illumination on cars) ---
+    for (let i = 0; i < CAR_LIGHT_COUNT; i++) {
+      const cl = this.carLights[i];
+      let lampIdx = this.carLightLampIdx[i];
+      let keep = false;
+      if (lampIdx >= 0 && lampIdx < this.sites.length && !this.brokenFlags[lampIdx]) {
+        const ls = this.sites[lampIdx];
+        const dx = ls.x - focus.x;
+        const dz = ls.z - focus.z;
+        if (dx * dx + dz * dz < 46 * 46) keep = true;
+      }
+      if (!keep) {
+        lampIdx = -1;
+        for (let c = 0; c < CAR_LIGHT_COUNT; c++) {
+          const candIdx = this._selCarLightIdx[c];
+          const cand = this.sites[candIdx];
+          if (!cand || this.brokenFlags[candIdx]) continue;
+          let used = false;
+          for (let j = 0; j < CAR_LIGHT_COUNT; j++) {
+            if (j !== i && this.carLightLampIdx[j] === candIdx) {
+              used = true;
+              break;
+            }
+          }
+          if (!used) {
+            lampIdx = candIdx;
+            break;
+          }
+        }
+        this.carLightLampIdx[i] = lampIdx;
+      }
+      if (lampIdx >= 0 && lampIdx < this.sites.length && !this.brokenFlags[lampIdx]) {
+        const ls = this.sites[lampIdx];
+        const dx = ls.x - focus.x;
+        const dz = ls.z - focus.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const proxFade = 1 - Math.min(1, Math.max(0, (dist - 18) / 22));
+        const tint = TONE_COLORS[ls.tone] ?? TONE_COLORS[0];
+        this._tmpColor.set(tint[0], tint[1], tint[2]);
+        cl.position.set(ls.x, ls.y - 0.15, ls.z);
+        cl.diffuse.copyFrom(this._tmpColor);
+        cl.specular.set(tint[0] * 0.95, tint[1] * 0.95, tint[2] * 0.95);
+        // Stronger physical-falloff intensity exclusively on cars so passing beneath lamps lights up roof, hood & doors clearly
+        cl.intensity = nightBlend * proxFade * 190;
+      } else {
+        cl.intensity = 0;
       }
     }
     void dt;
@@ -632,14 +922,21 @@ export class StreetLampLights {
   public dispose(): void {
     for (const l of this.lights) l.dispose();
     this.lights.length = 0;
+    for (const cl of this.carLights) cl.dispose();
+    this.carLights.length = 0;
+    this.carMeshGroups.clear();
     this.haloMesh?.dispose();
     this.haloMat?.dispose();
     this.coneMesh?.dispose();
     this.coneMat?.dispose();
+    this.groundPoolMesh?.dispose();
+    this.groundPoolMat?.dispose();
     this.haloMesh = null;
     this.haloMat = null;
     this.coneMesh = null;
     this.coneMat = null;
+    this.groundPoolMesh = null;
+    this.groundPoolMat = null;
     this.bulbMaterial = null;
   }
 }

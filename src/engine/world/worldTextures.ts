@@ -176,7 +176,7 @@ export function createPbrGravelTexture(scene: Scene, maxAniso: number): Texture 
 }
 
 export function createPbrGrassTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrGrassAlbedo', scene, maxAniso, 76, 82, 0x30303, [78, 108, 52], [48, 72, 30], [112, 142, 74], 256, 0.14);
+  return createProceduralAlbedo('pbrGrassAlbedo', scene, maxAniso, 76, 82, 0x30303, [72, 102, 48], [44, 68, 28], [102, 132, 68], 256, 0.14);
 }
 
 export function createPbrConcreteTexture(scene: Scene, maxAniso: number): Texture {
@@ -184,15 +184,15 @@ export function createPbrConcreteTexture(scene: Scene, maxAniso: number): Textur
 }
 
 export function createPbrDesertSandTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrDesertSandAlbedo', scene, maxAniso, 62, 66, 0x50505, [198, 162, 116], [164, 128, 86], [224, 190, 144], 256, 0.07);
+  return createProceduralAlbedo('pbrDesertSandAlbedo', scene, maxAniso, 62, 66, 0x50505, [186, 148, 108], [152, 116, 80], [212, 178, 138], 256, 0.07);
 }
 
 export function createPbrAlpineSnowTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrAlpineSnowAlbedo', scene, maxAniso, 56, 60, 0x60606, [224, 232, 242], [192, 206, 224], [244, 248, 255], 256, 0.05);
+  return createProceduralAlbedo('pbrAlpineSnowAlbedo', scene, maxAniso, 56, 60, 0x60606, [214, 224, 236], [180, 196, 214], [232, 238, 246], 256, 0.05);
 }
 
 export function createPbrFrozenIceTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrFrozenIceAlbedo', scene, maxAniso, 2.5, 2.5, 0x70707, [168, 206, 232], [118, 168, 204], [218, 238, 250], 256, 0.04);
+  return createProceduralAlbedo('pbrFrozenIceAlbedo', scene, maxAniso, 2.5, 2.5, 0x70707, [156, 196, 224], [108, 156, 194], [204, 226, 242], 256, 0.04);
 }
 
 export function createPbrWaterTexture(scene: Scene, maxAniso: number): Texture {
@@ -934,8 +934,8 @@ export function createLowPolyAsphaltTexture(
   const rng = mulberry32(0x51a7c0de);
   const px = size / 1024;
 
-  // 1. Base fosca cinza-asfalto (levemente mais escura que o anterior para dar contraste às faixas)
-  ctx.fillStyle = '#7c828d';
+  // 1. Base fosca cinza-asfalto natural (tom chumbo equilibrado para alto contraste com faixas e zebras)
+  ctx.fillStyle = '#525760';
   ctx.fillRect(0, 0, size, size);
 
   // 2. Grandes variações tonais (manchas suaves que se repetem sem emenda em V)
@@ -947,7 +947,7 @@ export function createLowPolyAsphaltTexture(
     const a = 0.045 + rng() * 0.05;
     for (const oy of [0, -size, size]) {
       const g = ctx.createRadialGradient(cx, cy + oy, 0, cx, cy + oy, r);
-      g.addColorStop(0, isLight ? `rgba(208, 214, 224, ${a})` : `rgba(36, 40, 48, ${a})`);
+      g.addColorStop(0, isLight ? `rgba(148, 154, 164, ${a})` : `rgba(24, 27, 32, ${a})`);
       g.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(cx - r, cy + oy - r, r * 2, r * 2);
@@ -963,8 +963,8 @@ export function createLowPolyAsphaltTexture(
     const sides = 4 + Math.floor(rng() * 3);
     const rot = rng() * Math.PI * 2;
     const isLight = rng() > 0.45;
-    const alpha = isLight ? 0.16 + rng() * 0.20 : 0.14 + rng() * 0.20;
-    const col = isLight ? `rgba(216, 221, 230, ${alpha})` : `rgba(34, 38, 46, ${alpha})`;
+    const alpha = isLight ? 0.14 + rng() * 0.18 : 0.14 + rng() * 0.20;
+    const col = isLight ? `rgba(154, 160, 170, ${alpha})` : `rgba(24, 27, 32, ${alpha})`;
     const ys = y < r ? [y, y + size] : y > size - r ? [y, y - size] : [y];
     for (const oy of ys) {
       ctx.beginPath();
@@ -982,7 +982,7 @@ export function createLowPolyAsphaltTexture(
       if (isLight && r > px * 2.6) {
         ctx.beginPath();
         ctx.arc(x - r * 0.25, oy - r * 0.3, Math.max(0.5, r * 0.3), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(240, 244, 250, ${alpha * 0.85})`;
+        ctx.fillStyle = `rgba(182, 188, 196, ${alpha * 0.8})`;
         ctx.fill();
       }
     }
@@ -996,8 +996,8 @@ export function createLowPolyAsphaltTexture(
     const s = Math.max(1, Math.round(px * (1 + rng() * 1.6)));
     const isLight = rng() > 0.5;
     ctx.fillStyle = isLight
-      ? `rgba(226, 231, 240, ${0.08 + rng() * 0.14})`
-      : `rgba(26, 30, 38, ${0.08 + rng() * 0.14})`;
+      ? `rgba(166, 172, 182, ${0.07 + rng() * 0.12})`
+      : `rgba(20, 22, 27, ${0.08 + rng() * 0.14})`;
     ctx.fillRect(x, y, s, s);
     if (y + s > size) ctx.fillRect(x, y - size, s, s);
   }
@@ -1007,11 +1007,11 @@ export function createLowPolyAsphaltTexture(
     const cx = laneU * size;
     const halfW = size * 0.055;
     const g = ctx.createLinearGradient(cx - halfW, 0, cx + halfW, 0);
-    g.addColorStop(0, 'rgba(70, 74, 84, 0)');
-    g.addColorStop(0.32, 'rgba(70, 74, 84, 0.17)');
-    g.addColorStop(0.5, 'rgba(56, 60, 70, 0.28)');
-    g.addColorStop(0.68, 'rgba(70, 74, 84, 0.17)');
-    g.addColorStop(1, 'rgba(70, 74, 84, 0)');
+    g.addColorStop(0, 'rgba(42, 46, 52, 0)');
+    g.addColorStop(0.32, 'rgba(42, 46, 52, 0.20)');
+    g.addColorStop(0.5, 'rgba(32, 35, 41, 0.32)');
+    g.addColorStop(0.68, 'rgba(42, 46, 52, 0.20)');
+    g.addColorStop(1, 'rgba(42, 46, 52, 0)');
     ctx.fillStyle = g;
     ctx.fillRect(cx - halfW, 0, halfW * 2, size);
     for (let k = 0; k < 26; k++) {
@@ -1020,22 +1020,22 @@ export function createLowPolyAsphaltTexture(
       const len = (60 + rng() * 220) * px;
       const w = Math.max(1, (1 + rng() * 2.4) * px);
       ctx.fillStyle = rng() > 0.35
-        ? `rgba(44, 48, 56, ${0.05 + rng() * 0.09})`
-        : `rgba(192, 198, 208, ${0.04 + rng() * 0.06})`;
+        ? `rgba(28, 31, 37, ${0.07 + rng() * 0.10})`
+        : `rgba(136, 142, 152, ${0.04 + rng() * 0.06})`;
       for (const oy of [sy, sy - size, sy + size]) ctx.fillRect(sx - w * 0.5, oy, w, len);
     }
   }
 
-  // 6. Borda mais clara (pó de brita nas margens) e leve sombra junto às linhas
+  // 6. Borda levemente empoeirada (pó de brita neutro nas margens)
   const dustW = size * 0.085;
   let gEdge = ctx.createLinearGradient(0, 0, dustW, 0);
-  gEdge.addColorStop(0, 'rgba(198, 198, 188, 0.17)');
-  gEdge.addColorStop(1, 'rgba(198, 198, 188, 0)');
+  gEdge.addColorStop(0, 'rgba(138, 138, 132, 0.18)');
+  gEdge.addColorStop(1, 'rgba(138, 138, 132, 0)');
   ctx.fillStyle = gEdge;
   ctx.fillRect(0, 0, dustW, size);
   gEdge = ctx.createLinearGradient(size, 0, size - dustW, 0);
-  gEdge.addColorStop(0, 'rgba(198, 198, 188, 0.17)');
-  gEdge.addColorStop(1, 'rgba(198, 198, 188, 0)');
+  gEdge.addColorStop(0, 'rgba(138, 138, 132, 0.18)');
+  gEdge.addColorStop(1, 'rgba(138, 138, 132, 0)');
   ctx.fillStyle = gEdge;
   ctx.fillRect(size - dustW, 0, dustW, size);
 
@@ -1090,52 +1090,12 @@ export function createLowPolyAsphaltTexture(
     }
   }
 
-  // 9. Pintura viária (mesmas posições): bordas contínuas + faixa central tracejada, com leve desgaste
-  const paintRect = (x: number, y: number, w: number, h: number) => {
-    ctx.fillStyle = 'rgba(22, 25, 31, 0.30)';
-    ctx.fillRect(x - px, y + px, w + 2 * px, h + px);
-    const pg = ctx.createLinearGradient(x, y, x + w, y);
-    pg.addColorStop(0, '#d9dfe7');
-    pg.addColorStop(0.14, '#f6f8fb');
-    pg.addColorStop(0.86, '#f4f7fa');
-    pg.addColorStop(1, '#d4dbe4');
-    ctx.fillStyle = pg;
-    ctx.fillRect(x, y, w, h);
-    // lascas/desgaste estilizado (tinta descascando de forma controlada)
-    const chips = Math.max(8, Math.round((w * h) / (size * size) * 1800));
-    for (let k = 0; k < chips; k++) {
-      const cx = x + rng() * w;
-      const cy = y + rng() * Math.max(1, h - 1);
-      const cw = Math.max(1, rng() * w * 0.55);
-      const ch = Math.max(1, rng() * 4.5 * px);
-      ctx.fillStyle = `rgba(108, 114, 124, ${0.22 + rng() * 0.34})`;
-      ctx.fillRect(cx - cw * 0.5, cy, cw, Math.min(ch, y + h - cy));
-    }
-    // micro-riscos claros sobre a tinta
-    for (let k = 0; k < Math.max(3, Math.round(h / size * 14) + Math.round(w / px / 3)); k++) {
-      const cx = x + rng() * w;
-      const cy = y + rng() * Math.max(1, h - 6 * px);
-      ctx.fillStyle = `rgba(255, 255, 255, ${0.12 + rng() * 0.16})`;
-      ctx.fillRect(cx, cy, Math.max(1, px * 0.8), (4 + rng() * 10) * px);
-    }
-  };
-
-  const edgeOffset = Math.round(size * 0.022);
-  const edgeThick = Math.max(5, Math.round(size * 0.015));
-  const dashW = Math.max(4, Math.round(size * 0.014));
-  const dashH = Math.round(size * 0.25);
-
-  const drawRoadLines = () => {
-    paintRect(edgeOffset, 0, edgeThick, size);
-    paintRect(size - edgeOffset - edgeThick, 0, edgeThick, size);
-    paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.08), dashW, dashH);
-    paintRect(size * 0.5 - dashW * 0.5, Math.round(size * 0.58), dashW, dashH);
-  };
-  drawRoadLines();
-
+  // Lane markings (edge solid lines + dashed center line) are rendered as crisp dedicated
+  // 3D ribbon geometry in worldMap.ts so they never blur from mipmaps at distance.
+  const hwAniso = scene.getEngine().getCaps?.().maxAnisotropy ?? maxAniso;
   albedo.wrapU = Texture.CLAMP_ADDRESSMODE;
   albedo.wrapV = Texture.WRAP_ADDRESSMODE;
-  albedo.anisotropicFilteringLevel = maxAniso;
+  albedo.anisotropicFilteringLevel = Math.max(maxAniso, Math.min(16, hwAniso));
   albedo.update(true);
 
   return albedo;

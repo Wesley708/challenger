@@ -114,7 +114,7 @@ interface Rgb {
 }
 
 function hexToRgb(hex: string): Rgb {
-  const c = Color3.FromHexString(hex);
+  const c = Color3.FromHexString(hex).toLinearSpace();
   return { r: c.r, g: c.g, b: c.b };
 }
 

@@ -2700,7 +2700,11 @@ function shouldFreezeStaticMaterial(mat: unknown): mat is PBRMaterial | Standard
     lower.includes('gridline') ||
     lower.includes('garage') ||
     lower.includes('grandstand') ||
-    lower.includes('gantrystart')
+    lower.includes('gantrystart') ||
+    lower.includes('terrain') ||
+    lower.includes('verge') ||
+    lower.includes('gravel') ||
+    lower.includes('curb')
   ) {
     return false;
   }

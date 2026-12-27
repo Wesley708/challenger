@@ -57,14 +57,14 @@ export interface VehicleSynthConfig {
 
 export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConfig> = {
   challenger: {
-    rpmScale: 0.7,
+    rpmScale: 0.595,
     rpmOffset: 0,
     outputTrim: 1.04,
     cabinBoomDb: 5.4,
     cabinModes: [62, 108, 172],
     params: {
       'engine.cylinders': 8,
-      'engine.limiter': 4480,
+      'engine.limiter': 3808,
       'engine.lope': 0.38,
       'exhaust.rumble': 1.0,
       'exhaust.rasp': 0.34,
@@ -79,14 +79,14 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
     },
   },
   i30: {
-    rpmScale: 0.742,
-    rpmOffset: 56,
+    rpmScale: 0.6307,
+    rpmOffset: 48,
     outputTrim: 0.98,
     cabinBoomDb: 4.4,
     cabinModes: [76, 132, 215],
     params: {
       'engine.cylinders': 4,
-      'engine.limiter': 5065,
+      'engine.limiter': 4305,
       'engine.lope': 0.14,
       'exhaust.rumble': 0.58,
       'exhaust.rasp': 0.58,
@@ -101,14 +101,14 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
     },
   },
   baja_buggy: {
-    rpmScale: 0.644,
-    rpmOffset: 28,
+    rpmScale: 0.5474,
+    rpmOffset: 24,
     outputTrim: 1.08,
     cabinBoomDb: 4.8,
     cabinModes: [66, 118, 188],
     params: {
       'engine.cylinders': 8,
-      'engine.limiter': 4214,
+      'engine.limiter': 3582,
       'engine.lope': 0.46,
       'exhaust.rumble': 1.04,
       'exhaust.rasp': 0.5,
@@ -123,14 +123,14 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
     },
   },
   porsche_911: {
-    rpmScale: 0.756,
-    rpmOffset: 70,
+    rpmScale: 0.6426,
+    rpmOffset: 60,
     outputTrim: 1.02,
     cabinBoomDb: 4.8,
     cabinModes: [72, 128, 206],
     params: {
       'engine.cylinders': 6,
-      'engine.limiter': 5211,
+      'engine.limiter': 4429,
       'engine.lope': 0.22,
       'exhaust.rumble': 0.78,
       'exhaust.rasp': 0.65,
@@ -146,14 +146,14 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
   },
   urus: {
     // 4.0 twin-turbo V8: deep rumble, rounded rasp, audible spool and turbo mix.
-    rpmScale: 0.714,
-    rpmOffset: 49,
+    rpmScale: 0.6069,
+    rpmOffset: 42,
     outputTrim: 1.06,
     cabinBoomDb: 4.6,
     cabinModes: [68, 120, 194],
     params: {
       'engine.cylinders': 8,
-      'engine.limiter': 4904,
+      'engine.limiter': 4168,
       'engine.lope': 0.26,
       'exhaust.rumble': 0.9,
       'exhaust.rasp': 0.46,

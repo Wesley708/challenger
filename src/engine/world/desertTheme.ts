@@ -372,13 +372,13 @@ function createMesaVariantMesh(
   return mesh;
 }
 
-// Linear sRGB strata swatches shared by every mesa
-const MESA_BASE = Color3.FromHexString('#7a3524').toLinearSpace();
-const MESA_TERRACOTTA = Color3.FromHexString('#a84e32').toLinearSpace();
-const MESA_RED = Color3.FromHexString('#b85c3a').toLinearSpace();
-const MESA_OCHRE = Color3.FromHexString('#cc8c4b').toLinearSpace();
-const MESA_CAP = Color3.FromHexString('#d9ad6e').toLinearSpace();
-const MESA_CLIFF = Color3.FromHexString('#6b2c1f').toLinearSpace();
+// Linear sRGB strata swatches shared by every mesa (natural weathered sandstone)
+const MESA_BASE = Color3.FromHexString('#73392a').toLinearSpace();
+const MESA_TERRACOTTA = Color3.FromHexString('#9e5238').toLinearSpace();
+const MESA_RED = Color3.FromHexString('#ab5c3f').toLinearSpace();
+const MESA_OCHRE = Color3.FromHexString('#bf8a55').toLinearSpace();
+const MESA_CAP = Color3.FromHexString('#d1a977').toLinearSpace();
+const MESA_CLIFF = Color3.FromHexString('#633024').toLinearSpace();
 
 export interface DesertMesaContext {
   scene: Scene;
@@ -432,10 +432,10 @@ export function buildDesertHorizonMesas(ctx: DesertMesaContext): void {
     const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
     const color: [number, number, number] =
       tier === 2
-        ? [0.92 + sunFacing * 0.08, 0.82 + sunFacing * 0.06, 0.8]
+        ? [0.90 + sunFacing * 0.06, 0.87 + sunFacing * 0.05, 0.86]
         : tier === 1
-          ? [0.96 + sunFacing * 0.07, 0.9 + sunFacing * 0.06, 0.85]
-          : [1.0 + sunFacing * 0.06, 0.97 + sunFacing * 0.05, 0.92];
+          ? [0.95 + sunFacing * 0.05, 0.92 + sunFacing * 0.05, 0.90]
+          : [1.0 + sunFacing * 0.04, 0.98 + sunFacing * 0.04, 0.95];
     const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
     buckets[variantIdx].push({
       pos: new Vector3(mx, -2.0, mz),
@@ -667,7 +667,7 @@ const floraPatchNoise = (x: number, z: number): number => {
 export function buildDesertFlora(ctx: DesertFloraContext): void {
   const { scene, worldRoot, isMobile, terrainSurfaceHeightAt, distToRoadFast, isRestrictedPropZone, addCylCol, oasis, waterLevel } = ctx;
   const saguaroMat = new PBRMaterial('desertSaguaroMat', scene);
-  saguaroMat.albedoColor = Color3.FromHexString('#4f7f45');
+  saguaroMat.albedoColor = Color3.FromHexString('#4e7542').toLinearSpace();
   saguaroMat.roughness = 0.94;
   saguaroMat.metallic = 0.0;
   saguaroMat.environmentIntensity = 0.32;

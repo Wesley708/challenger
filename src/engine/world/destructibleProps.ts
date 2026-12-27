@@ -216,14 +216,14 @@ export class DestructibleWorldManager {
     this.root.parent = worldRoot;
 
     this.stumpMetalMat = new PBRMaterial('destructStumpMat', scene);
-    this.stumpMetalMat.albedoColor = Color3.FromHexString('#374151');
+    this.stumpMetalMat.albedoColor = Color3.FromHexString('#404958').toLinearSpace();
     this.stumpMetalMat.roughness = 0.52;
     this.stumpMetalMat.metallic = 0.65;
     this.stumpMetalMat.maxSimultaneousLights = 4;
 
     this.burntBulbMat = new PBRMaterial('destructBurntBulbMat', scene);
-    this.burntBulbMat.albedoColor = Color3.FromHexString('#524830');
-    this.burntBulbMat.emissiveColor = Color3.FromHexString('#553311');
+    this.burntBulbMat.albedoColor = Color3.FromHexString('#524830').toLinearSpace();
+    this.burntBulbMat.emissiveColor = Color3.FromHexString('#553311').toLinearSpace();
     this.burntBulbMat.emissiveIntensity = 0.15;
     this.burntBulbMat.roughness = 0.4;
     this.burntBulbMat.metallic = 0.1;
@@ -235,7 +235,7 @@ export class DestructibleWorldManager {
     this.sparkMesh.isPickable = false;
     const sparkMat = new PBRMaterial('destructSparkMat', scene);
     sparkMat.albedoColor = Color3.White();
-    sparkMat.emissiveColor = Color3.FromHexString('#ffaa33');
+    sparkMat.emissiveColor = Color3.FromHexString('#ff9d2e').toLinearSpace();
     sparkMat.emissiveIntensity = 1.65;
     sparkMat.roughness = 0.35;
     sparkMat.metallic = 0.2;
@@ -577,7 +577,7 @@ export class DestructibleWorldManager {
 
     const mkBannerTpl = (key: DebrisPieceKind, hex: string) => {
       const m = new PBRMaterial(`${key}_mat`, this.scene);
-      m.albedoColor = Color3.FromHexString(hex);
+      m.albedoColor = Color3.FromHexString(hex).toLinearSpace();
       m.roughness = 0.55;
       m.metallic = 0.02;
       m.maxSimultaneousLights = 4;

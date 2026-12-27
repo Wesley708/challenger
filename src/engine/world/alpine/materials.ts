@@ -37,8 +37,8 @@ export function createVertexColorPBR(
  */
 export function createGlowPBR(scene: Scene, name: string, hex: string, intensity = 1.0): PBRMaterial {
   const m = new PBRMaterial(name, scene);
-  m.albedoColor = Color3.FromHexString('#2a1c0e');
-  m.emissiveColor = Color3.FromHexString(hex);
+  m.albedoColor = Color3.FromHexString('#2a1c0e').toLinearSpace();
+  m.emissiveColor = Color3.FromHexString(hex).toLinearSpace();
   m.emissiveIntensity = intensity;
   m.roughness = 0.55;
   m.metallic = 0.0;
@@ -58,7 +58,7 @@ export function createIcePBR(scene: Scene, name: string, alpha = 0.74): PBRMater
   m.metallic = 0.05;
   m.environmentIntensity = 0.85;
   m.specularIntensity = 0.9;
-  m.emissiveColor = Color3.FromHexString('#2f6f9c');
+  m.emissiveColor = Color3.FromHexString('#2f6f9c').toLinearSpace();
   m.emissiveIntensity = 0.34;
   m.maxSimultaneousLights = 3;
   m.fogEnabled = true;

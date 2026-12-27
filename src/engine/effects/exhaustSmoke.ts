@@ -94,7 +94,7 @@ const REAR_TIRE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
 ];
 
 // Cor branco-acinzentada (#e4e7ec) para fumaça realista nos pneus
-const SMOKE_BASE_COLOR = Color3.FromHexString('#e4e7ec');
+const SMOKE_BASE_COLOR = Color3.FromHexString('#e4e7ec').toLinearSpace();
 
 const _localPt = new Vector3();
 const _localBack = new Vector3(0, 0.06, -1);
@@ -427,109 +427,11 @@ export class VolumetricExhaustSmokeSystem {
     return oldest;
   }
 
-  public triggerBackfireFlame(src: ExhaustVehicleSource, intensity = 1.0) {
-    if (!src.isPlayer && this.hasCamPose) {
-      const rp = src.root.position;
-      const dx = rp.x - this.lastCamPos.x;
-      const dy = rp.y - this.lastCamPos.y;
-      const dz = rp.z - this.lastCamPos.z;
-      const distSq = dx * dx + dy * dy + dz * dz;
-      if (distSq > 85 * 85) return;
-      const fwdDot = dx * this.lastCamFwd.x + dy * this.lastCamFwd.y + dz * this.lastCamFwd.z;
-      if (fwdDot < -0.25 && distSq > 24 * 24) return;
-    }
-    src.root.computeWorldMatrix(true);
-    const anchor = src.bodyShell ?? src.root;
-    anchor.computeWorldMatrix(true);
-    const bodyMat = anchor.getWorldMatrix();
-
-    Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
-    _worldBack.normalize();
-    _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
-    _worldRight.set(_worldFwd.z, 0, -_worldFwd.x).normalize();
-
-    const tips =
-      src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0
-        ? src.exhaustTipOffsets
-        : QUAD_TIP_OFFSETS;
-
-    // Rajada assimétrica entre os lados esquerdo/direito e ponteiras (65 ms a 110 ms)
-    const favoredSide = Math.random() < 0.5 ? -1 : 1;
-    const guaranteedIdx = Math.floor(Math.random() * tips.length);
-
-    for (let i = 0; i < tips.length; i++) {
-      const tip = tips[i];
-      const sameSide = (tip[0] < 0 ? -1 : 1) === favoredSide;
-      if (i !== guaranteedIdx && Math.random() > (sameSide ? 0.85 : 0.45)) {
-        continue;
-      }
-
-      const flame = this.allocFlameSlot();
-      if (!flame) break;
-
-      _localPt.set(tip[0], tip[1], tip[2]);
-      Vector3.TransformCoordinatesToRef(_localPt, bodyMat, _worldPt);
-
-      const asymBoost = sameSide ? 1.08 + Math.random() * 0.22 : 0.72 + Math.random() * 0.28;
-      const spreadTipX = (Math.random() - 0.5) * 0.10;
-      const spreadTipY = (Math.random() - 0.35) * 0.08;
-
-      // Rajada curta (65 ms a 110 ms) com núcleo azul (#44aaff) e ponta laranja (#ff6600)
-      flame.active = true;
-      flame.age = 0;
-      flame.life = 0.065 + Math.random() * 0.045;
-      flame.radiusScale = (0.76 + Math.random() * 0.36) * (0.85 + asymBoost * 0.15);
-      flame.lengthScale = (0.34 + intensity * 0.40 + Math.random() * 0.26) * asymBoost;
-      flame.intensity = Math.max(0.78, Math.min(1.45, intensity * (0.86 + Math.random() * 0.36)));
-      flame.seed = Math.random();
-      flame.pos.copyFrom(_worldPt);
-      flame.dir
-        .set(
-          _worldBack.x + _worldRight.x * spreadTipX,
-          _worldBack.y + spreadTipY,
-          _worldBack.z + _worldRight.z * spreadTipX,
-        )
-        .normalize();
-      flame.vel.set(
-        _worldFwd.x * src.speed * 0.86 + flame.dir.x * (3.2 + Math.random() * 1.8),
-        _worldFwd.y * src.speed * 0.86 + flame.dir.y * (3.2 + Math.random() * 1.8),
-        _worldFwd.z * src.speed * 0.86 + flame.dir.z * (3.2 + Math.random() * 1.8),
-      );
-
-      // Língua secundária assimétrica escapando pela ponteira
-      if (Math.random() < 0.7) {
-        const ember = this.allocFlameSlot();
-        if (!ember) continue;
-        const spreadX = (Math.random() - 0.5) * 0.24;
-        const spreadY = (Math.random() - 0.35) * 0.16;
-        const ejectSpeed = 4.4 + intensity * 2.8 + Math.random() * 2.2;
-
-        ember.active = true;
-        ember.age = 0;
-        ember.life = 0.065 + Math.random() * 0.040;
-        ember.radiusScale = 0.38 + Math.random() * 0.24;
-        ember.lengthScale = 0.16 + Math.random() * 0.16;
-        ember.intensity = Math.max(0.8, Math.min(1.38, intensity * 0.92));
-        ember.seed = Math.random();
-        ember.pos.set(
-          _worldPt.x + _worldBack.x * 0.06,
-          _worldPt.y + _worldBack.y * 0.06,
-          _worldPt.z + _worldBack.z * 0.06,
-        );
-        ember.dir
-          .set(
-            _worldBack.x + _worldRight.x * spreadX,
-            _worldBack.y + spreadY,
-            _worldBack.z + _worldRight.z * spreadX,
-          )
-          .normalize();
-        ember.vel.set(
-          _worldFwd.x * src.speed * 0.78 + ember.dir.x * ejectSpeed,
-          _worldFwd.y * src.speed * 0.78 + ember.dir.y * ejectSpeed,
-          _worldFwd.z * src.speed * 0.78 + ember.dir.z * ejectSpeed,
-        );
-      }
-    }
+  public triggerBackfireFlame(_src: ExhaustVehicleSource, _intensity = 1.0) {
+    // Exhaust flames are rendered exclusively by ExhaustFlamesSystem (multi-layered volumetric
+    // GLSL plumes + muzzle glow + sparks + asphalt/body reflections) to avoid duplicate hard cones.
+    void _src;
+    void _intensity;
   }
 
   /**

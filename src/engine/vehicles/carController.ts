@@ -506,7 +506,7 @@ export class ChallengerMechanicsController {
         this.headlightBeamMesh = beam.mesh;
         this.headlightBeamMat = beam.mat;
 
-        const spotCol = Color3.FromHexString(this.headlightProfile.spotHex);
+        const spotCol = Color3.FromHexString(this.headlightProfile.spotHex).toLinearSpace();
         const [hx, hy, hz] = spec.headlightPos;
         const spotY = hy + 0.05;
         const spotZ = hz + 0.30;
@@ -2394,10 +2394,11 @@ export class ChallengerMechanicsController {
       const dRL = clamp(gRL - (this.heaveY - cornerPlaneFront + cornerPlaneLeftR), minWheelDrop, maxWheelLift);
       const dRR = clamp(gRR - (this.heaveY - cornerPlaneFront - cornerPlaneLeftR), minWheelDrop, maxWheelLift);
 
-      // Visual-only asphalt micro-roughness: wheels track deterministic 3-6 mm ripples at speed,
-      // and the body inherits a filtered fraction of it (suspension works without touching physics).
-      const microGate = smoothstep(0.8, 14.0, absSpeed);
-      const microAmp = microGate * 0.0055 * (0.35 + 0.65 * clamp(absSpeed / 30, 0, 1));
+      // Off-asphalt micro-roughness only: stays completely smooth on asphalt at any speed,
+      // and shakes wheels/chassis when riding curbs or leaving onto the dirt/grass side of the track.
+      const offAsphaltMask = Math.max(this.offRoadBlend, this.curbBlend * 0.72);
+      const microGate = offAsphaltMask > 0.02 ? smoothstep(1.2, 12.0, absSpeed) * offAsphaltMask : 0;
+      const microAmp = microGate * 0.014 * (0.45 + 0.55 * clamp(absSpeed / 28, 0, 1));
       const mFL =
         roadMicroBumpAt(
           this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY,
@@ -2542,14 +2543,14 @@ export class ChallengerMechanicsController {
       this.rig.headlightMat.emissiveIntensity = hlOn
         ? (this.isPlayerHeadlights
             ? 2.1 + nf * 1.7
-            : 1.75 + nf * 1.45) * 0.63
+            : 1.75 + nf * 1.45) * 0.3024
         : 0.18;
     }
     if (this.headlightFlareMesh && this.headlightFlareMat) {
       const showFlares = hlOn && !isSoftwareGl;
       this.headlightFlareMesh.isVisible = showFlares;
       if (showFlares) {
-        const flareInt = (this.isPlayerHeadlights ? 1.0 : 0.85) * (0.14 + nf * 0.80) * 0.63;
+        const flareInt = (this.isPlayerHeadlights ? 1.0 : 0.85) * (0.14 + nf * 0.80) * 0.3024;
         this.headlightFlareMat.setFloat('uIntensity', flareInt);
       }
     }
@@ -2558,14 +2559,14 @@ export class ChallengerMechanicsController {
       const showBeam = hlOn && !isSoftwareGl && beamNightBlend > 0.005;
       this.headlightBeamMesh.isVisible = showBeam;
       if (showBeam) {
-        const beamInt = Math.min(0.24, beamNightBlend * 0.22);
+        const beamInt = Math.min(0.1152, beamNightBlend * 0.1056);
         this.headlightBeamMat.setFloat('uIntensity', beamInt);
       }
     }
     if (this.leftSpotLight && this.rightSpotLight) {
       const spotOn = hlOn && !isSoftwareGl && beamNightBlend > 0.005;
       if (spotOn) {
-        const spotIntensity = (0.95 + nf * 4.45) * 0.63 * beamNightBlend;
+        const spotIntensity = (0.95 + nf * 4.45) * 0.3024 * beamNightBlend;
         this.leftSpotLight.intensity = spotIntensity;
         this.rightSpotLight.intensity = spotIntensity;
         // Adaptive range stops the headlight beam cleanly at the surface of obstacles ahead

@@ -225,6 +225,7 @@ export class ChallengerStudioScene {
   private hazeMats: ShaderMaterial[] = [];
   private skyAtmosphere: SkyAtmosphereController | null = null;
   private streetLampLights: StreetLampLights | null = null;
+  private lastNpcLampMeshCount = -1;
   private grandstandCrowd: GrandstandCrowd | null = null;
   private victoryConfetti: VictoryConfettiSystem | null = null;
   private victoryCheerTimer = 0;
@@ -517,12 +518,12 @@ export class ChallengerStudioScene {
     this.wheelMotionBlur = new WheelMotionBlurSystem(this.scene);
     this.scene.useRightHandedSystem = true;
     this.scene.skipPointerMovePicking = true;
-    this.scene.clearColor = new Color4(0.91, 0.61, 0.42, 1);
+    this.scene.clearColor = new Color4(0.76, 0.62, 0.50, 1);
 
-    // --- NEBLINA EXPONENCIAL (HORIZONTE DOURADO) ---
+    // --- NEBLINA EXPONENCIAL (HORIZONTE NATURAL) ---
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogColor = Color3.FromHexString('#e89b6b');
-    this.scene.fogDensity = 0.0014;
+    this.scene.fogColor = Color3.FromHexString('#c4a48a');
+    this.scene.fogDensity = 0.00088;
 
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
@@ -530,14 +531,14 @@ export class ChallengerStudioScene {
       this.timeOfDay,
     );
     this.envHourBucket = this.timeOfDay;
-    this.scene.environmentIntensity = 0.342;
+    this.scene.environmentIntensity = 0.32;
 
     // --- TONE MAPPING E PÓS-PROCESSAMENTO NATIVO ---
     this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
     this.scene.imageProcessingConfiguration.toneMappingType =
       ImageProcessingConfiguration.TONEMAPPING_ACES;
-    this.scene.imageProcessingConfiguration.exposure = 1.12;
-    this.scene.imageProcessingConfiguration.contrast = 1.02;
+    this.scene.imageProcessingConfiguration.exposure = 1.03;
+    this.scene.imageProcessingConfiguration.contrast = 1.04;
     this.scene.imageProcessingConfiguration.vignetteEnabled = false;
 
     const startY = groundHeightAt(0, 0);
@@ -610,17 +611,17 @@ export class ChallengerStudioScene {
       // --- 3. ILUMINAÇÃO DINÂMICA (PÔR DO SOL NA ABERTURA 17:30) ---
       this.scene.requireLightSorting = true;
       const hemi = new HemisphericLight('hemiLight', new Vector3(0, 1, 0), this.scene);
-      hemi.diffuse = Color3.FromHexString('#8c6bb1');
-      hemi.groundColor = Color3.FromHexString('#352538');
-      hemi.intensity = 0.7695;
+      hemi.diffuse = Color3.FromHexString('#8b9eb8');
+      hemi.groundColor = Color3.FromHexString('#3e3d3a');
+      hemi.intensity = 0.66;
       hemi.renderPriority = 9;
       this.hemiLight = hemi;
 
       this.keyLight = new DirectionalLight('sunLight', this.lightDir.clone(), this.scene);
       this.keyLight.position = this.lightOffset.clone();
-      this.keyLight.diffuse = Color3.FromHexString('#ffaa55');
-      this.keyLight.specular = Color3.FromHexString('#ffcc88');
-      this.keyLight.intensity = 3.146;
+      this.keyLight.diffuse = Color3.FromHexString('#f5be82');
+      this.keyLight.specular = Color3.FromHexString('#ffe0b5');
+      this.keyLight.intensity = 2.15;
       this.keyLight.renderPriority = 10;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
@@ -818,14 +819,14 @@ export class ChallengerStudioScene {
       if (this.useFxaaPipeline) {
         const supportsHalfFloat = Boolean(this.engine.getCaps().textureHalfFloatRender);
         this.glowLayer = new GlowLayer('glow', this.scene, {
-          mainTextureFixedSize: 256,
-          blurKernelSize: 10,
+          mainTextureFixedSize: 512,
+          blurKernelSize: 8,
           mainTextureSamples: 1,
           mainTextureType: supportsHalfFloat
             ? Constants.TEXTURETYPE_HALF_FLOAT
             : Constants.TEXTURETYPE_UNSIGNED_BYTE,
         });
-        this.glowLayer.intensity = 0.6;
+        this.glowLayer.intensity = 0.32;
         this.glowLayer.customEmissiveColorSelector = (mesh, _subMesh, material, result) => {
           if (
             !mesh.isEnabled() ||
@@ -1428,12 +1429,21 @@ export class ChallengerStudioScene {
       this.victoryConfetti?.update(dt);
     }
 
-    this.streetLampLights?.update(
-      this.dayNightState.nightFactor,
-      this.camera,
-      this.controller.rig.root.position,
-      dt,
-    );
+    if (this.streetLampLights) {
+      if (this.npcManager) {
+        const npcCount = this.npcManager.getCarMeshCount();
+        if (npcCount !== this.lastNpcLampMeshCount) {
+          this.lastNpcLampMeshCount = npcCount;
+          this.streetLampLights.registerCarMeshes('npcs', this.npcManager.getCarMeshes());
+        }
+      }
+      this.streetLampLights.update(
+        this.dayNightState.nightFactor,
+        this.camera,
+        this.controller.rig.root.position,
+        dt,
+      );
+    }
 
     if (this.skidMarkSystem) {
       const frontTireOffsets = this.getFrontTireOffsetsBuf();
@@ -1790,13 +1800,15 @@ export class ChallengerStudioScene {
     const spec = CAR_SPECS[carId];
     const rig = extractCarRig(playerRoot, prefix);
     const ctrl = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
-    // Let the player car materials accept the extra pooled street-lamp lights
-    for (const mesh of playerRoot.getChildMeshes(false)) {
+    // Let the player car materials accept all active lights including the pooled street-lamp lights
+    const playerChildMeshes = playerRoot.getChildMeshes(false);
+    for (const mesh of playerChildMeshes) {
       const mat = mesh.material as unknown as { maxSimultaneousLights?: number } | null;
       if (mat && typeof mat.maxSimultaneousLights === 'number') {
-        mat.maxSimultaneousLights = Math.max(mat.maxSimultaneousLights, 9);
+        mat.maxSimultaneousLights = Math.max(mat.maxSimultaneousLights, 12);
       }
     }
+    this.streetLampLights?.registerCarMeshes('player', playerChildMeshes);
     ctrl.setHandlingTuning(this.handlingTuning);
     ctrl.setPhysicsEngine(this.physicsEngineId);
     this.controller = ctrl;
@@ -1820,7 +1832,7 @@ export class ChallengerStudioScene {
         tuned.add(mat);
         const nome = (mat.name || '').toLowerCase();
         if (nome.includes('carpaint_urusnero')) {
-          mat.albedoColor = Color3.FromHexString('#0a0d12');
+          mat.albedoColor = Color3.FromHexString('#0a0d12').toLinearSpace();
           mat.metallic = 0.50;
           mat.roughness = 0.11;
           mat.environmentIntensity = 1.65;
@@ -2917,57 +2929,49 @@ export class ChallengerStudioScene {
           ? (this.camImpactSide * 0.020 + Math.sin(this.camShakePhase * 0.9) * 0.011) * this.camImpactShake
           : 0;
 
-      // Aerodynamic micro-shake above ~130 km/h, scaled by speed
-      const speedKmhAbs = Math.abs(speed) * 3.6;
-      const aeroNorm = preRaceView ? 0 : clamp((speedKmhAbs - 130) / 120, 0, 1);
-      const aeroShake = aeroNorm * (0.60 + 0.40 * aeroNorm) * 0.016 * (1 - lookBlend);
-      let aeroLat = 0;
-      let aeroVert = 0;
-      let aeroRoll = 0;
-      if (aeroShake > 0.00005) {
-        this.camAeroPhase += dt * (37.0 + aeroNorm * 27.0);
-        this.camAeroPhase2 += dt * (23.0 + aeroNorm * 15.0);
-        aeroLat = aeroShake * (Math.sin(this.camAeroPhase) * 0.55 + Math.sin(this.camAeroPhase2 * 1.7) * 0.35);
-        aeroVert = aeroShake * (Math.cos(this.camAeroPhase * 1.31) * 0.65 + Math.sin(this.camAeroPhase2 * 2.1) * 0.30);
-        aeroRoll = aeroShake * Math.sin(this.camAeroPhase2 * 0.9) * 0.06;
-      }
+      // High-speed aero shake & on-asphalt road micro-vibration disabled so driving on asphalt
+      // stays rock-steady at any speed; rumble triggers strictly off the asphalt (curbs / verge).
+      const aeroLat = 0;
+      const aeroVert = 0;
+      const aeroRoll = 0;
+      const roadVibLat = 0;
+      const roadVibVert = 0;
+      const roadVibRoll = 0;
 
-      // Road-surface micro-vibration (subtle, speed-scaled, zero when parked / pre-race)
-      const roadVibNorm = preRaceView ? 0 : clamp((speedKmhAbs - 8) / 110, 0, 1) * (1 - lookBlend);
-      let roadVibLat = 0;
-      let roadVibVert = 0;
-      let roadVibRoll = 0;
-      if (roadVibNorm > 0.001) {
-        this.camRoadVibPhase += dt * (15.0 + Math.min(Math.abs(speed), 65) * 1.15);
-        const rp = this.camRoadVibPhase;
-        roadVibVert = (Math.sin(rp) * 0.6 + Math.sin(rp * 2.37 + 1.1) * 0.4) * 0.0022 * roadVibNorm;
-        roadVibLat = (Math.sin(rp * 1.31 + 0.4) * 0.65 + Math.sin(rp * 0.77 + 2.0) * 0.35) * 0.0012 * roadVibNorm;
-        roadVibRoll = Math.sin(rp * 0.93 + 0.6) * 0.0009 * roadVibNorm;
-      }
-
-      // Surface rumble: curbs (zebras), off-road verge and rev-limiter cut
+      // Surface rumble: curbs (zebras) & off-road verge / side of track only
       const curbBlend = this.controller.surfaceCurb;
       const curbVibMask =
-        !preRaceView && curbBlend > 0.2 && Math.abs(speed) > 2.5
-          ? clamp((curbBlend - 0.2) / 0.8, 0.35, 1.0)
+        !preRaceView && curbBlend > 0.06 && Math.abs(speed) > 2.0
+          ? clamp((curbBlend - 0.06) / 0.75, 0.25, 1.0)
           : 0;
       const offRoadBlendCam = this.controller.surfaceOffRoad;
       const offRoadVibMask =
-        !preRaceView && offRoadBlendCam > 0.08 && Math.abs(speed) > 2.5
-          ? clamp((offRoadBlendCam - 0.08) / 0.6, 0.25, 1.0)
+        !preRaceView && offRoadBlendCam > 0.05 && Math.abs(speed) > 2.0
+          ? clamp((offRoadBlendCam - 0.05) / 0.6, 0.25, 1.0)
           : 0;
-      const rpmNow = telemetry?.rpm ?? this.controller.rpm;
-      const effThrottle = Math.max(this.latestInput.throttle, this.latestInput.revBlip ? 1 : 0);
-      const revLimiterActive = !preRaceView && rpmNow >= 6280 && effThrottle > 0.72;
-      const trackVibStrength = Math.max(curbVibMask, revLimiterActive ? 1.0 : 0);
+      const trackVibStrength = curbVibMask;
       let trackVibVert = 0;
+      let trackVibLat = 0;
+      let trackVibRoll = 0;
       if (trackVibStrength > 0 || offRoadVibMask > 0) {
-        const vibFreq = revLimiterActive ? 92.0 : 68.0 + Math.min(Math.abs(speed), 65) * 0.9;
+        const vibFreq = 58.0 + Math.min(Math.abs(speed), 65) * 0.9;
         this.camTrackVibPhase += dt * vibFreq;
+        const offSpeedScale = 0.55 + 0.45 * clamp(Math.abs(speed) / 28, 0, 1);
         trackVibVert =
-          Math.sin(this.camTrackVibPhase) *
-            (0.011 * trackVibStrength + 0.0075 * offRoadVibMask) +
-          Math.sin(this.camTrackVibPhase * 0.53 + 1.1) * 0.006 * offRoadVibMask;
+          (Math.sin(this.camTrackVibPhase) * (0.016 * trackVibStrength + 0.015 * offRoadVibMask) +
+            Math.sin(this.camTrackVibPhase * 0.53 + 1.1) * 0.011 * offRoadVibMask) *
+          offSpeedScale *
+          (1 - lookBlend);
+        trackVibLat =
+          Math.sin(this.camTrackVibPhase * 0.79 + 0.4) *
+          (0.008 * trackVibStrength + 0.010 * offRoadVibMask) *
+          offSpeedScale *
+          (1 - lookBlend);
+        trackVibRoll =
+          Math.sin(this.camTrackVibPhase * 0.67 + 1.5) *
+          (0.003 * trackVibStrength + 0.004 * offRoadVibMask) *
+          offSpeedScale *
+          (1 - lookBlend);
       }
 
       const posDampRate = isOrbiting ? 22.0 : 15.0;
@@ -2985,18 +2989,18 @@ export class ChallengerStudioScene {
 
       this.camera.setTarget(
         _camSetTarget.set(
-          tx + cosCam * (shakeLat + aeroLat + roadVibLat) * 0.4,
+          tx + cosCam * (shakeLat + aeroLat + roadVibLat + trackVibLat) * 0.4,
           ty + shakeVert * 0.5 + aeroVert * 0.45 + trackVibVert * 0.6 + roadVibVert * 0.5 + this.camShiftKick * 0.045,
-          tz - sinCam * (shakeLat + aeroLat + roadVibLat) * 0.4,
+          tz - sinCam * (shakeLat + aeroLat + roadVibLat + trackVibLat) * 0.4,
         ),
         false,
         true,
       );
       this.camera.setPosition(
         _camSetPos.set(
-          nx + cosCam * (shakeLat + aeroLat + roadVibLat),
+          nx + cosCam * (shakeLat + aeroLat + roadVibLat + trackVibLat),
           ny + shakeVert + aeroVert + trackVibVert + roadVibVert,
-          nz - sinCam * (shakeLat + aeroLat + roadVibLat),
+          nz - sinCam * (shakeLat + aeroLat + roadVibLat + trackVibLat),
         ),
       );
       this.camera.inertialAlphaOffset = 0;
@@ -3027,7 +3031,8 @@ export class ChallengerStudioScene {
         chassisRollInherit +
         shakeRoll +
         aeroRoll +
-        roadVibRoll;
+        roadVibRoll +
+        trackVibRoll;
       this.camera.rotation.z = damp(this.camera.rotation.z, targetRollZ, 7.5, dt);
 
       // --- Apresentação da largada: hero 3/4 traseiro (ready) + blend suave para a chase (countdown) ---
@@ -3126,39 +3131,41 @@ export class ChallengerStudioScene {
           ? (this.camImpactSide * 0.015 + Math.sin(this.camShakePhase * 0.9) * 0.008) * this.camImpactShake
           : 0;
 
-      // Hood aerodynamic micro-shake + surface rumble (curbs / off-road / rev limiter)
+      // Hood camera: no speed shake on asphalt; rumble strictly on curbs / off-road side of track
       const hoodRacing = this.racePhase === 'racing';
-      const hoodSpeedKmh = Math.abs(speed) * 3.6;
-      const hoodAeroNorm = hoodRacing ? clamp((hoodSpeedKmh - 130) / 120, 0, 1) : 0;
-      const hoodAeroShake = hoodAeroNorm * (0.60 + 0.40 * hoodAeroNorm) * 0.006;
-      let hoodAeroLat = 0;
-      let hoodAeroVert = 0;
-      let hoodAeroRoll = 0;
-      if (hoodAeroShake > 0.00003) {
-        this.camAeroPhase += dt * (37.0 + hoodAeroNorm * 27.0);
-        this.camAeroPhase2 += dt * (23.0 + hoodAeroNorm * 15.0);
-        hoodAeroLat = hoodAeroShake * (Math.sin(this.camAeroPhase) * 0.55 + Math.sin(this.camAeroPhase2 * 1.7) * 0.35);
-        hoodAeroVert = hoodAeroShake * (Math.cos(this.camAeroPhase * 1.31) * 0.65 + Math.sin(this.camAeroPhase2 * 2.1) * 0.30);
-        hoodAeroRoll = hoodAeroShake * Math.sin(this.camAeroPhase2 * 0.9) * 0.08;
-      }
+      const hoodAeroLat = 0;
+      const hoodAeroVert = 0;
+      const hoodAeroRoll = 0;
       const hoodCurbBlend = this.controller.surfaceCurb;
       const hoodCurbVib =
-        hoodRacing && hoodCurbBlend > 0.2 && Math.abs(speed) > 2.5
-          ? clamp((hoodCurbBlend - 0.2) / 0.8, 0.35, 1.0)
+        hoodRacing && hoodCurbBlend > 0.06 && Math.abs(speed) > 2.0
+          ? clamp((hoodCurbBlend - 0.06) / 0.75, 0.25, 1.0)
           : 0;
       const hoodOffRoadVib =
-        hoodRacing && this.controller.surfaceOffRoad > 0.08 && Math.abs(speed) > 2.5
-          ? clamp((this.controller.surfaceOffRoad - 0.08) / 0.6, 0.25, 1.0)
+        hoodRacing && this.controller.surfaceOffRoad > 0.05 && Math.abs(speed) > 2.0
+          ? clamp((this.controller.surfaceOffRoad - 0.05) / 0.6, 0.25, 1.0)
           : 0;
       let hoodTrackVibVert = 0;
+      let hoodTrackVibLat = 0;
+      let hoodTrackVibRoll = 0;
       if (hoodCurbVib > 0 || hoodOffRoadVib > 0) {
-        const hvFreq = 68.0 + Math.min(Math.abs(speed), 65) * 0.9;
+        const hvFreq = 58.0 + Math.min(Math.abs(speed), 65) * 0.9;
         this.camTrackVibPhase += dt * hvFreq;
+        const hScale = 0.55 + 0.45 * clamp(Math.abs(speed) / 28, 0, 1);
         hoodTrackVibVert =
-          Math.sin(this.camTrackVibPhase) * (0.007 * hoodCurbVib + 0.0045 * hoodOffRoadVib) +
-          Math.sin(this.camTrackVibPhase * 0.53 + 0.7) * 0.004 * hoodOffRoadVib;
+          (Math.sin(this.camTrackVibPhase) * (0.011 * hoodCurbVib + 0.010 * hoodOffRoadVib) +
+            Math.sin(this.camTrackVibPhase * 0.53 + 0.7) * 0.008 * hoodOffRoadVib) *
+          hScale;
+        hoodTrackVibLat =
+          Math.sin(this.camTrackVibPhase * 0.79 + 0.4) *
+          (0.005 * hoodCurbVib + 0.007 * hoodOffRoadVib) *
+          hScale;
+        hoodTrackVibRoll =
+          Math.sin(this.camTrackVibPhase * 0.67 + 1.5) *
+          (0.002 * hoodCurbVib + 0.003 * hoodOffRoadVib) *
+          hScale;
       }
-      const hoodTotalLat = hoodShakeLat + hoodAeroLat;
+      const hoodTotalLat = hoodShakeLat + hoodAeroLat + hoodTrackVibLat;
       const hoodTotalVert = hoodShakeVert + hoodAeroVert + hoodTrackVibVert;
 
       const nx = teleportSnap ? _camTargetPos.x : damp(_camCurPos.x, _camTargetPos.x, 14.0, dt);
@@ -3184,7 +3191,10 @@ export class ChallengerStudioScene {
         1,
       );
       const hoodTargetRoll =
-        hoodSteerNorm * 0.024 * clamp(Math.abs(speed) / 8.0, 0, 1) + hoodShakeRoll + hoodAeroRoll;
+        hoodSteerNorm * 0.024 * clamp(Math.abs(speed) / 8.0, 0, 1) +
+        hoodShakeRoll +
+        hoodAeroRoll +
+        hoodTrackVibRoll;
       this.camera.rotation.z = damp(this.camera.rotation.z, hoodTargetRoll, 8.0, dt);
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;

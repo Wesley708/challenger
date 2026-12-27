@@ -106,7 +106,7 @@ export const NPC_SPECS: NpcSpec[] = [
   {
     id: 1,
     name: 'Vortex #17',
-    cssHex: '#f97316',
+    cssHex: '#d95b14',
     startX: -3.0,
     startZ: 14.5,
     baseTopSpeedMs: 67.6,
@@ -120,7 +120,7 @@ export const NPC_SPECS: NpcSpec[] = [
   {
     id: 2,
     name: 'Plum Fury #44',
-    cssHex: '#a855f7',
+    cssHex: '#6d28a8',
     startX: 3.0,
     startZ: 9.5,
     baseTopSpeedMs: 66.9,
@@ -134,7 +134,7 @@ export const NPC_SPECS: NpcSpec[] = [
   {
     id: 3,
     name: 'Venom #08',
-    cssHex: '#84cc16',
+    cssHex: '#4b8f1f',
     startX: -3.0,
     startZ: -6.5,
     baseTopSpeedMs: 66.2,
@@ -148,7 +148,7 @@ export const NPC_SPECS: NpcSpec[] = [
   {
     id: 4,
     name: 'Cobalt #23',
-    cssHex: '#3b82f6',
+    cssHex: '#1d5bbf',
     startX: 3.0,
     startZ: -11.5,
     baseTopSpeedMs: 65.5,
@@ -1447,7 +1447,7 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       const profile = this.tuning.perNpc[npc.spec.id];
       if (profile && npc.paintMat) {
-        npc.paintMat.albedoColor = Color3.FromHexString(profile.cssHex);
+        npc.paintMat.albedoColor = Color3.FromHexString(profile.cssHex).toLinearSpace();
       }
       npc.nemesisBoost = 0;
       npc.paceSmooth = 0;
@@ -1507,12 +1507,12 @@ export class NpcRacerManager {
           let painted = customMatCache.get(m.name);
           if (!painted) {
             painted = m.clone(`${prefix}Paint`);
-            painted.albedoColor = Color3.FromHexString(spec.cssHex);
+            painted.albedoColor = Color3.FromHexString(spec.cssHex).toLinearSpace();
             painted.metallic = 0.46;
             painted.roughness = 0.19;
-            painted.environmentIntensity = 1.25;
-            painted.directIntensity = 1.32;
-            painted.specularIntensity = 1.35;
+            painted.environmentIntensity = 1.15;
+            painted.directIntensity = 1.28;
+            painted.specularIntensity = 1.25;
             painted.enableSpecularAntiAliasing = true;
             painted.clearCoat.isEnabled = true;
             painted.clearCoat.intensity = 0.85;
@@ -1525,8 +1525,8 @@ export class NpcRacerManager {
           let hl = customMatCache.get(m.name);
           if (!hl) {
             hl = m.clone(`${prefix}Headlight`);
-            hl.emissiveColor = Color3.FromHexString('#fff2d4');
-            hl.emissiveIntensity = 1.6;
+            hl.emissiveColor = Color3.FromHexString('#fff2d4').toLinearSpace();
+            hl.emissiveIntensity = 1.45;
             hl.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, hl);
           }
@@ -1535,8 +1535,8 @@ export class NpcRacerManager {
           let tl = customMatCache.get(m.name);
           if (!tl) {
             tl = m.clone(`${prefix}Taillight`);
-            tl.albedoColor = Color3.FromHexString('#420200');
-            tl.emissiveColor = Color3.FromHexString('#b80a00');
+            tl.albedoColor = Color3.FromHexString('#420200').toLinearSpace();
+            tl.emissiveColor = Color3.FromHexString('#b80a00').toLinearSpace();
             tl.emissiveIntensity = 1.15;
             tl.enableSpecularAntiAliasing = true;
             customMatCache.set(m.name, tl);
@@ -1581,6 +1581,14 @@ export class NpcRacerManager {
       // Static NPC body parts are rigid: merge them per material (keeping wheels/steering/suspension/
       // doors as separate animated pivots) to cut ~55 draw calls per NPC with identical visuals.
       consolidateNpcCarMeshes(root, rig, prefix);
+
+      // Let rival car materials receive the dedicated overhead street-lamp PointLights.
+      for (const m of root.getChildMeshes(false)) {
+        const mat = m.material as unknown as { maxSimultaneousLights?: number } | null;
+        if (mat && typeof mat.maxSimultaneousLights === 'number') {
+          mat.maxSimultaneousLights = Math.max(mat.maxSimultaneousLights, 12);
+        }
+      }
 
       const controller = new ChallengerMechanicsController(
         rig,
@@ -2973,6 +2981,25 @@ export class NpcRacerManager {
         npc.completedLaps === 0 && npc.checkpointMask === 0 && rawU > 0.9 ? rawU - 1 : rawU;
       npc.prevLapProgress = rawU;
     }
+  }
+
+  public getCarMeshCount(): number {
+    let total = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      total += this.npcs[i].controller.rig.root.getChildMeshes(false).length;
+    }
+    return total;
+  }
+
+  public getCarMeshes(): AbstractMesh[] {
+    const out: AbstractMesh[] = [];
+    for (let i = 0; i < this.npcs.length; i++) {
+      const meshes = this.npcs[i].controller.rig.root.getChildMeshes(false);
+      for (let j = 0; j < meshes.length; j++) {
+        out.push(meshes[j]);
+      }
+    }
+    return out;
   }
 
   public getExhaustSources(): ExhaustVehicleSource[] {

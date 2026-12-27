@@ -46,7 +46,7 @@ function makeMat(
   },
 ): PBRMaterial {
   const mat = new PBRMaterial(name, scene);
-  mat.albedoColor = Color3.FromHexString(hex);
+  mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
   mat.metallic = metallic;
   mat.roughness = roughness;
   mat.environmentIntensity = 0.55;
@@ -58,7 +58,7 @@ function makeMat(
     mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   }
   if (options?.emissiveHex) {
-    mat.emissiveColor = Color3.FromHexString(options.emissiveHex);
+    mat.emissiveColor = Color3.FromHexString(options.emissiveHex).toLinearSpace();
     mat.emissiveIntensity = options.emissiveIntensity ?? 1.2;
   }
   if (options?.backFaceCulling !== undefined) {
