@@ -223,7 +223,7 @@ export function getTrackProgressFromXZ(x: number, z: number, hintIdx?: number): 
 
 const ROAD_GRID_CELL = 16;
 const ROAD_GRID_INV = 1 / ROAD_GRID_CELL;
-const ROAD_GRID_RADIUS_SQ = 30 * 30; // cell half-diag (~11.31m) + 18.69m road/offroad coverage
+const ROAD_GRID_RADIUS_SQ = 34 * 34; // cell half-diag (~11.31m) + >22m segment coverage
 const ROAD_GRID_FALLBACK_DIST = 22.0;
 const ROAD_WAYPOINT_GRID = new Map<number, number[]>();
 
@@ -236,19 +236,27 @@ function roadGridKey(gx: number, gz: number): number {
   const maxGx = Math.floor((MAP_BOUNDS.maxX + 64) * ROAD_GRID_INV);
   const minGz = Math.floor((MAP_BOUNDS.minZ - 64) * ROAD_GRID_INV);
   const maxGz = Math.floor((MAP_BOUNDS.maxZ + 64) * ROAD_GRID_INV);
+  const n = TRACK_WAYPOINTS.length;
 
-  for (let i = 0; i < TRACK_WAYPOINTS.length; i += 2) {
-    const wp = TRACK_WAYPOINTS[i];
-    const cMinGx = Math.max(minGx, Math.floor((wp.x - 30) * ROAD_GRID_INV));
-    const cMaxGx = Math.min(maxGx, Math.floor((wp.x + 30) * ROAD_GRID_INV));
-    const cMinGz = Math.max(minGz, Math.floor((wp.z - 30) * ROAD_GRID_INV));
-    const cMaxGz = Math.min(maxGz, Math.floor((wp.z + 30) * ROAD_GRID_INV));
+  for (let i = 0; i < n; i++) {
+    const wpA = TRACK_WAYPOINTS[i];
+    const wpB = TRACK_WAYPOINTS[(i + 1) % n];
+    const midX = (wpA.x + wpB.x) * 0.5;
+    const midZ = (wpA.z + wpB.z) * 0.5;
+    const segMinX = Math.min(wpA.x, wpB.x);
+    const segMaxX = Math.max(wpA.x, wpB.x);
+    const segMinZ = Math.min(wpA.z, wpB.z);
+    const segMaxZ = Math.max(wpA.z, wpB.z);
+    const cMinGx = Math.max(minGx, Math.floor((segMinX - 30) * ROAD_GRID_INV));
+    const cMaxGx = Math.min(maxGx, Math.floor((segMaxX + 30) * ROAD_GRID_INV));
+    const cMinGz = Math.max(minGz, Math.floor((segMinZ - 30) * ROAD_GRID_INV));
+    const cMaxGz = Math.min(maxGz, Math.floor((segMaxZ + 30) * ROAD_GRID_INV));
     for (let gx = cMinGx; gx <= cMaxGx; gx++) {
       const cx = (gx + 0.5) * ROAD_GRID_CELL;
       for (let gz = cMinGz; gz <= cMaxGz; gz++) {
         const cz = (gz + 0.5) * ROAD_GRID_CELL;
-        const dx = wp.x - cx;
-        const dz = wp.z - cz;
+        const dx = midX - cx;
+        const dz = midZ - cz;
         if (dx * dx + dz * dz <= ROAD_GRID_RADIUS_SQ) {
           const key = roadGridKey(gx, gz);
           let list = ROAD_WAYPOINT_GRID.get(key);
@@ -270,12 +278,21 @@ export function distToRoadXZ(x: number, z: number): number {
   if (!list) {
     return ROAD_GRID_FALLBACK_DIST;
   }
+  const n = TRACK_WAYPOINTS.length;
   let minSq = Infinity;
   for (let k = 0; k < list.length; k++) {
-    const wp = TRACK_WAYPOINTS[list[k]];
-    const dx = x - wp.x;
-    const dz = z - wp.z;
-    const sq = dx * dx + dz * dz;
+    const idx = list[k];
+    const a = TRACK_WAYPOINTS[idx];
+    const b = TRACK_WAYPOINTS[(idx + 1) % n];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const dx = x - a.x;
+    const dz = z - a.z;
+    const abLenSq = abx * abx + abz * abz;
+    const u = abLenSq > 1e-6 ? Math.max(0, Math.min(1, (dx * abx + dz * abz) / abLenSq)) : 0;
+    const cx = dx - abx * u;
+    const cz = dz - abz * u;
+    const sq = cx * cx + cz * cz;
     if (sq < minSq) minSq = sq;
   }
   return Math.sqrt(minSq);

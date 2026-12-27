@@ -4,6 +4,7 @@ import ammoWasmUrl from 'ammojs-typed/ammo.wasm.wasm?url';
 import type {
   CarHandlingTuning,
   DriveMode,
+  EngineTorqueProfile,
   TransmissionMode,
   VehicleSpec,
 } from '../vehicles/vehicleSpecs';
@@ -131,6 +132,38 @@ function resolveDrivetrain(spec: VehicleSpec): 'rwd' | 'fwd' | 'awd' {
   }
 }
 
+/** Normalized RPM (0..1 from idle to redline) -> normalized engine torque multiplier. */
+function evaluateEngineTorqueCurve(profile: EngineTorqueProfile, rpmNorm: number): number {
+  const x = clamp(rpmNorm, 0, 1);
+  switch (profile) {
+    case 'v8_muscle': {
+      // Big low-to-mid torque plateau with gentle top-end taper
+      if (x < 0.25) return 0.78 + (x / 0.25) * 0.16;
+      if (x < 0.65) return 0.94 + Math.sin(((x - 0.25) / 0.4) * Math.PI * 0.5) * 0.10;
+      return 1.04 - ((x - 0.65) / 0.35) * 0.22;
+    }
+    case 'turbo_hatch': {
+      // Turbo spool ramp below 35% RPM, flat midrange boost plateau, mild top taper
+      if (x < 0.32) return 0.62 + (x / 0.32) * 0.34;
+      if (x < 0.78) return 0.96 + Math.sin(((x - 0.32) / 0.46) * Math.PI) * 0.08;
+      return 0.96 - ((x - 0.78) / 0.22) * 0.16;
+    }
+    case 'baja_offroad': {
+      // Broad tractable off-road torque band peaking early
+      if (x < 0.22) return 0.80 + (x / 0.22) * 0.16;
+      if (x < 0.60) return 0.96 + Math.sin(((x - 0.22) / 0.38) * Math.PI * 0.5) * 0.06;
+      return 1.02 - ((x - 0.60) / 0.40) * 0.24;
+    }
+    case 'flat6_sport':
+    default: {
+      // High-revving naturally aspirated curve peaking high in the rev range
+      if (x < 0.35) return 0.70 + (x / 0.35) * 0.18;
+      if (x < 0.84) return 0.88 + ((x - 0.35) / 0.49) * 0.18;
+      return 1.06 - ((x - 0.84) / 0.16) * 0.08;
+    }
+  }
+}
+
 function quatFromBasis(
   lx: number,
   ly: number,
@@ -210,6 +243,8 @@ export class AmmoVehiclePhysics {
   private readonly tmpTransform: AmmoTypes.btTransform;
   private readonly tmpVec: AmmoTypes.btVector3;
   private readonly tmpTorqueVec: AmmoTypes.btVector3;
+  private readonly tmpForceVec: AmmoTypes.btVector3;
+  private readonly tmpRelPosVec: AmmoTypes.btVector3;
   private readonly tmpQuat: AmmoTypes.btQuaternion;
   private readonly tmpZero: AmmoTypes.btVector3;
 
@@ -221,20 +256,31 @@ export class AmmoVehiclePhysics {
   private readonly baseFrontSteerRad: number;
   private readonly baseSuspStiffness: number;
   private readonly baseRollInfluence: number;
+  private readonly frontArbStiffness: number;
+  private readonly rearArbStiffness: number;
   private readonly frontSplit: number;
   private readonly peakEngineForce: number;
   private readonly baseBrakeFront: number;
   private readonly baseBrakeRear: number;
   private readonly baseHandbrake: number;
   private readonly wheelRadii: [number, number, number, number];
+  private readonly wheelLocalX: [number, number, number, number];
+  private readonly wheelLocalZ: [number, number, number, number];
   private readonly wheelMaxTravelCm: number;
 
   private lastSpeed = 0;
   private lastLatVel = 0;
   private steerState = 0;
+  private brakeState = 0;
   private gear = 1;
   private rpm = 840;
   private shiftCooldown = 0;
+  private shiftCutTimer = 0;
+  private absPhase = 0;
+  private curbDistPhase = 0;
+  private readonly prevWheelCurb: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly wheelRumbleTravel: [number, number, number, number] = [0, 0, 0, 0];
+  private readonly prevWheelSkid: [number, number, number, number] = [0, 0, 0, 0];
   private initializedPose = false;
   private disposed = false;
 
@@ -273,6 +319,8 @@ export class AmmoVehiclePhysics {
     this.tmpTransform = new A.btTransform();
     this.tmpVec = new A.btVector3(0, 0, 0);
     this.tmpTorqueVec = new A.btVector3(0, 0, 0);
+    this.tmpForceVec = new A.btVector3(0, 0, 0);
+    this.tmpRelPosVec = new A.btVector3(0, 0, 0);
     this.tmpQuat = new A.btQuaternion(0, 0, 0, 1);
     this.tmpZero = new A.btVector3(0, 0, 0);
 
@@ -319,12 +367,27 @@ export class AmmoVehiclePhysics {
     const comOffsetY = this.isOffroad ? 0.08 : isSuv ? 0.06 : 0.04;
     this.wheelAttachY = comOffsetY - 0.14;
     this.restBodyAboveGround = this.wheelRadiusAvg + this.wheelEqLen - this.wheelAttachY;
-    this.baseRollInfluence = this.isOffroad ? 0.16 : isSuv ? 0.13 : 0.1;
+    this.baseRollInfluence = this.isOffroad ? 0.14 : isSuv ? 0.11 : 0.085;
+    this.frontArbStiffness = spec.mass * (this.isOffroad ? 6.5 : isSuv ? 11.5 : 14.5);
+    this.rearArbStiffness = spec.mass * (this.isOffroad ? 5.5 : isSuv ? 9.5 : 11.5);
 
-    // +20% extra steering headroom so high-speed cornering isn't clipped early
-    this.baseFrontSteerRad = (clamp(spec.maxSteerDeg * 1.68, 48, 64) * Math.PI) / 180;
+    // Steering rack headroom calibrated cleanly (-28% cumulative on player steering so corners demand real deceleration)
+    this.baseFrontSteerRad =
+      (clamp(spec.maxSteerDeg * (isNpc ? 1.68 : 1.22), isNpc ? 48 : 35, isNpc ? 64 : 47) * Math.PI) / 180;
     this.frontSplit = this.drivetrain === 'fwd' ? 0.65 : this.drivetrain === 'awd' ? 0.44 : 0.32;
     this.wheelRadii = [spec.frontRadius, spec.frontRadius, spec.rearRadius, spec.rearRadius];
+    this.wheelLocalX = [
+      spec.frontHalfTrack,
+      -spec.frontHalfTrack,
+      spec.rearHalfTrack,
+      -spec.rearHalfTrack,
+    ];
+    this.wheelLocalZ = [
+      spec.frontTireZ,
+      spec.frontTireZ,
+      spec.rearTireZ,
+      spec.rearTireZ,
+    ];
     this.wheelMaxTravelCm = (this.isOffroad ? 0.44 : 0.32) * 100;
 
     // Calibrated across the garage (+15% acceleration boost in Ammo engine)
@@ -335,9 +398,10 @@ export class AmmoVehiclePhysics {
       spec.id === 'i30' ? 0.54 :
       0.56;
     this.peakEngineForce = spec.mass * rawAccel * accelMult * 1.15;
-    this.baseBrakeFront = spec.mass * 0.22;
-    this.baseBrakeRear = spec.mass * 0.08;
-    this.baseHandbrake = spec.mass * 0.32;
+    // Calibrated as per-substep Bullet impulses for the 1/120s fixed timestep (~85% front / 15% rear static split)
+    this.baseBrakeFront = spec.mass * 0.098;
+    this.baseBrakeRear = spec.mass * 0.017;
+    this.baseHandbrake = spec.mass * 0.145;
 
     const boxW = clamp(spec.physBoxSize[0] * 0.48, 0.72, 1.22);
     const boxH = clamp(spec.physBoxSize[1] * 0.35, 0.3, 0.52);
@@ -490,9 +554,16 @@ export class AmmoVehiclePhysics {
       this.vehicle.setSteeringValue(0, i);
     }
     this.steerState = 0;
+    this.brakeState = 0;
     this.gear = 1;
     this.rpm = 840;
     this.shiftCooldown = 0;
+    this.shiftCutTimer = 0;
+    this.absPhase = 0;
+    this.curbDistPhase = 0;
+    this.prevWheelCurb.fill(0);
+    this.wheelRumbleTravel.fill(0);
+    this.prevWheelSkid.fill(0);
     this.wheelOmegaOut.fill(0);
     this.wheelTravelOut.fill(0);
     this.wheelContactOut.fill(true);
@@ -508,6 +579,18 @@ export class AmmoVehiclePhysics {
       this.syncPoseAndVelocity(params.posX, params.avgGroundY, params.posZ, params.yaw, 0, 0, 0);
     }
     if (this.shiftCooldown > 0) this.shiftCooldown = Math.max(0, this.shiftCooldown - dt);
+    if (this.shiftCutTimer > 0) this.shiftCutTimer = Math.max(0, this.shiftCutTimer - dt);
+    this.absPhase = (this.absPhase + dt * 22.0 * Math.PI * 2) % (Math.PI * 2);
+
+    const rawBrake = clamp(params.brake, 0, 1);
+    if (params.throttle > 0.03 && rawBrake <= 0.03) {
+      this.brakeState = 0;
+    } else {
+      const brakeLambda = (rawBrake > this.brakeState ? 11.5 : 28.0) * clamp(tune.brakeForceScale, 0.7, 1.5);
+      this.brakeState = damp(this.brakeState, rawBrake, brakeLambda, dt);
+    }
+    const effectiveBrake = this.brakeState;
+    const shapedBrake = effectiveBrake * (0.68 + 0.32 * effectiveBrake);
 
     // 1. Orient single wide road slab from 4-corner road heights
     const w0 = params.wheels[0];
@@ -564,33 +647,52 @@ export class AmmoVehiclePhysics {
     this.floorBody.setWorldTransform(this.tmpTransform);
     this.floorMotionState.setWorldTransform(this.tmpTransform);
 
-    // 2. Keep chassis XZ & ground-relative height synced without rollover tilt
+    // 2. Smoothly keep chassis XZ & height synced without breaking Bullet's contact cache
     const preTrans = this.carBody.getWorldTransform();
     const preOrigin = preTrans.getOrigin();
     const curX = preOrigin.x();
     const curY = preOrigin.y();
     const curZ = preOrigin.z();
     const expectedBodyY = params.avgGroundY + this.restBodyAboveGround;
-    const xzDrift = Math.hypot(params.posX - curX, params.posZ - curZ);
+    const dxSync = params.posX - curX;
+    const dzSync = params.posZ - curZ;
+    const xzDrift = Math.hypot(dxSync, dzSync);
     const yDrift = Math.abs(expectedBodyY - curY);
-    if (xzDrift > 0.04 || yDrift > 0.45) {
+    const hardResync = xzDrift > 1.75 || yDrift > 0.95;
+    if (hardResync) {
       this.tmpVec.setValue(
         params.posX,
-        yDrift > 0.45 ? clamp(curY, expectedBodyY - 0.45, expectedBodyY + 0.45) : curY,
+        clamp(curY, expectedBodyY - 0.55, expectedBodyY + 0.55),
         params.posZ,
       );
       preTrans.setOrigin(this.tmpVec);
       this.carBody.setWorldTransform(preTrans);
       this.chassisMotionState.setWorldTransform(preTrans);
+    } else if (xzDrift > 0.18 || yDrift > 0.40) {
+      const xzBlend = xzDrift > 0.18 ? clamp(dt * 8.0, 0, 0.25) : 0;
+      const targetY =
+        yDrift > 0.40 ? clamp(curY, expectedBodyY - 0.40, expectedBodyY + 0.40) : curY;
+      const nextY = yDrift > 0.40 ? curY + (targetY - curY) * clamp(dt * 12.0, 0, 0.35) : curY;
+      this.tmpVec.setValue(curX + dxSync * xzBlend, nextY, curZ + dzSync * xzBlend);
+      preTrans.setOrigin(this.tmpVec);
+      this.carBody.setWorldTransform(preTrans);
+      this.chassisMotionState.setWorldTransform(preTrans);
     }
 
-    // Read Bullet's live basis & velocities
+    // Read Bullet's live basis & velocities (world-space X=left, Y=up, Z=forward)
     const preRot = preTrans.getRotation();
     const pqx = preRot.x();
     const pqy = preRot.y();
     const pqz = preRot.z();
     const pqw = preRot.w();
+    const blX = 1 - 2 * (pqy * pqy + pqz * pqz);
+    const blY = 2 * (pqx * pqy + pqw * pqz);
+    const blZ = 2 * (pqx * pqz - pqw * pqy);
+    const buX = 2 * (pqx * pqy - pqw * pqz);
+    const buY = 1 - 2 * (pqx * pqx + pqz * pqz);
+    const buZ = 2 * (pqy * pqz + pqw * pqx);
     const curFx = 2 * (pqx * pqz + pqw * pqy);
+    const curFy = 2 * (pqy * pqz - pqw * pqx);
     const curFz = 1 - 2 * (pqx * pqx + pqy * pqy);
     const curYawLen = Math.hypot(curFx, curFz) || 1;
     const bodySinY = curFx / curYawLen;
@@ -606,7 +708,7 @@ export class AmmoVehiclePhysics {
     const absSpd = Math.abs(curFwdSpd);
     const vSq = absSpd * absSpd;
 
-    // 3. Responsive steering smoothing & +20% cornering authority
+    // 3. Responsive steering smoothing, self-aligning drift feel & Ackermann geometry
     const isDrift = params.driveMode === 'drift' && !this.isNpc;
     const isSport = params.driveMode === 'sport';
     const rawSteer = clamp(params.steerInput, -1, 1);
@@ -616,73 +718,229 @@ export class AmmoVehiclePhysics {
     const steerRate = (Math.abs(rawSteer) < 0.05 ? 23.0 : 20.5) * clamp(tune.steerSpeedScale, 0.6, 1.6);
     this.steerState = damp(this.steerState, shapedSteer, steerRate, dt);
 
+    const curSlipRad = Math.atan2(curLatVel, Math.max(2.0, absSpd));
+    const curSlipDeg = Math.abs((curSlipRad * 180) / Math.PI);
+
+    // Progressive self-aligning counter-steer assist (continuous across hands-off, counter-steer & deep slides)
+    const assistScale = clamp(tune.counterSteerAssist, 0, 1.5);
+    const slipAlignBlend =
+      !this.isNpc && absSpd > 5.0 && curSlipDeg > 3.5 && assistScale > 0.01
+        ? clamp((curSlipDeg - 3.5) / 8.5, 0, 1)
+        : 0;
+    const isCounterSteering =
+      Math.abs(this.steerState) > 0.08 && Math.sign(this.steerState) === Math.sign(curSlipRad);
+    const isDeepeningDrift =
+      Math.abs(this.steerState) > 0.08 && Math.sign(this.steerState) !== Math.sign(curSlipRad);
+
+    const turnScale = this.isNpc ? 1.0 : 0.72;
     const targetLat =
-      (isDrift ? 27.1 : isSport ? 26.5 : 23.6) * clamp(tune.highSpeedSteerAuthority, 0.65, 1.35);
+      (isDrift ? 25.4 : isSport ? 25.8 : 23.2) *
+      turnScale *
+      clamp(tune.highSpeedSteerAuthority, 0.65, 1.35);
     const speedExtraFade = clamp(1.0 - absSpd / 55.0, 0.25, 1.0);
+    const counterLockHeadroom =
+      isCounterSteering && isDrift ? clamp((curSlipDeg - 6.0) / 18.0, 0, 1) * 0.14 : 0;
+    const deepDriftLockTrim =
+      isDeepeningDrift && isDrift ? clamp((curSlipDeg - 18.0) / 22.0, 0, 1) * 0.08 : 0;
     const lockCap =
       absSpd > 4.5 && curFwdSpd >= -0.5
         ? Math.min(
             this.baseFrontSteerRad,
-            Math.atan2(this.spec.wheelbase * targetLat, Math.max(1.0, vSq)) +
-              (isDrift ? 0.050 : isSport ? 0.034 : 0.029) * speedExtraFade +
-              (params.handbrake ? 0.085 * speedExtraFade : 0.0),
+            Math.max(
+              0.095,
+              Math.atan2(this.spec.wheelbase * targetLat, Math.max(1.0, vSq)) +
+                (isDrift ? 0.048 : isSport ? 0.032 : 0.026) * turnScale * speedExtraFade +
+                (params.handbrake ? 0.085 * speedExtraFade : 0.0) +
+                counterLockHeadroom -
+                deepDriftLockTrim,
+            ),
           )
         : this.baseFrontSteerRad;
-    const steerAngle = clamp(
-      this.steerState * lockCap * tune.steerAngleScale,
-      -this.baseFrontSteerRad,
-      this.baseFrontSteerRad,
-    );
-    this.vehicle.setSteeringValue(steerAngle, 0);
-    this.vehicle.setSteeringValue(steerAngle, 1);
 
-    // 4. Per-wheel suspension, damping, +20% cornering grip & progressive natural drift release
-    const curSlipRad = Math.atan2(curLatVel, Math.max(2.0, absSpd));
-    const curSlipDeg = Math.abs((curSlipRad * 180) / Math.PI);
+    const driverSteerRad = this.steerState * lockCap * tune.steerAngleScale * turnScale;
+    let effectiveSteerRad = driverSteerRad;
+    if (slipAlignBlend > 0) {
+      const targetAlignRad = clamp(
+        curSlipRad * (isDrift ? 0.62 : 0.30) * assistScale,
+        -0.44,
+        0.44,
+      );
+      let assistWeight = 0;
+      if (!isCounterSteering && !isDeepeningDrift) {
+        // Hands-off / feathering: front tires self-align smoothly toward travel direction
+        assistWeight = 0.85 * slipAlignBlend;
+      } else if (isCounterSteering) {
+        // Active counter-steer: guide toward ideal slip target & damp snap-back over-lock
+        assistWeight = 0.45 * slipAlignBlend;
+      } else {
+        // Turning deeper into slide: preserve initiation freedom up to ~20 deg, guard against blind spinouts
+        assistWeight = clamp((curSlipDeg - 20.0) / 18.0, 0, 1) * (isDrift ? 0.42 : 0.65);
+      }
+      const normAssist = clamp(assistScale, 0, 1.2) / Math.max(0.01, Math.max(1.0, assistScale));
+      effectiveSteerRad =
+        driverSteerRad + (targetAlignRad - driverSteerRad) * assistWeight * normAssist;
+    }
+
+    const steerAngle = clamp(effectiveSteerRad, -this.baseFrontSteerRad, this.baseFrontSteerRad);
+
+    // Ackermann steering geometry (inner wheel turns sharper than outer wheel)
+    const absSteer = Math.abs(steerAngle);
+    let steerLeft = steerAngle;
+    let steerRight = steerAngle;
+    if (absSteer > 0.004) {
+      const turnRadius = this.spec.wheelbase / Math.tan(absSteer);
+      const halfTrack = this.spec.frontHalfTrack;
+      const innerRaw = Math.atan2(this.spec.wheelbase, Math.max(0.35, turnRadius - halfTrack));
+      const outerRaw = Math.atan2(this.spec.wheelbase, turnRadius + halfTrack);
+      const ackBlend = isDrift ? 0.64 : 0.88;
+      const innerAngle = absSteer + (innerRaw - absSteer) * ackBlend;
+      const outerAngle = absSteer + (outerRaw - absSteer) * ackBlend;
+      const sgn = Math.sign(steerAngle);
+      if (sgn > 0) {
+        // Left turn: wheel 0 (+X left) is inner, wheel 1 (-X right) is outer
+        steerLeft = clamp(innerAngle, 0, this.baseFrontSteerRad * 1.12);
+        steerRight = clamp(outerAngle, 0, this.baseFrontSteerRad);
+      } else {
+        // Right turn: wheel 1 (-X right) is inner, wheel 0 (+X left) is outer
+        steerLeft = -clamp(outerAngle, 0, this.baseFrontSteerRad);
+        steerRight = -clamp(innerAngle, 0, this.baseFrontSteerRad * 1.12);
+      }
+    }
+    this.vehicle.setSteeringValue(steerLeft, 0);
+    this.vehicle.setSteeringValue(steerRight, 1);
+
+    // 4. Per-wheel suspension, load-sensitive tire grip, drivetrain balance & trail-braking
     const steerDemand = clamp((Math.abs(this.steerState) - 0.12) / 0.55, 0, 1);
     const slideBlend = clamp((curSlipDeg - 3.5) / 14.0, 0, 1);
     const throttleOverdrive = params.throttle > 0.25 ? clamp((params.throttle - 0.25) / 0.75, 0, 1) : 0;
+    const isBrakingNow = !params.handbrake && shapedBrake > 0.04;
+    const liftOffRecover =
+      !params.handbrake && !isBrakingNow && params.throttle < 0.14
+        ? clamp((0.14 - params.throttle) / 0.14, 0, 1)
+        : 0;
     const driftInitiate = clamp(
       Math.max(
-        steerDemand * (0.45 + 0.55 * throttleOverdrive),
-        slideBlend * 0.92,
+        steerDemand * (0.28 + 0.72 * throttleOverdrive),
+        slideBlend * (0.90 - 0.32 * liftOffRecover),
         params.handbrake ? 1.0 : 0.0,
       ),
       0,
       1,
     );
-    const minRearDriftMult = clamp(0.73 / Math.max(0.75, tune.driftSlideScale), 0.62, 0.80);
-    const progressiveRearDriftMult = 0.91 - (0.91 - minRearDriftMult) * driftInitiate;
+    const minRearDriftMult = clamp(0.78 / Math.max(0.75, tune.driftSlideScale), 0.66, 0.86);
+    const progressiveRearDriftMult = clamp(
+      0.94 - (0.94 - minRearDriftMult) * driftInitiate + 0.05 * liftOffRecover * slideBlend,
+      minRearDriftMult,
+      0.96,
+    );
 
     const suspStiff = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
-    const compDamp = 2 * Math.sqrt(suspStiff) * 0.34;
-    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.46;
-    const modeGrip = isDrift ? 1.0 : isSport ? 1.15 : 1.07;
+    const dampSpeedBoost = 1.0 + clamp(absSpd / 55.0, 0, 0.26);
+    const compDamp = 2 * Math.sqrt(suspStiff) * 0.36 * dampSpeedBoost;
+    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.50 * dampSpeedBoost;
+    const modeGrip = isDrift ? 0.99 : isSport ? 1.14 : 1.06;
     const baseSlip =
-      (this.isOffroad ? 3.19 : 3.60) *
+      (this.isOffroad ? 3.22 : 3.64) *
+      (this.isNpc ? 1.0 : 0.72) *
       clamp(0.95 + (tune.lateralGripScale - 1.0) * 0.35, 0.8, 1.35) *
       modeGrip;
 
+    const nomWheelLoadN = this.spec.mass * 9.81 * 0.25;
+    const weightTransfer = clamp(tune.weightTransferScale, 0.4, 1.6);
+    const trailSteerFactor = clamp((Math.abs(this.steerState) - 0.10) / 0.50, 0, 1);
+    const trailBrakeStrength = isBrakingNow
+      ? clamp(shapedBrake * trailSteerFactor * tune.trailBrakeTurnIn * 0.032, 0, 0.042)
+      : 0;
+
+    const wheelCompression: [number, number, number, number] = [0, 0, 0, 0];
+    const wheelTraction: [number, number, number, number] = [1, 1, 1, 1];
     for (let i = 0; i < 4; i++) {
+      const isFront = i < 2;
       const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
+      const curb = clamp(params.wheels[i].curbFactor, 0, 1);
       const offMult = 1.0 - off * (1.0 - clamp(this.spec.offRoadRetention * tune.offRoadGripScale, 0.52, 0.98));
-      const axleBias = i < 2 ? (isDrift ? 1.12 : 1.14) : 1.0;
-      const rearDriftMult = isDrift && i >= 2 ? progressiveRearDriftMult : 1.0;
+      const curbGripMult = 1.0 - curb * (this.isOffroad ? 0.03 : 0.06);
+
       const wi = this.vehicle.getWheelInfo(i);
-      wi.set_m_suspensionStiffness(suspStiff);
+      const ri = wi.get_m_raycastInfo();
+      const suspForce = wi.get_m_wheelsSuspensionForce();
+      const inContact = ri.get_m_isInContact() || suspForce > 0.01;
+      wheelCompression[i] = inContact
+        ? clamp(this.wheelRestLen - ri.get_m_suspensionLength(), 0, this.wheelRestLen)
+        : 0;
+      wheelTraction[i] = inContact
+        ? clamp(suspForce / Math.max(1, nomWheelLoadN), 0.25, 1.55) *
+          (1.0 - off * 0.34) *
+          (1.0 - this.prevWheelSkid[i] * 0.48)
+        : 0.08;
+
+      // Load sensitivity: prevent braking pitch dive from double-penalizing rear lateral grip
+      const rawLoadRatio = inContact
+        ? clamp(suspForce / Math.max(1, nomWheelLoadN), 0.35, 1.85)
+        : 0.35;
+      const loadRatio = !isFront && isBrakingNow ? Math.max(0.68, rawLoadRatio) : rawLoadRatio;
+      const loadSensRaw = 0.88 + 0.12 * Math.pow(loadRatio, 0.72);
+      let loadSensMult = clamp(1.0 + (loadSensRaw - 1.0) * weightTransfer, 0.82, 1.11);
+      if (!isFront && isBrakingNow) {
+        // Compensate gently for Bullet's physical rear normal-force drop under nose dive
+        const diveComp = 1.0 + clamp((1.0 - rawLoadRatio) * 0.42 * shapedBrake, 0, 0.26);
+        loadSensMult = Math.max(1.0, loadSensMult) * diveComp;
+      }
+
+      // Keep rear lateral grip planted during braking; mild turn-in bite only with intentional steering
+      const brakePitchBias = isFront
+        ? 1.0 + trailBrakeStrength
+        : 1.0 - trailBrakeStrength * (isDrift ? 0.55 : 0.22);
+      let driveTractionBias = 1.0;
+      if (throttleOverdrive > 0) {
+        if (this.drivetrain === 'rwd' && !isFront) {
+          driveTractionBias = 1.0 - throttleOverdrive * (isDrift ? 0.11 : 0.07);
+        } else if (this.drivetrain === 'fwd' && isFront) {
+          driveTractionBias = 1.0 - throttleOverdrive * steerDemand * 0.09;
+        }
+      }
+
+      const axleBias = isFront ? (isDrift ? 1.06 : 1.03) : (isDrift ? 1.0 : 1.06);
+      const rearDriftMult = isDrift && !isFront ? (isBrakingNow ? Math.max(0.86, progressiveRearDriftMult) : progressiveRearDriftMult) : 1.0;
+      const handbrakeRearDrop = !isFront && params.handbrake ? 0.62 : 1.0;
+
+      const bumpRatio = clamp(
+        (wheelCompression[i] - this.wheelRestLen * 0.62) / (this.wheelRestLen * 0.38),
+        0,
+        1,
+      );
+      const localSuspStiff = suspStiff * (1.0 + bumpRatio * bumpRatio * 0.38);
+      wi.set_m_suspensionStiffness(localSuspStiff);
       wi.set_m_wheelsDampingCompression(compDamp);
       wi.set_m_wheelsDampingRelaxation(relaxDamp);
-      wi.set_m_frictionSlip(baseSlip * offMult * axleBias * rearDriftMult);
+      wi.set_m_frictionSlip(
+        baseSlip *
+          offMult *
+          curbGripMult *
+          loadSensMult *
+          brakePitchBias *
+          driveTractionBias *
+          axleBias *
+          rearDriftMult *
+          handbrakeRearDrop,
+      );
       wi.set_m_rollInfluence(this.baseRollInfluence * (isDrift ? 1.03 : 1.0));
     }
 
-    // 5. Independent Gearbox, Engine Force, Brake & Reverse
+    // 5. RPM-Curve Gearbox, Gear-Ratio Torque, Shift Cut, Engine Braking & Progressive ABS
     const numGears = this.spec.gearRatios.length;
     const gearMaxSpeeds = this.spec.gearMaxSpeeds;
+    const gearRatios = this.spec.gearRatios;
+    const gearTorques = this.spec.gearTorque;
     const topSpeedLimit = params.speedLimitMps;
+    const prevGear = this.gear;
     let engineForce = 0;
     let brakeFront = 0;
     let brakeRear = 0;
+    let isEngineBraking = false;
+
+    const rpmNormNow = clamp((this.rpm - 840) / 5900, 0, 1);
+    const rpmTorqueCurve = evaluateEngineTorqueCurve(this.spec.torqueProfile, rpmNormNow);
 
     {
       const isAuto = params.transmissionMode === 'auto';
@@ -690,13 +948,13 @@ export class AmmoVehiclePhysics {
         if (params.brake > 0.04 && params.throttle < 0.04 && curFwdSpd <= 0.6) {
           this.gear = -1;
           const revRatio = clamp(-curFwdSpd / Math.max(1, params.maxReverseSpeedMps), 0, 1);
-          engineForce = -this.peakEngineForce * 0.65 * (1.0 - 0.72 * revRatio) * params.brake;
+          engineForce = -this.peakEngineForce * 0.66 * (1.0 - 0.72 * revRatio) * params.brake;
         } else if (params.throttle > 0.04 && curFwdSpd < -0.6) {
           brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.throttle;
           brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.throttle;
-        } else if (params.brake > 0.04 && curFwdSpd > 0.6 && !params.handbrake) {
-          brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.brake;
-          brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.brake;
+        } else if (shapedBrake > 0.02 && curFwdSpd > 0.6 && !params.handbrake) {
+          brakeFront = this.baseBrakeFront * tune.brakeForceScale * shapedBrake;
+          brakeRear = this.baseBrakeRear * tune.brakeForceScale * shapedBrake;
           if (this.gear > 1 && this.shiftCooldown <= 0) {
             for (let g = 1; g <= numGears; g++) {
               if (curFwdSpd < gearMaxSpeeds[g - 1] * 0.74) {
@@ -717,37 +975,74 @@ export class AmmoVehiclePhysics {
               this.shiftCooldown = 0.22;
             }
           }
+          const activeGIdx = clamp(this.gear - 1, 0, numGears - 1);
+          const ratioFactor = (gearRatios[activeGIdx] ?? 1) / Math.max(0.5, gearRatios[0] ?? 2.8);
+          const specGearTorque = (gearTorques[activeGIdx] ?? 10) / Math.max(10, gearTorques[0] ?? 14.5);
+          const gearForceScale = clamp(0.62 * ratioFactor + 0.38 * specGearTorque, 0.38, 1.05);
           const spdRatio = clamp(Math.max(0, curFwdSpd) / Math.max(1, topSpeedLimit), 0, 1.05);
-          const gearScale = 1.0 - ((this.gear - 1) / Math.max(1, numGears)) * 0.34;
           const limiter = spdRatio > 0.94 ? clamp((1.0 - spdRatio) / 0.06, 0, 1) : 1.0;
-          engineForce =
-            this.peakEngineForce *
-            clamp(tune.engineTorqueScale, 0.6, 1.5) *
-            (isSport ? 1.1 : 1.0) *
-            gearScale *
-            limiter *
-            params.throttle;
+
+          if (params.throttle > 0.03) {
+            engineForce =
+              this.peakEngineForce *
+              clamp(tune.engineTorqueScale, 0.6, 1.5) *
+              (isSport ? 1.1 : 1.0) *
+              gearForceScale *
+              rpmTorqueCurve *
+              limiter *
+              params.throttle;
+          } else if (curFwdSpd > 2.2) {
+            // Natural engine braking proportional to gear ratio & RPM
+            isEngineBraking = true;
+            engineForce =
+              -this.spec.mass *
+              (0.45 + 1.35 * ratioFactor) *
+              (0.35 + 0.65 * rpmNormNow) *
+              clamp(curFwdSpd / 12.0, 0, 1);
+          }
         }
       } else {
         this.gear = clamp(params.requestedGear, -1, numGears);
-        if (params.brake > 0.04 && !params.handbrake) {
-          brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.brake;
-          brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.brake;
+        if (shapedBrake > 0.02 && !params.handbrake) {
+          brakeFront = this.baseBrakeFront * tune.brakeForceScale * shapedBrake;
+          brakeRear = this.baseBrakeRear * tune.brakeForceScale * shapedBrake;
         } else if (this.gear === -1) {
           const revRatio = clamp(-curFwdSpd / Math.max(1, params.maxReverseSpeedMps), 0, 1);
-          engineForce = -this.peakEngineForce * 0.65 * (1.0 - 0.72 * revRatio) * params.throttle;
+          engineForce = -this.peakEngineForce * 0.66 * (1.0 - 0.72 * revRatio) * params.throttle;
         } else if (this.gear >= 1) {
-          const gMax = gearMaxSpeeds[this.gear - 1] ?? topSpeedLimit;
+          const activeGIdx = clamp(this.gear - 1, 0, numGears - 1);
+          const gMax = gearMaxSpeeds[activeGIdx] ?? topSpeedLimit;
           const gRatio = clamp(Math.max(0, curFwdSpd) / Math.max(1, gMax), 0, 1.05);
           const limiter = gRatio > 0.94 ? clamp((1.0 - gRatio) / 0.06, 0, 1) : 1.0;
-          const gearScale = 1.0 - ((this.gear - 1) / Math.max(1, numGears)) * 0.34;
-          engineForce =
-            this.peakEngineForce *
-            clamp(tune.engineTorqueScale, 0.6, 1.5) *
-            gearScale *
-            limiter *
-            params.throttle;
+          const ratioFactor = (gearRatios[activeGIdx] ?? 1) / Math.max(0.5, gearRatios[0] ?? 2.8);
+          const specGearTorque = (gearTorques[activeGIdx] ?? 10) / Math.max(10, gearTorques[0] ?? 14.5);
+          const gearForceScale = clamp(0.62 * ratioFactor + 0.38 * specGearTorque, 0.38, 1.05);
+
+          if (params.throttle > 0.03) {
+            engineForce =
+              this.peakEngineForce *
+              clamp(tune.engineTorqueScale, 0.6, 1.5) *
+              gearForceScale *
+              rpmTorqueCurve *
+              limiter *
+              params.throttle;
+          } else if (curFwdSpd > 2.2) {
+            isEngineBraking = true;
+            engineForce =
+              -this.spec.mass *
+              (0.45 + 1.35 * ratioFactor) *
+              (0.35 + 0.65 * rpmNormNow) *
+              clamp(curFwdSpd / 12.0, 0, 1);
+          }
         }
+      }
+
+      if (this.gear !== prevGear && this.gear >= 1 && prevGear >= 1) {
+        this.shiftCutTimer = this.gear > prevGear ? 0.085 : 0.05;
+      }
+      if (this.shiftCutTimer > 0 && !isEngineBraking && engineForce > 0) {
+        const cutAlpha = clamp(this.shiftCutTimer / 0.085, 0, 1);
+        engineForce *= 1.0 - 0.78 * cutAlpha;
       }
 
       if (params.handbrake) {
@@ -755,73 +1050,291 @@ export class AmmoVehiclePhysics {
       }
     }
 
+    // EBD + Cornering Brake Control (CBC): shift balance forward under heavy braking & trim rear brake in turns/slip
     const absSlipDegNow = Math.abs((Math.atan2(curLatVel, Math.max(2.0, absSpd)) * 180) / Math.PI);
-    const cbcScale =
-      !params.handbrake && absSpd > 6.0 && absSlipDegNow > 2.5
-        ? clamp(1.0 - (absSlipDegNow - 2.5) / 14.0, 0.35, 1.0)
+    const ebdRearScale = clamp(1.0 - shapedBrake * 0.56, 0.38, 1.0);
+    const cbcSteerScale = clamp(1.0 - Math.abs(steerAngle) * 1.85, 0.25, 1.0);
+    const cbcSlipScale =
+      !params.handbrake && absSpd > 3.5 && absSlipDegNow > 0.8
+        ? clamp(1.0 - (absSlipDegNow - 0.8) / 5.5, 0.12, 1.0)
+        : 1.0;
+    const cbcScale = ebdRearScale * cbcSteerScale * cbcSlipScale;
+
+    // Continuous axle-paired ABS: preserves front steering authority and releases rear early so rear never locks first
+    const absWave = 0.94 + 0.06 * Math.sin(this.absPhase);
+    const frontMaxSkid = Math.max(this.prevWheelSkid[0], this.prevWheelSkid[1]);
+    const rearMaxSkid = Math.max(this.prevWheelSkid[2], this.prevWheelSkid[3]);
+    const absFrontScale =
+      brakeFront > 0 && absSpd > 2.5 && frontMaxSkid > 0.12
+        ? clamp(1.0 - (frontMaxSkid - 0.12) * 0.72, 0.50, 1.0) * absWave
+        : 1.0;
+    const absRearScale =
+      !params.handbrake && brakeRear > 0 && absSpd > 2.5 && rearMaxSkid > 0.08
+        ? clamp(1.0 - (rearMaxSkid - 0.08) * 1.25, 0.15, 1.0) * absWave
         : 1.0;
 
-    this.vehicle.applyEngineForce(engineForce * this.frontSplit * 0.5, 0);
-    this.vehicle.applyEngineForce(engineForce * this.frontSplit * 0.5, 1);
-    this.vehicle.applyEngineForce(engineForce * (1 - this.frontSplit) * 0.5, 2);
-    this.vehicle.applyEngineForce(engineForce * (1 - this.frontSplit) * 0.5, 3);
+    // eLSD torque vectoring & progressive corner-exit traction control
+    let exitTcScale = 1.0;
+    if (engineForce > 0 && !params.handbrake && absSpd > 2.5) {
+      const drivenSkid = Math.max(this.frontSplit * frontMaxSkid, (1 - this.frontSplit) * rearMaxSkid);
+      const tcFactor =
+        clamp(1.15 - clamp(tune.launchWheelspinScale, 0, 1.6) * 0.55, 0.25, 1.1) *
+        clamp(tune.stabilityControl, 0.2, 1.5);
+      if (isDrift) {
+        const driftExitThresh = 33.0 * clamp(tune.maxDriftAngleScale, 0.6, 1.6);
+        if (curSlipDeg > driftExitThresh) {
+          exitTcScale = clamp(
+            1.0 - (curSlipDeg - driftExitThresh) * 0.022 * clamp(tune.stabilityControl, 0.2, 1.5),
+            0.66,
+            1.0,
+          );
+        }
+      } else if (drivenSkid > 0.20 || curSlipDeg > 11.0) {
+        const slipPenalty = Math.max(0, drivenSkid - 0.20) * 0.45 + Math.max(0, curSlipDeg - 11.0) * 0.018;
+        exitTcScale = clamp(1.0 - slipPenalty * tcFactor, 0.54, 1.0);
+      }
+    }
+    const finalDriveForce = engineForce * exitTcScale;
+    const frontLShare =
+      finalDriveForce > 0
+        ? clamp(wheelTraction[0] / Math.max(0.01, wheelTraction[0] + wheelTraction[1]), 0.34, 0.66)
+        : 0.5;
+    const rearLShare =
+      finalDriveForce > 0
+        ? clamp(wheelTraction[2] / Math.max(0.01, wheelTraction[2] + wheelTraction[3]), 0.34, 0.66)
+        : 0.5;
 
-    this.vehicle.setBrake(brakeFront * 0.5, 0);
-    this.vehicle.setBrake(brakeFront * 0.5, 1);
-    this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale) * 0.5, 2);
-    this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale) * 0.5, 3);
+    this.vehicle.applyEngineForce(finalDriveForce * this.frontSplit * frontLShare, 0);
+    this.vehicle.applyEngineForce(finalDriveForce * this.frontSplit * (1 - frontLShare), 1);
+    this.vehicle.applyEngineForce(finalDriveForce * (1 - this.frontSplit) * rearLShare, 2);
+    this.vehicle.applyEngineForce(finalDriveForce * (1 - this.frontSplit) * (1 - rearLShare), 3);
 
-    // 6. Aero drag, smooth progressive downforce & ESC
+    this.vehicle.setBrake(brakeFront * 0.5 * absFrontScale, 0);
+    this.vehicle.setBrake(brakeFront * 0.5 * absFrontScale, 1);
+    this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale * absRearScale) * 0.5, 2);
+    this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale * absRearScale) * 0.5, 3);
+
+    // 6. Aero drag, downforce, physical anti-roll bars, roll/pitch damping, curb rumble & surface drag
     this.carBody.clearForces();
     if (vSq > 1.0) {
       const dragScale = 1.0 - clamp(params.draftFactor, 0, 0.6) * 0.35;
       const aeroDrag = 0.38 * vSq * dragScale;
-      const downforce = (this.isOffroad ? 1.05 : 2.05) * vSq;
+      const downforce = Math.min(this.spec.mass * 12.0, (this.isOffroad ? 1.05 : 2.15) * vSq);
       const dirSign = curFwdSpd >= 0 ? -1 : 1;
       this.tmpVec.setValue(bodySinY * aeroDrag * dirSign, -downforce, bodyCosY * aeroDrag * dirSign);
       this.carBody.applyCentralForce(this.tmpVec);
     }
 
-    if (!params.handbrake && absSpd > 6.5) {
-      const brakingBoost = params.brake > 0.25 ? (isDrift ? 1.2 : 1.45) : 1.0;
-      const escGain =
-        (isDrift ? 0.34 : isSport ? 0.90 : 0.96) *
-        brakingBoost *
-        clamp(tune.stabilityControl, 0.15, 1.5);
-      const desiredYaw = clamp((curFwdSpd * Math.tan(steerAngle)) / this.spec.wheelbase, -2.55, 2.55);
-      const excessYaw = curAvY - desiredYaw;
-      let torqY = 0;
-      if (Math.abs(steerAngle) > 0.01 && params.brake < 0.2 && Math.abs(curAvY) < Math.abs(desiredYaw)) {
-        const allowTurnAssist =
-          !isDrift || Math.sign(desiredYaw) === Math.sign(curAvY) || Math.abs(curAvY) < 0.28;
-        if (allowTurnAssist) {
-          torqY += (desiredYaw - curAvY) * this.spec.mass * (isDrift ? 2.4 : 3.84);
-        }
-      }
-      const excessYawThreshold = isDrift ? 0.48 : 0.14;
-      if (Math.abs(excessYaw) > excessYawThreshold) {
-        const excessOver = excessYaw - Math.sign(excessYaw) * excessYawThreshold;
-        torqY -= excessOver * this.spec.mass * (isDrift ? 2.4 : 5.0) * escGain;
-      }
-      const slipStartDeg = isDrift ? 29.0 : 7.0;
-      if (curSlipDeg > slipStartDeg) {
-        torqY +=
-          Math.sign(curSlipRad) *
-          clamp((curSlipDeg - slipStartDeg) / (isDrift ? 14.0 : 9.0), 0, 1.8) *
-          this.spec.mass *
-          (isDrift ? 8.0 : 11.0) *
-          escGain;
-      }
-      if (Math.abs(torqY) > 1.0) {
-        this.tmpTorqueVec.setValue(0, torqY, 0);
+    // Physical anti-roll bars (front axle: 0=L, 1=R; rear axle: 2=L, 3=R)
+    const suspScale = clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
+    const maxArbForce = this.spec.mass * 4.5;
+    for (let axle = 0; axle < 2; axle++) {
+      const idxL = axle * 2;
+      const idxR = idxL + 1;
+      const deltaComp = wheelCompression[idxL] - wheelCompression[idxR];
+      if (Math.abs(deltaComp) < 0.0005) continue;
+      const arbK =
+        (axle === 0 ? this.frontArbStiffness : this.rearArbStiffness * (isDrift ? 1.08 : 1.0)) *
+        suspScale;
+      const arbForce = clamp(deltaComp * arbK, -maxArbForce, maxArbForce);
+      const lxOff = this.wheelLocalX[idxL];
+      const lzOff = this.wheelLocalZ[idxL];
+      const rxOff = this.wheelLocalX[idxR];
+      const rzOff = this.wheelLocalZ[idxR];
+
+      // Compressed side gets pushed UP (+arbForce), extended side pulled DOWN (-arbForce)
+      this.tmpForceVec.setValue(buX * arbForce, buY * arbForce, buZ * arbForce);
+      this.tmpRelPosVec.setValue(
+        blX * lxOff + curFx * lzOff,
+        blY * lxOff + curFy * lzOff,
+        blZ * lxOff + curFz * lzOff,
+      );
+      this.carBody.applyForce(this.tmpForceVec, this.tmpRelPosVec);
+
+      this.tmpForceVec.setValue(-buX * arbForce, -buY * arbForce, -buZ * arbForce);
+      this.tmpRelPosVec.setValue(
+        blX * rxOff + curFx * rzOff,
+        blY * rxOff + curFy * rzOff,
+        blZ * rxOff + curFz * rzOff,
+      );
+      this.carBody.applyForce(this.tmpForceVec, this.tmpRelPosVec);
+    }
+
+    // Chassis roll & pitch angular-rate damping for fast chicane & bump composure
+    {
+      const avX = curAvObj.x();
+      const avY = curAvObj.y();
+      const avZ = curAvObj.z();
+      const rollRate = avX * curFx + avY * curFy + avZ * curFz;
+      const pitchRate = avX * blX + avY * blY + avZ * blZ;
+      const rollDampTorque = clamp(
+        -rollRate * this.spec.mass * 2.1 * suspScale,
+        -this.spec.mass * 8.0,
+        this.spec.mass * 8.0,
+      );
+      const pitchDampTorque = clamp(
+        -pitchRate * this.spec.mass * 1.45 * suspScale,
+        -this.spec.mass * 7.0,
+        this.spec.mass * 7.0,
+      );
+      if (Math.abs(rollDampTorque) > 0.5 || Math.abs(pitchDampTorque) > 0.5) {
+        this.tmpTorqueVec.setValue(
+          curFx * rollDampTorque + blX * pitchDampTorque,
+          curFy * rollDampTorque + blY * pitchDampTorque,
+          curFz * rollDampTorque + blZ * pitchDampTorque,
+        );
         this.carBody.applyTorque(this.tmpTorqueVec);
       }
     }
 
-    // 7. Step isolated Bullet Physics world
+    // Per-wheel serrated curb rumble impulses & asymmetric off-road/curb drag
+    this.curbDistPhase = (this.curbDistPhase + absSpd * dt) % 1000;
+    const speedFactor = clamp(absSpd / 18.0, 0, 1.0);
+    const dragSign = curFwdSpd >= 0 ? -1 : 1;
+    for (let i = 0; i < 4; i++) {
+      const curb = clamp(params.wheels[i].curbFactor, 0, 1);
+      const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
+      const dCurb = Math.max(0, curb - this.prevWheelCurb[i]);
+      this.prevWheelCurb[i] = curb;
+
+      const rumbleWave = Math.sin(this.curbDistPhase * 15.5 + i * 1.15);
+      if (curb > 0.08 && absSpd > 2.0) {
+        const vibN =
+          (dCurb * 0.48 + curb * (0.08 + 0.10 * rumbleWave)) *
+          this.spec.mass *
+          clamp(0.28 + 0.72 * speedFactor, 0.25, 1.0);
+        this.wheelRumbleTravel[i] = clamp(
+          (dCurb * 0.015 + curb * 0.0075 * rumbleWave) * speedFactor,
+          -0.015,
+          0.019,
+        );
+        const wx = this.wheelLocalX[i];
+        const wz = this.wheelLocalZ[i];
+        this.tmpForceVec.setValue(buX * vibN, buY * vibN, buZ * vibN);
+        this.tmpRelPosVec.setValue(
+          blX * wx + curFx * wz,
+          blY * wx + curFy * wz,
+          blZ * wx + curFz * wz,
+        );
+        this.carBody.applyForce(this.tmpForceVec, this.tmpRelPosVec);
+      } else {
+        this.wheelRumbleTravel[i] = damp(this.wheelRumbleTravel[i], 0, 18.0, dt);
+      }
+
+      const surfDrag = (off * (this.isOffroad ? 0.36 : 1.05) + curb * 0.14) * this.spec.mass * (absSpd * 0.042);
+      if (surfDrag > 1.0 && absSpd > 1.5) {
+        const wx = this.wheelLocalX[i];
+        const wz = this.wheelLocalZ[i];
+        this.tmpForceVec.setValue(
+          bodySinY * surfDrag * dragSign,
+          0,
+          bodyCosY * surfDrag * dragSign,
+        );
+        this.tmpRelPosVec.setValue(
+          blX * wx + curFx * wz,
+          blY * wx + curFy * wz,
+          blZ * wx + curFz * wz,
+        );
+        this.carBody.applyForce(this.tmpForceVec, this.tmpRelPosVec);
+      }
+    }
+
+    // Physically bounded ESC, braking yaw stabilization & progressive drift-angle envelope
+    const isActivelyBraking = !params.handbrake && (shapedBrake > 0.04 || params.brake > 0.04);
+    if (!params.handbrake && absSpd > (isActivelyBraking ? 2.2 : 6.0)) {
+      const brakingBoost = isActivelyBraking ? (isDrift ? 1.55 : 2.15) : 1.0;
+      const stabScale = clamp(tune.stabilityControl, 0.20, 1.5);
+      const escGain =
+        (isDrift ? 0.34 : isSport ? 0.65 : 0.80) *
+        brakingBoost *
+        stabScale;
+
+      if (escGain > 0.02) {
+        const maxPhysLatG =
+          (isDrift ? 11.8 : isSport ? 13.8 : 12.6) *
+          (this.isNpc ? 1.0 : 0.72) *
+          clamp(tune.lateralGripScale, 0.7, 1.4) *
+          (isActivelyBraking ? 0.85 : 1.0);
+        const maxPhysYaw = maxPhysLatG / Math.max(4.0, absSpd);
+        const kinYaw = (curFwdSpd * Math.tan(steerAngle)) / this.spec.wheelbase;
+        const desiredYaw = clamp(kinYaw, -maxPhysYaw, maxPhysYaw);
+        const excessYaw = curAvY - desiredYaw;
+        let torqY = 0;
+
+        // Subtle high-speed turn-in assist in non-drift modes only if car understeers heavily off-brake
+        if (!isDrift && Math.abs(steerAngle) > 0.02 && !isActivelyBraking && Math.abs(curAvY) < Math.abs(desiredYaw)) {
+          torqY += (desiredYaw - curAvY) * this.spec.mass * 1.15 * escGain;
+        }
+
+        // Smooth proportional yaw-rate stabilization; during active drift fade kinYaw fight so counter-steer flows naturally
+        const excessYawThreshold = isActivelyBraking
+          ? (isDrift ? 0.18 : 0.04)
+          : (isDrift ? 0.54 : 0.20);
+        const driftKinFade =
+          isDrift && !isActivelyBraking ? 1.0 - clamp((curSlipDeg - 10.0) / 14.0, 0, 0.65) : 1.0;
+        if (Math.abs(excessYaw) > excessYawThreshold) {
+          const excessOver = excessYaw - Math.sign(excessYaw) * excessYawThreshold;
+          torqY -=
+            excessOver *
+            this.spec.mass *
+            (isActivelyBraking ? 4.8 : isDrift ? 1.55 : 3.2) *
+            driftKinFade *
+            escGain;
+        }
+
+        // Continuous slip-aware yaw momentum damping in drift so angle opens smoothly without snapping
+        if (isDrift && !isActivelyBraking && curSlipDeg > 7.5) {
+          const slideDampBlend = clamp((curSlipDeg - 7.5) / 22.0, 0, 1);
+          const isOpeningSlide = curAvY * curSlipRad < -0.02;
+          const yawMomentumDamp = (isOpeningSlide ? 2.15 : 1.25) * slideDampBlend * stabScale;
+          torqY -= curAvY * this.spec.mass * yawMomentumDamp;
+        }
+
+        if (isDrift && !isActivelyBraking) {
+          // Progressive drift-angle envelope: gently cushions beyond 29 deg, firmly catches near 42 deg
+          const driftAngleScale = clamp(tune.maxDriftAngleScale, 0.6, 1.6);
+          const softDriftDeg = 29.0 * driftAngleScale;
+          const hardDriftDeg = 42.0 * driftAngleScale;
+          if (curSlipDeg > softDriftDeg) {
+            const softNorm = clamp(
+              (curSlipDeg - softDriftDeg) / Math.max(4.0, hardDriftDeg - softDriftDeg),
+              0,
+              1,
+            );
+            const hardOver = Math.max(0, curSlipDeg - hardDriftDeg) / 10.0;
+            const envStrength = softNorm * softNorm * 1.15 + clamp(hardOver, 0, 1.6) * 2.2;
+            torqY += Math.sign(curSlipRad) * envStrength * this.spec.mass * 3.8 * stabScale;
+          }
+        } else {
+          const maxDriftDeg = isActivelyBraking
+            ? (isDrift ? 16.0 : 4.0)
+            : isSport
+              ? 14.0
+              : 10.0;
+          if (curSlipDeg > maxDriftDeg) {
+            torqY +=
+              Math.sign(curSlipRad) *
+              clamp((curSlipDeg - maxDriftDeg) / 7.0, 0, 1.8) *
+              this.spec.mass *
+              (isActivelyBraking ? 9.8 : 6.8) *
+              escGain;
+          }
+        }
+
+        const maxEscTorque = this.spec.mass * (isActivelyBraking ? 14.0 : 12.0);
+        torqY = clamp(torqY, -maxEscTorque, maxEscTorque);
+        if (Math.abs(torqY) > 1.0) {
+          this.tmpTorqueVec.setValue(0, torqY, 0);
+          this.carBody.applyTorque(this.tmpTorqueVec);
+        }
+      }
+    }
+
+    // 7. Step isolated Bullet Physics world at high-precision 1/120s fixed timestep
     this.carBody.activate(true);
-    const maxSubSteps = dt > 0.022 ? 4 : 2;
-    this.world.stepSimulation(dt, maxSubSteps, 1 / 60);
+    const fixedStep = 1 / 120;
+    const maxSubSteps = clamp(Math.ceil(dt / fixedStep) + 1, 2, 8);
+    this.world.stepSimulation(dt, maxSubSteps, fixedStep);
 
     // 8. Read back Bullet rigid-body & wheel state (grounded chassis, no rollovers/flight)
     const postTrans = this.vehicle.getChassisWorldTransform();
@@ -837,7 +1350,7 @@ export class AmmoVehiclePhysics {
     const bfX = 2 * (qx * qz + qw * qy);
     const bfY = 2 * (qy * qz - qw * qx);
     const bfZ = 1 - 2 * (qx * qx + qy * qy);
-    const blY = 2 * (qx * qy + qw * qz);
+    const postBlY = 2 * (qx * qy + qw * qz);
 
     const fHoriz = Math.hypot(bfX, bfZ);
     let bodyYawSin = sinY;
@@ -860,11 +1373,19 @@ export class AmmoVehiclePhysics {
     this.lastSpeed = speed;
     this.lastLatVel = latVel;
 
-    // 4-wheel contact & travel telemetry
+    // 4-wheel contact, true skid/slip telemetry & travel
     let travelSum = 0;
     let maxSkidDrop = 0;
-    let brakeLockSum = 0;
+    let drivenSkidSum = 0;
+    let drivenSkidWeight = 0;
+    let brakeLockMax = 0;
     let contactCount = 0;
+    const torqueRatioNow = clamp(
+      Math.max(0, engineForce) / Math.max(1, this.peakEngineForce),
+      0,
+      1.3,
+    );
+
     for (let i = 0; i < 4; i++) {
       this.vehicle.updateWheelTransform(i, true);
       const wi = this.vehicle.getWheelInfo(i);
@@ -875,37 +1396,102 @@ export class AmmoVehiclePhysics {
         Boolean(ri.get_m_groundObject());
       if (hasContact) contactCount++;
       const sLen = hasContact ? ri.get_m_suspensionLength() : this.wheelRestLen;
-      const travel = clamp(this.wheelEqLen - sLen, -0.26, 0.26);
-      const omega = hasContact
-        ? speed / Math.max(0.18, this.wheelRadii[i])
-        : (this.wheelOmegaOut[i] * Math.exp(-1.5 * dt) +
-            (params.throttle > 0.1 && i >= 2 ? params.throttle * 14 * dt : 0));
+      const travel = clamp(
+        this.wheelEqLen - sLen + (hasContact ? this.wheelRumbleTravel[i] : 0),
+        -0.26,
+        0.26,
+      );
       const skidInfo = hasContact ? clamp(1 - wi.get_m_skidInfo(), 0, 1) : 0;
+      this.prevWheelSkid[i] = skidInfo;
+
+      const isFront = i < 2;
+      const axleDriveShare = isFront ? this.frontSplit : 1 - this.frontSplit;
+      const wheelBrakeDemand = isFront
+        ? brakeFront / Math.max(1, this.baseBrakeFront)
+        : brakeRear / Math.max(1, this.baseBrakeRear);
+
+      if (hasContact && axleDriveShare > 0.05) {
+        const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
+        const launchDemand =
+          params.throttle > 0.15 && torqueRatioNow > 0.25
+            ? clamp(
+                (torqueRatioNow * (0.45 + 0.55 * off) - 0.36) *
+                  clamp(tune.launchWheelspinScale + 0.45, 0.2, 1.5),
+                0,
+                0.75,
+              )
+            : 0;
+        const wheelSpinVal = Math.max(skidInfo * (params.throttle > 0.15 ? 1 : 0), launchDemand);
+        drivenSkidSum += wheelSpinVal * axleDriveShare;
+        drivenSkidWeight += axleDriveShare;
+      }
+
+      const handbrakeWheelLock = !isFront && params.handbrake && Math.abs(speed) > 1.5 ? 0.92 : 0;
+      const serviceBrakeLock =
+        hasContact && wheelBrakeDemand > 0.25 && Math.abs(speed) > 2.5
+          ? clamp(skidInfo * 0.85 + wheelBrakeDemand * 0.18, 0, 0.72)
+          : 0;
+      const wheelLock = Math.max(handbrakeWheelLock, serviceBrakeLock);
+      if (wheelLock > brakeLockMax) brakeLockMax = wheelLock;
+
+      const baseOmega = speed / Math.max(0.18, this.wheelRadii[i]);
+      let omega: number;
+      if (hasContact) {
+        const spinBonus =
+          params.throttle > 0.1 && axleDriveShare > 0.05
+            ? (skidInfo * 10 + torqueRatioNow * 5.5 * params.throttle) * axleDriveShare
+            : 0;
+        const lockFactor = 1.0 - wheelLock * 0.78;
+        omega = baseOmega * lockFactor + spinBonus;
+      } else {
+        omega =
+          this.wheelOmegaOut[i] * Math.exp(-1.8 * dt) +
+          (params.throttle > 0.1 && axleDriveShare > 0.05 ? params.throttle * 14 * dt : 0);
+      }
 
       this.wheelOmegaOut[i] = Number.isFinite(omega) ? omega : 0;
       this.wheelTravelOut[i] = Number.isFinite(travel) ? travel : 0;
       this.wheelContactOut[i] = hasContact;
       travelSum += this.wheelTravelOut[i];
       if (skidInfo > maxSkidDrop) maxSkidDrop = skidInfo;
-      if (hasContact && params.brake > 0.45 && Math.abs(speed) > 4.0) brakeLockSum += 0.22;
     }
 
-    // RPM derived from Bullet gear & driven wheel speed
+    const wheelspinSlip = clamp(
+      drivenSkidWeight > 0 ? drivenSkidSum / drivenSkidWeight : 0,
+      0,
+      1,
+    );
+
+    // True axle lateral velocity & tire slip angles (using chassis yawRate + axle arm + steerAngle)
+    const vLongMin = Math.max(2.2, Math.abs(speed));
+    const vLatFront = latVel + yawRate * this.spec.frontTireZ;
+    const vLatRear = latVel + yawRate * this.spec.rearTireZ;
+    const frontVelAngle = Math.atan2(vLatFront, vLongMin);
+    const rearVelAngle = Math.atan2(vLatRear, vLongMin);
+    const frontSlipRad = Math.abs(frontVelAngle - (speed >= -0.5 ? steerAngle : -steerAngle));
+    const rearSlipRad = Math.abs(rearVelAngle);
+
+    // RPM derived from Bullet gear, speed & driven wheelspin
     const gIdx = clamp(Math.abs(this.gear) - 1, 0, numGears - 1);
     const gMax = this.gear === -1 ? Math.max(10, params.maxReverseSpeedMps) : gearMaxSpeeds[gIdx] ?? topSpeedLimit;
     const rpmRatio =
       this.gear === 0 || params.revBlip
         ? params.revBlip ? 0.85 : clamp(params.throttle * 0.78, 0, 0.9)
-        : clamp(0.14 + 0.86 * (Math.abs(speed) / Math.max(1, gMax)) + params.throttle * 0.05, 0.14, 1.0);
+        : clamp(
+            0.14 +
+              0.84 * (Math.abs(speed) / Math.max(1, gMax)) +
+              wheelspinSlip * 0.14 +
+              params.throttle * 0.04,
+            0.14,
+            1.0,
+          );
     const targetRpm = 840 + rpmRatio * 5900;
     this.rpm = damp(this.rpm, targetRpm, 12.0, dt);
 
     const cy = postOrigin.y();
     const heaveOffset = clamp(cy - expectedBodyY, -0.2, 0.24);
     const relPitch = Math.asin(clamp(-bfY, -0.35, 0.35)) - Math.asin(clamp(-fy, -0.35, 0.35));
-    const relRoll = Math.asin(clamp(blY, -0.35, 0.35)) - Math.asin(clamp(ly, -0.35, 0.35));
-    const slipRadAbs = Math.abs(Math.atan2(latVel, Math.max(1.5, Math.abs(speed))));
-    const normSlip = clamp(slipRadAbs / 0.45, 0, 1);
+    const relRoll = Math.asin(clamp(postBlY, -0.35, 0.35)) - Math.asin(clamp(ly, -0.35, 0.35));
 
     const res = this.result;
     res.speed = speed;
@@ -918,15 +1504,11 @@ export class AmmoVehiclePhysics {
     res.pitchRad = clamp(relPitch, -0.14, 0.14);
     res.rollRad = clamp(relRoll, -0.16, 0.16);
     res.heaveOffset = heaveOffset + travelSum * 0.02;
-    res.wheelspinSlip = clamp(
-      contactCount > 0 && params.throttle > 0.3 && Math.abs(speed) < 12 ? 0.28 * params.throttle : 0,
-      0,
-      1,
-    );
-    res.slipRatio = clamp(Math.max(res.wheelspinSlip, maxSkidDrop), 0, 1);
-    res.slipAngleFront = clamp(contactCount > 0 ? normSlip * 0.6 : 0, 0, 1);
-    res.slipAngleRear = clamp(contactCount > 0 ? normSlip * (isDrift ? 1.1 : 0.85) : 0, 0, 1);
-    res.brakeLock = clamp(brakeLockSum, 0, 1);
+    res.wheelspinSlip = wheelspinSlip;
+    res.slipRatio = clamp(Math.max(wheelspinSlip, maxSkidDrop), 0, 1);
+    res.slipAngleFront = clamp(contactCount > 0 ? frontSlipRad / 0.42 : 0, 0, 1);
+    res.slipAngleRear = clamp(contactCount > 0 ? rearSlipRad / 0.42 : 0, 0, 1);
+    res.brakeLock = clamp(brakeLockMax, 0, 1);
     return res;
   }
 
@@ -956,6 +1538,8 @@ export class AmmoVehiclePhysics {
       A.destroy(this.tmpTransform);
       A.destroy(this.tmpVec);
       A.destroy(this.tmpTorqueVec);
+      A.destroy(this.tmpForceVec);
+      A.destroy(this.tmpRelPosVec);
       A.destroy(this.tmpQuat);
       A.destroy(this.tmpZero);
     } catch {

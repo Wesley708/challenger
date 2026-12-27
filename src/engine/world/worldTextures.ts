@@ -834,7 +834,7 @@ export function createPalmFrondTexture(scene: Scene, maxAniso: number): DynamicT
     const droop = 14 + t * 30;
     for (const side of [-1, 1]) {
       const l = Math.max(14, lenBase * (0.88 + rng() * 0.2) * (side < 0 ? 1 : 0.96));
-      const thick = Math.max(4.5, 10.5 * (0.5 + env * 0.65));
+      const thick = Math.max(5.5, 11.8 * (0.52 + env * 0.65));
       const rootX = baseX + side * 3;
       const tipX = rootX + side * l;
       const tipY = y - droop - rng() * 7;
@@ -911,7 +911,63 @@ export function createPalmFrondTexture(scene: Scene, maxAniso: number): DynamicT
   }
   ctx.restore();
 
+  // Dilata apenas o RGB dos pixels sólidos para dentro das áreas transparentes,
+  // evitando halos escuros/serrilhado quando os mipmaps são filtrados à distância.
+  const imgData = ctx.getImageData(0, 0, texW, texH);
+  const px = imgData.data;
+  const totalPx = texW * texH;
+  const filled = new Uint8Array(totalPx);
+  for (let i = 0; i < totalPx; i++) {
+    filled[i] = px[i * 4 + 3] >= 64 ? 1 : 0;
+  }
+  for (let pass = 0; pass < 4; pass++) {
+    const newlyFilled: number[] = [];
+    for (let y = 0; y < texH; y++) {
+      const row = y * texW;
+      for (let x = 0; x < texW; x++) {
+        const idx = row + x;
+        if (filled[idx]) continue;
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let count = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= texH) continue;
+          const nRow = ny * texW;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= texW || (dx === 0 && dy === 0)) continue;
+            const nIdx = nRow + nx;
+            if (!filled[nIdx]) continue;
+            const pOff = nIdx * 4;
+            rSum += px[pOff];
+            gSum += px[pOff + 1];
+            bSum += px[pOff + 2];
+            count++;
+          }
+        }
+        if (count > 0) {
+          const outOff = idx * 4;
+          px[outOff] = (rSum / count) | 0;
+          px[outOff + 1] = (gSum / count) | 0;
+          px[outOff + 2] = (bSum / count) | 0;
+          newlyFilled.push(idx);
+        }
+      }
+    }
+    if (newlyFilled.length === 0) break;
+    for (let k = 0; k < newlyFilled.length; k++) {
+      filled[newlyFilled[k]] = 1;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
   tex.hasAlpha = true;
+  tex.gammaSpace = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
   tex.anisotropicFilteringLevel = maxAniso;
   tex.update(true);
   return tex;
@@ -1156,6 +1212,7 @@ export function createSkidMarkTexture(scene: Scene, maxAniso: number): DynamicTe
   }
 
   tex.hasAlpha = true;
+  tex.gammaSpace = true;
   tex.wrapU = Texture.CLAMP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
   tex.anisotropicFilteringLevel = maxAniso;
@@ -1189,6 +1246,151 @@ export function createSkidMarkTexture(scene: Scene, maxAniso: number): DynamicTe
     }
   });
 
+  return tex;
+}
+
+/**
+ * Theme-aware organic RGBA road-edge transition mask (embedded alpha channel):
+ * u = 0 sits against the curb/shoulder edge; u = 1 feathers softly inward to alpha 0.
+ * Seamlessly tiles along v so track shoulders show natural dust, sand, or slush wear.
+ */
+export function createRoadEdgeBlendTexture(
+  scene: Scene,
+  maxAniso: number,
+  theme: 'coast' | 'desert' | 'alpine',
+): DynamicTexture {
+  const W = 256;
+  const H = 512;
+  const tex = new DynamicTexture(`roadEdgeBlend_${theme}`, { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as unknown as Ctx;
+  ctx.clearRect(0, 0, W, H);
+  const rng = mulberry32(theme === 'desert' ? 0xd35e17 : theme === 'alpine' ? 0xa19f1e : 0xc0a571);
+
+  const palette =
+    theme === 'desert'
+      ? { base: [198, 160, 106], alt: [164, 128, 78], speck: [216, 184, 134], peakA: 0.72 }
+      : theme === 'alpine'
+        ? { base: [204, 218, 232], alt: [166, 184, 204], speck: [232, 240, 248], peakA: 0.68 }
+        : { base: [108, 101, 90], alt: [78, 74, 68], speck: [142, 132, 118], peakA: 0.62 };
+
+  const img = ctx.createImageData(W, H);
+  const d = img.data;
+  const TAU = Math.PI * 2;
+  for (let y = 0; y < H; y++) {
+    const v = (y / H) * TAU;
+    // Periodic multi-frequency organic scallop along the track edge
+    const wave =
+      Math.sin(v * 2) * 0.10 +
+      Math.sin(v * 5 + 1.3) * 0.065 +
+      Math.sin(v * 11 + 2.7) * 0.035;
+    const reach = theme === 'desert' ? 0.68 + wave * 1.15 : 0.56 + wave;
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1);
+      const t = Math.max(0, Math.min(1, 1 - u / Math.max(0.18, reach)));
+      const soft = t * t * (3 - 2 * t); // smoothstep falloff
+      const micro = 0.88 + 0.12 * Math.sin(v * 17 + u * 24) * Math.cos(v * 9 - u * 13);
+      const a = Math.max(0, Math.min(1, soft * micro * palette.peakA));
+      const mix = Math.max(0, Math.min(1, u * 1.15 + Math.sin(v * 7 + u * 9) * 0.15));
+      const idx = (y * W + x) * 4;
+      d[idx] = (palette.base[0] * (1 - mix) + palette.alt[0] * mix) | 0;
+      d[idx + 1] = (palette.base[1] * (1 - mix) + palette.alt[1] * mix) | 0;
+      d[idx + 2] = (palette.base[2] * (1 - mix) + palette.alt[2] * mix) | 0;
+      d[idx + 3] = (a * 255) | 0;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Subtle organic debris / pebble / drift specks wrapped vertically
+  const speckCount = theme === 'desert' ? 220 : theme === 'alpine' ? 190 : 260;
+  for (let i = 0; i < speckCount; i++) {
+    const u = Math.pow(rng(), 1.7) * 0.78;
+    const sx = u * (W - 1);
+    const sy = rng() * H;
+    const rx = 2.5 + rng() * (theme === 'desert' ? 9 : 5.5);
+    const ry = 3 + rng() * 14;
+    const sa = (1 - u / 0.85) * (0.22 + rng() * 0.30);
+    if (sa <= 0.02) continue;
+    ctx.fillStyle = `rgba(${palette.speck[0]}, ${palette.speck[1]}, ${palette.speck[2]}, ${sa.toFixed(3)})`;
+    for (const oy of [sy, sy - H, sy + H]) {
+      if (oy < -20 || oy > H + 20) continue;
+      ctx.beginPath();
+      ctx.ellipse(sx, oy, rx, ry, (rng() - 0.5) * 0.6, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  tex.hasAlpha = true;
+  tex.gammaSpace = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+  tex.anisotropicFilteringLevel = maxAniso;
+  tex.update(true);
+  return tex;
+}
+
+/**
+ * Soft organic gravel-to-grass shoulder seam texture (embedded alpha channel)
+ * used on the Coast track to soften the straight line between gravel runoff and turf.
+ */
+export function createShoulderSeamTexture(scene: Scene, maxAniso: number): DynamicTexture {
+  const W = 256;
+  const H = 512;
+  const tex = new DynamicTexture('shoulderSeamTex', { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as unknown as Ctx;
+  ctx.clearRect(0, 0, W, H);
+  const rng = mulberry32(0x5ea11234);
+
+  const img = ctx.createImageData(W, H);
+  const d = img.data;
+  const TAU = Math.PI * 2;
+  for (let y = 0; y < H; y++) {
+    const v = (y / H) * TAU;
+    const centerShift =
+      Math.sin(v * 3 + 0.5) * 0.08 +
+      Math.sin(v * 7 + 2.1) * 0.045;
+    for (let x = 0; x < W; x++) {
+      const u = x / (W - 1);
+      const dist = Math.abs(u - (0.5 + centerShift));
+      const t = Math.max(0, Math.min(1, 1 - dist / 0.42));
+      const soft = t * t * (3 - 2 * t);
+      const a = soft * 0.72;
+      // Warm gravel toward u=0, mossy grass toward u=1
+      const gMix = Math.max(0, Math.min(1, u * 1.15 - 0.07));
+      const idx = (y * W + x) * 4;
+      d[idx] = (118 * (1 - gMix) + 74 * gMix) | 0;
+      d[idx + 1] = (110 * (1 - gMix) + 104 * gMix) | 0;
+      d[idx + 2] = (96 * (1 - gMix) + 60 * gMix) | 0;
+      d[idx + 3] = (a * 255) | 0;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Mottled pebbles and grass tufts along the seam
+  for (let i = 0; i < 240; i++) {
+    const u = 0.16 + rng() * 0.68;
+    const sx = u * W;
+    const sy = rng() * H;
+    const rad = 2.5 + rng() * 7.5;
+    const isGrass = u > 0.48 ? rng() > 0.25 : rng() > 0.7;
+    const col = isGrass ? '78, 114, 58' : '132, 122, 106';
+    const sa = 0.18 + rng() * 0.26;
+    ctx.fillStyle = `rgba(${col}, ${sa.toFixed(3)})`;
+    for (const oy of [sy, sy - H, sy + H]) {
+      if (oy < -16 || oy > H + 16) continue;
+      ctx.beginPath();
+      ctx.arc(sx, oy, rad, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  tex.hasAlpha = true;
+  tex.gammaSpace = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+  tex.anisotropicFilteringLevel = maxAniso;
+  tex.update(true);
   return tex;
 }
 

@@ -27,7 +27,9 @@ export function createVertexColorPBR(
   if (opts.twoSided) m.twoSidedLighting = true;
   if (opts.alpha !== undefined) {
     m.alpha = opts.alpha;
+    m.opacityTexture = null;
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    m.disableDepthWrite = true;
     m.backFaceCulling = false;
     m.needDepthPrePass = false;
   }
@@ -42,6 +44,8 @@ export function createUnlitSignMaterial(scene: Scene, name: string, texture: Dyn
   const m = new PBRMaterial(name, scene);
   m.unlit = true;
   m.albedoTexture = texture;
+  m.opacityTexture = null;
+  m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   m.albedoColor = Color3.White();
   m.roughness = 1.0;
   m.metallic = 0.0;
@@ -57,11 +61,14 @@ export function makeCanvasTexture(
   w: number,
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  hasAlpha = false,
 ): DynamicTexture {
   const tex = new DynamicTexture(name, { width: w, height: h }, scene, true);
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   ctx.clearRect(0, 0, w, h);
   draw(ctx, w, h);
+  tex.hasAlpha = hasAlpha;
+  tex.gammaSpace = true;
   tex.update(true);
   tex.wrapU = Texture.CLAMP_ADDRESSMODE;
   tex.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -79,6 +86,8 @@ export function createSignMaterial(
   const m = new StandardMaterial(name, scene);
   m.diffuseTexture = texture;
   m.emissiveTexture = texture;
+  m.opacityTexture = null;
+  m.transparencyMode = StandardMaterial.MATERIAL_OPAQUE;
   const e = opts.emissive ?? 0.85;
   m.emissiveColor = new Color3(e, e, e);
   m.specularColor = new Color3(0.05, 0.05, 0.05);

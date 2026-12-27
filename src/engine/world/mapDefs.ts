@@ -210,7 +210,7 @@ export const MAPS: Record<MapId, MapDef> = {
       'Mesas de arenito, dunas e um oásis no miolo do traçado. Sweeper de dupla ápice, chicane rápida, S-bends de cânion, hairpin em volta de uma mesa rochosa e a reta final ao pôr do sol. Circuito de ~3,35 km.',
     theme: 'desert',
     circuitPoints: DESERT_CIRCUIT.map((p) => ({ x: p.x, y: 0, z: p.z })),
-    bounds: { minX: -360, maxX: 690, minZ: -540, maxZ: 630 },
+    bounds: { minX: -360, maxX: 690, minZ: -540, maxZ: 645 },
     minimap: {
       minX: -45,
       maxX: 662,
@@ -236,9 +236,9 @@ export const MAPS: Record<MapId, MapDef> = {
       'Um circuito alpino de inverno: picos glaciais cobertos de neve, lago congelado com patinação e chalés de telhado branco sob o alpenglow rosado. Esses de montanha, hairpins e sweepers gelados para ~3,5 km de adrenalina no frio.',
     theme: 'alpine',
     circuitPoints: ALPINE_CIRCUIT.map((p) => ({ x: p.x, y: 0, z: p.z })),
-    bounds: { minX: -360, maxX: 690, minZ: -540, maxZ: 630 },
+    bounds: { minX: -430, maxX: 690, minZ: -540, maxZ: 630 },
     minimap: {
-      minX: -295,
+      minX: -395,
       maxX: 625,
       minZ: -485,
       maxZ: 580,
@@ -247,7 +247,11 @@ export const MAPS: Record<MapId, MapDef> = {
     hasBridge: false,
     water: { kind: 'lake', x: 195, z: 215, width: 130, depth: 80 },
     startBannerSubtitle: 'LARGADA · CIRCUITO 3.5 KM',
-    sectors: [],
+    sectors: [
+      { progress: 0.34, title: 'SETOR 1 · DESCIDA GLACIAL', subtitle: 'RETA LESTE · LAGO CONGELADO', color: '#1e3a8a' },
+      { progress: 0.68, title: 'SETOR 2 · ESSES DO SUL', subtitle: 'VALE NEVADO · CURVAS RÁPIDAS', color: '#0f4c5c' },
+      { progress: 0.90, title: 'SETOR 3 · RETA DA ESTÂNCIA', subtitle: 'CHEGADA · PICO GLACIAL', color: '#1e40af' },
+    ],
     ui: { accent: '#4a86b8', accentSoft: '#bfe0f5', sky: '#f2b6c4', chip: 'ALPINO' },
   },
 };

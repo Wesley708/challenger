@@ -466,7 +466,8 @@ export class ExhaustFlamesSystem {
     this.groundGlowMat.disableDepthWrite = true;
     this.groundGlowMat.backFaceCulling = false;
     this.groundGlowMat.fogEnabled = false;
-    this.groundGlowMat.zOffset = -5;
+    this.groundGlowMat.zOffset = 0;
+    this.groundGlowMat.zOffsetUnits = -7;
     this.groundGlowMat.setFloat('uIntensity', 0);
     this.groundGlowMat.setFloat('uTime', 0);
     this.groundGlowMat.setFloat('uSpreadX', 0.34);

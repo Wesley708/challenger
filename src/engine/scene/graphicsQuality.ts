@@ -13,6 +13,13 @@ export interface GraphicsQualityPreset {
   shadows: boolean;
   shadowRefreshRate: number;
   shadowMapSize: number;
+  shadowHalfSpan: number;
+  shadowFilterQuality: 'low' | 'medium' | 'high';
+  shadowZoneScale: number;
+  /** Number of CSM cascades (0 = simple single ShadowGenerator). */
+  shadowCascades: number;
+  /** Max shadow reach in meters when CSM is active (0 when unused). */
+  shadowMaxDist: number;
   glow: boolean;
   glowIntensity: number;
   fxaa: boolean;
@@ -30,6 +37,12 @@ export interface GraphicsQualityPreset {
   exposure: number;
   contrast: number;
   saturation: number;
+  /** Maximum anisotropic filtering level for track, decal, and foliage textures. */
+  maxAnisotropy: number;
+  /** Toggles decorative alpha-blended transition/atmosphere overlays to save overdraw. */
+  alphaLayers: boolean;
+  /** Alpha cutout threshold for foliage cards (higher cuts fringes faster on low-end GPUs). */
+  palmAlphaCutOff: number;
 }
 
 export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQualityPreset> = {
@@ -43,6 +56,11 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     shadows: false,
     shadowRefreshRate: 4,
     shadowMapSize: 512,
+    shadowHalfSpan: 18,
+    shadowFilterQuality: 'low',
+    shadowZoneScale: 0.6,
+    shadowCascades: 0,
+    shadowMaxDist: 0,
     glow: false,
     glowIntensity: 0.24,
     fxaa: true,
@@ -59,6 +77,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     exposure: 1.00,
     contrast: 1.02,
     saturation: 0,
+    maxAnisotropy: 2,
+    alphaLayers: false,
+    palmAlphaCutOff: 0.45,
   },
   balanced: {
     id: 'balanced',
@@ -70,6 +91,11 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     shadows: true,
     shadowRefreshRate: 2,
     shadowMapSize: 1024,
+    shadowHalfSpan: 22,
+    shadowFilterQuality: 'low',
+    shadowZoneScale: 0.85,
+    shadowCascades: 0,
+    shadowMaxDist: 0,
     glow: true,
     glowIntensity: 0.28,
     fxaa: true,
@@ -86,6 +112,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     exposure: 1.02,
     contrast: 1.03,
     saturation: 2,
+    maxAnisotropy: 4,
+    alphaLayers: true,
+    palmAlphaCutOff: 0.40,
   },
   high: {
     id: 'high',
@@ -97,6 +126,11 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     shadows: true,
     shadowRefreshRate: 1,
     shadowMapSize: 1536,
+    shadowHalfSpan: 28,
+    shadowFilterQuality: 'medium',
+    shadowZoneScale: 1.0,
+    shadowCascades: 2,
+    shadowMaxDist: 105,
     glow: true,
     glowIntensity: 0.30,
     fxaa: true,
@@ -113,6 +147,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     exposure: 1.03,
     contrast: 1.04,
     saturation: 4,
+    maxAnisotropy: 8,
+    alphaLayers: true,
+    palmAlphaCutOff: 0.36,
   },
   ultra: {
     id: 'ultra',
@@ -124,6 +161,11 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     shadows: true,
     shadowRefreshRate: 1,
     shadowMapSize: 2048,
+    shadowHalfSpan: 34,
+    shadowFilterQuality: 'high',
+    shadowZoneScale: 1.25,
+    shadowCascades: 3,
+    shadowMaxDist: 165,
     glow: true,
     glowIntensity: 0.32,
     fxaa: true,
@@ -140,6 +182,9 @@ export const GRAPHICS_QUALITY_PRESETS: Record<ResolvedGraphicsQuality, GraphicsQ
     exposure: 1.04,
     contrast: 1.05,
     saturation: 5,
+    maxAnisotropy: 16,
+    alphaLayers: true,
+    palmAlphaCutOff: 0.34,
   },
 };
 

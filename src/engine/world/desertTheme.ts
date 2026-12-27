@@ -10,9 +10,7 @@
 import {
   Color3,
   DynamicTexture,
-  Matrix,
   Mesh,
-  MeshBuilder,
   PBRMaterial,
   Scene,
   Texture,
@@ -482,72 +480,255 @@ export function buildHairpinMesa(
 // ————————————————————————————————————————————————————————————————————————————
 // (c) Desert flora — procedural low-poly saguaros & agaves (thin-instanced)
 // ————————————————————————————————————————————————————————————————————————————
-function finalizeProceduralMesh(mesh: Mesh, parent: TransformNode, material: PBRMaterial): Mesh {
-  mesh.parent = parent;
-  mesh.material = material;
-  mesh.isPickable = false;
-  mesh.receiveShadows = false;
-  mesh.disableEdgesRendering();
-  mesh.convertToFlatShadedMesh();
-  return mesh;
+type SaguaroRGB = [number, number, number];
+
+function saguaroLin(hex: string): SaguaroRGB {
+  const c = Color3.FromHexString(hex).toLinearSpace();
+  return [c.r, c.g, c.b];
+}
+
+function mixSaguaroRGB(a: SaguaroRGB, b: SaguaroRGB, t: number): SaguaroRGB {
+  const k = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
 function buildSaguaroMesh(
   scene: Scene,
   parent: TransformNode,
   name: string,
-  arms: Array<{ side: 1 | -1; y: number; reach: number; rise: number }>,
+  arms: Array<{ side: 1 | -1; y: number; reach: number; rise: number; yawOffset?: number }>,
   material: PBRMaterial,
+  hasBlossom = false,
 ): Mesh {
-  const parts: Mesh[] = [];
-  const trunkH = 4.4;
-  const trunk = MeshBuilder.CreateCylinder(
-    `${name}_trunk`,
-    { diameterTop: 0.62, diameterBottom: 0.82, height: trunkH, tessellation: 6 },
-    scene,
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const colValley = saguaroLin('#2e5429');
+  const colBase = saguaroLin('#3c6233');
+  const colRidge = saguaroLin('#588a45');
+  const colCrown = saguaroLin('#79ab5a');
+  const colFlowerCenter = saguaroLin('#e5a336');
+  const colFlowerPetal = saguaroLin('#f5e4b0');
+  const colFlowerTip = saguaroLin('#e68755');
+
+  const pushTri = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    col: SaguaroRGB,
+    hint: [number, number, number],
+  ) => {
+    const ux = c[0] - a[0], uy = c[1] - a[1], uz = c[2] - a[2];
+    const vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-8) return;
+    nx /= len; ny /= len; nz /= len;
+    let b2 = b;
+    let c2 = c;
+    if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) {
+      b2 = c;
+      c2 = b;
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    const i0 = positions.length / 3;
+    positions.push(a[0], a[1], a[2], b2[0], b2[1], b2[2], c2[0], c2[1], c2[2]);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    colors.push(col[0], col[1], col[2], 1, col[0], col[1], col[2], 1, col[0], col[1], col[2], 1);
+    indices.push(i0, i0 + 1, i0 + 2);
+  };
+
+  interface FlutedNode {
+    u: number;
+    y: number;
+    r: number;
+    flute: number;
+    tone: number; // 0 = base/groove shade, 1 = sunlit crown
+  }
+
+  const addFlutedLimb = (
+    nodes: FlutedNode[],
+    apex: { u: number; y: number; tone: number },
+    yaw: number,
+    ribs: number,
+    phase: number,
+    closeBase = false,
+  ) => {
+    const sides = ribs * 2;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const rings: Array<Array<[number, number, number]>> = [];
+    const centers: Array<[number, number, number]> = [];
+
+    for (let k = 0; k < nodes.length; k++) {
+      const prev = nodes[Math.max(0, k - 1)];
+      const cur = nodes[k];
+      const next = nodes[Math.min(nodes.length - 1, k + 1)];
+      let tu = next.u - prev.u;
+      let ty = next.y - prev.y;
+      const tl = Math.hypot(tu, ty) || 1;
+      tu /= tl;
+      ty /= tl;
+      const nu = -ty;
+      const ny = tu;
+
+      const ring: Array<[number, number, number]> = [];
+      for (let i = 0; i < sides; i++) {
+        const ang = (i / sides) * Math.PI * 2 + phase;
+        const isRidge = i % 2 === 0;
+        const radScale = isRidge ? 1 + cur.flute : 1 - cur.flute * 0.88;
+        const rad = cur.r * radScale;
+        const dIn = Math.cos(ang) * rad;
+        const dPerp = Math.sin(ang) * rad;
+        const uLoc = cur.u + nu * dIn;
+        const yLoc = cur.y + ny * dIn;
+        ring.push([uLoc * cosY - dPerp * sinY, yLoc, uLoc * sinY + dPerp * cosY]);
+      }
+      rings.push(ring);
+      centers.push([cur.u * cosY, cur.y, cur.u * sinY]);
+    }
+
+    for (let k = 0; k < rings.length - 1; k++) {
+      const r0 = rings[k];
+      const r1 = rings[k + 1];
+      const c0 = centers[k];
+      const c1 = centers[k + 1];
+      const tone = (nodes[k].tone + nodes[k + 1].tone) * 0.5;
+      const midRidge = mixSaguaroRGB(colBase, colCrown, tone);
+      const midBody = mixSaguaroRGB(colValley, colRidge, 0.35 + tone * 0.55);
+      const midValley = mixSaguaroRGB(colValley, colBase, tone * 0.6);
+
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        const isOuterRidgeFace = i % 2 === 0;
+        const colA = isOuterRidgeFace ? midRidge : midValley;
+        const colB = isOuterRidgeFace ? midBody : mixSaguaroRGB(colValley, colRidge, 0.25 + tone * 0.45);
+        const mx = (r0[i][0] + r0[j][0] + r1[j][0] + r1[i][0]) * 0.25;
+        const my = (r0[i][1] + r0[j][1] + r1[j][1] + r1[i][1]) * 0.25;
+        const mz = (r0[i][2] + r0[j][2] + r1[j][2] + r1[i][2]) * 0.25;
+        const hint: [number, number, number] = [
+          mx - (c0[0] + c1[0]) * 0.5,
+          my - (c0[1] + c1[1]) * 0.5,
+          mz - (c0[2] + c1[2]) * 0.5,
+        ];
+        pushTri(r0[i], r0[j], r1[j], colA, hint);
+        pushTri(r0[i], r1[j], r1[i], colB, hint);
+      }
+    }
+
+    if (closeBase) {
+      const botRing = rings[0];
+      const botCenter = centers[0];
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        pushTri(botRing[i], botRing[j], botCenter, colValley, [0, -1, 0]);
+      }
+    }
+
+    // Smooth dome apex cap
+    const topRing = rings[rings.length - 1];
+    const topCenter = centers[centers.length - 1];
+    const apexPos: [number, number, number] = [apex.u * cosY, apex.y, apex.u * sinY];
+    const topTone = (nodes[nodes.length - 1].tone + apex.tone) * 0.5;
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const col = i % 2 === 0 ? mixSaguaroRGB(colRidge, colCrown, topTone) : mixSaguaroRGB(colBase, colCrown, topTone * 0.75);
+      const hx = (topRing[i][0] + topRing[j][0]) * 0.5 - topCenter[0];
+      const hz = (topRing[i][2] + topRing[j][2]) * 0.5 - topCenter[2];
+      pushTri(topRing[i], topRing[j], apexPos, col, [hx, 0.35, hz]);
+    }
+  };
+
+  const addCrownBlossom = (bx: number, by: number, bz: number) => {
+    const petals = 5;
+    const baseY = by - 0.02;
+    const cupTopY = by + 0.08;
+    const rCenter = 0.055;
+    const rOuter = 0.145;
+    const apex: [number, number, number] = [bx, by + 0.06, bz];
+    for (let i = 0; i < petals; i++) {
+      const a0 = (i / petals) * Math.PI * 2;
+      const a1 = ((i + 1) / petals) * Math.PI * 2;
+      const am = (a0 + a1) * 0.5;
+      const p0: [number, number, number] = [bx + Math.cos(a0) * rCenter, baseY, bz + Math.sin(a0) * rCenter];
+      const p1: [number, number, number] = [bx + Math.cos(a1) * rCenter, baseY, bz + Math.sin(a1) * rCenter];
+      const tip: [number, number, number] = [bx + Math.cos(am) * rOuter, cupTopY, bz + Math.sin(am) * rOuter];
+      const petalHint: [number, number, number] = [Math.cos(am), 0.7, Math.sin(am)];
+      pushTri(p0, p1, tip, colFlowerPetal, petalHint);
+      pushTri(p0, tip, apex, colFlowerTip, [Math.cos(am), 0.9, Math.sin(am)]);
+      pushTri(p0, p1, apex, colFlowerCenter, [0, 1, 0]);
+    }
+  };
+
+  // Main trunk (8 ribs = 16-sided fluted ring, tapering smoothly to a rounded crown)
+  addFlutedLimb(
+    [
+      { u: 0, y: -0.18, r: 0.34, flute: 0.07, tone: 0.05 },
+      { u: 0, y: 0.75, r: 0.40, flute: 0.09, tone: 0.25 },
+      { u: 0, y: 1.95, r: 0.41, flute: 0.10, tone: 0.48 },
+      { u: 0, y: 3.15, r: 0.38, flute: 0.10, tone: 0.68 },
+      { u: 0, y: 4.10, r: 0.34, flute: 0.09, tone: 0.84 },
+      { u: 0, y: 4.35, r: 0.30, flute: 0.07, tone: 0.92 },
+      { u: 0, y: 4.49, r: 0.22, flute: 0.05, tone: 0.97 },
+      { u: 0, y: 4.58, r: 0.11, flute: 0.02, tone: 1.0 },
+    ],
+    { u: 0, y: 4.63, tone: 1.0 },
+    0,
+    8,
+    0.18,
+    true,
   );
-  trunk.position.y = trunkH / 2;
-  parts.push(trunk);
-  const crown = MeshBuilder.CreateCylinder(
-    `${name}_crown`,
-    { diameterTop: 0.2, diameterBottom: 0.62, height: 0.42, tessellation: 6 },
-    scene,
-  );
-  crown.position.y = trunkH + 0.2;
-  parts.push(crown);
+  if (hasBlossom) {
+    addCrownBlossom(0, 4.63, 0);
+  }
+
+  // Smooth continuous J-curved fluted arms
   for (let a = 0; a < arms.length; a++) {
     const arm = arms[a];
-    const elbow = MeshBuilder.CreateCylinder(
-      `${name}_elbow_${a}`,
-      { diameterTop: 0.4, diameterBottom: 0.44, height: arm.reach + 0.28, tessellation: 6 },
-      scene,
+    const yaw = (arm.side > 0 ? 0 : Math.PI) + (arm.yawOffset ?? (a === 0 ? 0.16 : -0.22));
+    const reachTotal = 0.38 + arm.reach * 1.12;
+    const armR = 0.215;
+    const riseTop = Math.max(arm.y + 0.55, arm.y + arm.rise);
+    const midRiseY = arm.y + 0.32 + (riseTop - (arm.y + 0.32)) * 0.55;
+    addFlutedLimb(
+      [
+        { u: 0.0, y: arm.y - 0.02, r: armR * 0.84, flute: 0.06, tone: 0.28 },
+        { u: reachTotal * 0.34, y: arm.y - 0.10, r: armR * 0.94, flute: 0.08, tone: 0.38 },
+        { u: reachTotal * 0.66, y: arm.y - 0.06, r: armR * 1.02, flute: 0.09, tone: 0.50 },
+        { u: reachTotal * 0.89, y: arm.y + 0.09, r: armR * 1.03, flute: 0.09, tone: 0.62 },
+        { u: reachTotal, y: arm.y + 0.32, r: armR * 0.99, flute: 0.09, tone: 0.72 },
+        { u: reachTotal, y: midRiseY, r: armR * 0.94, flute: 0.09, tone: 0.82 },
+        { u: reachTotal, y: riseTop, r: armR * 0.86, flute: 0.08, tone: 0.91 },
+        { u: reachTotal, y: riseTop + 0.11, r: armR * 0.63, flute: 0.05, tone: 0.96 },
+        { u: reachTotal, y: riseTop + 0.19, r: armR * 0.32, flute: 0.02, tone: 1.0 },
+      ],
+      { u: reachTotal, y: riseTop + 0.24, tone: 1.0 },
+      yaw,
+      7,
+      0.12 + a * 0.31,
+      false,
     );
-    elbow.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
-    elbow.position.set(arm.side * (0.3 + arm.reach / 2 + 0.14), arm.y, 0);
-    parts.push(elbow);
-    const riser = MeshBuilder.CreateCylinder(
-      `${name}_riser_${a}`,
-      { diameterTop: 0.4, diameterBottom: 0.42, height: arm.rise, tessellation: 6 },
-      scene,
-    );
-    riser.position.set(arm.side * (0.3 + arm.reach + 0.28), arm.y + arm.rise / 2, 0);
-    parts.push(riser);
-    const tip = MeshBuilder.CreateCylinder(
-      `${name}_tip_${a}`,
-      { diameterTop: 0.12, diameterBottom: 0.4, height: 0.3, tessellation: 6 },
-      scene,
-    );
-    tip.position.set(arm.side * (0.3 + arm.reach + 0.28), arm.y + arm.rise + 0.15, 0);
-    parts.push(tip);
   }
-  for (const p of parts) {
-    p.computeWorldMatrix(true);
-    p.bakeTransformIntoVertices(p.computeWorldMatrix(true));
-  }
-  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
-  const mesh = merged ?? parts[0];
-  mesh.name = name;
-  return finalizeProceduralMesh(mesh, parent, material);
+
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.normals = normals;
+  vd.colors = colors;
+  vd.indices = indices;
+  vd.applyToMesh(mesh, false);
+  mesh.parent = parent;
+  mesh.material = material;
+  mesh.isPickable = false;
+  mesh.receiveShadows = false;
+  mesh.disableEdgesRendering();
+  return mesh;
 }
 
 function buildAgaveMesh(scene: Scene, parent: TransformNode, material: PBRMaterial): Mesh {
@@ -667,23 +848,23 @@ const floraPatchNoise = (x: number, z: number): number => {
 export function buildDesertFlora(ctx: DesertFloraContext): void {
   const { scene, worldRoot, isMobile, terrainSurfaceHeightAt, distToRoadFast, isRestrictedPropZone, addCylCol, oasis, waterLevel } = ctx;
   const saguaroMat = new PBRMaterial('desertSaguaroMat', scene);
-  saguaroMat.albedoColor = Color3.FromHexString('#4e7542').toLinearSpace();
-  saguaroMat.roughness = 0.94;
+  saguaroMat.albedoColor = Color3.White();
+  saguaroMat.roughness = 0.9;
   saguaroMat.metallic = 0.0;
-  saguaroMat.environmentIntensity = 0.32;
-  saguaroMat.specularIntensity = 0.12;
+  saguaroMat.environmentIntensity = 0.34;
+  saguaroMat.specularIntensity = 0.14;
   saguaroMat.maxSimultaneousLights = 4;
 
-  const saguaroDefs: Array<Array<{ side: 1 | -1; y: number; reach: number; rise: number }>> = [
-    [{ side: -1, y: 2.05, reach: 0.62, rise: 1.25 }],
-    [{ side: 1, y: 2.45, reach: 0.56, rise: 1.05 }],
+  const saguaroDefs: Array<Array<{ side: 1 | -1; y: number; reach: number; rise: number; yawOffset?: number }>> = [
+    [{ side: -1, y: 2.05, reach: 0.62, rise: 1.25, yawOffset: 0.14 }],
+    [{ side: 1, y: 2.45, reach: 0.56, rise: 1.05, yawOffset: -0.18 }],
     [
-      { side: -1, y: 1.95, reach: 0.6, rise: 1.15 },
-      { side: 1, y: 2.65, reach: 0.54, rise: 0.95 },
+      { side: -1, y: 1.95, reach: 0.6, rise: 1.15, yawOffset: 0.24 },
+      { side: 1, y: 2.65, reach: 0.54, rise: 0.95, yawOffset: -0.28 },
     ],
   ];
   const saguaroMeshes = saguaroDefs.map((arms, i) =>
-    buildSaguaroMesh(scene, worldRoot, `desertSaguaro_${'abc'[i]}`, arms, saguaroMat),
+    buildSaguaroMesh(scene, worldRoot, `desertSaguaro_${'abc'[i]}`, arms, saguaroMat, i > 0),
   );
   const saguaroInst: Array<Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>> = [[], [], []];
 

@@ -1170,14 +1170,17 @@ function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMaterial }
   cloudMat.disableDepthWrite = true;
 
   const cloudParts: Mesh[] = [];
-  // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
+  // Stationary high-altitude volumetric low-poly clouds placed well outside the track perimeter
   const cloudConfigs = [
-    { az: 0.56, dist: 255, y: 42, puffs: 4, spread: 25, scale: 1.06 },
-    { az: 1.24, dist: 270, y: 48, puffs: 4, spread: 28, scale: 1.12 },
-    { az: 2.06, dist: 262, y: 38, puffs: 3, spread: 22, scale: 0.98 },
-    { az: 3.16, dist: 278, y: 54, puffs: 4, spread: 29, scale: 1.14 },
-    { az: 4.24, dist: 258, y: 40, puffs: 3, spread: 21, scale: 0.96 },
-    { az: 5.36, dist: 266, y: 50, puffs: 4, spread: 26, scale: 1.08 },
+    { az: 0.56, dist: 1220, y: 315, puffs: 4, spread: 118, scale: 4.3 },
+    { az: 1.24, dist: 1310, y: 345, puffs: 4, spread: 132, scale: 4.7 },
+    { az: 2.06, dist: 1260, y: 310, puffs: 3, spread: 108, scale: 4.1 },
+    { az: 3.16, dist: 1360, y: 370, puffs: 4, spread: 140, scale: 4.9 },
+    { az: 4.24, dist: 1240, y: 325, puffs: 3, spread: 105, scale: 4.0 },
+    { az: 5.36, dist: 1290, y: 355, puffs: 4, spread: 128, scale: 4.5 },
+    { az: 0.92, dist: 1460, y: 475, puffs: 5, spread: 185, scale: 5.4 },
+    { az: 2.72, dist: 1580, y: 545, puffs: 5, spread: 215, scale: 6.0 },
+    { az: 4.62, dist: 1500, y: 495, puffs: 4, spread: 175, scale: 5.2 },
   ];
 
   for (let i = 0; i < cloudConfigs.length; i++) {
@@ -1218,8 +1221,8 @@ function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMaterial }
     mergedClouds.disableEdgesRendering();
     cloudMat.wireframe = false;
     mergedClouds.material = cloudMat;
-    mergedClouds.parent = null; // CRÍTICO: parent DEVE ser null para infiniteDistance funcionar!
-    mergedClouds.infiniteDistance = true;
+    mergedClouds.parent = null;
+    mergedClouds.infiniteDistance = false;
     mergedClouds.alwaysSelectAsActiveMesh = true;
     mergedClouds.applyFog = false;
     mergedClouds.isPickable = false;

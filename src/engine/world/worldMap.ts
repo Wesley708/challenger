@@ -112,6 +112,8 @@ import {
   createPbrWoodPlanksTexture,
   createPineBarkTextures,
   createPlazaTexture,
+  createRoadEdgeBlendTexture,
+  createShoulderSeamTexture,
   createSignTexture,
   createSkidMarkTexture,
   drawStartBannerPanel,
@@ -172,6 +174,8 @@ export interface WorldBuildResult {
   destructibleWorld: DestructibleWorldManager;
   startGantryLights: StartGantryLightsController;
   updateProximityCulling: (playerX: number, playerZ: number) => void;
+  setShadowZoneScale: (scale: number) => void;
+  setShadowGenerator: (next: ShadowGenerator | null) => void;
   /**
    * Optional per-frame hook for desert dynamic scenery (METADE B / desertScenery.ts).
    * Called from studioScene's update loop when present.
@@ -201,6 +205,7 @@ export function buildDrivingWorld(
   const worldRoot = new TransformNode('DrivingWorld', scene);
   const colliderRoot = new TransformNode('StaticColliders', scene);
   const destructibleWorld = new DestructibleWorldManager(scene, worldRoot);
+  let activeShadowGen: ShadowGenerator | null = shadowGenerator;
   const shadowCasters: Mesh[] = [];
   let shadowPlayerX = 0;
   let shadowPlayerZ = 0;
@@ -229,7 +234,7 @@ export function buildDrivingWorld(
         if (alreadyAddedToInitialList) {
           shadowCasters.push(valid[i]);
         } else {
-          shadowGenerator?.addShadowCaster(valid[i], false);
+          activeShadowGen?.addShadowCaster(valid[i], false);
         }
       }
     }
@@ -1131,7 +1136,8 @@ export function buildDrivingWorld(
   plazaMat.specularIntensity = 0.25;
   plazaMat.environmentIntensity = 0.62;
   plazaMat.maxSimultaneousLights = 4;
-  plazaMat.zOffset = -1;
+  plazaMat.zOffset = 0;
+  plazaMat.zOffsetUnits = -1;
   plaza.material = plazaMat;
   plaza.receiveShadows = true;
 
@@ -1183,11 +1189,19 @@ export function buildDrivingWorld(
   const vergePositions: number[] = [];
   const vergeUvs: number[] = [];
   const vergeIndices: number[] = [];
+  const edgeBlendPositions: number[] = [];
+  const edgeBlendUvs: number[] = [];
+  const edgeBlendIndices: number[] = [];
+  const seamPositions: number[] = [];
+  const seamUvs: number[] = [];
+  const seamIndices: number[] = [];
 
   const halfW = ROAD_WIDTH * 0.5;
   const curbW = 1.08;
   const gravelW = 2.2;
   const vergeW = 3.4;
+  const edgeBlendW = isDesert ? 1.45 : isAlpine ? 1.35 : 1.15;
+  const seamHalfW = 0.95;
   let accumDist = 0;
 
   for (let i = 0; i <= segments; i++) {
@@ -1290,6 +1304,49 @@ export function buildDrivingWorld(
       (vrx - (165 - terrainW * 0.5)) / terrainW, (vrz - (45 - terrainD * 0.5)) / terrainD,
     );
 
+    // Organic asphalt-edge transition ribbons (dust/sand/slush creeping inward onto tarmac)
+    const eblxIn = curr.x - rxDir * (halfW - edgeBlendW);
+    const eblzIn = curr.z - rzDir * (halfW - edgeBlendW);
+    const ebrxIn = curr.x + rxDir * (halfW - edgeBlendW);
+    const ebrzIn = curr.z + rzDir * (halfW - edgeBlendW);
+    const edgeV = (accumDist / 16.0);
+    edgeBlendPositions.push(
+      lx, ly + 0.0025, lz,
+      eblxIn, groundHeightAt(eblxIn, eblzIn) + 0.0375, eblzIn,
+      rx, ry + 0.0025, rz,
+      ebrxIn, groundHeightAt(ebrxIn, ebrzIn) + 0.0375, ebrzIn,
+    );
+    edgeBlendUvs.push(
+      0, edgeV,
+      1, edgeV,
+      0, edgeV,
+      1, edgeV,
+    );
+
+    if (isCoast) {
+      const sBase = halfW + curbW + gravelW;
+      const slOutX = curr.x - rxDir * (sBase + seamHalfW);
+      const slOutZ = curr.z - rzDir * (sBase + seamHalfW);
+      const slInX = curr.x - rxDir * (sBase - seamHalfW);
+      const slInZ = curr.z - rzDir * (sBase - seamHalfW);
+      const srOutX = curr.x + rxDir * (sBase + seamHalfW);
+      const srOutZ = curr.z + rzDir * (sBase + seamHalfW);
+      const srInX = curr.x + rxDir * (sBase - seamHalfW);
+      const srInZ = curr.z + rzDir * (sBase - seamHalfW);
+      seamPositions.push(
+        slInX, groundHeightAt(slInX, slInZ) + 0.0115, slInZ,
+        slOutX, groundHeightAt(slOutX, slOutZ) + 0.0115, slOutZ,
+        srInX, groundHeightAt(srInX, srInZ) + 0.0115, srInZ,
+        srOutX, groundHeightAt(srOutX, srOutZ) + 0.0115, srOutZ,
+      );
+      seamUvs.push(
+        0, edgeV,
+        1, edgeV,
+        0, edgeV,
+        1, edgeV,
+      );
+    }
+
     if (i < segments) {
       // Road Indices
       const b = i * 2;
@@ -1300,6 +1357,20 @@ export function buildDrivingWorld(
       const nextPt = pts[(i + 1) % segments];
       const onBridgeSeg = isBridgeCorridor(curr.x, curr.z) || isBridgeCorridor(nextPt.x, nextPt.z);
       if (!onBridgeSeg) {
+        // Road-edge transition decals (kept off bridge deck to avoid clipping slabs)
+        const eb = i * 4;
+        edgeBlendIndices.push(
+          eb, eb + 1, eb + 4, eb + 1, eb + 5, eb + 4,
+          eb + 2, eb + 6, eb + 3, eb + 3, eb + 6, eb + 7,
+        );
+
+        if (isCoast) {
+          seamIndices.push(
+            eb, eb + 1, eb + 4, eb + 1, eb + 5, eb + 4,
+            eb + 2, eb + 6, eb + 3, eb + 3, eb + 6, eb + 7,
+          );
+        }
+
         // Gravel Indices (both left and right strips wound clockwise from above for +Y normals)
         const gb = i * 4;
         gravelIndices.push(
@@ -1347,16 +1418,57 @@ export function buildDrivingWorld(
   roadMat.clearCoat.isEnabled = false;
   roadMat.maxSimultaneousLights = 4;
   roadMat.backFaceCulling = false;
-  roadMat.zOffset = -2;
+  roadMat.zOffset = 0;
+  roadMat.zOffsetUnits = -2;
   roadMesh.material = roadMat;
   roadMesh.receiveShadows = true;
+
+  // 5a-0. Organic alpha-masked road-edge transition decals (between asphalt zOffsetUnits=-2 and markings zOffsetUnits=-4)
+  if (edgeBlendIndices.length > 0) {
+    const edgeBlendMesh = new Mesh('roadEdgeBlendRibbon', scene);
+    edgeBlendMesh.parent = worldRoot;
+    const ebNormals: number[] = [];
+    VertexData.ComputeNormals(edgeBlendPositions, edgeBlendIndices, ebNormals, { useRightHandedSystem: false });
+    const ebVd = new VertexData();
+    ebVd.positions = edgeBlendPositions;
+    ebVd.normals = ebNormals;
+    ebVd.uvs = edgeBlendUvs;
+    ebVd.indices = edgeBlendIndices;
+    ebVd.applyToMesh(edgeBlendMesh, false);
+    edgeBlendMesh.disableEdgesRendering();
+    edgeBlendMesh.isPickable = false;
+
+    const edgeBlendMat = new PBRMaterial('roadEdgeBlendMat', scene);
+    edgeBlendMat.albedoColor = Color3.White();
+    edgeBlendMat.albedoTexture = createRoadEdgeBlendTexture(
+      scene,
+      maxAniso,
+      isDesert ? 'desert' : isAlpine ? 'alpine' : 'coast',
+    );
+    edgeBlendMat.opacityTexture = null;
+    edgeBlendMat.useAlphaFromAlbedoTexture = true;
+    edgeBlendMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    edgeBlendMat.disableDepthWrite = true;
+    edgeBlendMat.needDepthPrePass = false;
+    edgeBlendMat.roughness = 0.96;
+    edgeBlendMat.metallic = 0.0;
+    edgeBlendMat.specularIntensity = 0.08;
+    edgeBlendMat.environmentIntensity = 0.35;
+    edgeBlendMat.enableSpecularAntiAliasing = true;
+    edgeBlendMat.backFaceCulling = true;
+    edgeBlendMat.maxSimultaneousLights = 4;
+    edgeBlendMat.zOffset = 0;
+    edgeBlendMat.zOffsetUnits = -3;
+    edgeBlendMesh.material = edgeBlendMat;
+    edgeBlendMesh.receiveShadows = true;
+  }
 
   // 5a. Crisp 3D road-marking geometry (solid edge lines + dashed center line)
   // Rendered as solid PBR ribbons instead of baked into mipmapped asphalt pixels so
   // the white stripes stay razor-sharp at every viewing distance and grazing angle.
   const linePositions: number[] = [];
   const lineIndices: number[] = [];
-  const lineYOffset = 0.0045; // sits strictly flush above roadRibbon with zOffset=-2.5
+  const lineYOffset = 0.0045; // sits strictly flush above roadRibbon with zOffsetUnits=-4
 
   const sampleRoadEdgeAt = (segIdx: number) => {
     const b = segIdx * 3 * 2;
@@ -1469,7 +1581,8 @@ export function buildDrivingWorld(
   roadLinesMat.clearCoat.isEnabled = false;
   roadLinesMat.maxSimultaneousLights = 4;
   roadLinesMat.backFaceCulling = false;
-  roadLinesMat.zOffset = -2.5;
+  roadLinesMat.zOffset = 0;
+  roadLinesMat.zOffsetUnits = -4;
   roadLinesMesh.material = roadLinesMat;
   roadLinesMesh.receiveShadows = true;
 
@@ -1640,10 +1753,14 @@ export function buildDrivingWorld(
     skidMat.metallic = 0.0;
     skidMat.environmentIntensity = 0.4;
     skidMat.specularIntensity = 0.16;
+    skidMat.opacityTexture = null;
+    skidMat.useAlphaFromAlbedoTexture = true;
     skidMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    skidMat.needDepthPrePass = false;
     skidMat.disableDepthWrite = true;
     skidMat.backFaceCulling = false;
-    skidMat.zOffset = -3;
+    skidMat.zOffset = 0;
+    skidMat.zOffsetUnits = -5;
     skidMesh.material = skidMat;
     skidMesh.receiveShadows = true;
     skidMesh.isPickable = false;
@@ -1878,7 +1995,8 @@ export function buildDrivingWorld(
   gravelMat.metallic = 0.0;
   gravelMat.environmentIntensity = 0.42;
   gravelMat.backFaceCulling = true;
-  gravelMat.zOffset = -1;
+  gravelMat.zOffset = 0;
+  gravelMat.zOffsetUnits = -1;
   gravelMat.maxSimultaneousLights = 4;
   gravelMesh.material = gravelMat;
   gravelMesh.receiveShadows = true;
@@ -1907,10 +2025,47 @@ export function buildDrivingWorld(
   vergeMat.metallic = 0.0;
   vergeMat.environmentIntensity = 0.4;
   vergeMat.backFaceCulling = true;
-  vergeMat.zOffset = -1;
+  vergeMat.zOffset = 0;
+  vergeMat.zOffsetUnits = -1;
   vergeMat.maxSimultaneousLights = 4;
   vergeMesh.material = vergeMat;
   vergeMesh.receiveShadows = true;
+
+  // Soft alpha-masked gravel-to-grass seam decal (Coast only; zOffsetUnits=-2 sits cleanly above runoff/verge)
+  if (isCoast && seamIndices.length > 0) {
+    const seamMesh = new Mesh('shoulderSeamRibbon', scene);
+    seamMesh.parent = worldRoot;
+    const seamNormals: number[] = [];
+    VertexData.ComputeNormals(seamPositions, seamIndices, seamNormals, { useRightHandedSystem: false });
+    const seamVd = new VertexData();
+    seamVd.positions = seamPositions;
+    seamVd.normals = seamNormals;
+    seamVd.uvs = seamUvs;
+    seamVd.indices = seamIndices;
+    seamVd.applyToMesh(seamMesh, false);
+    seamMesh.disableEdgesRendering();
+    seamMesh.isPickable = false;
+
+    const seamMat = new PBRMaterial('shoulderSeamMat', scene);
+    seamMat.albedoColor = Color3.White();
+    seamMat.albedoTexture = createShoulderSeamTexture(scene, maxAniso);
+    seamMat.opacityTexture = null;
+    seamMat.useAlphaFromAlbedoTexture = true;
+    seamMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+    seamMat.disableDepthWrite = true;
+    seamMat.needDepthPrePass = false;
+    seamMat.roughness = 0.96;
+    seamMat.metallic = 0.0;
+    seamMat.specularIntensity = 0.06;
+    seamMat.environmentIntensity = 0.32;
+    seamMat.enableSpecularAntiAliasing = true;
+    seamMat.backFaceCulling = true;
+    seamMat.maxSimultaneousLights = 4;
+    seamMat.zOffset = 0;
+    seamMat.zOffsetUnits = -2;
+    seamMesh.material = seamMat;
+    seamMesh.receiveShadows = true;
+  }
 
   // Shared high-detail architectural materials
   const sharedMetalAlbedo = createPbrBrushedMetalTexture(scene, maxAniso);
@@ -1965,6 +2120,10 @@ export function buildDrivingWorld(
   darkGlassMat.roughness = 0.08;
   darkGlassMat.metallic = 0.85;
   darkGlassMat.alpha = 0.88;
+  darkGlassMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  darkGlassMat.backFaceCulling = true;
+  darkGlassMat.disableDepthWrite = true;
+  darkGlassMat.needDepthPrePass = false;
 
   const redBeaconMat = new PBRMaterial('redBeaconMat', scene);
   redBeaconMat.albedoColor = Color3.FromHexString('#dc5858').toLinearSpace();
@@ -2568,7 +2727,7 @@ export function buildDrivingWorld(
           gantryMeshes.push(m);
         }
         const casters = gantryMeshes.filter((gm) => !/led|flood|sig/i.test(gm.name));
-        registerShadowZone(x, z, 90, casters, false);
+        registerShadowZone(x, z, 58, casters, false);
         for (const gm of gantryMeshes) {
           gm.alwaysSelectAsActiveMesh = true;
           gm.doNotSyncBoundingInfo = false;
@@ -2970,7 +3129,8 @@ export function buildDrivingWorld(
   checkerMat.roughness = 0.58;
   checkerMat.metallic = 0.05;
   checkerMat.backFaceCulling = false;
-  checkerMat.zOffset = -3;
+  checkerMat.zOffset = 0;
+  checkerMat.zOffsetUnits = -5;
 
   const finishStrip = MeshBuilder.CreateGround(
     'finishStrip',
@@ -2986,7 +3146,8 @@ export function buildDrivingWorld(
   gridLineMat.albedoColor = Color3.FromHexString('#e2e8f0').toLinearSpace();
   gridLineMat.roughness = 0.6;
   gridLineMat.metallic = 0.05;
-  gridLineMat.zOffset = -3;
+  gridLineMat.zOffset = 0;
+  gridLineMat.zOffsetUnits = -5;
 
   const gridBarMeshes: Mesh[] = [];
   for (const [gx, gz] of [
@@ -3123,12 +3284,43 @@ export function buildDrivingWorld(
     },
   });
 
+  const tuneFenceMeshes = (meshes: ReadonlyArray<AbstractMesh>) => {
+    const seen = new Set<PBRMaterial>();
+    for (const m of meshes) {
+      const mat = m.material;
+      if (!(mat instanceof PBRMaterial) || seen.has(mat)) continue;
+      seen.add(mat);
+      mat.enableSpecularAntiAliasing = true;
+      mat.maxSimultaneousLights = 4;
+      mat.roughness = Math.max(mat.roughness ?? 0.7, 0.58);
+      mat.specularIntensity = Math.min(mat.specularIntensity ?? 0.35, 0.35);
+      if (mat.albedoTexture) {
+        mat.albedoTexture.anisotropicFilteringLevel = maxAniso;
+      }
+      if (
+        mat.opacityTexture ||
+        mat.albedoTexture?.hasAlpha ||
+        mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND ||
+        mat.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATEST
+      ) {
+        const useEmbedded = Boolean(mat.albedoTexture?.hasAlpha);
+        mat.useAlphaFromAlbedoTexture = useEmbedded;
+        if (useEmbedded) mat.opacityTexture = null;
+        mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+        mat.alphaCutOff = 0.45;
+        mat.disableDepthWrite = false;
+        mat.needDepthPrePass = false;
+      }
+    }
+  };
+
   // Low-poly 3D diamond-lattice debris catch-fence generated via Blender CLI
   loadGrandstandThinPart('gsFence', 'grandstand_fence.glb', {
     localPos: new Vector3(0, 1.07, -5.7),
     localYaw: Math.PI / 2,
     castShadows: false,
     receiveShadows: false,
+    onMeshesReady: tuneFenceMeshes,
   });
 
   addBoxCol('grandstandCol', 18.5, groundHeightAt(18.5, 22) + 3, 22, 32.2, 9, 11.2, Math.PI * 0.5);
@@ -3308,7 +3500,7 @@ export function buildDrivingWorld(
   pitSponsorFascia.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.PI * 0.5, 0, 0);
   pitSponsorFascia.material = pitWallSponsorMat;
   pitSponsorFascia.receiveShadows = true;
-  registerShadowZone(9.4, 12, 92, [pitWall], true);
+  registerShadowZone(9.4, 12, 62, [pitWall], true);
 
   // Continuous 60m low-poly 3D diamond-lattice catch fence atop the pit wall (leaning toward track -X)
   importGlbMeshes(ASSET_MODELS_DIR, 'pit_wall_fence.glb', scene)
@@ -3332,6 +3524,7 @@ export function buildDrivingWorld(
           receberSombra: false,
           shadowGenerator: null,
         });
+        tuneFenceMeshes(result.meshes);
         consolidateGlbMeshesByMaterial('pitWallFence', result.meshes, worldRoot, {
           receiveShadows: false,
           castShadows: false,
@@ -3407,6 +3600,7 @@ export function buildDrivingWorld(
             receberSombra: false,
             shadowGenerator: null,
           });
+          tuneFenceMeshes(result.meshes);
           consolidateGlbMeshesByMaterial(seg.name, result.meshes, worldRoot, {
             receiveShadows: false,
             castShadows: false,
@@ -3464,7 +3658,7 @@ export function buildDrivingWorld(
   }
   tireMesh.receiveShadows = true;
   applyThinInstances(tireMesh, tireInstances, true);
-  registerShadowZone(0, 10, 92, [tireMesh], true);
+  registerShadowZone(0, 10, 56, [tireMesh], true);
   addBoxCol('tireRowEast', 10.4, 1.5, 9, 1.1, 4, 58);
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
@@ -3652,6 +3846,9 @@ export function buildDrivingWorld(
         destructibleWorld.registerLampTemplates(poleMesh, bulbMesh, lampInstances.length);
         applyThinInstances(poleMesh, lampInstances, true, false);
         freezeStaticSubtree(poleMesh, { freezeMaterials: true, freezeBounds: false });
+        if (activeShadowGen && !isMobile && !isSoftwareGl) {
+          activeShadowGen.addShadowCaster(poleMesh, false);
+        }
       }
       if (bulbMesh) {
         applyThinInstances(bulbMesh, lampInstances, true, false);
@@ -3679,8 +3876,8 @@ export function buildDrivingWorld(
     if (bx > -42 && bx < 36 && Math.abs(bz) < 52) continue;
     const by = terrainSurfaceHeightAt(bx, bz);
     if (by < WATER_LEVEL + 0.2) continue;
-    if (isRestrictedPropZone(bx, bz, 15.0, 3.0)) continue;
     const bsc = 0.55 + ((oAttempt * 17) % 95) / 100;
+    if (isRestrictedPropZone(bx, bz, 14.6 + 1.8 * bsc, 3.0)) continue;
     outcropInstances.push({
       pos: new Vector3(bx, by - 0.10 * bsc, bz),
       yaw: oAttempt * 1.3,
@@ -3844,6 +4041,10 @@ export function buildDrivingWorld(
   palmTrunkMat.albedoColor = Color3.FromHexString('#c8b49e').toLinearSpace();
   palmTrunkMat.roughness = 0.92;
   palmTrunkMat.metallic = 0.0;
+  palmTrunkMat.specularIntensity = 0.12;
+  palmTrunkMat.environmentIntensity = 0.35;
+  palmTrunkMat.enableSpecularAntiAliasing = true;
+  palmTrunkMat.maxSimultaneousLights = 4;
   palmTrunkMesh.material = palmTrunkMat;
 
   const fronds: Mesh[] = [];
@@ -3880,11 +4081,20 @@ export function buildDrivingWorld(
   const palmCrownMat = new PBRMaterial('palmCrownMat', scene);
   palmCrownMat.albedoTexture = createPalmFrondTexture(scene, maxAniso);
   palmCrownMat.albedoColor = Color3.White();
+  palmCrownMat.opacityTexture = null;
+  palmCrownMat.useAlphaFromAlbedoTexture = true;
   palmCrownMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-  palmCrownMat.alphaCutOff = 0.28;
+  palmCrownMat.alphaCutOff = 0.36;
+  palmCrownMat.disableDepthWrite = false;
+  palmCrownMat.needDepthPrePass = false;
   palmCrownMat.backFaceCulling = false;
-  palmCrownMat.roughness = 0.72;
-  palmCrownMat.metallic = 0.02;
+  palmCrownMat.twoSidedLighting = true;
+  palmCrownMat.roughness = 0.88;
+  palmCrownMat.metallic = 0.0;
+  palmCrownMat.specularIntensity = 0.14;
+  palmCrownMat.environmentIntensity = 0.36;
+  palmCrownMat.enableSpecularAntiAliasing = true;
+  palmCrownMat.maxSimultaneousLights = 4;
   palmCrownMesh.material = palmCrownMat;
 
   const palmTrunkInst: Array<{ pos: Vector3; yaw: number; scale: Vector3 }> = [];
@@ -4016,17 +4226,20 @@ export function buildDrivingWorld(
     perimCurv[i] = Math.hypot(tNext.tx - tPrev.tx, tNext.tz - tPrev.tz);
   }
 
+  const hasBridgeCorridor = activeMap.hasBridge && spine.length > 0;
   let firstLandIdx = 0;
-  for (let i = 0; i < perimN; i++) {
-    if (!perimOnBridge[i] && perimOnBridge[(i - 1 + perimN) % perimN]) {
-      firstLandIdx = i;
-      break;
+  if (hasBridgeCorridor) {
+    for (let i = 0; i < perimN; i++) {
+      if (!perimOnBridge[i] && perimOnBridge[(i - 1 + perimN) % perimN]) {
+        firstLandIdx = i;
+        break;
+      }
     }
   }
   const landIndices: number[] = [];
   for (let step = 0; step < perimN; step++) {
     const idx = (firstLandIdx + step) % perimN;
-    if (perimOnBridge[idx]) break;
+    if (hasBridgeCorridor && perimOnBridge[idx]) break;
     landIndices.push(idx);
   }
 
@@ -4054,9 +4267,12 @@ export function buildDrivingWorld(
       const rxDir = -tan.tz;
       const rzDir = tan.tx;
 
-      // Taper smoothly from bridge parapet width (8.25m) out to grass perimeter (13.75m) at bridge ends
-      const distToBridge = Math.min(k + 0.5, landCount - 1 - k + 0.5) * centerStepM;
-      const bridgeBlend = distToBridge < 26 ? 0.5 * (1 - Math.cos(Math.PI * (distToBridge / 26))) : 1.0;
+      // Taper smoothly from bridge parapet width (8.25m) out to grass perimeter (13.75m) ONLY at coastal bridge ends
+      let bridgeBlend = 1.0;
+      if (hasBridgeCorridor) {
+        const distToBridge = Math.min(k + 0.5, landCount - 1 - k + 0.5) * centerStepM;
+        bridgeBlend = distToBridge < 26 ? 0.5 * (1 - Math.cos(Math.PI * (distToBridge / 26))) : 1.0;
+      }
       let off = bridgeEndOff + (baseRunoffOff - bridgeEndOff) * bridgeBlend;
 
       // Wrap East Pit-Straight barrier cleanly behind Pit Garages & Pit Plaza (x ≈ +32.2m)
@@ -4083,12 +4299,26 @@ export function buildDrivingWorld(
       };
     }
 
+    // Close loop seamlessly when there is no bridge gap
+    if (!hasBridgeCorridor && landCount > 1) {
+      const closingLen = Math.hypot(poly[0].x - poly[landCount - 1].x, poly[0].z - poly[landCount - 1].z);
+      accumArc += closingLen;
+      poly.push({
+        x: poly[0].x,
+        z: poly[0].z,
+        curv: poly[0].curv,
+        isPit: poly[0].isPit,
+        arc: accumArc,
+      });
+    }
+
     const totalPolyArc = accumArc;
+    const polyLastIdx = poly.length - 1;
     const segCount = Math.max(2, Math.round(totalPolyArc / 5.2));
     const samplePolyAtArc = (s: number): PerimNode => {
       const clamped = Math.max(0, Math.min(totalPolyArc, s));
       let lo = 0;
-      let hi = landCount - 1;
+      let hi = polyLastIdx;
       while (hi - lo > 1) {
         const mid = (lo + hi) >> 1;
         if (poly[mid].arc <= clamped) lo = mid;
@@ -4171,6 +4401,9 @@ export function buildDrivingWorld(
         for (const tm of templates) {
           applyThinInstances(tm, guardrailInstances, true);
         }
+        if (bodyMesh && activeShadowGen && !isMobile && !isSoftwareGl) {
+          activeShadowGen.addShadowCaster(bodyMesh, false);
+        }
       }
     })
     .catch((err) => {
@@ -4210,6 +4443,9 @@ export function buildDrivingWorld(
         });
         for (const tm of templates) {
           applyThinInstances(tm, wBeamInstances, true);
+          if (activeShadowGen && !isMobile && !isSoftwareGl) {
+            activeShadowGen.addShadowCaster(tm, false);
+          }
         }
       }
     })
@@ -4248,6 +4484,7 @@ export function buildDrivingWorld(
           receberSombra: false,
           shadowGenerator: null,
         });
+        tuneFenceMeshes(templates);
         for (const tm of templates) {
           applyThinInstances(tm, catchFenceInstances, true);
         }
@@ -4797,8 +5034,8 @@ export function buildDrivingWorld(
     const bz = 45 + Math.sin(ang) * rad * 0.96;
     const by = terrainSurfaceHeightAt(bx, bz);
     if (by < WATER_LEVEL + 0.35) continue;
-    if (isRestrictedPropZone(bx, bz, 12.6, 2.2)) continue;
     const bs = 0.55 + ((bAttempt * 19) % 120) / 100;
+    if (isRestrictedPropZone(bx, bz, 14.6 + 1.05 * bs, 2.2)) continue;
     boulderInst.push({
       pos: new Vector3(bx, by - 0.12 * bs, bz),
       yaw: bAttempt * 0.85,
@@ -4817,16 +5054,16 @@ export function buildDrivingWorld(
     const p = getCurvePointAt(t);
     const tan = getCurveTangentAt(t);
     const side = i % 2 === 0 ? 1 : -1;
-    const distLat = halfW + 5.6 + (i % 3) * 1.6;
+    const bs = 0.52 + (i % 4) * 0.22;
+    const distLat = halfW + 7.6 + bs + (i % 3) * 1.8;
     const bx = p.x + -tan.z * side * distLat;
     const bz = p.z + tan.x * side * distLat;
     const by = terrainSurfaceHeightAt(bx, bz);
     if (
       by > WATER_LEVEL + 0.4 &&
       !isBridgeCorridor(bx, bz) &&
-      !isRestrictedPropZone(bx, bz, 12.6, 2.2)
+      !isRestrictedPropZone(bx, bz, 14.5 + 0.95 * bs, 2.4)
     ) {
-      const bs = 0.52 + (i % 4) * 0.22;
       boulderInst.push({
         pos: new Vector3(bx, by - 0.12 * bs, bz),
         yaw: i * 0.92,
@@ -5125,6 +5362,7 @@ export function buildDrivingWorld(
   grassClumpMat.environmentIntensity = 0.32;
   grassClumpMat.backFaceCulling = false;
   grassClumpMat.twoSidedLighting = true;
+  grassClumpMat.enableSpecularAntiAliasing = true;
   grassClumpMat.maxSimultaneousLights = 4;
 
   const grassMoitaLayouts = [
@@ -5418,24 +5656,36 @@ export function buildDrivingWorld(
         startSignalLight.intensity = 0;
       }
     }
-    if (shadowGenerator) {
+    if (activeShadowGen) {
+      const scaleSq = shadowZoneScale * shadowZoneScale;
       for (let i = 0; i < shadowZones.length; i++) {
         const zone = shadowZones[i];
         const dx = playerX - zone.x;
         const dz = playerZ - zone.z;
-        const inRange = dx * dx + dz * dz <= zone.radiusSq;
+        const inRange = dx * dx + dz * dz <= zone.radiusSq * scaleSq;
         if (inRange !== zone.active) {
           zone.active = inRange;
           for (let m = 0; m < zone.meshes.length; m++) {
             if (inRange) {
-              shadowGenerator.addShadowCaster(zone.meshes[m], false);
+              activeShadowGen.addShadowCaster(zone.meshes[m], false);
             } else {
-              shadowGenerator.removeShadowCaster(zone.meshes[m], false);
+              activeShadowGen.removeShadowCaster(zone.meshes[m], false);
             }
           }
         }
       }
     }
+  };
+
+  let shadowZoneScale = 1.0;
+  const setShadowZoneScale = (scale: number) => {
+    const next = Math.max(0.25, Math.min(2.0, scale));
+    if (Math.abs(next - shadowZoneScale) < 1e-4) return;
+    shadowZoneScale = next;
+    updateProximityCulling(trackedPlayerX, trackedPlayerZ);
+  };
+  const setShadowGenerator = (next: ShadowGenerator | null) => {
+    activeShadowGen = next;
   };
 
   freezeStaticSubtree(worldRoot, { freezeMaterials: true, freezeBounds: true });
@@ -5545,6 +5795,8 @@ export function buildDrivingWorld(
       setChronoTimeMs: setStartChronoTimeMs,
     },
     updateProximityCulling,
+    setShadowZoneScale,
+    setShadowGenerator,
     updateDesertScenery,
   };
 }

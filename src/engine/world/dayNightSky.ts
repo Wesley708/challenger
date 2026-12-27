@@ -216,12 +216,13 @@ export function aplicarEstiloLowPoly(
             nome.includes('steering') ||
             nome.includes('plate_');
 
+          const CAR_METALLIC_SCALE = 0.8;
           const isUrusBlackPaint = nome.includes('carpaint_urusnero');
 
           if (isUrusBlackPaint) {
             // Black Urus: deep jet-black metallic obsidian base + mirror clearcoat.
             mat.albedoColor = Color3.FromHexString('#141820').toLinearSpace();
-            mat.metallic = 0.50;
+            mat.metallic = 0.50 * CAR_METALLIC_SCALE;
             mat.roughness = 0.11;
             mat.environmentIntensity = 1.55;
             mat.directIntensity = 1.32;
@@ -263,7 +264,7 @@ export function aplicarEstiloLowPoly(
             }
           } else if (isGlossBlack) {
             mat.albedoColor = Color3.FromHexString('#191c22').toLinearSpace();
-            mat.metallic = 0.36;
+            mat.metallic = 0.36 * CAR_METALLIC_SCALE;
             mat.roughness = 0.13;
             mat.environmentIntensity = 1.15;
             mat.specularIntensity = 1.32;
@@ -284,7 +285,7 @@ export function aplicarEstiloLowPoly(
           } else if (isPaint) {
             if (nome.includes('carpaint_porschesilver')) {
               mat.albedoColor = Color3.FromHexString('#c8d0dc').toLinearSpace();
-              mat.metallic = 0.68;
+              mat.metallic = 0.68 * CAR_METALLIC_SCALE;
               mat.roughness = 0.17;
               mat.environmentIntensity = 1.40;
               mat.directIntensity = 1.30;
@@ -296,7 +297,7 @@ export function aplicarEstiloLowPoly(
               mat.clearCoat.indexOfRefraction = 1.50;
             } else if (nome.includes('carpaint_bajapetrolblue')) {
               mat.albedoColor = Color3.FromHexString('#337ea3').toLinearSpace();
-              mat.metallic = 0.44;
+              mat.metallic = 0.44 * CAR_METALLIC_SCALE;
               mat.roughness = 0.24;
               mat.environmentIntensity = 1.20;
               mat.directIntensity = 1.26;
@@ -314,7 +315,7 @@ export function aplicarEstiloLowPoly(
               if (nome.includes('carpaint_performanceblue')) {
                 mat.albedoColor = Color3.FromHexString('#1d70b8').toLinearSpace();
               }
-              mat.metallic = 0.46;
+              mat.metallic = 0.46 * CAR_METALLIC_SCALE;
               mat.roughness = 0.19;
               mat.environmentIntensity = 1.18;
               mat.directIntensity = 1.28;
@@ -328,7 +329,7 @@ export function aplicarEstiloLowPoly(
               if (nome.includes('carpaint_crimson')) {
                 mat.albedoColor = Color3.FromHexString('#b81d18').toLinearSpace();
               }
-              mat.metallic = 0.46;
+              mat.metallic = 0.46 * CAR_METALLIC_SCALE;
               mat.roughness = 0.19;
               mat.environmentIntensity = 1.18;
               mat.directIntensity = 1.28;
@@ -341,7 +342,7 @@ export function aplicarEstiloLowPoly(
           } else if (isStripe) {
             mat.albedoColor = Color3.FromHexString('#171a20').toLinearSpace();
             mat.roughness = 0.36;
-            mat.metallic = 0.22;
+            mat.metallic = 0.22 * CAR_METALLIC_SCALE;
             mat.environmentIntensity = 0.80;
             mat.specularIntensity = 0.85;
             mat.directIntensity = 1.05;
@@ -364,12 +365,25 @@ export function aplicarEstiloLowPoly(
             mat.backFaceCulling = false;
             mat.clearCoat.isEnabled = false;
           } else if (isMetalHardware) {
+            const meta = (
+              mat.metadata && typeof mat.metadata === 'object' ? mat.metadata : {}
+            ) as Record<string, unknown>;
+            if (
+              !meta.metallicReduced20 &&
+              !mat.isFrozen &&
+              typeof mat.metallic === 'number' &&
+              mat.metallic > 0
+            ) {
+              mat.metallic *= CAR_METALLIC_SCALE;
+              meta.metallicReduced20 = true;
+              mat.metadata = meta;
+            }
             mat.environmentIntensity = Math.max(mat.environmentIntensity || 1.0, 1.30);
             mat.directIntensity = Math.max(mat.directIntensity || 1.0, 1.26);
             mat.specularIntensity = Math.max(mat.specularIntensity || 1.0, 1.30);
           } else if (!isLamp) {
             mat.roughness = 0.24;
-            mat.metallic = 0.38;
+            mat.metallic = 0.38 * CAR_METALLIC_SCALE;
             mat.environmentIntensity = 0.90;
             mat.directIntensity = 1.22;
             mat.specularIntensity = 1.24;
@@ -1738,7 +1752,8 @@ export function criarSombraContato(scene: Scene, largura = 2.78, comprimento = 5
     mat.disableLighting = true;
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
-    mat.zOffset = -5;
+    mat.zOffset = 0;
+    mat.zOffsetUnits = -7;
     blobShadowMatCache.set(scene, mat);
   }
 
@@ -1763,19 +1778,19 @@ export function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMat
   getSkySceneLinks(scene).cloudMats.push(cloudMat);
 
   const cloudParts: Mesh[] = [];
-  // 6 volumetric low-poly clouds evenly distributed across the visible sunset sky band (7°-15° above horizon)
+  // Stationary high-altitude volumetric low-poly clouds placed well outside the track perimeter
   const cloudConfigs = [
-    // Low horizon deck: reads as sunlit silhouettes through sunrise, golden hour and dusk
-    { az: 0.56, dist: 255, y: 42, puffs: 4, spread: 25, scale: 1.06 },
-    { az: 1.24, dist: 270, y: 48, puffs: 4, spread: 28, scale: 1.12 },
-    { az: 2.06, dist: 262, y: 38, puffs: 3, spread: 22, scale: 0.98 },
-    { az: 3.16, dist: 278, y: 54, puffs: 4, spread: 29, scale: 1.14 },
-    { az: 4.24, dist: 258, y: 40, puffs: 3, spread: 21, scale: 0.96 },
-    { az: 5.36, dist: 266, y: 50, puffs: 4, spread: 26, scale: 1.08 },
-    // Higher mid-sky decks: give the daytime/dawn dome structure so it never reads as one stretched gradient
-    { az: 0.92, dist: 470, y: 168, puffs: 5, spread: 64, scale: 1.85 },
-    { az: 2.72, dist: 520, y: 205, puffs: 5, spread: 76, scale: 2.05 },
-    { az: 4.62, dist: 485, y: 176, puffs: 4, spread: 58, scale: 1.75 },
+    // Main high-altitude horizon ring (y = 310..380m, 15°-17° above horizon from center)
+    { az: 0.56, dist: 1220, y: 315, puffs: 4, spread: 118, scale: 4.3 },
+    { az: 1.24, dist: 1310, y: 345, puffs: 4, spread: 132, scale: 4.7 },
+    { az: 2.06, dist: 1260, y: 310, puffs: 3, spread: 108, scale: 4.1 },
+    { az: 3.16, dist: 1360, y: 370, puffs: 4, spread: 140, scale: 4.9 },
+    { az: 4.24, dist: 1240, y: 325, puffs: 3, spread: 105, scale: 4.0 },
+    { az: 5.36, dist: 1290, y: 355, puffs: 4, spread: 128, scale: 4.5 },
+    // Upper sky cloud decks (y = 475..555m)
+    { az: 0.92, dist: 1460, y: 475, puffs: 5, spread: 185, scale: 5.4 },
+    { az: 2.72, dist: 1580, y: 545, puffs: 5, spread: 215, scale: 6.0 },
+    { az: 4.62, dist: 1500, y: 495, puffs: 4, spread: 175, scale: 5.2 },
   ];
 
   for (let i = 0; i < cloudConfigs.length; i++) {
@@ -1816,8 +1831,9 @@ export function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMat
     mergedClouds.disableEdgesRendering();
     cloudMat.wireframe = false;
     mergedClouds.material = cloudMat;
-    mergedClouds.parent = null; // CRÍTICO: parent DEVE ser null para infiniteDistance funcionar!
-    mergedClouds.infiniteDistance = true;
+    mergedClouds.parent = null;
+    // Keep clouds anchored in world coordinates (infiniteDistance=true locks them to the camera/car)
+    mergedClouds.infiniteDistance = false;
     mergedClouds.alwaysSelectAsActiveMesh = true;
     mergedClouds.applyFog = false;
     mergedClouds.isPickable = false;

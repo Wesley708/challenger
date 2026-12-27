@@ -3,6 +3,7 @@ import {
   AbstractMesh,
   ArcRotateCamera,
   AssetContainer,
+  CascadedShadowGenerator,
   Color3,
   Color4,
   ColorCurves,
@@ -197,6 +198,7 @@ export class ChallengerStudioScene {
   private graphicsQualityId: GraphicsQualityId = 'auto';
   private graphicsPreset: GraphicsQualityPreset = GRAPHICS_QUALITY_PRESETS.high;
   private shadowMapSize = 1024;
+  private shadowTexelSize = 52 / 1024;
   private colorCurves: ColorCurves | null = null;
   private drsShadowThrottled = false;
   private drsShadowsDisabled = false;
@@ -281,6 +283,8 @@ export class ChallengerStudioScene {
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
   private worldProximityCull: ((playerX: number, playerZ: number) => void) | null = null;
+  private worldSetShadowZoneScale: ((scale: number) => void) | null = null;
+  private worldSetShadowGenerator: ((next: ShadowGenerator | null) => void) | null = null;
   /** Mapa deserto (METADE B): hook opcional de atualização por frame do cenário temático */
   private updateDesertScenery: ((dt: number, elapsed: number) => void) | null = null;
   private prevPlayerX = 0;
@@ -625,47 +629,21 @@ export class ChallengerStudioScene {
       this.keyLight.renderPriority = 10;
       this.keyLight.autoUpdateExtends = false;
       this.keyLight.shadowOrthoScale = 0;
-      this.keyLight.shadowMinZ = 35;
-      this.keyLight.shadowMaxZ = 165;
-      const shadowHalfSpan = 14;
+      const shadowHalfSpan = this.graphicsPreset.shadowHalfSpan;
+      this.keyLight.shadowMinZ = 25;
+      this.keyLight.shadowMaxZ = 195 + Math.max(0, shadowHalfSpan - 26) * 1.5;
       this.keyLight.orthoLeft = -shadowHalfSpan;
       this.keyLight.orthoRight = shadowHalfSpan;
       this.keyLight.orthoTop = shadowHalfSpan;
       this.keyLight.orthoBottom = -shadowHalfSpan;
 
       if (!this.isSoftwareGl || this.graphicsPreset.shadows) {
-        const shadowMapSize = Math.max(256, this.shadowMapSize);
-        const shadowTexelSize = (shadowHalfSpan * 2) / shadowMapSize;
-        this.shadowGenerator = new ShadowGenerator(shadowMapSize, this.keyLight);
-        this.shadowGenerator.usePercentageCloserFiltering = true;
-        this.shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_LOW;
-        this.shadowGenerator.bias = 0.0005;
-        this.shadowGenerator.normalBias = 0.028;
-        this.shadowGenerator.setDarkness(0.0);
-
-        const shadowMap = this.shadowGenerator.getShadowMap();
-        if (shadowMap) {
-          shadowMap.refreshRate = 1;
-          shadowMap.onBeforeBindObservable.add(() => {
-            if (this.disposed || !this.controller) return;
-            const focusPos = this.controller.pos;
-            const u = Math.round(Vector3.Dot(focusPos, this.lightRight) / shadowTexelSize) * shadowTexelSize;
-            const v = Math.round(Vector3.Dot(focusPos, this.lightUp) / shadowTexelSize) * shadowTexelSize;
-            const w = Math.round(Vector3.Dot(focusPos, this.lightDir) / shadowTexelSize) * shadowTexelSize;
-            const snapX = this.lightRight.x * u + this.lightUp.x * v + this.lightDir.x * w;
-            const snapY = this.lightRight.y * u + this.lightUp.y * v + this.lightDir.y * w;
-            const snapZ = this.lightRight.z * u + this.lightUp.z * v + this.lightDir.z * w;
-            this.keyLight.position.set(
-              snapX + this.lightOffset.x,
-              snapY + this.lightOffset.y,
-              snapZ + this.lightOffset.z,
-            );
-          });
-        }
+        this.shadowGenerator = this.createConfiguredShadowGenerator(this.graphicsPreset);
       }
 
       // 3. Build 3.7 km circuit, bridge, terrain, landmarks & Havok static colliders
-      const maxAniso = this.isMobile ? 2 : 4;
+      const hwMaxAniso = Math.max(1, this.engine.getCaps?.().maxAnisotropy ?? 4);
+      const maxAniso = Math.min(this.graphicsPreset.maxAnisotropy, hwMaxAniso);
       const world = buildDrivingWorld(
         this.scene,
         maxAniso,
@@ -676,6 +654,9 @@ export class ChallengerStudioScene {
       this.destructibleWorld = world.destructibleWorld;
       this.startGantryLights = world.startGantryLights;
       this.worldProximityCull = world.updateProximityCulling;
+      this.worldSetShadowZoneScale = world.setShadowZoneScale;
+      this.worldSetShadowGenerator = world.setShadowGenerator;
+      this.worldSetShadowZoneScale(this.graphicsPreset.shadowZoneScale);
       this.updateDesertScenery = world.updateDesertScenery ?? null;
       this.startGantryLights.setState('ready', 0, false, {
         lapTimeMs: 0,
@@ -757,7 +738,8 @@ export class ChallengerStudioScene {
         mat.disableLighting = true;
         mat.disableDepthWrite = true;
         mat.backFaceCulling = false;
-        mat.zOffset = -6;
+        mat.zOffset = 0;
+        mat.zOffsetUnits = -8;
 
         for (let i = 0; i < 4; i++) {
           const patch = MeshBuilder.CreateGround(
@@ -911,6 +893,7 @@ export class ChallengerStudioScene {
         this.npcTuning,
       );
       syncGlowLayerMeshes(this.glowLayer, this.scene);
+      this.applyAlphaQualitySettings();
 
       const startProg = getTrackProgressFromXZ(0, 0);
       this.playerWpIdx = startProg.wpIdx;
@@ -1833,7 +1816,7 @@ export class ChallengerStudioScene {
         const nome = (mat.name || '').toLowerCase();
         if (nome.includes('carpaint_urusnero')) {
           mat.albedoColor = Color3.FromHexString('#0a0d12').toLinearSpace();
-          mat.metallic = 0.50;
+          mat.metallic = 0.50 * 0.8;
           mat.roughness = 0.11;
           mat.environmentIntensity = 1.65;
           mat.directIntensity = 1.36;
@@ -1995,43 +1978,8 @@ export class ChallengerStudioScene {
       this.tireContactShadows[i].parent = null;
       this.tireContactShadows[i].isVisible = false;
     }
-    // Per-mount cloned materials (paint, lamps, upgrades) of the outgoing car would otherwise stay
-    // in scene.materials forever; dispose the ones no surviving mesh still references.
-    const oldPlayerMaterials = new Set<Material>();
-    if (this.controller) {
-      for (const m of this.controller.rig.root.getChildMeshes(false)) {
-        const mat = m.material;
-        if (mat) {
-          oldPlayerMaterials.add(mat);
-          const subs = (mat as unknown as { subMaterials?: (Material | null)[] }).subMaterials;
-          if (subs) {
-            for (const s of subs) if (s) oldPlayerMaterials.add(s);
-          }
-        }
-      }
-    }
     this.controller?.dispose();
     this.controller = null;
-    if (oldPlayerMaterials.size > 0) {
-      const stillUsed = new Set<Material>();
-      for (const mesh of this.scene.meshes) {
-        if (mesh.material) stillUsed.add(mesh.material);
-        if (mesh.subMeshes) {
-          for (const sm of mesh.subMeshes) {
-            const smMat = typeof sm.getMaterial === 'function' ? sm.getMaterial() : null;
-            if (smMat) stillUsed.add(smMat);
-          }
-        }
-      }
-      for (const container of this.carContainers.values()) {
-        for (const m of container.materials) stillUsed.add(m);
-      }
-      for (const mat of oldPlayerMaterials) {
-        if (!stillUsed.has(mat) && mat.getScene() === this.scene) {
-          mat.dispose(false, false);
-        }
-      }
-    }
 
     const prefix = `player_${carId}_`;
     const nextCtrl = container
@@ -2044,6 +1992,7 @@ export class ChallengerStudioScene {
           prefix,
         );
     syncGlowLayerMeshes(this.glowLayer, this.scene);
+    this.applyAlphaQualitySettings();
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
     this.exhaustFlames?.reset();
@@ -2295,12 +2244,206 @@ export class ChallengerStudioScene {
       this.pipeline.grain.animated = true;
       this.pipeline.prepare();
     }
+
+    this.applyAlphaQualitySettings();
+  }
+
+  private applyAlphaQualitySettings(): void {
+    const preset = this.graphicsPreset;
+    const hwMaxAniso = Math.max(1, this.engine.getCaps?.().maxAnisotropy ?? 4);
+    const targetAniso = Math.min(preset.maxAnisotropy, hwMaxAniso);
+
+    for (const mat of this.scene.materials) {
+      if (mat instanceof PBRMaterial) {
+        if (mat.albedoTexture) mat.albedoTexture.anisotropicFilteringLevel = targetAniso;
+        if (mat.bumpTexture) mat.bumpTexture.anisotropicFilteringLevel = targetAniso;
+        if (mat.name === 'palmCrownMat') {
+          mat.alphaCutOff = preset.palmAlphaCutOff;
+        }
+      } else if (mat instanceof StandardMaterial) {
+        if (mat.diffuseTexture) mat.diffuseTexture.anisotropicFilteringLevel = targetAniso;
+      }
+    }
+
+    const showAlphaLayers = preset.alphaLayers;
+    for (const mesh of this.scene.meshes) {
+      const name = mesh.name || '';
+      if (name === 'shoulderSeamRibbon') {
+        mesh.isVisible = showAlphaLayers;
+        mesh.alphaIndex = 1;
+      } else if (name === 'roadEdgeBlendRibbon') {
+        mesh.isVisible = showAlphaLayers;
+        mesh.alphaIndex = 2;
+      } else if (name === 'trackSkidMarks') {
+        mesh.alphaIndex = 3;
+      } else if (name === 'dynamicSkidMarksPool') {
+        mesh.alphaIndex = 4;
+      } else if (
+        name === 'alpineSnowfall' ||
+        name === 'alpineSmokePuffs' ||
+        name.startsWith('desertDustDevil_')
+      ) {
+        mesh.isVisible = showAlphaLayers;
+      }
+    }
+
+    if (this.contactShadow) {
+      this.contactShadow.alphaIndex = 5;
+    }
+    for (let i = 0; i < this.tireContactShadows.length; i++) {
+      this.tireContactShadows[i].alphaIndex = 6;
+    }
+  }
+
+  private shouldUseCsm(preset: GraphicsQualityPreset): boolean {
+    return (
+      CascadedShadowGenerator.IsSupported &&
+      !this.isMobile &&
+      !this.isSoftwareGl &&
+      preset.shadowCascades >= 2 &&
+      preset.shadowMaxDist > 0
+    );
+  }
+
+  private createConfiguredShadowGenerator(preset: GraphicsQualityPreset): ShadowGenerator {
+    const targetSize = Math.max(256, preset.shadowMapSize);
+    const useCsm = this.shouldUseCsm(preset);
+    this.shadowMapSize = targetSize;
+    this.shadowTexelSize = (preset.shadowHalfSpan * 2) / targetSize;
+
+    const initDarkness = 0.22 + this.dayNightState.nightFactor * 0.40;
+    if (useCsm) {
+      const csm = new CascadedShadowGenerator(targetSize, this.keyLight);
+      csm.numCascades = Math.min(3, Math.max(2, preset.shadowCascades));
+      csm.shadowMaxZ = preset.shadowMaxDist;
+      csm.lambda = csm.numCascades >= 3 ? 0.85 : 0.82;
+      csm.cascadeBlendPercentage = 0.08;
+      csm.stabilizeCascades = true;
+      csm.autoCalcDepthBounds = false;
+      csm.usePercentageCloserFiltering = true;
+      csm.filteringQuality = this.resolveShadowFilterQuality(preset.shadowFilterQuality);
+      csm.bias = 0.00055;
+      csm.normalBias = 0.032;
+      csm.setDarkness(initDarkness);
+      csm.splitFrustum();
+      return csm;
+    }
+
+    const sg = new ShadowGenerator(targetSize, this.keyLight);
+    sg.usePercentageCloserFiltering = true;
+    sg.filteringQuality = this.resolveShadowFilterQuality(preset.shadowFilterQuality);
+    sg.bias = 0.0004;
+    sg.normalBias = Math.min(0.052, Math.max(0.020, this.shadowTexelSize * 0.72));
+    sg.frustumEdgeFalloff = 0.22;
+    sg.setDarkness(initDarkness);
+    this.bindShadowMapSnapObserver(sg);
+    return sg;
+  }
+
+  private resolveShadowFilterQuality(q: 'low' | 'medium' | 'high'): number {
+    if (this.isSoftwareGl) return ShadowGenerator.QUALITY_LOW;
+    if (q === 'high') return ShadowGenerator.QUALITY_HIGH;
+    if (q === 'medium') return ShadowGenerator.QUALITY_MEDIUM;
+    return ShadowGenerator.QUALITY_LOW;
+  }
+
+  private bindShadowMapSnapObserver(target: ShadowGenerator | null = this.shadowGenerator): void {
+    if (!target || target instanceof CascadedShadowGenerator) return;
+    const shadowMap = target.getShadowMap();
+    if (!shadowMap) return;
+    shadowMap.onBeforeBindObservable.clear();
+    shadowMap.onBeforeBindObservable.add(() => {
+      if (this.disposed || !this.controller) return;
+      if (this.shadowGenerator instanceof CascadedShadowGenerator) return;
+      const texel = this.shadowTexelSize;
+      const focusPos = this.controller.pos;
+      const u = Math.round(Vector3.Dot(focusPos, this.lightRight) / texel) * texel;
+      const v = Math.round(Vector3.Dot(focusPos, this.lightUp) / texel) * texel;
+      const w = Math.round(Vector3.Dot(focusPos, this.lightDir) / texel) * texel;
+      const snapX = this.lightRight.x * u + this.lightUp.x * v + this.lightDir.x * w;
+      const snapY = this.lightRight.y * u + this.lightUp.y * v + this.lightDir.y * w;
+      const snapZ = this.lightRight.z * u + this.lightUp.z * v + this.lightDir.z * w;
+      this.keyLight.position.set(
+        snapX + this.lightOffset.x,
+        snapY + this.lightOffset.y,
+        snapZ + this.lightOffset.z,
+      );
+    });
   }
 
   private applyShadowState(): void {
     if (!this.shadowGenerator || !this.keyLight) return;
     const preset = this.graphicsPreset;
     const shadowsActive = preset.shadows && !this.drsShadowsDisabled;
+    const wantCsm = shadowsActive && this.shouldUseCsm(preset);
+    const isCsm = this.shadowGenerator instanceof CascadedShadowGenerator;
+
+    const shadowHalfSpan = preset.shadowHalfSpan;
+    this.keyLight.orthoLeft = -shadowHalfSpan;
+    this.keyLight.orthoRight = shadowHalfSpan;
+    this.keyLight.orthoTop = shadowHalfSpan;
+    this.keyLight.orthoBottom = -shadowHalfSpan;
+    this.keyLight.shadowMinZ = 25;
+    this.keyLight.shadowMaxZ = wantCsm
+      ? preset.shadowMaxDist
+      : 195 + Math.max(0, shadowHalfSpan - 26) * 1.5;
+
+    const targetSize = Math.max(256, preset.shadowMapSize);
+    if (shadowsActive && wantCsm !== isCsm) {
+      const oldGen = this.shadowGenerator;
+      const prevCasters = oldGen.getShadowMap()?.renderList?.slice() ?? [];
+      const nextGen = this.createConfiguredShadowGenerator(preset);
+      const added = new Set<AbstractMesh>();
+      for (const m of prevCasters) {
+        if (m && !m.isDisposed() && !added.has(m)) {
+          added.add(m);
+          nextGen.addShadowCaster(m, false);
+        }
+      }
+      for (const m of this.playerCastMeshes) {
+        if (m && !m.isDisposed() && !added.has(m)) {
+          added.add(m);
+          nextGen.addShadowCaster(m, false);
+        }
+      }
+      this.shadowGenerator = nextGen;
+      this.worldSetShadowGenerator?.(nextGen);
+      oldGen.dispose();
+      this.scene.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
+    } else if (shadowsActive && this.shadowGenerator.mapSize !== targetSize) {
+      this.shadowGenerator.mapSize = targetSize;
+      this.shadowMapSize = targetSize;
+      this.bindShadowMapSnapObserver(this.shadowGenerator);
+    }
+
+    this.shadowTexelSize = (shadowHalfSpan * 2) / (this.shadowGenerator.mapSize || targetSize);
+    this.shadowGenerator.filteringQuality = this.resolveShadowFilterQuality(
+      preset.shadowFilterQuality,
+    );
+    if (this.shadowGenerator instanceof CascadedShadowGenerator) {
+      const cascades = Math.min(3, Math.max(2, preset.shadowCascades));
+      if (this.shadowGenerator.numCascades !== cascades) {
+        this.shadowGenerator.numCascades = cascades;
+      }
+      this.shadowGenerator.shadowMaxZ = preset.shadowMaxDist;
+      this.shadowGenerator.lambda = cascades >= 3 ? 0.85 : 0.82;
+      this.shadowGenerator.bias = 0.00055;
+      this.shadowGenerator.normalBias = 0.032;
+      this.shadowGenerator.splitFrustum();
+    } else {
+      this.shadowGenerator.bias = 0.0004;
+      this.shadowGenerator.normalBias = Math.min(
+        0.052,
+        Math.max(0.020, this.shadowTexelSize * 0.72),
+      );
+    }
+
+    const activeZoneScale =
+      this.shadowGenerator instanceof CascadedShadowGenerator
+        ? Math.max(preset.shadowZoneScale, 1.35)
+        : preset.shadowZoneScale;
+    this.worldSetShadowZoneScale?.(activeZoneScale);
+
     const map = this.shadowGenerator.getShadowMap();
     if (map) {
       const rate = this.drsShadowThrottled
@@ -2370,6 +2513,10 @@ export class ChallengerStudioScene {
       this.keyLight.diffuse.copyFrom(state.keyDiffuse);
       this.keyLight.specular.copyFrom(state.keySpecular);
       this.keyLight.intensity = state.keyIntensity;
+    }
+    if (this.shadowGenerator) {
+      const shadowDarkness = 0.22 + nightFactor * 0.40;
+      this.shadowGenerator.setDarkness(shadowDarkness);
     }
 
     this.skyAtmosphere?.update(state, this.camera.position, forceSkyRedraw);
@@ -3635,10 +3782,15 @@ export class ChallengerStudioScene {
       }
     }
 
+    const npcShadowRange =
+      this.shadowGenerator instanceof CascadedShadowGenerator
+        ? this.graphicsPreset.shadowMaxDist
+        : this.graphicsPreset.shadowHalfSpan + 6;
     this.npcManager?.updateShadowCasters(
       this.controller?.pos.x ?? 0,
       this.controller?.pos.z ?? 0,
       this.shadowGenerator,
+      npcShadowRange,
     );
     this.physicsEngine?.setTimeStep(dt);
     this.scene.render();

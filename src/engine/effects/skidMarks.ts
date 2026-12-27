@@ -188,7 +188,8 @@ export class SkidMarkSystem {
     this.material.alphaMode = Engine.ALPHA_COMBINE;
     this.material.disableDepthWrite = true;
     this.material.backFaceCulling = false;
-    this.material.zOffset = -3;
+    this.material.zOffset = 0;
+    this.material.zOffsetUnits = -5;
 
     // Plane baked flat onto XZ (X = tire width, Z = displacement vector, Y = normal up)
     this.mesh = MeshBuilder.CreatePlane('dynamicSkidMarksPool', { width: 1, height: 1 }, scene);

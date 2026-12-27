@@ -825,7 +825,8 @@ export class JoltVehiclePhysics {
     const rearDriftBias = isDrift
       ? clamp(0.76 / Math.max(0.55, tune.driftSlideScale), 0.56, 0.88)
       : 1.0;
-    const baseGrip = clamp(0.95 + (tune.lateralGripScale - 1.0) * 0.45, 0.78, 1.32) * modeGrip;
+    const turnScale = this.isNpc ? 1.0 : 0.72;
+    const baseGrip = clamp(0.95 + (tune.lateralGripScale - 1.0) * 0.45, 0.78, 1.32) * modeGrip * turnScale;
     for (let i = 0; i < 4; i++) {
       const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
       const offMult = 1.0 - off * (1.0 - clamp(this.spec.offRoadRetention * tune.offRoadGripScale, 0.52, 0.98));
@@ -917,17 +918,22 @@ export class JoltVehiclePhysics {
 
     const absSpd = Math.abs(this.lastSpeed);
     const vSq = absSpd * absSpd;
-    const targetLatAccel = (isDrift ? 19.5 : isSport ? 17.5 : 16.5) * clamp(tune.highSpeedSteerAuthority, 0.65, 1.35);
+    const targetLatAccel =
+      (isDrift ? 19.5 : isSport ? 17.5 : 16.5) * turnScale * clamp(tune.highSpeedSteerAuthority, 0.65, 1.35);
     const lockCapRad =
       absSpd > 5.0 && this.lastSpeed >= -0.5
         ? Math.min(
             this.baseFrontSteerRad,
             Math.atan2(this.spec.wheelbase * targetLatAccel, Math.max(1.0, vSq)) +
-              (isDrift ? 0.075 : isSport ? 0.036 : 0.028) +
+              (isDrift ? 0.075 : isSport ? 0.036 : 0.028) * turnScale +
               (params.handbrake ? 0.11 : 0.0),
           )
         : this.baseFrontSteerRad;
-    const maxSteerNorm = clamp((lockCapRad / this.baseFrontSteerRad) * tune.steerAngleScale, 0.08, 1.0);
+    const maxSteerNorm = clamp(
+      (lockCapRad / this.baseFrontSteerRad) * tune.steerAngleScale * turnScale,
+      0.06,
+      1.0,
+    );
     const rightInput = -clamp(this.steerState * maxSteerNorm, -1, 1); // Jolt: +1 = right, -1 = left
 
     // 7. Driver throttle/brake/reverse + real Traction Control (TCS)

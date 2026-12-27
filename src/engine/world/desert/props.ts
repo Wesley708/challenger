@@ -7,7 +7,7 @@
 //  · low-poly cow skull + ribs beside the pole line
 // ————————————————————————————————————————————————————————————————————————————
 import { Mesh, PBRMaterial, Scene, TransformNode, Vector3 } from '@babylonjs/core';
-import { GeoBuilder, type RGB, hash01, lin, scaleRGB } from './geometry';
+import { GeoBuilder, type RGB, hash01, lin, mixRGB, scaleRGB } from './geometry';
 import { groundHeightAt } from '../mapLayout';
 import { roadClear, siteAt } from './track';
 import { createSignPlane, textureRusticSign } from './signs';
@@ -19,8 +19,11 @@ const C_WIRE = lin('#26262a');
 const C_BONE = lin('#e8dcc0');
 const C_BONE_DARK = lin('#b8a988');
 const C_CACTUS = lin('#4f7f45');
-const C_CACTUS_DARK = lin('#3d6537');
-const C_CACTUS_LIGHT = lin('#6b9a5a');
+const C_CACTUS_DARK = lin('#31562c');
+const C_CACTUS_LIGHT = lin('#76a860');
+const C_BLOOM_PETAL = lin('#f5e4b0');
+const C_BLOOM_TIP = lin('#e68755');
+const C_BLOOM_CENTER = lin('#e5a336');
 const C_STRAW = lin('#c9a95c');
 const C_STRAW_DARK = lin('#a8863f');
 
@@ -163,43 +166,178 @@ export function buildPoles(
 // ————————————————————————————————————————————————————————————————————————————
 function buildSaguaroBuf(): GeoBuilder {
   const buf = new GeoBuilder();
-  // trunk: 7-sided, tapered
-  buf.cylinder(0, 0, 0, 0.3, 0.24, 3.3, 7, C_CACTUS, {
-    capTop: false,
-    jitter: 0.08,
-    phase: 0.2,
-    topYJitter: (i) => (i % 2 === 0 ? 0.06 : -0.04),
-  });
-  // rounded crown
-  buf.cylinder(0, 3.3, 0, 0.24, 0.02, 0.5, 7, C_CACTUS_LIGHT, { capTop: false, jitter: 0.06, phase: 0.2 });
-  // arm 1 (left, elbow + riser)
-  const armY = 1.55;
-  buf.tube(
+
+  interface LimbNode {
+    u: number;
+    y: number;
+    r: number;
+    flute: number;
+    tone: number;
+  }
+
+  const addFlutedLimb = (
+    nodes: LimbNode[],
+    apex: { u: number; y: number; tone: number },
+    yaw: number,
+    ribs: number,
+    phase: number,
+    closeBase = false,
+  ) => {
+    const sides = ribs * 2;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const rings: Array<Array<[number, number, number]>> = [];
+    const centers: Array<[number, number, number]> = [];
+
+    for (let k = 0; k < nodes.length; k++) {
+      const prev = nodes[Math.max(0, k - 1)];
+      const cur = nodes[k];
+      const next = nodes[Math.min(nodes.length - 1, k + 1)];
+      let tu = next.u - prev.u;
+      let ty = next.y - prev.y;
+      const tl = Math.hypot(tu, ty) || 1;
+      tu /= tl;
+      ty /= tl;
+      const nu = -ty;
+      const ny = tu;
+      const ring: Array<[number, number, number]> = [];
+      for (let i = 0; i < sides; i++) {
+        const ang = (i / sides) * Math.PI * 2 + phase;
+        const radScale = i % 2 === 0 ? 1 + cur.flute : 1 - cur.flute * 0.88;
+        const rad = cur.r * radScale;
+        const dIn = Math.cos(ang) * rad;
+        const dPerp = Math.sin(ang) * rad;
+        const uLoc = cur.u + nu * dIn;
+        const yLoc = cur.y + ny * dIn;
+        ring.push([uLoc * cosY - dPerp * sinY, yLoc, uLoc * sinY + dPerp * cosY]);
+      }
+      rings.push(ring);
+      centers.push([cur.u * cosY, cur.y, cur.u * sinY]);
+    }
+
+    for (let k = 0; k < rings.length - 1; k++) {
+      const r0 = rings[k];
+      const r1 = rings[k + 1];
+      const c0 = centers[k];
+      const c1 = centers[k + 1];
+      const tone = (nodes[k].tone + nodes[k + 1].tone) * 0.5;
+      const ridgeCol = mixRGB(C_CACTUS, C_CACTUS_LIGHT, tone);
+      const bodyCol = mixRGB(C_CACTUS_DARK, C_CACTUS, 0.35 + tone * 0.55);
+      const grooveCol = mixRGB(C_CACTUS_DARK, C_CACTUS, tone * 0.45);
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        const isRidge = i % 2 === 0;
+        const mx = (r0[i][0] + r0[j][0] + r1[j][0] + r1[i][0]) * 0.25;
+        const my = (r0[i][1] + r0[j][1] + r1[j][1] + r1[i][1]) * 0.25;
+        const mz = (r0[i][2] + r0[j][2] + r1[j][2] + r1[i][2]) * 0.25;
+        const hint: [number, number, number] = [
+          mx - (c0[0] + c1[0]) * 0.5,
+          my - (c0[1] + c1[1]) * 0.5,
+          mz - (c0[2] + c1[2]) * 0.5,
+        ];
+        buf.tri(r0[i], r0[j], r1[j], isRidge ? ridgeCol : grooveCol, hint);
+        buf.tri(r0[i], r1[j], r1[i], isRidge ? bodyCol : mixRGB(C_CACTUS_DARK, C_CACTUS, 0.2 + tone * 0.45), hint);
+      }
+    }
+
+    if (closeBase) {
+      const botRing = rings[0];
+      const botCenter = centers[0];
+      for (let i = 0; i < sides; i++) {
+        const j = (i + 1) % sides;
+        buf.tri(botRing[i], botRing[j], botCenter, C_CACTUS_DARK, [0, -1, 0]);
+      }
+    }
+
+    const topRing = rings[rings.length - 1];
+    const topCenter = centers[centers.length - 1];
+    const apexPos: [number, number, number] = [apex.u * cosY, apex.y, apex.u * sinY];
+    const topTone = (nodes[nodes.length - 1].tone + apex.tone) * 0.5;
+    for (let i = 0; i < sides; i++) {
+      const j = (i + 1) % sides;
+      const col = i % 2 === 0 ? mixRGB(C_CACTUS, C_CACTUS_LIGHT, topTone) : mixRGB(C_CACTUS_DARK, C_CACTUS_LIGHT, topTone * 0.75);
+      const hx = (topRing[i][0] + topRing[j][0]) * 0.5 - topCenter[0];
+      const hz = (topRing[i][2] + topRing[j][2]) * 0.5 - topCenter[2];
+      buf.tri(topRing[i], topRing[j], apexPos, col, [hx, 0.35, hz]);
+    }
+  };
+
+  // Hero fluted trunk (~3.85 m tall, buried 0.16 m at base, rounded dome crown)
+  addFlutedLimb(
     [
-      [-0.12, armY, 0],
-      [-0.55, armY - 0.08, 0],
-      [-0.95, armY + 0.1, 0],
+      { u: 0, y: -0.16, r: 0.29, flute: 0.07, tone: 0.06 },
+      { u: 0, y: 0.65, r: 0.34, flute: 0.09, tone: 0.28 },
+      { u: 0, y: 1.65, r: 0.35, flute: 0.10, tone: 0.50 },
+      { u: 0, y: 2.65, r: 0.32, flute: 0.10, tone: 0.70 },
+      { u: 0, y: 3.35, r: 0.28, flute: 0.09, tone: 0.85 },
+      { u: 0, y: 3.58, r: 0.24, flute: 0.07, tone: 0.93 },
+      { u: 0, y: 3.72, r: 0.18, flute: 0.05, tone: 0.97 },
+      { u: 0, y: 3.81, r: 0.09, flute: 0.02, tone: 1.0 },
     ],
-    0.19,
-    6,
-    C_CACTUS_DARK,
+    { u: 0, y: 3.86, tone: 1.0 },
+    0,
+    8,
+    0.2,
+    true,
   );
-  buf.cylinder(-0.95, armY + 0.02, 0, 0.19, 0.17, 1.0, 6, C_CACTUS, { capTop: false, jitter: 0.07 });
-  buf.cylinder(-0.95, armY + 1.02, 0, 0.17, 0.02, 0.34, 6, C_CACTUS_LIGHT, { capTop: false, jitter: 0.05 });
-  // arm 2 (right, higher, shorter)
+
+  // Subtle 5-petal desert blossom on the crown
+  const bx = 0, by = 3.86, bz = 0;
+  const apex: [number, number, number] = [bx, by + 0.05, bz];
+  for (let i = 0; i < 5; i++) {
+    const a0 = (i / 5) * Math.PI * 2;
+    const a1 = ((i + 1) / 5) * Math.PI * 2;
+    const am = (a0 + a1) * 0.5;
+    const p0: [number, number, number] = [bx + Math.cos(a0) * 0.048, by - 0.015, bz + Math.sin(a0) * 0.048];
+    const p1: [number, number, number] = [bx + Math.cos(a1) * 0.048, by - 0.015, bz + Math.sin(a1) * 0.048];
+    const tip: [number, number, number] = [bx + Math.cos(am) * 0.125, by + 0.07, bz + Math.sin(am) * 0.125];
+    buf.tri(p0, p1, tip, C_BLOOM_PETAL, [Math.cos(am), 0.7, Math.sin(am)]);
+    buf.tri(p0, tip, apex, C_BLOOM_TIP, [Math.cos(am), 0.9, Math.sin(am)]);
+    buf.tri(p0, p1, apex, C_BLOOM_CENTER, [0, 1, 0]);
+  }
+
+  // Arm 1 (left, taller J-curve)
+  const arm1Y = 1.55;
+  addFlutedLimb(
+    [
+      { u: 0.0, y: arm1Y - 0.02, r: 0.16, flute: 0.06, tone: 0.30 },
+      { u: 0.34, y: arm1Y - 0.09, r: 0.18, flute: 0.08, tone: 0.42 },
+      { u: 0.65, y: arm1Y - 0.05, r: 0.195, flute: 0.09, tone: 0.54 },
+      { u: 0.86, y: arm1Y + 0.09, r: 0.195, flute: 0.09, tone: 0.66 },
+      { u: 0.96, y: arm1Y + 0.30, r: 0.188, flute: 0.09, tone: 0.75 },
+      { u: 0.96, y: arm1Y + 0.75, r: 0.178, flute: 0.09, tone: 0.84 },
+      { u: 0.96, y: arm1Y + 1.12, r: 0.162, flute: 0.08, tone: 0.92 },
+      { u: 0.96, y: arm1Y + 1.22, r: 0.12, flute: 0.05, tone: 0.97 },
+      { u: 0.96, y: arm1Y + 1.29, r: 0.06, flute: 0.02, tone: 1.0 },
+    ],
+    { u: 0.96, y: arm1Y + 1.33, tone: 1.0 },
+    Math.PI + 0.18,
+    7,
+    0.1,
+    false,
+  );
+
+  // Arm 2 (right, higher & shorter J-curve)
   const arm2Y = 2.05;
-  buf.tube(
+  addFlutedLimb(
     [
-      [0.12, arm2Y, 0.04],
-      [0.5, arm2Y - 0.05, 0.08],
-      [0.82, arm2Y + 0.12, 0.1],
+      { u: 0.0, y: arm2Y - 0.02, r: 0.145, flute: 0.06, tone: 0.36 },
+      { u: 0.30, y: arm2Y - 0.07, r: 0.162, flute: 0.08, tone: 0.48 },
+      { u: 0.56, y: arm2Y - 0.03, r: 0.175, flute: 0.09, tone: 0.60 },
+      { u: 0.74, y: arm2Y + 0.09, r: 0.175, flute: 0.09, tone: 0.70 },
+      { u: 0.82, y: arm2Y + 0.27, r: 0.168, flute: 0.09, tone: 0.78 },
+      { u: 0.82, y: arm2Y + 0.58, r: 0.158, flute: 0.09, tone: 0.86 },
+      { u: 0.82, y: arm2Y + 0.84, r: 0.145, flute: 0.08, tone: 0.93 },
+      { u: 0.82, y: arm2Y + 0.93, r: 0.108, flute: 0.05, tone: 0.97 },
+      { u: 0.82, y: arm2Y + 0.99, r: 0.055, flute: 0.02, tone: 1.0 },
     ],
-    0.17,
-    6,
-    C_CACTUS_DARK,
+    { u: 0.82, y: arm2Y + 1.03, tone: 1.0 },
+    -0.24,
+    7,
+    0.35,
+    false,
   );
-  buf.cylinder(0.82, arm2Y + 0.05, 0.1, 0.17, 0.15, 0.72, 6, C_CACTUS, { capTop: false, jitter: 0.07 });
-  buf.cylinder(0.82, arm2Y + 0.77, 0.1, 0.15, 0.02, 0.3, 6, C_CACTUS_LIGHT, { capTop: false, jitter: 0.05 });
+
   return buf;
 }
 

@@ -1508,7 +1508,7 @@ export class NpcRacerManager {
           if (!painted) {
             painted = m.clone(`${prefix}Paint`);
             painted.albedoColor = Color3.FromHexString(spec.cssHex).toLinearSpace();
-            painted.metallic = 0.46;
+            painted.metallic = 0.46 * 0.8;
             painted.roughness = 0.19;
             painted.environmentIntensity = 1.15;
             painted.directIntensity = 1.28;
@@ -1622,8 +1622,8 @@ export class NpcRacerManager {
       const npcShadowCasters: AbstractMesh[] = [];
       const inShadowRange =
         Boolean(shadowGenerator) &&
-        Math.abs(spec.startX) <= 20 &&
-        Math.abs(spec.startZ) <= 20;
+        Math.abs(spec.startX) <= 30 &&
+        Math.abs(spec.startZ) <= 30;
       for (const mesh of root.getChildMeshes(false)) {
         if (isCarShadowCasterMesh(mesh, prefix)) {
           npcShadowCasters.push(mesh);
@@ -1697,13 +1697,15 @@ export class NpcRacerManager {
     playerX: number,
     playerZ: number,
     shadowGenerator: ShadowGenerator | null,
+    maxRangeM = 30,
   ) {
     if (!shadowGenerator) return;
+    const rangeSq = maxRangeM * maxRangeM;
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
-      const dx = Math.abs(npc.controller.pos.x - playerX);
-      const dz = Math.abs(npc.controller.pos.z - playerZ);
-      const inRange = npc.runtimeEnabled && dx <= 20 && dz <= 20;
+      const dx = npc.controller.pos.x - playerX;
+      const dz = npc.controller.pos.z - playerZ;
+      const inRange = npc.runtimeEnabled && dx * dx + dz * dz <= rangeSq;
       if (inRange !== npc.inShadowRange) {
         npc.inShadowRange = inRange;
         for (let m = 0; m < npc.shadowCasters.length; m++) {

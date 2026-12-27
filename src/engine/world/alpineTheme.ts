@@ -23,6 +23,7 @@ import {
 import { applyThinInstances } from './worldMeshUtils';
 import { FINISH_T, WATER_LEVEL, getCurvePointAt, getCurveTangentAt } from './mapLayout';
 import type { MapWaterDef } from './mapDefs';
+import { GeoBuilder, type RGB } from './alpine/geometry';
 
 // ————————————————————————————————————————————————————————————————————————————
 // (a) Procedural low-poly SNOW terrain albedo
@@ -366,57 +367,108 @@ function finalizeAlpineProcMesh(
   return mesh;
 }
 
-/** Low-poly snowy pine: dark trunk + 3 stacked green tiers each capped with a snow cone. ~7.6 m tall. */
+/** Low-poly snowy pine: rooted trunk + 4 sculpted jagged evergreen bough skirts + proud non-overlapping snow mantles. ~8.25 m tall. */
 function buildSnowPineMesh(scene: Scene, parent: TransformNode, material: PBRMaterial, name: string): Mesh {
-  const parts: Mesh[] = [];
-  const trunkCol = Color3.FromHexString('#33261f').toLinearSpace();
-  const greenCol = Color3.FromHexString('#24503f').toLinearSpace();
-  const greenDark = Color3.FromHexString('#1c4034').toLinearSpace();
-  const snowCol = Color3.FromHexString('#f1f7fc').toLinearSpace();
-  const snowShade = Color3.FromHexString('#d7e6f4').toLinearSpace();
-  const col = (c: Color3): [number, number, number] => [c.r, c.g, c.b];
-
-  const trunk = MeshBuilder.CreateCylinder(
-    `${name}_trunk`,
-    { diameterTop: 0.34, diameterBottom: 0.52, height: 2.3, tessellation: 6 },
-    scene,
-  );
-  trunk.position.y = 1.15;
-  paintMeshVertexColor(trunk, col(trunkCol));
-  parts.push(trunk);
-
-  const tiers = [
-    { y: 2.15, h: 2.7, d: 3.9, sd: 2.75, sh: 1.85 },
-    { y: 3.75, h: 2.5, d: 3.1, sd: 2.2, sh: 1.75 },
-    { y: 5.15, h: 2.45, d: 2.25, sd: 1.55, sh: 1.7 },
+  const buf = new GeoBuilder();
+  const toRgb = (hex: string): RGB => {
+    const c = Color3.FromHexString(hex).toLinearSpace();
+    return [c.r, c.g, c.b];
+  };
+  const trunkCol = toRgb('#3a2a21');
+  const greenCol = toRgb('#225240');
+  const greenDark = toRgb('#173b2f');
+  const greenUnder = toRgb('#102a22');
+  const snowBright = toRgb('#f3f8fd');
+  const snowMid = toRgb('#dfecf7');
+  const snowLip = toRgb('#c4d9ec');
+  const shadeRgb = (c: RGB, k: number): RGB => [
+    Math.min(1, c[0] * k),
+    Math.min(1, c[1] * k),
+    Math.min(1, c[2] * k),
   ];
-  for (let i = 0; i < tiers.length; i++) {
-    const t = tiers[i];
-    const cone = MeshBuilder.CreateCylinder(
-      `${name}_tier${i}`,
-      { diameterTop: 0.04, diameterBottom: t.d, height: t.h, tessellation: 7 },
-      scene,
-    );
-    cone.position.y = t.y + t.h * 0.5;
-    paintMeshVertexColor(cone, col(i === 1 ? greenDark : greenCol));
-    parts.push(cone);
-    // snow cone sitting over the upper part of the green tier
-    const snow = MeshBuilder.CreateCylinder(
-      `${name}_snow${i}`,
-      { diameterTop: 0.04, diameterBottom: t.sd, height: t.sh, tessellation: 7 },
-      scene,
-    );
-    snow.position.y = t.y + t.h - t.sh * 0.5 + 0.16;
-    paintMeshVertexColor(snow, col(i === 2 ? snowCol : snowShade));
-    parts.push(snow);
+
+  // Deeply rooted tapered trunk (extends to y = -0.65 so slopes never expose a floating base)
+  buf.cylinder(0, -0.65, 0, 0.30, 0.09, 4.45, 7, trunkCol, {
+    capTop: false,
+    capBottom: false,
+    jitter: 0.08,
+    phase: 0.3,
+  });
+
+  // 4 sculpted star-jagged tiers where each snow mantle overhangs well outside the green skirt
+  // beneath it and tucks cleanly inside the next green tier above (zero coplanar Z-fighting).
+  const tiers = [
+    { y0: 1.55, yMid: 2.95, yTop: 3.85, rBase: 2.25, rMid: 1.02, rSnowRim: 1.52, rSnowTop: 0.36, sides: 10 },
+    { y0: 3.05, yMid: 4.35, yTop: 5.20, rBase: 1.78, rMid: 0.78, rSnowRim: 1.22, rSnowTop: 0.28, sides: 10 },
+    { y0: 4.45, yMid: 5.65, yTop: 6.45, rBase: 1.32, rMid: 0.56, rSnowRim: 0.92, rSnowTop: 0.20, sides: 8 },
+    { y0: 5.75, yMid: 6.85, yTop: 8.25, rBase: 0.88, rMid: 0.34, rSnowRim: 0.62, rSnowTop: 0.0, sides: 8 },
+  ];
+
+  for (let t = 0; t < tiers.length; t++) {
+    const tr = tiers[t];
+    const phase = t * 0.48;
+    const n = tr.sides;
+    const ySnowBase = tr.yMid - 0.18;
+    const greenRingBot: Array<[number, number, number]> = [];
+    const greenRingTop: Array<[number, number, number]> = [];
+    const snowRingBot: Array<[number, number, number]> = [];
+    const snowRingTop: Array<[number, number, number]> = [];
+
+    for (let i = 0; i < n; i++) {
+      const a = phase + (i / n) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Alternating bough lobes give crisp alpine evergreen silhouette instead of smooth cones
+      const lobe = i % 2 === 0 ? 1.14 : 0.86;
+      const gJit = 0.94 + pineHash(t * 17 + i, 19) * 0.12;
+      const sJit = 0.95 + pineHash(t * 23 + i, 37) * 0.10;
+      const yDroop = (i % 2 === 0 ? -0.10 : 0.06) * (1 - t * 0.15);
+
+      const rb = tr.rBase * lobe * gJit;
+      const rm = tr.rMid * (0.94 + (lobe - 1) * 0.45);
+      const rs = tr.rSnowRim * lobe * sJit;
+      const rt = tr.rSnowTop * (tr.rSnowTop > 0 ? 0.95 + (lobe - 1) * 0.3 : 0);
+
+      greenRingBot.push([ca * rb, tr.y0 + yDroop, sa * rb]);
+      greenRingTop.push([ca * rm, tr.yMid, sa * rm]);
+      snowRingBot.push([ca * rs, ySnowBase + yDroop * 0.75, sa * rs]);
+      snowRingTop.push([ca * rt, tr.yTop, sa * rt]);
+    }
+
+    const underCenter: [number, number, number] = [0, tr.y0 + 0.32, 0];
+    const innerSnowJoin = (p: [number, number, number]): [number, number, number] => [
+      p[0] * 0.62,
+      tr.yMid - 0.04,
+      p[2] * 0.62,
+    ];
+    const greenBase = t % 2 === 0 ? greenCol : greenDark;
+    const snowBase = t >= 2 ? snowBright : snowMid;
+
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const midA = phase + ((i + 0.5) / n) * Math.PI * 2;
+      const outHint: [number, number, number] = [Math.cos(midA), 0.35, Math.sin(midA)];
+      const shade = 0.90 + 0.20 * pineHash(t * 31 + i, 53);
+
+      // 1) Evergreen foliage skirt + closed underside back to trunk
+      buf.quad(greenRingBot[i], greenRingBot[j], greenRingTop[j], greenRingTop[i], shadeRgb(greenBase, shade), outHint);
+      buf.tri(greenRingBot[i], greenRingBot[j], underCenter, shadeRgb(greenUnder, shade), [0, -1, 0]);
+
+      // 2) Proud overhanging snow mantle + shaded underside lip tucked onto the foliage
+      const lipA = innerSnowJoin(snowRingBot[i]);
+      const lipB = innerSnowJoin(snowRingBot[j]);
+      buf.quad(snowRingBot[i], snowRingBot[j], lipB, lipA, shadeRgb(snowLip, 0.95), [Math.cos(midA) * 0.25, -0.9, Math.sin(midA) * 0.25]);
+
+      if (tr.rSnowTop > 0.01) {
+        buf.quad(snowRingBot[i], snowRingBot[j], snowRingTop[j], snowRingTop[i], shadeRgb(snowBase, 0.95 + (shade - 0.9) * 0.35), outHint);
+      } else {
+        // Pointed snow apex on top tier
+        buf.tri(snowRingBot[i], snowRingBot[j], [0, tr.yTop, 0], shadeRgb(snowBright, 0.96 + (shade - 0.9) * 0.25), outHint);
+      }
+    }
   }
-  for (const p of parts) {
-    p.computeWorldMatrix(true);
-    p.bakeTransformIntoVertices(p.computeWorldMatrix(true));
-  }
-  const merged = Mesh.MergeMeshes(parts, true, true, undefined, false, false);
-  const mesh = merged ?? parts[0];
-  return finalizeAlpineProcMesh(mesh, parent, material, name);
+
+  return buf.finalize(name, parent, material, scene, { receiveShadows: false });
 }
 
 /** Faceted gray-blue alpine boulder with a snow cap on upward faces (~1.9 m unit radius). */
@@ -507,7 +559,7 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
   const pushPine = (x: number, z: number, sc: number, id: number) => {
     const y = terrainSurfaceHeightAt(x, z);
     if (y < WATER_LEVEL + 0.45) return false;
-    if (isRestrictedPropZone(x, z, 15.2, 2.8)) return false;
+    if (isRestrictedPropZone(x, z, 15.2 + 0.5 * sc, 2.8)) return false;
     // keep the frozen-lake shore ring readable (ellipse around water + snow rim)
     const ldx = (x - lake.x) / (lake.width * 0.5 + 12);
     const ldz = (z - lake.z) / (lake.depth * 0.5 + 12);
@@ -579,7 +631,7 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
   const pushRock = (x: number, z: number, sc: number, idx: number) => {
     const y = terrainSurfaceHeightAt(x, z);
     if (y < WATER_LEVEL + 0.35) return;
-    if (isRestrictedPropZone(x, z, 13.2, 2.2)) return;
+    if (isRestrictedPropZone(x, z, 14.6 + 1.05 * sc, 2.4)) return;
     const ldx = (x - lake.x) / (lake.width * 0.5 + 9);
     const ldz = (z - lake.z) / (lake.depth * 0.5 + 9);
     if (ldx * ldx + ldz * ldz < 1) return;
@@ -608,10 +660,10 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
     const p = getCurvePointAt(t);
     const tan = getCurveTangentAt(t);
     const side = i % 2 === 0 ? 1 : -1;
-    const distLat = 14.5 + pineHash(i, 103) * 22;
+    const sc = 0.62 + pineHash(i, 107) * 0.85;
+    const distLat = 15.2 + sc + pineHash(i, 103) * 22;
     const gx = p.x + -tan.z * side * distLat;
     const gz = p.z + tan.x * side * distLat;
-    const sc = 0.62 + pineHash(i, 107) * 0.85;
     pushRock(gx, gz, sc, rIdx++);
   }
   // scattered outcrops in the snowfields

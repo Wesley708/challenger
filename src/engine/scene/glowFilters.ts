@@ -168,7 +168,12 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     matLower.includes('ledstrip') ||
     matLower.includes('flag') ||
     lower.includes('horizongroundmesh') ||
-    lower.includes('pebble')
+    lower.includes('pebble') ||
+    lower.includes('roadedgeblend') ||
+    lower.includes('shoulderseam') ||
+    lower.includes('palmcrown') ||
+    lower.includes('snowfall') ||
+    lower.includes('dustdevil')
   ) {
     return true;
   }

@@ -410,7 +410,8 @@ export class StreetLampLights {
     mat.disableDepthWrite = true;
     mat.backFaceCulling = false;
     mat.fogEnabled = false;
-    mat.zOffset = -4;
+    mat.zOffset = 0;
+    mat.zOffsetUnits = -6;
     mat.setFloat('uIntensity', 0);
 
     const mesh = new Mesh('streetLampGroundPools', this.scene);

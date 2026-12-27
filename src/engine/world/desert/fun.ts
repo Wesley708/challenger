@@ -66,7 +66,9 @@ export function buildFun(
   dustMat.backFaceCulling = false;
   dustMat.twoSidedLighting = true;
   dustMat.alpha = 0.2;
+  dustMat.opacityTexture = null;
   dustMat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  dustMat.disableDepthWrite = true;
   dustMat.needDepthPrePass = false;
 
   const sites = isMobile ? DUST_DEVIL_SITES.slice(0, 1) : DUST_DEVIL_SITES;

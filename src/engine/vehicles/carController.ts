@@ -1386,9 +1386,10 @@ export class ChallengerMechanicsController {
     const linWeight = clamp(tune.steerLinearity, 0.1, 1.0);
     const shapedSteer =
       Math.sign(rawSteer) * (linWeight * absRawSteer + (1 - linWeight) * absRawSteer * absRawSteer);
+    const playerTurnScale = this.isNpcController ? 1.0 : 0.72;
     const maxSteerDeg = clamp(
-      (isDrift ? 55.4 : this.spec.maxSteerDeg) * tune.steerAngleScale,
-      20,
+      (isDrift ? 55.4 : this.spec.maxSteerDeg) * tune.steerAngleScale * playerTurnScale,
+      16,
       72,
     );
     const maxSteerRad = maxSteerDeg * DEG2RAD;
@@ -1397,8 +1398,8 @@ export class ChallengerMechanicsController {
       (isDrift ? 0.20 : isSport ? 0.40 : 0.45) *
         Math.exp(-absSpeed / (isDrift ? 40.0 : isSport ? 35.5 : 32.0));
     const baseSteerSpeedFactor = clamp(
-      1.0 - (1.0 - rawBaseSteerSpeedFactor) / Math.max(0.4, tune.highSpeedSteerAuthority),
-      0.22,
+      1.0 - (1.0 - rawBaseSteerSpeedFactor) / Math.max(0.4, tune.highSpeedSteerAuthority * playerTurnScale),
+      0.16,
       1.0,
     );
     const trailBrakeLevel = clamp(Math.max(input.brake, this.smoothBrake), 0, 1);
@@ -1671,18 +1672,18 @@ export class ChallengerMechanicsController {
     const rearHalfTrack = this.spec.rearHalfTrack;
     const latSpec = this.spec.peakLatAccel;
     const modePeakLatAccel = isDrift ? latSpec.drift : isSport ? latSpec.sport : latSpec.normal;
-    const idealMaxLat = modePeakLatAccel * tune.lateralGripScale * 1.15;
+    const idealMaxLat = modePeakLatAccel * tune.lateralGripScale * 1.15 * playerTurnScale;
     const highSpeedLockCap =
       absSpeed > 6.0 && this.speed >= -0.5
         ? Math.atan2(wheelbase * idealMaxLat, absSpeed * absSpeed) +
-          (isDrift ? 0.26 : isSport ? 0.12 : 0.11) +
+          (isDrift ? 0.26 : isSport ? 0.12 : 0.11) * playerTurnScale +
           absSlip * (0.90 + counterBlend * 0.20) +
           brakeTurnAuthority * 0.12 +
           (input.handbrake ? 0.12 : 0)
         : maxSteerRad;
     const effectiveSteerCap = clamp(
-      highSpeedLockCap * clamp(tune.highSpeedSteerAuthority, 0.55, 1.4),
-      0.12,
+      highSpeedLockCap * clamp(tune.highSpeedSteerAuthority * playerTurnScale, 0.45, 1.4),
+      0.09,
       maxSteerRad,
     );
     const physCenterSteerRad = clamp(
@@ -1984,7 +1985,7 @@ export class ChallengerMechanicsController {
         isDriftMode: isDrift,
         isSportMode: isSport,
         isNpc: this.isNpcController,
-        peakLatAccelMps2: modePeakLatAccel * tune.lateralGripScale,
+        peakLatAccelMps2: modePeakLatAccel * tune.lateralGripScale * playerTurnScale,
         offRoadRetention,
         offRoadGripScale: tune.offRoadGripScale,
         suspensionStiffnessScale: tune.suspensionStiffnessScale,
@@ -2152,8 +2153,10 @@ export class ChallengerMechanicsController {
     const isManual = flags.transmissionMode === 'manual';
     const tune = this.handlingTuning;
     const maxSteerDeg = clamp(
-      (isDrift ? 55.4 : this.spec.maxSteerDeg) * tune.steerAngleScale,
-      20,
+      (isDrift ? 55.4 : this.spec.maxSteerDeg) *
+        tune.steerAngleScale *
+        (this.isNpcController ? 1.0 : 0.72),
+      16,
       72,
     );
     const maxSteerRad = maxSteerDeg * DEG2RAD;
