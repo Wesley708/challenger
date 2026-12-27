@@ -30,7 +30,21 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     lower.includes('motionblur') ||
     lower.includes('flame') ||
     lower.includes('collisionspark') ||
-    lower.includes('skid')
+    lower.includes('skid') ||
+    lower.includes('gantry_led') ||
+    lower.includes('gantry_panel') ||
+    lower.includes('_banners') ||
+    lower.includes('_bannerf') ||
+    lower.includes('_bannerb') ||
+    lower.includes('_chronof') ||
+    lower.includes('_chronob') ||
+    lower.includes('_signf') ||
+    lower.includes('_signb') ||
+    lower.includes('_checkers') ||
+    lower.includes('_checker_') ||
+    lower.includes('_ledf') ||
+    lower.includes('_ledb') ||
+    lower.includes('towersign')
   ) {
     return false;
   }
@@ -43,8 +57,6 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     lower.includes('rearsidemarkers') ||
     lower.includes('sigred') ||
     lower.includes('siggreen') ||
-    lower.includes('gantry_led') ||
-    lower.includes('gantry_panel') ||
     lower.includes('podlens') ||
     lower.includes('lampbulb') ||
     lower.includes('bulb') ||
@@ -57,13 +69,6 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     lower.includes('dinerglobe') ||
     lower.includes('dinerdial') ||
     lower.includes('destructsparks') ||
-    lower.includes('_ledf') ||
-    lower.includes('_ledb') ||
-    lower.includes('_chronof') ||
-    lower.includes('_chronob') ||
-    lower.includes('_signf') ||
-    lower.includes('_signb') ||
-    lower.includes('towersign') ||
     lower.includes('chevpanel') ||
     lower.includes('celestialsun') ||
     lower.includes('celestialmoon')
@@ -138,6 +143,20 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     lower.includes('flame') ||
     lower.includes('collisionspark') ||
     lower.includes('skid') ||
+    lower.includes('gantry_led') ||
+    lower.includes('gantry_panel') ||
+    lower.includes('_banners') ||
+    lower.includes('_bannerf') ||
+    lower.includes('_bannerb') ||
+    lower.includes('_chronof') ||
+    lower.includes('_chronob') ||
+    lower.includes('_signf') ||
+    lower.includes('_signb') ||
+    lower.includes('_checkers') ||
+    lower.includes('_checker_') ||
+    lower.includes('_ledf') ||
+    lower.includes('_ledb') ||
+    lower.includes('towersign') ||
     lower.includes('horizongroundmesh') ||
     lower.includes('pebble')
   ) {

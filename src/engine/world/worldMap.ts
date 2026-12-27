@@ -1574,7 +1574,8 @@ export function buildDrivingWorld(
       ny = 1;
       nz = 0;
     }
-    if (ny < 0) {
+    const flipWinding = ny < 0;
+    if (flipWinding) {
       nx = -nx;
       ny = -ny;
       nz = -nz;
@@ -1589,7 +1590,11 @@ export function buildDrivingWorld(
     for (let k = 0; k < 4; k++) {
       bucket.normals.push(nx, ny, nz);
     }
-    bucket.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    if (flipWinding) {
+      bucket.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+    } else {
+      bucket.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
   };
 
   for (const edgeArr of [leftCurbEdges, rightCurbEdges]) {
@@ -1708,8 +1713,8 @@ export function buildDrivingWorld(
     mat.roughness = 0.62;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.42;
-    mat.backFaceCulling = false;
-    mat.maxSimultaneousLights = 6;
+    mat.backFaceCulling = true;
+    mat.maxSimultaneousLights = 8;
     mesh.material = mat;
     mesh.receiveShadows = true;
   };
@@ -2474,12 +2479,14 @@ export function buildDrivingWorld(
       drawStartBannerPanel(bannerTex, title, _subtitle, bg);
 
       const bannerMat = new PBRMaterial(`${name}_bannerMat`, scene);
-      bannerMat.albedoTexture = bannerTex;
+      bannerMat.albedoColor = Color3.FromHexString('#0a0d14');
       bannerMat.emissiveTexture = bannerTex;
-      bannerMat.emissiveColor = new Color3(0.86, 0.86, 0.86);
-      bannerMat.emissiveIntensity = 1.05;
-      bannerMat.roughness = 0.45;
-      bannerMat.metallic = 0.04;
+      bannerMat.emissiveColor = new Color3(0.60, 0.60, 0.60);
+      bannerMat.emissiveIntensity = 1.0;
+      bannerMat.roughness = 0.92;
+      bannerMat.metallic = 0.0;
+      bannerMat.directIntensity = 0.05;
+      bannerMat.environmentIntensity = 0.05;
       bannerMat.maxSimultaneousLights = 3;
 
       const bannerF = MeshBuilder.CreateBox(`${name}_bannerF`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
@@ -2502,9 +2509,12 @@ export function buildDrivingWorld(
       const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
       checkerMat.albedoTexture = checkerTex;
       checkerMat.emissiveTexture = checkerTex;
-      checkerMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
-      checkerMat.roughness = 0.5;
-      checkerMat.metallic = 0.04;
+      checkerMat.emissiveColor = new Color3(0.18, 0.18, 0.18);
+      checkerMat.emissiveIntensity = 1.0;
+      checkerMat.roughness = 0.85;
+      checkerMat.metallic = 0.0;
+      checkerMat.directIntensity = 0.4;
+      checkerMat.environmentIntensity = 0.2;
       checkerMat.maxSimultaneousLights = 3;
       const checkerParts: Mesh[] = [];
       for (const cx of [-4.48, 4.48]) {
@@ -2545,12 +2555,14 @@ export function buildDrivingWorld(
       drawStartChronoPanel(startChronoTex, '00:00.00');
 
       const chronoMat = new PBRMaterial(`${name}_chronoMat`, scene);
-      chronoMat.albedoTexture = startChronoTex;
+      chronoMat.albedoColor = Color3.FromHexString('#05080f');
       chronoMat.emissiveTexture = startChronoTex;
-      chronoMat.emissiveColor = new Color3(0.95, 0.95, 0.95);
-      chronoMat.emissiveIntensity = 1.25;
-      chronoMat.roughness = 0.4;
-      chronoMat.metallic = 0.04;
+      chronoMat.emissiveColor = new Color3(0.64, 0.64, 0.64);
+      chronoMat.emissiveIntensity = 1.0;
+      chronoMat.roughness = 0.92;
+      chronoMat.metallic = 0.0;
+      chronoMat.directIntensity = 0.05;
+      chronoMat.environmentIntensity = 0.05;
       chronoMat.maxSimultaneousLights = 3;
 
       const chronoScreenF = MeshBuilder.CreateBox(
@@ -2705,12 +2717,14 @@ export function buildDrivingWorld(
       });
 
       const signMat = new PBRMaterial(`${name}_signMat`, scene);
-      signMat.albedoTexture = sectorTex;
+      signMat.albedoColor = Color3.FromHexString('#05080f');
       signMat.emissiveTexture = sectorTex;
-      signMat.emissiveColor = new Color3(0.9, 0.9, 0.9);
-      signMat.emissiveIntensity = 1.15;
-      signMat.roughness = 0.4;
-      signMat.metallic = 0.04;
+      signMat.emissiveColor = new Color3(0.64, 0.64, 0.64);
+      signMat.emissiveIntensity = 1.0;
+      signMat.roughness = 0.92;
+      signMat.metallic = 0.0;
+      signMat.directIntensity = 0.05;
+      signMat.environmentIntensity = 0.05;
       signMat.maxSimultaneousLights = 3;
 
       const signF = MeshBuilder.CreateBox(`${name}_signF`, { width: 6.4, height: 2.0, depth: 0.08 }, scene);
@@ -2733,9 +2747,12 @@ export function buildDrivingWorld(
       const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
       checkerMat.albedoTexture = checkerTex;
       checkerMat.emissiveTexture = checkerTex;
-      checkerMat.emissiveColor = new Color3(0.35, 0.35, 0.35);
-      checkerMat.roughness = 0.5;
-      checkerMat.metallic = 0.04;
+      checkerMat.emissiveColor = new Color3(0.18, 0.18, 0.18);
+      checkerMat.emissiveIntensity = 1.0;
+      checkerMat.roughness = 0.85;
+      checkerMat.metallic = 0.0;
+      checkerMat.directIntensity = 0.4;
+      checkerMat.environmentIntensity = 0.2;
       checkerMat.maxSimultaneousLights = 3;
       const checkerParts: Mesh[] = [];
       for (const cx of [-4.48, 4.48]) {
@@ -3101,10 +3118,14 @@ export function buildDrivingWorld(
   towerLedTex.anisotropicFilteringLevel = maxAniso;
   drawTimingScoreboard(towerLedTex, 'TORRE DE CRONOMETRAGEM', defaultGantryTelemetry, '#38bdf8');
   const towerSignMat = new PBRMaterial('towerSignMat', scene);
-  towerSignMat.albedoTexture = towerLedTex;
+  towerSignMat.albedoColor = Color3.FromHexString('#05080f');
   towerSignMat.emissiveTexture = towerLedTex;
-  towerSignMat.emissiveColor = new Color3(0.75, 0.75, 0.75);
-  towerSignMat.roughness = 0.30;
+  towerSignMat.emissiveColor = new Color3(0.64, 0.64, 0.64);
+  towerSignMat.emissiveIntensity = 1.0;
+  towerSignMat.roughness = 0.92;
+  towerSignMat.metallic = 0.0;
+  towerSignMat.directIntensity = 0.05;
+  towerSignMat.environmentIntensity = 0.05;
 
   const towerSignTrack = MeshBuilder.CreateBox('towerSign', { width: 4.8, height: 1.55, depth: 0.22 }, scene);
   towerSignTrack.parent = tower;
@@ -3475,8 +3496,9 @@ export function buildDrivingWorld(
         bulbMesh.scaling.set(1, 1, 1);
         const streetBulbMat = bridgeAmberMat.clone('streetBulbMat');
         if (streetBulbMat) {
+          streetBulbMat.albedoColor = Color3.FromHexString('#d6dce6');
           streetBulbMat.emissiveColor = Color3.FromHexString('#ff9a45');
-          streetBulbMat.emissiveIntensity = 0.8;
+          streetBulbMat.emissiveIntensity = 0;
           bulbMesh.material = streetBulbMat;
           streetLampLightsRef?.setBulbMaterial(streetBulbMat);
         } else {
@@ -3497,6 +3519,7 @@ export function buildDrivingWorld(
           gerarSombra: false,
           receberSombra: false,
           shadowGenerator: null,
+          preserveEmissive: true,
         });
       }
       if (poleMesh) {
@@ -3506,7 +3529,7 @@ export function buildDrivingWorld(
       }
       if (bulbMesh) {
         applyThinInstances(bulbMesh, lampInstances, true, false);
-        freezeStaticSubtree(bulbMesh, { freezeMaterials: true, freezeBounds: false });
+        freezeStaticSubtree(bulbMesh, { freezeMaterials: false, freezeBounds: false });
       }
       destructibleWorld.bindLampMeshes(poleMesh, bulbMesh);
     })
@@ -5357,6 +5380,8 @@ export function buildDrivingWorld(
   for (const mat of scene.materials) {
     if (
       mat.name === 'roadMat' ||
+      mat.name === 'trackCurbRedMat' ||
+      mat.name === 'trackCurbWhiteMat' ||
       mat.name === 'terrainMat' ||
       mat.name === 'gravelMat' ||
       mat.name === 'vergeMat' ||
@@ -5374,6 +5399,9 @@ export function buildDrivingWorld(
   }
   const streetLampLights = new StreetLampLights(scene, lampSites, groundHeightAt);
   streetLampLightsRef = streetLampLights;
+  destructibleWorld.setLampBrokenListener((idx, broken) => {
+    streetLampLights.setLampBroken(idx, broken);
+  });
 
   return {
     waterTex,

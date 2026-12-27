@@ -185,6 +185,11 @@ export class DestructibleWorldManager {
   private lampBulbCenter = new Vector3(0, 6.16, 0);
   private lampPoleComY = 2.85;
   private lampBulbMat: Material | null = null;
+  private onLampBrokenChange: ((instanceIndex: number, broken: boolean) => void) | null = null;
+
+  public setLampBrokenListener(cb: ((instanceIndex: number, broken: boolean) => void) | null) {
+    this.onLampBrokenChange = cb;
+  }
 
   // Shared spark/shard particle thin-instance system (1 draw call)
   private sparkMesh: Mesh;
@@ -840,6 +845,7 @@ export class DestructibleWorldManager {
         this.lampStumpMesh.thinInstanceSetMatrixAt(prop.instanceIndex, prop.origMatrix, true);
         if (!this.lampStumpMesh.isVisible) this.lampStumpMesh.isVisible = true;
       }
+      this.onLampBrokenChange?.(prop.instanceIndex, true);
 
       const spinRate = 3.6 + Math.min(5.5, absSpd * 0.12);
       this.spawnDebrisPiece({
@@ -1436,6 +1442,7 @@ export class DestructibleWorldManager {
       this.lampBulbMesh?.thinInstanceBufferUpdated('matrix');
       this.lampStumpMesh?.thinInstanceBufferUpdated('matrix');
       if (this.lampStumpMesh) this.lampStumpMesh.isVisible = false;
+      this.onLampBrokenChange?.(-1, false);
     }
     if (bollardsDirty) {
       this.bollardMesh?.thinInstanceBufferUpdated('matrix');

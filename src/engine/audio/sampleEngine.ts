@@ -27,56 +27,56 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     file: 'audio/engines/challenger.wav',
     idleRpm: 800,
     redlineRpm: 6400,
-    rateIdle: 0.6,
-    rateRedline: 2.5,
+    rateIdle: 0.42,
+    rateRedline: 1.75,
     rateExp: 0.95,
-    gain: 1.75,
-    cutIdle: 520,
-    cutWot: 5200,
+    gain: 1.85,
+    cutIdle: 370,
+    cutWot: 3550,
   },
   urus: {
     file: 'audio/engines/urus.wav',
     idleRpm: 750,
     redlineRpm: 6800,
-    rateIdle: 0.56,
-    rateRedline: 2.35,
+    rateIdle: 0.392,
+    rateRedline: 1.645,
     rateExp: 0.95,
-    gain: 1.65,
-    cutIdle: 480,
-    cutWot: 4700,
+    gain: 1.75,
+    cutIdle: 345,
+    cutWot: 3250,
   },
   i30: {
     file: 'audio/engines/i30.wav',
     idleRpm: 850,
     redlineRpm: 6750,
-    rateIdle: 0.62,
-    rateRedline: 2.65,
+    rateIdle: 0.434,
+    rateRedline: 1.855,
     rateExp: 0.92,
-    gain: 1.55,
-    cutIdle: 680,
-    cutWot: 6400,
+    gain: 1.65,
+    cutIdle: 470,
+    cutWot: 4300,
   },
   porsche_911: {
     file: 'audio/engines/porsche.wav',
     idleRpm: 900,
     redlineRpm: 6800,
-    rateIdle: 0.68,
-    rateRedline: 3.05,
+    rateIdle: 0.476,
+    rateRedline: 2.135,
     rateExp: 0.92,
-    gain: 1.55,
-    cutIdle: 640,
-    cutWot: 6000,
+    gain: 1.65,
+    cutIdle: 445,
+    cutWot: 4050,
   },
   baja_buggy: {
     file: 'audio/engines/bajabuggy.wav',
     idleRpm: 900,
     redlineRpm: 6200,
-    rateIdle: 0.58,
-    rateRedline: 2.5,
+    rateIdle: 0.406,
+    rateRedline: 1.75,
     rateExp: 0.95,
-    gain: 1.65,
-    cutIdle: 700,
-    cutWot: 6800,
+    gain: 1.75,
+    cutIdle: 480,
+    cutWot: 4550,
   },
 };
 
@@ -101,8 +101,8 @@ export class SampleEngineVoice {
     this.out.gain.value = 1;
     this.filter = ctx.createBiquadFilter();
     this.filter.type = 'lowpass';
-    this.filter.frequency.value = 900;
-    this.filter.Q.value = 0.6;
+    this.filter.frequency.value = 650;
+    this.filter.Q.value = 0.65;
     this.nodeGain = ctx.createGain();
     this.nodeGain.gain.value = 0;
     this.filter.connect(this.nodeGain);
@@ -186,7 +186,7 @@ export class SampleEngineVoice {
     const uc = Math.min(1, u);
 
     const rate = spec.rateIdle + (spec.rateRedline - spec.rateIdle) * Math.pow(uc, spec.rateExp);
-    const rateC = Math.max(0.4, Math.min(3.4, rate));
+    const rateC = Math.max(0.28, Math.min(2.6, rate));
     if (Math.abs(rateC - this.lastRate) > 0.004) {
       this.lastRate = rateC;
       this.src.playbackRate.setTargetAtTime(rateC, now, 0.045);
@@ -200,7 +200,7 @@ export class SampleEngineVoice {
       this.nodeGain.gain.setTargetAtTime(g, now, 0.05);
     }
 
-    const cut = Math.min(14000, spec.cutIdle + Math.pow(thr, 0.85) * (spec.cutWot - spec.cutIdle) + uc * 650);
+    const cut = Math.min(9500, spec.cutIdle + Math.pow(thr, 0.85) * (spec.cutWot - spec.cutIdle) + uc * 420);
     if (Math.abs(cut - this.lastCut) > 12) {
       this.lastCut = cut;
       this.filter.frequency.setTargetAtTime(cut, now, 0.05);

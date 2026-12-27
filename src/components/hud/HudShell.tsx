@@ -4,6 +4,7 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
+  Gauge,
   Maximize,
   Menu,
   Minimize,
@@ -23,6 +24,10 @@ import {
   type ResolvedGraphicsQuality,
 } from '../../engine/scene/graphicsQuality';
 import { Kbd } from '../menu/ui';
+import {
+  type CarPhysicsEngineId,
+  getCarPhysicsEngineMeta,
+} from '../../engine/physics/vehiclePhysicsEngine';
 import '../menu/challengerUI.css';
 
 /* -------------------------------------------------------------------------- */
@@ -132,6 +137,9 @@ export interface HudTopBarProps {
   graphicsQuality: GraphicsQualityId;
   resolvedGraphicsQuality: ResolvedGraphicsQuality | null;
   onChangeGraphicsQuality: (quality: GraphicsQualityId) => void;
+  physicsEngine: CarPhysicsEngineId;
+  physicsHudVisible: boolean;
+  onCyclePhysicsEngine: () => void;
   selectedCarId: CarModelId;
   switchingCar: boolean;
   carHudVisible: boolean;
@@ -158,6 +166,9 @@ export const HudTopBar = React.memo(function HudTopBar({
   graphicsQuality,
   resolvedGraphicsQuality,
   onChangeGraphicsQuality,
+  physicsEngine,
+  physicsHudVisible,
+  onCyclePhysicsEngine,
   selectedCarId,
   switchingCar,
   carHudVisible,
@@ -181,6 +192,7 @@ export const HudTopBar = React.memo(function HudTopBar({
 
   const { timeStr, isNight } = formatTimeOfDay(currentTime);
   const spec = CAR_SPECS[selectedCarId];
+  const physicsMeta = getCarPhysicsEngineMeta(physicsEngine);
   const resolvedId: ResolvedGraphicsQuality =
     resolvedGraphicsQuality ?? (graphicsQuality === 'auto' ? 'high' : graphicsQuality);
   const activePresetLabel = GRAPHICS_QUALITY_PRESETS[resolvedId].shortLabel;
@@ -346,6 +358,63 @@ export const HudTopBar = React.memo(function HudTopBar({
                 Tecla <b style={{ color: 'var(--ch-text)' }}>G</b> alterna os presets. A resolução se ajusta
                 sozinha para segurar o FPS.
               </p>
+            </div>
+          )}
+        </div>
+
+        {/* Alternar motor de física do carro em tempo real */}
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className="ch-hud-pill"
+            onClick={() => {
+              setTimeOpen(false);
+              setGraphicsOpen(false);
+              onCyclePhysicsEngine();
+            }}
+            aria-label={`Motor de física: ${physicsMeta.label} — clique para alternar em tempo real`}
+            title={`Física: ${physicsMeta.label} — ${physicsMeta.description} (clique para alternar)`}
+            style={{
+              borderColor: physicsEngine === 'arcade' ? undefined : physicsMeta.accentHex,
+            }}
+          >
+            <Gauge style={{ color: physicsMeta.accentHex }} />
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                color: physicsEngine === 'arcade' ? undefined : physicsMeta.accentHex,
+              }}
+            >
+              {physicsMeta.shortLabel}
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 999,
+                  background: physicsMeta.accentHex,
+                  boxShadow: `0 0 8px ${physicsMeta.accentHex}`,
+                }}
+              />
+            </span>
+          </button>
+          {physicsHudVisible && (
+            <div
+              className="ch-mini-toast"
+              style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', whiteSpace: 'nowrap' }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 999,
+                  background: physicsMeta.accentHex,
+                  border: '1px solid rgba(255,255,255,0.6)',
+                }}
+              />
+              Física: {physicsMeta.label}
             </div>
           )}
         </div>

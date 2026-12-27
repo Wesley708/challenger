@@ -2,19 +2,13 @@ import {
   AbstractMesh,
   AssetContainer,
   Color3,
-  Constants,
-  DynamicTexture,
-  Effect,
   Mesh,
   PBRMaterial,
   Quaternion,
   Scene,
-  ShaderMaterial,
   ShadowGenerator,
   Texture,
   TransformNode,
-  VertexBuffer,
-  VertexData,
 } from '@babylonjs/core';
 import {
   CAR_SPECS,
@@ -567,65 +561,6 @@ export function evalNpcAccelAtSpeed(speedMs: number, torqueScale = 1.0): number 
 
 let cachedRacingNodes: RacingNode[] | null = null;
 
-let guideShadersReady = false;
-function ensureGuideShaders(): void {
-  if (guideShadersReady) return;
-  guideShadersReady = true;
-
-  Effect.ShadersStore['raceGuideVertexShader'] = `
-    precision highp float;
-    attribute vec3 position;
-    attribute vec2 uv;
-    attribute vec4 color;
-    uniform mat4 viewProjection;
-    varying vec2 vGuideUv;
-    varying vec4 vGuideCol;
-    void main(void) {
-      vGuideUv = uv;
-      vGuideCol = color;
-      gl_Position = viewProjection * vec4(position, 1.0);
-    }
-  `;
-
-  Effect.ShadersStore['raceGuideFragmentShader'] = `
-    precision highp float;
-    varying vec2 vGuideUv;
-    varying vec4 vGuideCol;
-    uniform float uTime;
-    void main(void) {
-      float x = abs(vGuideUv.x * 2.0 - 1.0);       // 0 centre -> 1 edge
-      float along = vGuideUv.y;                    // metres along the line
-      float t = uTime;
-
-      // Urgency / hotness derived from the vertex colour (red has a low green channel)
-      float hot = smoothstep(0.62, 0.16, vGuideCol.g) * smoothstep(0.7, 0.95, vGuideCol.r);
-
-      // Crisp chevron panels (">>") with gaps, flowing forward; faster when it is red
-      float flow = along * 0.5 - t * (1.2 + hot * 2.2);
-      float c = fract(flow - (1.0 - x) * 0.55);
-      float arrow = smoothstep(0.02, 0.10, c) * (1.0 - smoothstep(0.32, 0.46, c));
-      float xmask = 1.0 - smoothstep(0.66, 0.94, x);
-      arrow *= xmask;
-
-      // Thin highlight riding the leading edge of each chevron
-      float c2 = fract(flow - 0.06 - (1.0 - x) * 0.55);
-      float edgeHi = smoothstep(0.0, 0.04, c2) * (1.0 - smoothstep(0.04, 0.11, c2)) * xmask;
-
-      // Soft ground glow under the strip + bright core inside the arrows
-      float glow = exp(-x * x * 5.5) * 0.14;
-      float core = exp(-x * x * 30.0) * arrow * 0.30;
-
-      // Pure amber-gold -> orange -> racing red body; white-hot only on the arrow leading edge
-      vec3 warm = mix(vec3(1.0, 0.74, 0.10), vec3(1.0, 0.13, 0.12), hot);
-      vec3 outCol = mix(mix(vGuideCol.rgb, warm, 0.55), vec3(1.0, 0.94, 0.76), clamp(edgeHi * arrow * hot * 0.9 + core * hot * 0.5, 0.0, 1.0));
-
-      float pulse = 0.86 + 0.14 * sin(t * (7.0 + 8.0 * hot));
-      float a = (glow + arrow * 0.88 + core + edgeHi * arrow * 0.22) * vGuideCol.a * pulse;
-      if (a < 0.012) discard;
-      gl_FragColor = vec4(outCol, a);
-    }
-  `;
-}
 
 /**
  * Solves a closed-loop minimum-curvature racing line across the entire circuit
@@ -1274,17 +1209,6 @@ export class NpcRacerManager {
   private ahead38SampleBuf: RacingLineSample = createRacingSampleBuf();
   private ffPrevSampleBuf: RacingLineSample = createRacingSampleBuf();
   private ffNextSampleBuf: RacingLineSample = createRacingSampleBuf();
-  private racingLineMesh: Mesh | null = null;
-  private racingLineMat: ShaderMaterial | null = null;
-  private racingLineTex: DynamicTexture | null = null;
-  // Reactive guide line state (colours rewritten every frame from the player's speed)
-  private guideColors: Float32Array | null = null;
-  private guideNodeCount = 0;
-  private guideAvgStep = 1;
-  private guideHeat: Float32Array | null = null;
-  private guideTime = 0;
-  private guideHint = 0;
-  private guidePrevNode = -1;
   private aiTrafficBuf: AiTrafficVehicle[] = Array.from({ length: 6 }, () => ({
     x: 0,
     z: 0,
@@ -1336,267 +1260,12 @@ export class NpcRacerManager {
     this.racingNodes = buildGlobalRacingLine();
     const lastNode = this.racingNodes[this.racingNodes.length - 1];
     this.totalLineLen = lastNode ? lastNode.s + lastNode.ds : getCircuitLength();
-    this.createRacingLineMesh(scene);
     this.spawnNpcs(scene, container, shadowGenerator);
     this.applyTuningSideEffects();
   }
 
   public getRacingNodes(): readonly RacingNode[] {
     return this.racingNodes;
-  }
-
-  private createRacingLineMesh(scene: Scene) {
-    const nodes = this.racingNodes;
-    const N = nodes.length;
-    if (N === 0) return;
-
-    const ribbonHalfW = 0.70;
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const colors: number[] = [];
-    const indices: number[] = [];
-
-    const avgStep = getCircuitLength() / N;
-    const brakeLookNodes = Math.max(8, Math.round(52 / avgStep));
-
-    for (let i = 0; i <= N; i++) {
-      const node = nodes[i % N];
-      const lx = node.x - node.rightX * ribbonHalfW;
-      const lz = node.z - node.rightZ * ribbonHalfW;
-      const rx = node.x + node.rightX * ribbonHalfW;
-      const rz = node.z + node.rightZ * ribbonHalfW;
-      const ly = driveSurfaceHeightAt(lx, lz).y + 0.02;
-      const ry = driveSurfaceHeightAt(rx, rz).y + 0.02;
-
-      positions.push(lx, ly, lz, rx, ry, rz);
-      const vCoord = (i === N ? getCircuitLength() : node.s) * 0.24;
-      uvs.push(0, vCoord, 1, vCoord);
-
-      // Color gradient directly driven by the 2-pass physical speed planner:
-      // cyan/emerald on full-throttle straights -> amber on trail/lift -> crimson in braking zones
-      const vNext = nodes[(node.index + 1) % N].targetSpeed;
-      const instantDecel = (node.targetSpeed * node.targetSpeed - vNext * vNext) / (2 * Math.max(0.2, node.ds));
-      let peakDropRatio = clamp(instantDecel / 8.5, 0, 1);
-      for (let k = 1; k <= brakeLookNodes; k++) {
-        const aheadNode = nodes[(node.index + k) % N];
-        const drop = (node.targetSpeed - aheadNode.targetSpeed) / Math.max(12, node.targetSpeed);
-        const w = 1.0 - (k / brakeLookNodes) * 0.55;
-        const score = clamp(drop * 2.1 * w, 0, 1);
-        if (score > peakDropRatio) peakDropRatio = score;
-      }
-
-      const heat = clamp(peakDropRatio, 0, 1);
-      let cr: number;
-      let cg: number;
-      let cb: number;
-      let ca: number;
-      if (heat < 0.45) {
-        const u = heat / 0.45;
-        cr = 0.08 + (0.96 - 0.08) * u;
-        cg = 0.90 + (0.76 - 0.90) * u;
-        cb = 0.72 + (0.14 - 0.72) * u;
-        ca = 0.68 + 0.12 * u;
-      } else {
-        const u = (heat - 0.45) / 0.55;
-        cr = 0.96 + (0.98 - 0.96) * u;
-        cg = 0.76 + (0.18 - 0.76) * u;
-        cb = 0.14 + (0.14 - 0.14) * u;
-        ca = 0.80 + 0.10 * u;
-      }
-      colors.push(cr, cg, cb, ca, cr, cg, cb, ca);
-
-      if (i < N) {
-        const b = i * 2;
-        indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
-      }
-    }
-
-    const lineMesh = new Mesh('npcOptimalRacingLine', scene);
-    const vd = new VertexData();
-    vd.positions = positions;
-    vd.uvs = uvs;
-    vd.colors = new Float32Array(colors.length);
-    vd.indices = indices;
-    vd.applyToMesh(lineMesh, true);
-    lineMesh.hasVertexAlpha = true;
-    lineMesh.receiveShadows = false;
-    lineMesh.isPickable = false;
-    lineMesh.disableEdgesRendering();
-    lineMesh.alwaysSelectAsActiveMesh = true;
-    lineMesh.doNotSyncBoundingInfo = true;
-
-    ensureGuideShaders();
-    const mat = new ShaderMaterial(
-      'npcRacingLineMat',
-      scene,
-      { vertex: 'raceGuide', fragment: 'raceGuide' },
-      {
-        attributes: ['position', 'uv', 'color'],
-        uniforms: ['viewProjection', 'uTime'],
-      },
-    );
-    mat.alphaMode = Constants.ALPHA_ADD;
-    mat.disableDepthWrite = true;
-    mat.backFaceCulling = false;
-    mat.fogEnabled = false;
-    mat.zOffset = -6;
-    mat.setFloat('uTime', 0);
-
-    lineMesh.material = mat;
-    this.racingLineMesh = lineMesh;
-    this.racingLineMat = mat;
-    this.racingLineTex = null;
-    this.guideColors = new Float32Array(colors.length);
-    this.guideNodeCount = N;
-    this.guideAvgStep = Math.max(0.5, avgStep);
-    this.guideHeat = new Float32Array(N);
-    this.guideHint = 0;
-    this.guidePrevNode = -1;
-  }
-
-  /**
-   * Reactive racing guide: recolours the line ahead of the player every frame from HIS speed.
-   *   emerald  = you can keep accelerating
-   *   amber    = ease off / prepare to brake
-   *   pulsing red = brake now (speed above the braking envelope for the corner ahead)
-   * Only the amber/red warning stretch is drawn, a short look-ahead (~68 m) in front of the car;
-   * green sections stay hidden and nodes behind the car fade out. The strip flows with animated
-   * chevrons.
-   */
-  public updateGuideLine(px: number, pz: number, speedMs: number, dt: number) {
-    const mesh = this.racingLineMesh;
-    const colors = this.guideColors;
-    const heatBuf = this.guideHeat;
-    const mat = this.racingLineMat;
-    const nodes = this.racingNodes;
-    const N = nodes.length;
-    if (!mesh || !colors || !heatBuf || !mat || N === 0) return;
-
-    const safeDt = Math.min(Math.max(dt, 0), 0.05);
-    this.guideTime += safeDt;
-    mat.setFloat('uTime', this.guideTime);
-
-    const step = this.guideAvgStep;
-
-    // 1. Nearest racing-line node to the player (windowed search around the hint, full scan fallback)
-    let best = this.guideHint;
-    let bestD2 = Infinity;
-    for (let o = -16; o <= 16; o++) {
-      const idx = (this.guideHint + o + N) % N;
-      const dx = nodes[idx].x - px;
-      const dz = nodes[idx].z - pz;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        best = idx;
-      }
-    }
-    if (bestD2 > 30 * 30) {
-      for (let idx = 0; idx < N; idx++) {
-        const dx = nodes[idx].x - px;
-        const dz = nodes[idx].z - pz;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < bestD2) {
-          bestD2 = d2;
-          best = idx;
-        }
-      }
-    }
-    this.guideHint = best;
-
-    // Fractional offset of the player along the segment towards the next node
-    const pn = nodes[best];
-    const along = Math.max(0, Math.min(step, (px - pn.x) * pn.tanX + (pz - pn.z) * pn.tanZ));
-
-    // 2. Clear the nodes that fell out of the window since the last frame (they are behind now)
-    if (this.guidePrevNode >= 0) {
-      let adv = (best - this.guidePrevNode + N) % N;
-      if (adv > N / 2) adv = 0;
-      if (adv > 80) {
-        // teleport / respawn: wipe the whole ribbon
-        for (let i = 3; i < colors.length; i += 4) colors[i] = 0;
-      } else {
-        for (let t = 0; t < adv; t++) {
-          const oldIdx = (this.guidePrevNode - 4 + t + N) % N;
-          colors[oldIdx * 8 + 3] = 0;
-          colors[oldIdx * 8 + 7] = 0;
-        }
-      }
-    }
-    this.guidePrevNode = best;
-
-    // 3. Reactive heat calculation ahead of the player
-    const lookaheadM = 68;
-    const windowNodes = Math.min(Math.ceil(lookaheadM / step) + 1, N - 1);
-    const behindNodes = 4;
-    const brakeDecel = 10.5; // m/s^2 comfortable threshold for the braking envelope
-    const speed = Math.max(0, Number.isFinite(speedMs) ? speedMs : 0);
-
-    for (let k = -behindNodes; k <= windowNodes; k++) {
-      const idx = (best + k + N) % N;
-      const dist = k * step - along;
-      let heat: number;
-      if (dist <= -2 * step) {
-        heat = 0;
-      } else {
-        const vTarget = Math.max(3, nodes[idx].targetSpeed);
-        const travel = Math.max(0, dist);
-        const vAllow = Math.sqrt(vTarget * vTarget + 2 * brakeDecel * travel);
-        const ratio = speed / Math.max(0.6, vAllow);
-        heat = Math.max(0, Math.min(1, (ratio - 0.88) / 0.24));
-      }
-      heatBuf[idx] = heat;
-    }
-    // Light smoothing so colour transitions between segments are gradients, not steps
-    const top = windowNodes + behindNodes;
-    for (let k = 0; k <= top; k++) {
-      const idx = (best - behindNodes + k + N) % N;
-      const prevIdx = (idx - 1 + N) % N;
-      const nextIdx = (idx + 1) % N;
-      heatBuf[idx] = (heatBuf[prevIdx] + 2 * heatBuf[idx] + heatBuf[nextIdx]) * 0.25;
-    }
-
-    // 4. Write vertex colours for the two ribbon vertices of each node
-    for (let k = -behindNodes; k <= windowNodes; k++) {
-      const idx = (best + k + N) % N;
-      const dist = k * step - along;
-      const heat = heatBuf[idx];
-      let r: number;
-      let g: number;
-      let b: number;
-      // Amber-gold -> orange -> racing red (the visible warning ramp starts at heat 0.30)
-      if (heat < 0.62) {
-        const u = Math.min(1, Math.max(0, (heat - 0.3) / 0.32));
-        r = 1.0;
-        g = 0.8 + (0.46 - 0.8) * u;
-        b = 0.18 + (0.05 - 0.18) * u;
-      } else {
-        const u = Math.min(1, (heat - 0.62) / 0.38);
-        r = 1.0;
-        g = 0.46 + (0.1 - 0.46) * u;
-        b = 0.05 + (0.12 - 0.05) * u;
-      }
-      let alpha: number;
-      // Only the amber/red warning section is visible (short look-ahead, nothing when green)
-      if (dist < 0 || heat < 0.30) {
-        alpha = 0;
-      } else {
-        const fadeIn = Math.min(1, (heat - 0.30) / 0.14);
-        const farFade = Math.min(1, Math.max(0, (lookaheadM - dist) / 9));
-        alpha = (0.62 + 0.33 * heat) * fadeIn * farFade;
-      }
-      const o = idx * 8;
-      colors[o] = r;
-      colors[o + 1] = g;
-      colors[o + 2] = b;
-      colors[o + 3] = alpha;
-      colors[o + 4] = r;
-      colors[o + 5] = g;
-      colors[o + 6] = b;
-      colors[o + 7] = alpha;
-    }
-
-    mesh.updateVerticesData(VertexBuffer.ColorKind, colors, false, false);
   }
 
   public setNpcTuning(next: Partial<NpcTuningConfig>) {
@@ -3605,12 +3274,6 @@ export class NpcRacerManager {
   }
 
   public dispose() {
-    this.racingLineMesh?.dispose();
-    this.racingLineMesh = null;
-    this.racingLineMat?.dispose();
-    this.racingLineMat = null;
-    this.racingLineTex?.dispose();
-    this.racingLineTex = null;
     for (const npc of this.npcs) {
       npc.blobShadow.dispose();
       npc.controller.dispose();

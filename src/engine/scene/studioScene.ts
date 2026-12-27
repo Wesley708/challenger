@@ -108,6 +108,10 @@ import {
   shouldGlowMesh,
   syncGlowLayerMeshes,
 } from './glowFilters';
+import {
+  type CarPhysicsEngineId,
+  DEFAULT_CAR_PHYSICS_ENGINE,
+} from '../physics/vehiclePhysicsEngine';
 
 export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension';
 
@@ -296,6 +300,7 @@ export class ChallengerStudioScene {
   };
   private manualHeadlightsOn = true;
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
+  private physicsEngineId: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
   private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
@@ -1410,12 +1415,6 @@ export class ChallengerStudioScene {
       this.exhaustSourcesBuf.length = count;
       this.smokeSystem.update(dt, this.camera, this.exhaustSourcesBuf);
       this.exhaustFlames?.update(dt, this.exhaustSourcesBuf, this.dayNightState.nightFactor);
-      this.streetLampLights?.update(
-        this.dayNightState.nightFactor,
-        this.camera,
-        this.controller.rig.root.position,
-        dt,
-      );
       const cheerFlash =
         this.victoryCheerTimer > 0 ? Math.max(this.greenFlashTimer, 2.4) : this.greenFlashTimer;
       this.grandstandCrowd?.update(
@@ -1427,13 +1426,14 @@ export class ChallengerStudioScene {
         cheerFlash,
       );
       this.victoryConfetti?.update(dt);
-      this.npcManager?.updateGuideLine(
-        this.controller.pos.x,
-        this.controller.pos.z,
-        this.controller.speed,
-        dt,
-      );
     }
+
+    this.streetLampLights?.update(
+      this.dayNightState.nightFactor,
+      this.camera,
+      this.controller.rig.root.position,
+      dt,
+    );
 
     if (this.skidMarkSystem) {
       const frontTireOffsets = this.getFrontTireOffsetsBuf();
@@ -1515,6 +1515,7 @@ export class ChallengerStudioScene {
     // Grounded blobShadow offset follows player car; sunLight position snaps in shadow-texel increments
     const { pos } = this.controller;
     if (this.contactShadow) {
+      this.contactShadow.isVisible = true;
       const groundDeltaY =
         driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y - this.controller.rig.root.position.y;
       this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), this.contactShadowOffsetZ);
@@ -1528,6 +1529,7 @@ export class ChallengerStudioScene {
       for (let i = 0; i < 4; i++) {
         const patch = this.tireContactShadows[i];
         if (!patch.parent) continue;
+        patch.isVisible = true;
         const planeY = rootY - slopePitch * patch.position.z + slopeRoll * patch.position.x;
         patch.position.y = clamp(wheelGrounds[i] - planeY, -0.35, 0.35) + 0.012;
       }
@@ -1796,6 +1798,7 @@ export class ChallengerStudioScene {
       }
     }
     ctrl.setHandlingTuning(this.handlingTuning);
+    ctrl.setPhysicsEngine(this.physicsEngineId);
     this.controller = ctrl;
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
@@ -2069,6 +2072,15 @@ export class ChallengerStudioScene {
 
   public getHandlingTuning(): CarHandlingTuning {
     return { ...this.handlingTuning };
+  }
+
+  public setPhysicsEngine(engineId: CarPhysicsEngineId) {
+    this.physicsEngineId = engineId;
+    this.controller?.setPhysicsEngine(engineId);
+  }
+
+  public getPhysicsEngine(): CarPhysicsEngineId {
+    return this.physicsEngineId;
   }
 
   public setNpcTuning(next: Partial<NpcTuningConfig>) {

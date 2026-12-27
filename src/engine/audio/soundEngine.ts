@@ -660,7 +660,7 @@ export class V8SoundEngine {
 
     const lpHz =
       !this.isInteriorCamera && this.vehicleProfile === 'baja_buggy'
-        ? 14800
+        ? 3400
         : camSpec.lp;
     this.synthCamLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
     this.synthCamShelf.gain.setTargetAtTime(camSpec.shelf, now, 0.06);
@@ -706,7 +706,7 @@ export class V8SoundEngine {
       }
 
       const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
-      const initialMappedRpm = Math.max(400, this.prevRpm * cfg.rpmScale + cfg.rpmOffset);
+      const initialMappedRpm = Math.max(300, this.prevRpm * cfg.rpmScale + cfg.rpmOffset);
 
       const node = new AudioWorkletNode(ctx, 'engine-synth', {
         numberOfInputs: 0,
@@ -736,13 +736,13 @@ export class V8SoundEngine {
 
       const camLowpass = ctx.createBiquadFilter();
       camLowpass.type = 'lowpass';
-      camLowpass.frequency.value = this.isInteriorCamera ? 2250 : 16500;
+      camLowpass.frequency.value = this.isInteriorCamera ? 1550 : 3800;
       camLowpass.Q.value = 0.55;
 
       const camShelf = ctx.createBiquadFilter();
       camShelf.type = 'lowshelf';
-      camShelf.frequency.value = 140;
-      camShelf.gain.value = this.isInteriorCamera ? 5.5 : 0;
+      camShelf.frequency.value = 130;
+      camShelf.gain.value = this.isInteriorCamera ? 7.4 : 4.2;
 
       bus.connect(camLowpass);
       camLowpass.connect(camShelf);
@@ -920,26 +920,26 @@ export class V8SoundEngine {
 
     const warmChest = ctx.createBiquadFilter();
     warmChest.type = 'peaking';
-    warmChest.frequency.value = 74;
+    warmChest.frequency.value = 68;
     warmChest.Q.value = 0.85;
-    warmChest.gain.value = 5.4;
+    warmChest.gain.value = 6.8;
 
-    // Load lowpass opens smoothly from 630 Hz (throttle = 0 / engine braking) up to 4680 Hz (throttle = 1)
+    // Load lowpass opens smoothly from 460 Hz (throttle = 0 / engine braking) up to 3400 Hz (throttle = 1)
     const loadLowpass = ctx.createBiquadFilter();
     loadLowpass.type = 'lowpass';
-    loadLowpass.frequency.value = 630;
+    loadLowpass.frequency.value = 460;
     loadLowpass.Q.value = 0.85;
 
     // Camera perspective EQ: muffles rear exhaust highs and boosts engine-block/intake mid-lows in hood view
     const blockMidLowPeak = ctx.createBiquadFilter();
     blockMidLowPeak.type = 'peaking';
-    blockMidLowPeak.frequency.value = 220;
+    blockMidLowPeak.frequency.value = 185;
     blockMidLowPeak.Q.value = 0.85;
-    blockMidLowPeak.gain.value = this.isInteriorCamera ? 5.2 : 0.0;
+    blockMidLowPeak.gain.value = this.isInteriorCamera ? 6.2 : 1.5;
 
     const perspectiveLowpass = ctx.createBiquadFilter();
     perspectiveLowpass.type = 'lowpass';
-    perspectiveLowpass.frequency.value = this.isInteriorCamera ? 2450 : 16000;
+    perspectiveLowpass.frequency.value = this.isInteriorCamera ? 1650 : 4100;
     perspectiveLowpass.Q.value = 0.65;
 
     const engineBus = ctx.createGain();
@@ -1452,12 +1452,12 @@ export class V8SoundEngine {
     const now = this.ctx.currentTime;
     const bajaMidLowBonus = this.vehicleProfile === 'baja_buggy' ? 2.2 : 0.0;
     this.blockMidLowPeak.gain.setTargetAtTime(
-      (isInterior ? 5.5 : 0.0) + bajaMidLowBonus,
+      (isInterior ? 6.2 : 1.5) + bajaMidLowBonus,
       now,
       0.08,
     );
     this.perspectiveLowpass.frequency.setTargetAtTime(
-      isInterior ? 2450 : this.vehicleProfile === 'baja_buggy' ? 14200 : 16000,
+      isInterior ? 1650 : this.vehicleProfile === 'baja_buggy' ? 3500 : 4100,
       now,
       0.08,
     );
@@ -1910,10 +1910,10 @@ export class V8SoundEngine {
     const gearIndex = Math.max(0, Math.min(6, Math.round(gear || 0)));
     if (this.synthActive && this.synthRpmParam && this.synthThrParam) {
       const cfg = VEHICLE_SYNTH_CONFIGS[this.vehicleProfile];
-      const limRpm = Number(cfg.params['engine.limiter']) || 6700;
+      const limRpm = Number(cfg.params['engine.limiter']) || 4550;
       const mappedRpm = clampedRpm * cfg.rpmScale + cfg.rpmOffset;
       const targetSynthRpm =
-        clampedRpm >= 6340 && thrLoad > 0.65 ? limRpm + 25 : Math.max(400, mappedRpm);
+        clampedRpm >= 6340 && thrLoad > 0.65 ? limRpm + 18 : Math.max(300, mappedRpm);
 
       this.synthRpmParam.setTargetAtTime(targetSynthRpm, now, 0.015);
       this.synthThrParam.setTargetAtTime(thrLoad, now, 0.018);
@@ -1970,7 +1970,7 @@ export class V8SoundEngine {
       }
 
       const pitchScale =
-        this.vehicleProfile === 'baja_buggy'
+        (this.vehicleProfile === 'baja_buggy'
           ? 0.87
           : this.vehicleProfile === 'porsche_911'
             ? 1.02
@@ -1978,10 +1978,10 @@ export class V8SoundEngine {
               ? 0.96
               : this.vehicleProfile === 'urus'
                 ? 0.94
-                : 0.9;
+                : 0.9) * 0.7;
       for (let i = 0; i < V8_RPM_BANDS.length; i++) {
         const bandRpm = V8_RPM_BANDS[i];
-        const rate = Math.max(0.49, Math.min(1.7, (clampedRpm / bandRpm) * pitchScale));
+        const rate = Math.max(0.32, Math.min(1.4, (clampedRpm / bandRpm) * pitchScale));
         const bandWeight =
           lowerIdx === upperIdx
             ? i === lowerIdx
@@ -2025,16 +2025,16 @@ export class V8SoundEngine {
         (this.vehicleProfile === 'baja_buggy' ? 1.08 : 1.0);
       this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
 
-      // Dynamic throttle-load lowpass filter (630 Hz off-throttle/decel up to 4680 Hz WOT)
+      // Dynamic throttle-load lowpass filter (460 Hz off-throttle/decel up to 3500 Hz WOT)
       const maxCutoff =
         this.vehicleProfile === 'baja_buggy'
-          ? 4150
+          ? 2950
           : this.vehicleProfile === 'porsche_911'
-            ? 4950
+            ? 3650
             : this.vehicleProfile === 'urus'
-              ? 4780
-              : 4680;
-      const cutoff = 630 + Math.pow(thrLoad, 0.85) * (maxCutoff - 630);
+              ? 3500
+              : 3400;
+      const cutoff = 460 + Math.pow(thrLoad, 0.85) * (maxCutoff - 460);
       this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
       this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);
 
@@ -2320,7 +2320,7 @@ export class V8SoundEngine {
       return;
     }
     const fallbackVol = this.isInteriorCamera ? 0.30 : 0.38;
-    this.playBufferOneShot('upshift_bark', fallbackVol, 0.85 + Math.random() * 0.10);
+    this.playBufferOneShot('upshift_bark', fallbackVol, 0.64 + Math.random() * 0.08);
   }
 
   public playEngineStart() {
@@ -2333,7 +2333,7 @@ export class V8SoundEngine {
       void this.ensureBuffersLoaded();
       return;
     }
-    this.playBufferOneShot('engine_start', 0.30, 0.9);
+    this.playBufferOneShot('engine_start', 0.32, 0.74);
   }
 
   public playImpact(impactSpeedMs: number, lateralScrape = 0) {

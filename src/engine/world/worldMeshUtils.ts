@@ -225,7 +225,8 @@ export function shouldFreezeStaticMaterial(mat: unknown): mat is PBRMaterial | S
     lower.includes('gridline') ||
     lower.includes('garage') ||
     lower.includes('grandstand') ||
-    lower.includes('gantrystart')
+    lower.includes('gantrystart') ||
+    lower.includes('streetbulb')
   ) {
     return false;
   }

@@ -51,10 +51,10 @@ class EngineSynthProcessor extends AudioWorkletProcessor {
     this.barkEnv = 0;
     this.barkLp = 0;
 
-    // Exhaust modal resonator bank: 8 parallel band-pass sections (DF1 biquads)
-    this.resFreq = [72, 112, 185, 300, 470, 760, 1220, 1950];
+    // Exhaust modal resonator bank: 8 parallel band-pass sections (DF1 biquads, shifted ~30% deeper)
+    this.resFreq = [50, 78, 130, 210, 330, 530, 850, 1365];
     this.resQ = [4.0, 4.6, 5.2, 5.6, 5.4, 5.0, 4.4, 3.6];
-    this.resWeight = [0.95, 1.0, 0.78, 0.56, 0.4, 0.28, 0.17, 0.1];
+    this.resWeight = [1.05, 1.08, 0.84, 0.58, 0.38, 0.24, 0.13, 0.07];
     this.resX1 = new Float32Array(8);
     this.resX2 = new Float32Array(8);
     this.resY1 = new Float32Array(8);
@@ -173,7 +173,7 @@ class EngineSynthProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < frameCount; i++) {
       const rpm = rpmArr.length > 1 ? rpmArr[i] : rpmArr[0];
       const thr = thrArr.length > 1 ? thrArr[i] : thrArr[0];
-      const rpmNorm = Math.max(0, Math.min(1, (rpm - 750) / (limiter - 750)));
+      const rpmNorm = Math.max(0, Math.min(1, (rpm - 525) / Math.max(400, limiter - 525)));
       const firingHz = Math.max(12, (rpm / 60) * (cyl * 0.5));
 
       // Idle cam lope + rev limiter ignition cut
@@ -265,38 +265,38 @@ class EngineSynthProcessor extends AudioWorkletProcessor {
 
       // Engine block layer: half-order + fundamental growl from the firing cycle
       const p = this.phase * Math.PI * 2;
-      const half = Math.sin(p * 0.5 + 0.6) * 0.36;
-      const fund = Math.sin(p) * 0.5;
-      const gr = Math.sin(p * 1.5 + 0.35) * 0.22;
-      const core = Math.tanh((half + fund + gr) * (0.9 + thr * 0.6) * this.fireAmp) * 0.3 * limitCut;
+      const half = Math.sin(p * 0.5 + 0.6) * 0.46;
+      const fund = Math.sin(p) * 0.54;
+      const gr = Math.sin(p * 1.5 + 0.35) * 0.16;
+      const core = Math.tanh((half + fund + gr) * (0.95 + thr * 0.6) * this.fireAmp) * 0.32 * limitCut;
 
-      // Intake: soft band-limited noise (~200-900 Hz formant) + light firing tone
-      const iA = 0.03 + rpmNorm * 0.05 + thr * 0.035;
+      // Intake: soft band-limited noise (~150-680 Hz formant) + light firing tone
+      const iA = 0.024 + rpmNorm * 0.04 + thr * 0.028;
       this.intakeLpA += (nz - this.intakeLpA) * iA;
-      this.intakeLpB += (this.intakeLpA - this.intakeLpB) * 0.022;
+      this.intakeLpB += (this.intakeLpA - this.intakeLpB) * 0.018;
       const intakeBand = this.intakeLpA - this.intakeLpB;
       const intakeTone =
-        (Math.sin(p * 2 + 0.4) * 0.42 + Math.sin(p * 3 + 1.1) * (0.16 + thr * 0.18) + Math.sin(p + 0.2) * 0.3) *
+        (Math.sin(p * 2 + 0.4) * 0.32 + Math.sin(p * 3 + 1.1) * (0.11 + thr * 0.13) + Math.sin(p + 0.2) * 0.38) *
         growlAmt *
         (0.1 + thr * 0.3) *
         (0.86 + 0.14 * this.fireAmp);
       const intake = (intakeBand * (0.55 + thr * 0.55) + intakeTone) * limitCut;
 
       // Mechanical layer: whirr + fuel inj/valve chatter
-      const mechCoeff = 0.05 + rpmNorm * 0.12;
+      const mechCoeff = 0.04 + rpmNorm * 0.09;
       this.lpState += (nz - this.lpState) * mechCoeff;
       const mech =
-        (this.lpState * 0.16 + Math.sin(p * 6) * 0.035 + Math.sin(p * 4 + 0.5) * 0.02) *
-        (0.2 + rpmNorm * 0.45) *
+        (this.lpState * 0.14 + Math.sin(p * 6) * 0.022 + Math.sin(p * 4 + 0.5) * 0.018) *
+        (0.18 + rpmNorm * 0.4) *
         limitCut;
 
       let turbo = 0;
       if (turboEnabled) {
-        const spoolHz = 1800 + rpmNorm * 4200 + thr * 1400;
+        const spoolHz = 1350 + rpmNorm * 2950 + thr * 950;
         this.turboPhase = (this.turboPhase + spoolHz * invSr) % 1;
         const whine =
-          (Math.sin(this.turboPhase * Math.PI * 2) * 0.7 + Math.sin(this.turboPhase * Math.PI * 2 * 2.01) * 0.3) *
-          (0.035 + thr * 0.11) *
+          (Math.sin(this.turboPhase * Math.PI * 2) * 0.72 + Math.sin(this.turboPhase * Math.PI * 2 * 2.01) * 0.22) *
+          (0.03 + thr * 0.095) *
           rpmNorm;
         const bov = nz * this.bovEnv * 0.18;
         this.bovEnv *= Math.exp(-9.5 * invSr);
