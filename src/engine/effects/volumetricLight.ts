@@ -1,12 +1,20 @@
 import {
   Camera,
   Color3,
+  Constants,
   Effect,
+  EffectRenderer,
+  EffectWrapper,
   Engine,
   Matrix,
+  Nullable,
+  Observer,
   PostProcess,
+  RenderTargetWrapper,
   Texture,
+  ThinTexture,
   Vector3,
+  Viewport,
 } from '@babylonjs/core';
 import type { DayNightState } from '../world/dayNightSky';
 
@@ -19,8 +27,15 @@ const _noonColor = new Color3(1.0, 0.94, 0.82);
 const _moonColor = new Color3(0.54, 0.72, 1.0);
 const _vp = new Matrix();
 
-function registerVolumetricLightShader(sampleCount: number): string {
-  const key = `volumetricLightRays_${sampleCount}`;
+// Stores (normRays * 0.82 + halo) * radialFade divided by this scale so even the
+// 5-sample peak on the sun disc fits cleanly in [0, 1] inside an 8-bit target.
+const RAY_MASK_SCALE = 1.25;
+const RAY_RESOLUTION_SCALE = 0.5;
+const MIN_ACTIVE_STRENGTH = 0.002;
+const COMPOSITE_SHADER_NAME = 'volumetricLightComposite';
+
+function registerHalfResRayShader(sampleCount: number): string {
+  const key = `volumetricLightRaysHalf_${sampleCount}`;
   if (Effect.ShadersStore[`${key}FragmentShader`]) return key;
 
   Effect.ShadersStore[`${key}FragmentShader`] = `
@@ -28,17 +43,9 @@ function registerVolumetricLightShader(sampleCount: number): string {
     varying vec2 vUV;
     uniform sampler2D textureSampler;
     uniform vec2 uSunPos;
-    uniform vec3 uRayColor;
-    uniform float uStrength;
     uniform float uAspect;
 
     void main(void) {
-      vec4 base = texture2D(textureSampler, vUV);
-      if (uStrength <= 0.002) {
-        gl_FragColor = base;
-        return;
-      }
-
       // Soft screen-space radial crepuscular light scattering from sun/moon disc
       vec2 delta = (vUV - uSunPos) * (0.90 / ${sampleCount}.0);
       vec2 sampleUv = vUV;
@@ -67,19 +74,59 @@ function registerVolumetricLightShader(sampleCount: number): string {
       float halo = exp(-dist * 2.8) * 0.34;
 
       float radialFade = 1.0 - smoothstep(0.15, 1.35, dist);
-      float shaftAmt = (normRays * 0.82 + halo) * radialFade * uStrength;
+      float shaftMask = clamp((normRays * 0.82 + halo) * radialFade / ${RAY_MASK_SCALE.toFixed(2)}, 0.0, 1.0);
 
-      vec3 outCol = base.rgb + uRayColor * shaftAmt;
-      gl_FragColor = vec4(outCol, base.a);
+      gl_FragColor = vec4(shaftMask, 0.0, 0.0, 1.0);
     }
   `;
 
   return key;
 }
 
+function registerCompositeShader(): string {
+  if (Effect.ShadersStore[`${COMPOSITE_SHADER_NAME}FragmentShader`]) {
+    return COMPOSITE_SHADER_NAME;
+  }
+
+  Effect.ShadersStore[`${COMPOSITE_SHADER_NAME}FragmentShader`] = `
+    precision mediump float;
+    varying vec2 vUV;
+    uniform sampler2D textureSampler;
+    uniform sampler2D uRaysSampler;
+    uniform vec3 uRayColor;
+    uniform float uStrength;
+
+    void main(void) {
+      vec4 base = texture2D(textureSampler, vUV);
+      if (uStrength <= ${MIN_ACTIVE_STRENGTH.toFixed(3)}) {
+        gl_FragColor = base;
+        return;
+      }
+
+      float shaftAmt = texture2D(uRaysSampler, vUV).r * ${RAY_MASK_SCALE.toFixed(2)} * uStrength;
+      gl_FragColor = vec4(base.rgb + uRayColor * shaftAmt, base.a);
+    }
+  `;
+
+  return COMPOSITE_SHADER_NAME;
+}
+
 export class VolumetricLightSystem {
   public readonly postProcess: PostProcess;
+  private readonly engine: Engine;
   private readonly camera: Camera;
+  private readonly effectRenderer: EffectRenderer;
+  private readonly raysEffectWrapper: EffectWrapper;
+  private readonly fullViewport = new Viewport(0, 0, 1, 1);
+  private readonly beforeRenderObserver: Nullable<Observer<Effect>>;
+
+  private raysRtt: RenderTargetWrapper | null = null;
+  private raysThinTexture: ThinTexture | null = null;
+  private raysWidth = 0;
+  private raysHeight = 0;
+  private raysReady = false;
+  private disposed = false;
+
   private sunPosX = 0.5;
   private sunPosY = 0.5;
   private rayR = 1.0;
@@ -94,31 +141,144 @@ export class VolumetricLightSystem {
     isMobile: boolean,
     isSoftwareGl: boolean,
   ) {
+    this.engine = engine;
     this.camera = camera;
-    const samples = isMobile || isSoftwareGl ? 5 : 8;
-    const shaderName = registerVolumetricLightShader(samples);
 
+    const samples = isMobile || isSoftwareGl ? 5 : 8;
+    const halfResShaderName = registerHalfResRayShader(samples);
+    const compositeShaderName = registerCompositeShader();
+
+    this.effectRenderer = new EffectRenderer(engine);
+    this.raysEffectWrapper = new EffectWrapper({
+      engine,
+      name: 'volumetricSunRaysHalfRes',
+      fragmentShader: halfResShaderName,
+      useShaderStore: true,
+      uniformNames: ['uSunPos', 'uAspect'],
+      samplerNames: ['textureSampler'],
+    });
+
+    // Keep the camera-attached composite pass at full resolution (1.0) so the
+    // main scene stays crisp native 1080p while rays are computed in 0.5x.
     this.postProcess = new PostProcess(
       'volumetricSunRays',
-      shaderName,
-      ['uSunPos', 'uRayColor', 'uStrength', 'uAspect'],
-      null,
+      compositeShaderName,
+      ['uRayColor', 'uStrength'],
+      ['uRaysSampler'],
       1.0,
       camera,
       Texture.BILINEAR_SAMPLINGMODE,
       engine,
       false,
     );
+
     this.postProcess.onApply = (effect) => {
-      effect.setFloat2('uSunPos', this.sunPosX, this.sunPosY);
+      const activeStrength =
+        this.raysReady && this.raysThinTexture ? this.strength : 0;
+      if (this.raysThinTexture) {
+        effect.setTexture('uRaysSampler', this.raysThinTexture);
+      }
       effect.setFloat3('uRayColor', this.rayR, this.rayG, this.rayB);
-      effect.setFloat('uStrength', this.strength);
-      effect.setFloat('uAspect', this.aspect);
+      effect.setFloat('uStrength', activeStrength);
     };
+
+    this.beforeRenderObserver = this.postProcess.onBeforeRenderObservable.add(() => {
+      this.renderHalfResRays();
+    });
+  }
+
+  private ensureRaysTarget(width: number, height: number): void {
+    if (this.raysRtt && this.raysWidth === width && this.raysHeight === height) {
+      return;
+    }
+    this.releaseRaysTarget();
+
+    const wrapper = this.engine.createRenderTargetTexture(
+      { width, height },
+      {
+        generateMipMaps: false,
+        generateDepthBuffer: false,
+        generateStencilBuffer: false,
+        samplingMode: Constants.TEXTURE_BILINEAR_SAMPLINGMODE,
+        type: Constants.TEXTURETYPE_UNSIGNED_BYTE,
+        format: Constants.TEXTUREFORMAT_RGBA,
+      },
+    );
+    const thinTex = new ThinTexture(wrapper);
+    thinTex.wrapU = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+    thinTex.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+
+    this.raysRtt = wrapper;
+    this.raysThinTexture = thinTex;
+    this.raysWidth = width;
+    this.raysHeight = height;
+    this.raysReady = false;
+  }
+
+  private releaseRaysTarget(): void {
+    this.raysThinTexture = null;
+    if (this.raysRtt) {
+      this.raysRtt.dispose();
+      this.raysRtt = null;
+    }
+    this.raysWidth = 0;
+    this.raysHeight = 0;
+    this.raysReady = false;
+  }
+
+  private renderHalfResRays(): void {
+    if (this.disposed || this.strength <= MIN_ACTIVE_STRENGTH) {
+      this.raysReady = false;
+      return;
+    }
+
+    const raysEffect = this.raysEffectWrapper.effect;
+    if (!raysEffect || !raysEffect.isReady()) {
+      this.raysReady = false;
+      return;
+    }
+
+    const srcTex = this.postProcess.inputTexture;
+    if (!srcTex || srcTex.width <= 0 || srcTex.height <= 0) {
+      this.raysReady = false;
+      return;
+    }
+
+    const halfW = Math.max(1, Math.round(srcTex.width * RAY_RESOLUTION_SCALE));
+    const halfH = Math.max(1, Math.round(srcTex.height * RAY_RESOLUTION_SCALE));
+    this.ensureRaysTarget(halfW, halfH);
+    if (!this.raysRtt || !this.raysThinTexture) {
+      this.raysReady = false;
+      return;
+    }
+
+    const outputTarget = this.postProcess._outputTexture;
+
+    this.effectRenderer.saveStates();
+    this.engine.bindFramebuffer(this.raysRtt);
+    this.effectRenderer.setViewport();
+    this.effectRenderer.applyEffectWrapper(this.raysEffectWrapper);
+    raysEffect.setTextureFromPostProcess('textureSampler', this.postProcess);
+    raysEffect.setFloat2('uSunPos', this.sunPosX, this.sunPosY);
+    raysEffect.setFloat('uAspect', this.aspect);
+    this.effectRenderer.draw();
+    this.effectRenderer.restoreStates();
+
+    if (outputTarget) {
+      this.engine.bindFramebuffer(outputTarget);
+      this.engine.setViewport(this.fullViewport);
+    } else {
+      this.engine.restoreDefaultFramebuffer();
+      this.engine.setViewport(this.camera.viewport);
+    }
+
+    this.raysReady = true;
+    this.postProcess.apply();
   }
 
   public reset(): void {
     this.strength = 0;
+    this.raysReady = false;
   }
 
   public update(
@@ -130,6 +290,7 @@ export class VolumetricLightSystem {
     this.aspect = Math.max(0.55, aspect);
     if (!enabled) {
       this.strength = 0;
+      this.raysReady = false;
       return;
     }
 
@@ -198,6 +359,13 @@ export class VolumetricLightSystem {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    if (this.beforeRenderObserver) {
+      this.postProcess.onBeforeRenderObservable.remove(this.beforeRenderObserver);
+    }
+    this.releaseRaysTarget();
+    this.raysEffectWrapper.dispose();
+    this.effectRenderer.dispose();
     this.postProcess.dispose(this.camera);
   }
 }

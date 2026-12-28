@@ -40,7 +40,14 @@ function registerSpeedBlurShader(sampleCount: number): string {
 
       float mask = smoothstep(0.22, 0.80, sqrt(distSq));
       float amt = uStrength * mask;
-      vec2 stepUv = delta * (amt / ${sampleCount}.0);
+      // Skip multi-tap fetches where the masked offset is still sub-pixel / imperceptible.
+      if (amt <= 0.0012) {
+        gl_FragColor = texture2D(textureSampler, vUV);
+        return;
+      }
+
+      // Preserve the original outermost smear reach (0.8 * amt) with fewer taps.
+      vec2 stepUv = delta * ((amt * 0.80) / ${sampleCount - 1}.0);
 
       vec4 acc = texture2D(textureSampler, vUV);
       float weightSum = 1.0;
@@ -72,7 +79,7 @@ export class SpeedBlurSystem {
     isSoftwareGl: boolean,
   ) {
     this.camera = camera;
-    const samples = isMobile || isSoftwareGl ? 4 : 5;
+    const samples = isMobile || isSoftwareGl ? 3 : 4;
     const shaderName = registerSpeedBlurShader(samples);
 
     this.postProcess = new PostProcess(
