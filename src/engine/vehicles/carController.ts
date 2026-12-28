@@ -2034,8 +2034,9 @@ export class ChallengerMechanicsController {
     this.heaveOffset = resHeaveOffset;
 
     const handbrakeSlip = input.handbrake && nextAbsSpeed > 3.5 ? 0.88 : 0;
+    const throttleSpinGate = input.throttle > 0.20 ? 1 : 0;
     const movingWheelspin =
-      nextAbsSpeed > 2.2 ? resWheelspinSlip * clamp((nextAbsSpeed - 2.2) / 3.0, 0, 1) : 0;
+      resWheelspinSlip * Math.max(throttleSpinGate, clamp((nextAbsSpeed - 2.2) / 3.0, 0, 1));
     this.wheelspinSlip = damp(
       this.wheelspinSlip,
       movingWheelspin,
@@ -2044,13 +2045,17 @@ export class ChallengerMechanicsController {
     );
     this.slipRatio = damp(
       this.slipRatio,
-      nextAbsSpeed > 1.8 ? Math.max(resSlipRatio, movingWheelspin, handbrakeSlip) : 0,
+      Math.max(
+        nextAbsSpeed > 1.8 ? resSlipRatio : 0,
+        movingWheelspin,
+        handbrakeSlip,
+      ),
       12.0,
       safeDt,
     );
 
     // Per-axle tire slip: lateral slip angle (understeer front / oversteer rear),
-    // longitudinal brake lock / ABS (front & rear) and driven wheel spin (only while moving).
+    // longitudinal brake lock / ABS (front & rear) and driven wheel spin (including standing burnout & donuts).
     const frontSlipAngle = Math.abs(resSlipAngleFront);
     const rearSlipAngle = Math.abs(resSlipAngleRear);
     const frontCornerSlip = nextAbsSpeed > 6.0 ? smoothstep(0.08, 0.24, frontSlipAngle) : 0;
@@ -2063,31 +2068,27 @@ export class ChallengerMechanicsController {
     const handbrakeLock = input.handbrake && nextAbsSpeed > 3.5 ? 0.92 : 0;
     const driveFront = this.arcadeVehicle.config.drivetrain !== 'rwd';
     const driveRear = this.arcadeVehicle.config.drivetrain !== 'fwd';
-    const frontTargetSlip =
-      nextAbsSpeed > 4.5
-        ? clamp(
-            Math.max(
-              frontCornerSlip,
-              brakeLockRaw * 0.85,
-              driveFront && nextAbsSpeed > 7.5 ? movingWheelspin * 0.55 : 0,
-            ),
-            0,
-            1,
-          )
-        : 0;
-    const rearTargetSlip =
-      nextAbsSpeed > 2.2
-        ? clamp(
-            Math.max(
-              rearCornerSlip,
-              brakeLockRaw * 0.80,
-              handbrakeLock,
-              driveRear ? movingWheelspin : 0,
-            ),
-            0,
-            1,
-          )
-        : 0;
+    const frontTargetSlip = clamp(
+      Math.max(
+        frontCornerSlip,
+        nextAbsSpeed > 4.5 ? brakeLockRaw * 0.85 : 0,
+        driveFront && (nextAbsSpeed > 7.5 || input.throttle > 0.20)
+          ? movingWheelspin * (this.arcadeVehicle.config.drivetrain === 'fwd' ? 0.95 : 0.55)
+          : 0,
+      ),
+      0,
+      1,
+    );
+    const rearTargetSlip = clamp(
+      Math.max(
+        rearCornerSlip,
+        nextAbsSpeed > 2.2 ? brakeLockRaw * 0.80 : 0,
+        handbrakeLock,
+        driveRear ? movingWheelspin : 0,
+      ),
+      0,
+      1,
+    );
     this.wheelSlipFront = damp(this.wheelSlipFront, frontTargetSlip, 18.0, safeDt);
     this.wheelSlipRear = damp(this.wheelSlipRear, rearTargetSlip, 18.0, safeDt);
     this.brakeLock = damp(
@@ -2197,9 +2198,9 @@ export class ChallengerMechanicsController {
     const solvedFrontOmega = (this.wheelOmega[0] + this.wheelOmega[1]) * 0.5;
     const solvedRearOmega = (this.wheelOmega[2] + this.wheelOmega[3]) * 0.5;
     const isBurnout =
-      (input.handbrake || (this.gear === 1 && input.brake > 0.2)) &&
+      (input.handbrake || (this.gear >= 1 && input.brake > 0.14)) &&
       effectiveThrottle > 0.25 &&
-      absSpeed < 1.5;
+      absSpeed < 3.4;
 
     // Faithful visual wheel rotation: road speed / radius, with visible lock under handbrake / hard
     // braking (ABS-stuttered at speed) and wheelspin on launch/burnout.
@@ -2209,7 +2210,7 @@ export class ChallengerMechanicsController {
     let rearOmegaVis = this.speed / visRearRadius;
     const driveType = this.arcadeVehicle.config.drivetrain;
     const spinDir = this.speed >= -0.2 ? 1 : -1;
-    const brakeVis = input.brake > 0.5 && absSpeed > 1.0;
+    const brakeVis = input.brake > 0.5 && absSpeed > 1.0 && !isBurnout;
     if (brakeVis) {
       const lockBase = clamp((input.brake - 0.45) / 0.35, 0, 1);
       // ABS pulsation (~10 Hz) keeps wheels stuttering at speed instead of fully flat-spotting
@@ -2224,8 +2225,8 @@ export class ChallengerMechanicsController {
     }
     const wheelSpinAmt = clamp(Math.max(this.wheelspinSlip, this.slipRatio * 0.6), 0, 1);
     if (effectiveThrottle > 0.1 && this.gear >= 1 && wheelSpinAmt > 0.02) {
-      const spinGain = (absSpeed < 14 ? 1.25 : 0.55) * effectiveThrottle * wheelSpinAmt;
-      const spinRadps = 34.0 * spinGain;
+      const spinGain = (absSpeed < 14 ? 1.35 : 0.55) * effectiveThrottle * wheelSpinAmt;
+      const spinRadps = 36.0 * spinGain;
       if (driveType !== 'fwd') {
         rearOmegaVis = spinDir * (Math.max(0, rearOmegaVis * spinDir) + spinRadps);
       }
@@ -2233,8 +2234,12 @@ export class ChallengerMechanicsController {
         frontOmegaVis = spinDir * (Math.max(0, frontOmegaVis * spinDir) + spinRadps * (driveType === 'awd' ? 0.55 : 1.0));
       }
     }
-    if (isBurnout && driveType !== 'fwd') {
-      rearOmegaVis = spinDir * Math.max(18.0, 30.0 * Math.max(0.35, wheelSpinAmt));
+    if (isBurnout) {
+      if (driveType !== 'fwd') {
+        rearOmegaVis = spinDir * Math.max(24.0, 38.0 * Math.max(0.5, wheelSpinAmt));
+      } else {
+        frontOmegaVis = spinDir * Math.max(24.0, 38.0 * Math.max(0.5, wheelSpinAmt));
+      }
     }
     if (!Number.isFinite(frontOmegaVis)) frontOmegaVis = 0;
     if (!Number.isFinite(rearOmegaVis)) rearOmegaVis = 0;

@@ -571,9 +571,13 @@ export class VolumetricExhaustSmokeSystem {
         src.frontTireOffsets && src.frontTireOffsets.length > 0 ? src.frontTireOffsets : null;
       const REAR_SMOKE_THRESHOLD = 0.42;
       const FRONT_SMOKE_THRESHOLD = 0.58;
-      const rearActive = absSpd > 2.2 && rearSlipVal > REAR_SMOKE_THRESHOLD;
+      const rearActive =
+        (absSpd > 2.2 || (rearSlipVal > REAR_SMOKE_THRESHOLD && wheelspin > 0.30)) &&
+        rearSlipVal > REAR_SMOKE_THRESHOLD;
       const frontActive = Boolean(
-        frontTires && absSpd > 8.0 && frontSlipVal > FRONT_SMOKE_THRESHOLD,
+        frontTires &&
+          (absSpd > 8.0 || wheelspin > 0.35) &&
+          frontSlipVal > FRONT_SMOKE_THRESHOLD,
       );
       if (rearActive || frontActive) {
         const rootMat = src.root.getWorldMatrix();
