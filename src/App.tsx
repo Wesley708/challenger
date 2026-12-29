@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { RotateCw } from 'lucide-react';
 import { FinishActions } from './components/menu/FinishActions';
 import { GameMenu } from './components/menu/GameMenu';
 import { PauseMenu } from './components/menu/PauseMenu';
@@ -115,6 +116,8 @@ const INITIAL_TELEMETRY: CarTelemetry = {
   npcDots: [],
   standings: [],
   finishSummary: null,
+  isFlipped: false,
+  canRightCar: false,
 };
 
 export default function App() {
@@ -710,6 +713,10 @@ export default function App() {
     sceneRef.current?.recoverToTrack();
   }, []);
 
+  const handleRightCar = useCallback(() => {
+    sceneRef.current?.rightCar();
+  }, []);
+
   // Stable callbacks for the (memoized) top bar & overlays so the 20 Hz telemetry stream does not
   // re-render the entire chrome on every tick.
   const handleToggleTimePicker = useCallback(() => {
@@ -1085,6 +1092,15 @@ export default function App() {
       } else if (e.code === 'KeyU' && loaded) {
         e.preventDefault();
         handleRecoverToTrack();
+      } else if (
+        e.code === 'KeyX' &&
+        loaded &&
+        !paused &&
+        telemetry.racePhase === 'racing' &&
+        telemetry.canRightCar
+      ) {
+        e.preventDefault();
+        handleRightCar();
       } else if (e.code === 'Enter' && loaded && !paused) {
         if (telemetry.raceFinished) {
           handleRestartRace();
@@ -1116,6 +1132,7 @@ export default function App() {
     timePickerOpen,
     handleHorn,
     handleRecoverToTrack,
+    handleRightCar,
     handleRestartRace,
     handleStartRace,
     handleTogglePause,
@@ -1125,6 +1142,7 @@ export default function App() {
     loaded,
     npcOpen,
     paused,
+    telemetry.canRightCar,
     telemetry.raceFinished,
     telemetry.racePhase,
     tuningOpen,
@@ -1311,6 +1329,31 @@ export default function App() {
           vehicleName={CAR_SPECS[selectedCarId].name}
         />
       )}
+
+      {/* Quick Right-Car Button (Rapier rollover / side-stuck recovery) */}
+      {loaded &&
+        !inMenu &&
+        !paused &&
+        !telemetry.raceFinished &&
+        telemetry.racePhase === 'racing' &&
+        telemetry.canRightCar && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-20 z-30 flex justify-center sm:bottom-24">
+            <button
+              type="button"
+              onClick={handleRightCar}
+              className="pointer-events-auto flex items-center gap-2.5 border border-amber-400/80 bg-zinc-950/88 px-5 py-2.5 text-sm font-black tracking-[0.14em] text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.35)] backdrop-blur-md transition active:scale-95 hover:bg-amber-400 hover:text-zinc-950"
+              style={{
+                clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
+              }}
+            >
+              <RotateCw className="h-4 w-4 animate-spin" style={{ animationDuration: '2.4s' }} />
+              <span>DESVIRAR</span>
+              <span className="border border-current/45 bg-current/10 px-1.5 py-0.5 text-[10px] font-bold tracking-normal">
+                X
+              </span>
+            </button>
+          </div>
+        )}
 
       {/* Bottom-Left AAA Translucent Chamfered Steering Arrows */}
       {loaded && !inMenu && !paused && !telemetry.raceFinished && telemetry.racePhase === 'racing' && (

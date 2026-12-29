@@ -83,6 +83,27 @@ export interface RapierRivalImpulse {
   contactY: number;
   contactZ: number;
   impactSpeed: number;
+  /** True while this rival is reacting as a full 3D rigid body in Rapier (sliding, spinning, tipping, flipping). */
+  isDynamic3D: boolean;
+  /** True on the single frame the rival settles and smoothly returns to AI control. */
+  recovered: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  yawRate: number;
+  quat: [number, number, number, number];
+  centerLocalY: number;
+  isFlipped: boolean;
+  isAirborne: boolean;
+  scrapeIntensity: number;
+  scrapeX: number;
+  scrapeY: number;
+  scrapeZ: number;
+  groundImpactSpeed: number;
 }
 
 export interface RapierStepParams {
@@ -127,13 +148,31 @@ export interface RapierStepResult {
   bodyCenterLocalY: number;
   /** True when the chassis is substantially tilted onto its side or upside down. */
   isFlipped: boolean;
+  /** True when tilted far enough onto side/roof that quick-right action should be offered. */
+  isBodyTiltWarning: boolean;
   /** True when the car is performing a standing burnout or low-speed donut. */
   isBurnoutOrDonut: boolean;
   /** True when all 4 wheels lost contact with the road slab. */
   isAirborne: boolean;
+  /** 0..1 intensity when roof, side panels, or bumpers scrape against the asphalt. */
+  bodyScrapeIntensity: number;
+  /** Downward slam / landing impact speed (m/s) when chassis or wheels hit the asphalt hard. */
+  groundImpactSpeed: number;
+  /** World-space contact point under the lowest scraping part of the chassis. */
+  scrapeContactX: number;
+  scrapeContactY: number;
+  scrapeContactZ: number;
+  /** World-space chassis XZ velocity for directional scrape sparks and smoke. */
+  scrapeVx: number;
+  scrapeVz: number;
   /** World-space chassis center displacement caused by Rapier rival collision / roll. */
   deltaPosX: number;
   deltaPosZ: number;
+  /** Subtle rear/front tire heat (0..1) built during drifts, burnouts, and donuts. */
+  tireTempRear: number;
+  tireTempFront: number;
+  /** 0..1 physical curb rumble intensity for subtle camera tremor feedback. */
+  curbRumbleIntensity: number;
   wheelOmega: [number, number, number, number];
   wheelTravelM: [number, number, number, number];
   wheelHasContact: [boolean, boolean, boolean, boolean];
@@ -150,20 +189,29 @@ interface SharedRivalBody {
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
   lastVx: number;
+  lastVy: number;
   lastVz: number;
   lastYawRate: number;
+  lastAvX: number;
+  lastAvZ: number;
   lastX: number;
   lastY: number;
   lastZ: number;
+  groundY: number;
   halfW: number;
   halfH: number;
   halfL: number;
+  centerLocalY: number;
   mass: number;
+  isDynamic3D: boolean;
+  dynamicTimer: number;
+  flippedTimer: number;
+  calmTimer: number;
   touchedThisFrame: boolean;
 }
 
 // Single reference-counted RAPIER.World shared by all Rapier vehicles & rival proxy bodies
-// so cars collide rigidly, bounce, spin, and tip each other inside the same physics solver.
+// so cars collide rigidly, bounce, spin, tip, and flip each other inside the same physics solver.
 class SharedRapierWorld {
   public readonly R: typeof RAPIER;
   public readonly world: RAPIER.World;
@@ -184,28 +232,30 @@ class SharedRapierWorld {
 
     for (let i = 0; i < inputs.length; i++) {
       const inp = inputs[i];
+      const centerLocalY = inp.halfH + 0.14;
       let slot = this.rivals.get(inp.id);
       if (!slot) {
+        const startY = inp.y + centerLocalY;
         const body = this.world.createRigidBody(
           this.R.RigidBodyDesc.dynamic()
-            .setTranslation(inp.x, inp.y + inp.halfH + 0.18, inp.z)
+            .setTranslation(inp.x, startY, inp.z)
             .setRotation({ x: 0, y: Math.sin(inp.yaw * 0.5), z: 0, w: Math.cos(inp.yaw * 0.5) })
             .setGravityScale(0)
-            .setLinearDamping(0.05)
-            .setAngularDamping(0.4)
+            .setLinearDamping(0.06)
+            .setAngularDamping(0.28)
             .setCanSleep(false),
         );
         const collider = this.world.createCollider(
           this.R.ColliderDesc.cuboid(inp.halfW, inp.halfH, inp.halfL)
             .setMassProperties(
               Math.max(600, inp.mass),
-              { x: 0, y: 0, z: 0 },
-              { x: inp.mass * 2.0, y: inp.mass * 2.4, z: inp.mass * 1.4 },
+              { x: 0, y: -0.05, z: 0 },
+              { x: inp.mass * 1.4, y: inp.mass * 1.85, z: inp.mass * 0.65 },
               { x: 0, y: 0, z: 0, w: 1 },
             )
             .setCollisionGroups(COLLISION_GROUP_CHASSIS)
-            .setFriction(0.28)
-            .setRestitution(0.32),
+            .setFriction(0.38)
+            .setRestitution(0.28),
           body,
         );
         slot = {
@@ -213,22 +263,54 @@ class SharedRapierWorld {
           body,
           collider,
           lastVx: inp.vx,
+          lastVy: 0,
           lastVz: inp.vz,
           lastYawRate: inp.yawRate,
+          lastAvX: 0,
+          lastAvZ: 0,
           lastX: inp.x,
-          lastY: inp.y + inp.halfH + 0.18,
+          lastY: startY,
           lastZ: inp.z,
+          groundY: inp.y,
           halfW: inp.halfW,
           halfH: inp.halfH,
           halfL: inp.halfL,
+          centerLocalY,
           mass: inp.mass,
+          isDynamic3D: false,
+          dynamicTimer: 0,
+          flippedTimer: 0,
+          calmTimer: 0,
           touchedThisFrame: true,
         };
         this.rivals.set(inp.id, slot);
       } else {
         slot.touchedThisFrame = true;
+        slot.groundY = inp.y;
+        slot.halfW = inp.halfW;
+        slot.halfH = inp.halfH;
+        slot.halfL = inp.halfL;
+        slot.centerLocalY = centerLocalY;
+
+        if (slot.isDynamic3D) {
+          // Leave position, 3D quaternion, linear & angular velocity completely under Rapier's solver!
+          const curP = slot.body.translation();
+          const curLv = slot.body.linvel();
+          const curAv = slot.body.angvel();
+          slot.lastX = curP.x;
+          slot.lastY = curP.y;
+          slot.lastZ = curP.z;
+          slot.lastVx = curLv.x;
+          slot.lastVy = curLv.y;
+          slot.lastVz = curLv.z;
+          slot.lastYawRate = curAv.y;
+          slot.lastAvX = curAv.x;
+          slot.lastAvZ = curAv.z;
+          continue;
+        }
+
         slot.lastX = inp.x;
-        slot.lastY = inp.y + slot.halfH + 0.18;
+        slot.lastY = inp.y + centerLocalY;
         slot.lastZ = inp.z;
         slot.body.setTranslation({ x: inp.x, y: slot.lastY, z: inp.z }, true);
         slot.body.setRotation(
@@ -237,8 +319,12 @@ class SharedRapierWorld {
         );
       }
       slot.lastVx = inp.vx;
+      slot.lastVy = 0;
       slot.lastVz = inp.vz;
       slot.lastYawRate = inp.yawRate;
+      slot.lastAvX = 0;
+      slot.lastAvZ = 0;
+      slot.body.setGravityScale(0, true);
       slot.body.setLinvel({ x: inp.vx, y: 0, z: inp.vz }, true);
       slot.body.setAngvel({ x: 0, y: inp.yawRate, z: 0 }, true);
     }
@@ -256,29 +342,374 @@ class SharedRapierWorld {
     }
   }
 
-  public collectRivalImpulses(): RapierRivalImpulse[] {
-    this.pendingImpulses.length = 0;
+  public bounceRival(id: number, nx: number, nz: number, clampX: number, clampZ: number): number {
+    const r = this.rivals.get(id);
+    if (!r || !r.isDynamic3D) return 0;
+    const p = r.body.translation();
+    const lv = r.body.linvel();
+    const vn = lv.x * nx + lv.z * nz;
+    if (vn >= 0) {
+      r.body.setTranslation({ x: clampX, y: p.y, z: clampZ }, true);
+      return 0;
+    }
+    const impact = Math.abs(vn);
+    const bounce = 0.42;
+    const nextVx = (lv.x - (1 + bounce) * vn * nx) * 0.88;
+    const nextVz = (lv.z - (1 + bounce) * vn * nz) * 0.88;
+    r.body.setTranslation({ x: clampX, y: p.y, z: clampZ }, true);
+    r.body.setLinvel({ x: nextVx, y: Math.max(lv.y, impact > 4 ? 1.2 : 0), z: nextVz }, true);
+    const av = r.body.angvel();
+    // Side barrier hit adds slight extra roll & spin kick
+    r.body.setAngvel(
+      {
+        x: clamp(av.x + nz * clamp(impact * 0.16, 0, 2.2), -9, 9),
+        y: clamp(av.y + (Math.random() - 0.5) * 1.4, -7.5, 7.5),
+        z: clamp(av.z - nx * clamp(impact * 0.16, 0, 2.2), -9, 9),
+      },
+      true,
+    );
+    return impact;
+  }
+
+  public resetRivals(): void {
     for (const r of this.rivals.values()) {
-      const lv = r.body.linvel();
-      const av = r.body.angvel();
+      r.isDynamic3D = false;
+      r.dynamicTimer = 0;
+      r.flippedTimer = 0;
+      r.calmTimer = 0;
+      r.lastAvX = 0;
+      r.lastAvZ = 0;
+      r.lastVy = 0;
+      try {
+        r.body.setGravityScale(0, true);
+        r.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      } catch {
+        // ignore
+      }
+    }
+    this.pendingImpulses.length = 0;
+  }
+
+  public collectRivalImpulses(dt = 1 / 60): RapierRivalImpulse[] {
+    const safeDt = Math.max(1 / 240, Math.min(0.05, dt));
+    this.pendingImpulses.length = 0;
+
+    for (const r of this.rivals.values()) {
+      let lv = r.body.linvel();
+      let av = r.body.angvel();
+      let pos = r.body.translation();
+      let rot = r.body.rotation();
+
       const dvx = lv.x - r.lastVx;
+      const dvy = lv.y - r.lastVy;
       const dvz = lv.z - r.lastVz;
       const dYawRate = av.y - r.lastYawRate;
-      const impactSpeed = Math.hypot(dvx, dvz);
-      if (impactSpeed > 0.35 || Math.abs(dYawRate) > 0.15) {
-        this.pendingImpulses.push({
-          id: r.id,
-          dvx: clamp(dvx, -26, 26),
-          dvz: clamp(dvz, -26, 26),
-          dYawRate: clamp(dYawRate, -6, 6),
-          contactX: r.lastX,
-          contactY: r.lastY,
-          contactZ: r.lastZ,
-          impactSpeed,
-        });
+      const dAvTilt = Math.hypot(av.x - r.lastAvX, av.z - r.lastAvZ);
+      const horizImpact = Math.hypot(dvx, dvz);
+      const impactSpeed = Math.hypot(dvx, dvy, dvz);
+
+      const qx0 = rot.x;
+      const qy0 = rot.y;
+      const qz0 = rot.z;
+      const qw0 = rot.w;
+      const bfX0 = 2 * (qx0 * qz0 + qw0 * qy0);
+      const bfZ0 = 1 - 2 * (qx0 * qx0 + qy0 * qy0);
+      const yaw0 = Math.atan2(bfX0, bfZ0);
+      const sinY0 = Math.sin(yaw0);
+      const cosY0 = Math.cos(yaw0);
+
+      let triggeredNow = false;
+      // Activate full 3D dynamic reaction on meaningful collision (player->rival OR rival->rival)
+      if (!r.isDynamic3D && (horizImpact > 1.75 || Math.abs(dYawRate) > 0.45 || dAvTilt > 0.35)) {
+        r.isDynamic3D = true;
+        r.dynamicTimer = 0;
+        r.flippedTimer = 0;
+        r.calmTimer = 0;
+        triggeredNow = true;
+        r.body.setGravityScale(1.0, true);
+
+        // Compute lateral & longitudinal impulse relative to rival so T-bones lift/roll & corner hits spin!
+        const latImp = dvx * cosY0 - dvz * sinY0;
+        const longImp = dvx * sinY0 + dvz * cosY0;
+        const kickStrength = clamp(horizImpact / 12.0, 0, 1.4);
+
+        const nextVy = clamp(lv.y + Math.max(0, (horizImpact - 2.4) * 0.42), 0, 8.2);
+        const nextVx = clamp(lv.x + dvx * 0.35, -72, 72);
+        const nextVz = clamp(lv.z + dvz * 0.35, -72, 72);
+
+        // Positive lateral impulse (pushing rival right) rotates top toward right (+roll around forward axis)
+        const extraRoll = -Math.sign(latImp || 1) * clamp(Math.abs(latImp) * 0.32, 0, 5.2) * (0.65 + 0.55 * kickStrength);
+        const extraPitch = Math.sign(longImp || 0) * clamp(Math.abs(longImp) * 0.14, 0, 2.8);
+        const extraYaw = clamp(dYawRate * 1.45, -4.5, 4.5);
+
+        r.body.setLinvel({ x: nextVx, y: nextVy, z: nextVz }, true);
+        r.body.setAngvel(
+          {
+            x: clamp(av.x + cosY0 * extraPitch - sinY0 * extraRoll, -10, 10),
+            y: clamp(av.y + extraYaw, -7.5, 7.5),
+            z: clamp(av.z + sinY0 * extraPitch + cosY0 * extraRoll, -10, 10),
+          },
+          true,
+        );
+        lv = r.body.linvel();
+        av = r.body.angvel();
+      } else if (r.isDynamic3D && horizImpact > 2.6) {
+        // Secondary slam while already dynamic — extra dramatic lift & tumble!
+        const latImp = dvx * cosY0 - dvz * sinY0;
+        const extraVy = clamp((horizImpact - 2.2) * 0.34, 0, 5.0);
+        const extraRoll = -Math.sign(latImp || 1) * clamp(Math.abs(latImp) * 0.24, 0, 4.0);
+        r.body.setLinvel({ x: lv.x, y: clamp(lv.y + extraVy, -12, 9.5), z: lv.z }, true);
+        r.body.setAngvel(
+          {
+            x: clamp(av.x - sinY0 * extraRoll, -11, 11),
+            y: clamp(av.y + dYawRate * 0.45, -8, 8),
+            z: clamp(av.z + cosY0 * extraRoll, -11, 11),
+          },
+          true,
+        );
+        lv = r.body.linvel();
+        av = r.body.angvel();
+        r.calmTimer = 0;
       }
-      // Keep rivals level in the proxy world (visual tilt handled by their own controller)
-      r.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+
+      if (!r.isDynamic3D) {
+        // Still calm and flat — emit only light contact impulse if any
+        if (horizImpact > 0.35 || Math.abs(dYawRate) > 0.15) {
+          const invImp = 1 / Math.max(0.01, horizImpact);
+          this.pendingImpulses.push({
+            id: r.id,
+            dvx: clamp(dvx, -26, 26),
+            dvz: clamp(dvz, -26, 26),
+            dYawRate: clamp(dYawRate, -6, 6),
+            contactX: r.lastX - dvx * invImp * Math.min(r.halfW, r.halfL * 0.6),
+            contactY: r.lastY + 0.12,
+            contactZ: r.lastZ - dvz * invImp * Math.min(r.halfW, r.halfL * 0.6),
+            impactSpeed: horizImpact,
+            isDynamic3D: false,
+            recovered: false,
+            x: r.lastX,
+            y: r.lastY,
+            z: r.lastZ,
+            vx: lv.x,
+            vy: 0,
+            vz: lv.z,
+            yaw: yaw0,
+            yawRate: av.y,
+            quat: [qx0, qy0, qz0, qw0],
+            centerLocalY: r.centerLocalY,
+            isFlipped: false,
+            isAirborne: false,
+            scrapeIntensity: 0,
+            scrapeX: r.lastX,
+            scrapeY: r.groundY + 0.05,
+            scrapeZ: r.lastZ,
+            groundImpactSpeed: 0,
+          });
+        }
+        r.body.setLinvel({ x: lv.x, y: 0, z: lv.z }, true);
+        continue;
+      }
+
+      // Full 3D dynamic rival simulation: exact oriented-cuboid ground contact, friction, drag, and recovery
+      r.dynamicTimer += safeDt;
+      pos = r.body.translation();
+      rot = r.body.rotation();
+      lv = r.body.linvel();
+      av = r.body.angvel();
+
+      const qx = rot.x;
+      const qy = rot.y;
+      const qz = rot.z;
+      const qw = rot.w;
+      const bfX = 2 * (qx * qz + qw * qy);
+      const bfY = 2 * (qy * qz - qw * qx);
+      const bfZ = 1 - 2 * (qx * qx + qy * qy);
+      const brX = 1 - 2 * (qy * qy + qz * qz);
+      const blY = 2 * (qx * qy + qw * qz);
+      const brZ = 2 * (qx * qz - qw * qy);
+      const buX = 2 * (qx * qy - qw * qz);
+      const buY = 1 - 2 * (qx * qx + qz * qz);
+      const buZ = 2 * (qy * qz + qw * qx);
+
+      const supportY =
+        Math.abs(blY) * r.halfW + Math.abs(buY) * r.halfH + Math.abs(bfY) * r.halfL;
+      const isTilted = buY < 0.90;
+      const minY = r.groundY + (isTilted ? supportY : Math.max(supportY, r.centerLocalY));
+      const preVy = lv.y;
+      const preVx = lv.x;
+      const preVz = lv.z;
+      const horizSpd = Math.hypot(preVx, preVz);
+
+      let groundImpactSpeed = 0;
+      let onGround = false;
+      if (pos.y <= minY) {
+        onGround = true;
+        if (preVy < -1.45) {
+          groundImpactSpeed = Math.abs(preVy);
+        }
+        r.body.setTranslation({ x: pos.x, y: minY, z: pos.z }, true);
+
+        const scraping = buY < 0.72;
+        const dragRate = scraping ? 1.55 : 0.72;
+        const dampXZ = Math.exp(-safeDt * dragRate);
+        const nextVy = preVy < -1.1 ? -preVy * (scraping ? 0.22 : 0.14) : 0;
+
+        // When upright on wheels, apply gentle progressive lateral tire grip so spinouts arc realistically
+        const yaw = Math.atan2(bfX, bfZ);
+        const sinY = Math.sin(yaw);
+        const cosY = Math.cos(yaw);
+        let vxD = preVx * dampXZ;
+        let vzD = preVz * dampXZ;
+        if (buY > 0.78 && r.dynamicTimer > 0.55) {
+          const latV = vxD * cosY - vzD * sinY;
+          const gripFactor = Math.exp(-safeDt * clamp((r.dynamicTimer - 0.55) * 1.4, 0.2, 2.8));
+          const latNext = latV * gripFactor;
+          const fwdV = vxD * sinY + vzD * cosY;
+          vxD = sinY * fwdV + cosY * latNext;
+          vzD = cosY * fwdV - sinY * latNext;
+        }
+        r.body.setLinvel({ x: vxD, y: nextVy, z: vzD }, true);
+
+        const angDamp = Math.exp(-safeDt * (scraping ? 1.9 : 1.35));
+        let nextAx = av.x * angDamp;
+        let nextAy = av.y * Math.exp(-safeDt * (scraping ? 1.35 : 0.9));
+        let nextAz = av.z * angDamp;
+
+        // Gentle self-stabilizing spring ONLY when nearly upright (so tilted cars stay free to roll onto their roof!)
+        if (buY > 0.80 && Math.hypot(av.x, av.z) < 2.2) {
+          const uprightK = Math.exp(-safeDt * 4.5);
+          nextAx *= uprightK;
+          nextAz *= uprightK;
+        }
+        r.body.setAngvel({ x: nextAx, y: nextAy, z: nextAz }, true);
+
+        pos = r.body.translation();
+        lv = r.body.linvel();
+        av = r.body.angvel();
+      } else {
+        // Airborne slight aerodynamic spin damping
+        const airAng = Math.exp(-safeDt * 0.25);
+        r.body.setAngvel({ x: av.x * airAng, y: av.y * airAng, z: av.z * airAng }, true);
+        av = r.body.angvel();
+      }
+
+      // Compute exact contact point under lowest scraping chassis face/corner (roof, side panel, bumper)
+      let scrapeIntensity = 0;
+      let scrapeX = pos.x;
+      let scrapeY = r.groundY + 0.05;
+      let scrapeZ = pos.z;
+      if ((onGround || pos.y <= minY + 0.08) && buY < 0.82 && (horizSpd > 0.9 || groundImpactSpeed > 1.4)) {
+        const sx = blY > 0.04 ? -1 : blY < -0.04 ? 1 : 0;
+        const sy = buY > 0.04 ? -1 : buY < -0.04 ? 1 : 0;
+        const sz = bfY > 0.04 ? -1 : bfY < -0.04 ? 1 : 0;
+        const flatX = Math.abs(blY) > 0.72 ? (Math.random() - 0.5) * 0.65 : sx * (0.85 + Math.random() * 0.15);
+        const flatY = Math.abs(buY) > 0.72 ? sy * 0.95 : sy * 0.85;
+        const flatZ = Math.abs(bfY) > 0.72 ? (Math.random() - 0.5) * 0.65 : sz * (0.80 + Math.random() * 0.20);
+        const lx = flatX * r.halfW;
+        const lyOff = flatY * r.halfH;
+        const lz = flatZ * r.halfL;
+        scrapeX = pos.x + brX * lx + buX * lyOff + bfX * lz;
+        scrapeZ = pos.z + brZ * lx + buZ * lyOff + bfZ * lz;
+        scrapeY = r.groundY + 0.05;
+        const tiltFactor = clamp((0.82 - buY) / 0.55, 0.25, 1.0);
+        const spdFactor = clamp(horizSpd / 18.0, 0, 1.0);
+        const hitFactor = clamp(groundImpactSpeed / 8.0, 0, 1.0);
+        scrapeIntensity = clamp(Math.max(spdFactor * tiltFactor, hitFactor * 0.75), 0, 1);
+      }
+
+      const isFlipped = buY < 0.35;
+      const isAirborne = !onGround && pos.y > minY + 0.12;
+      const angMag = Math.hypot(av.x, av.y, av.z);
+
+      if (buY < 0.55) {
+        r.flippedTimer += safeDt;
+        r.calmTimer = 0;
+      } else {
+        r.flippedTimer = Math.max(0, r.flippedTimer - safeDt * 0.5);
+        if (onGround && buY > 0.86 && angMag < 0.85) {
+          r.calmTimer += safeDt;
+        } else {
+          r.calmTimer = 0;
+        }
+      }
+
+      const yawOut = Math.atan2(bfX, bfZ);
+      let recovered = false;
+      const shouldRecover =
+        (r.dynamicTimer > 1.35 && r.calmTimer > 0.85) ||
+        (r.flippedTimer > 3.6 && horizSpd < 4.5) ||
+        r.dynamicTimer > 8.5;
+      if (shouldRecover) {
+        recovered = true;
+        r.isDynamic3D = false;
+        r.dynamicTimer = 0;
+        r.flippedTimer = 0;
+        r.calmTimer = 0;
+        const safeY = r.groundY + r.centerLocalY;
+        r.body.setGravityScale(0, true);
+        r.body.setTranslation({ x: pos.x, y: safeY, z: pos.z }, true);
+        r.body.setRotation(
+          { x: 0, y: Math.sin(yawOut * 0.5), z: 0, w: Math.cos(yawOut * 0.5) },
+          true,
+        );
+        r.body.setLinvel({ x: lv.x * 0.6, y: 0, z: lv.z * 0.6 }, true);
+        r.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        pos = r.body.translation();
+        lv = r.body.linvel();
+        av = r.body.angvel();
+      }
+
+      const emitContactSpeed = triggeredNow ? Math.max(horizImpact, 2.5) : horizImpact;
+      const invImp = 1 / Math.max(0.01, emitContactSpeed);
+      const contactX = emitContactSpeed > 1.2
+        ? pos.x - dvx * invImp * Math.min(r.halfW, r.halfL * 0.6)
+        : scrapeX;
+      const contactZ = emitContactSpeed > 1.2
+        ? pos.z - dvz * invImp * Math.min(r.halfW, r.halfL * 0.6)
+        : scrapeZ;
+      const contactY = emitContactSpeed > 1.2
+        ? Math.max(r.groundY + 0.35, pos.y + (Math.random() - 0.3) * 0.25)
+        : scrapeY;
+
+      r.lastX = pos.x;
+      r.lastY = pos.y;
+      r.lastZ = pos.z;
+      r.lastVx = lv.x;
+      r.lastVy = lv.y;
+      r.lastVz = lv.z;
+      r.lastYawRate = av.y;
+      r.lastAvX = av.x;
+      r.lastAvZ = av.z;
+
+      this.pendingImpulses.push({
+        id: r.id,
+        dvx: clamp(dvx, -26, 26),
+        dvz: clamp(dvz, -26, 26),
+        dYawRate: clamp(dYawRate, -6, 6),
+        contactX,
+        contactY,
+        contactZ,
+        impactSpeed: Math.max(emitContactSpeed, groundImpactSpeed),
+        isDynamic3D: !recovered,
+        recovered,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        vx: lv.x,
+        vy: lv.y,
+        vz: lv.z,
+        yaw: yawOut,
+        yawRate: av.y,
+        quat: recovered ? [0, Math.sin(yawOut * 0.5), 0, Math.cos(yawOut * 0.5)] : [qx, qy, qz, qw],
+        centerLocalY: r.centerLocalY,
+        isFlipped,
+        isAirborne,
+        scrapeIntensity,
+        scrapeX,
+        scrapeY,
+        scrapeZ,
+        groundImpactSpeed,
+      });
     }
     return this.pendingImpulses;
   }
@@ -319,10 +750,26 @@ export function syncRapierRivals(rivals: readonly RapierRivalSyncInput[]): void 
   sharedRapierWorld?.syncRivals(rivals);
 }
 
-/** Retrieve rigid-body velocity impulses generated against rival cars during the last Rapier step. */
-export function consumeRapierRivalImpulses(): RapierRivalImpulse[] {
+/** Retrieve rigid-body velocity impulses and 3D dynamic rollover states for rival cars. */
+export function consumeRapierRivalImpulses(dt = 1 / 60): RapierRivalImpulse[] {
   if (!sharedRapierWorld) return [];
-  return sharedRapierWorld.collectRivalImpulses();
+  return sharedRapierWorld.collectRivalImpulses(dt);
+}
+
+/** Reset all rival proxy bodies back to upright flat driving mode. */
+export function resetRapierRivals(): void {
+  sharedRapierWorld?.resetRivals();
+}
+
+/** Bounce a dynamic 3D rival body off a track guardrail barrier. */
+export function bounceRapierRival(
+  id: number,
+  nx: number,
+  nz: number,
+  clampX: number,
+  clampZ: number,
+): number {
+  return sharedRapierWorld?.bounceRival(id, nx, nz, clampX, clampZ) ?? 0;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -453,6 +900,12 @@ export class RapierVehiclePhysics {
   private shiftCooldown = 0;
   private upsideDownTimer = 0;
   private rightingTimer = 0;
+  private prevGroundContactCount = 4;
+  private prevAirborneMinVy = 0;
+  private tireTempRear = 0;
+  private tireTempFront = 0;
+  private curbRumblePhase = 0;
+  private smoothPitchTransfer = 0;
   private initializedPose = false;
   private disposed = false;
 
@@ -475,10 +928,21 @@ export class RapierVehiclePhysics {
     bodyHeightAboveGround: 0.78,
     bodyCenterLocalY: 0.78,
     isFlipped: false,
+    isBodyTiltWarning: false,
     isBurnoutOrDonut: false,
     isAirborne: false,
+    bodyScrapeIntensity: 0,
+    groundImpactSpeed: 0,
+    scrapeContactX: 0,
+    scrapeContactY: 0,
+    scrapeContactZ: 0,
+    scrapeVx: 0,
+    scrapeVz: 0,
     deltaPosX: 0,
     deltaPosZ: 0,
+    tireTempRear: 0,
+    tireTempFront: 0,
+    curbRumbleIntensity: 0,
     wheelOmega: this.wheelOmegaOut,
     wheelTravelM: this.wheelTravelOut,
     wheelHasContact: this.wheelContactOut,
@@ -674,6 +1138,12 @@ export class RapierVehiclePhysics {
     this.shiftCooldown = 0;
     this.upsideDownTimer = 0;
     this.rightingTimer = 0;
+    this.prevGroundContactCount = 4;
+    this.prevAirborneMinVy = 0;
+    this.tireTempRear = 0;
+    this.tireTempFront = 0;
+    this.curbRumblePhase = 0;
+    this.smoothPitchTransfer = 0;
     this.wheelOmegaOut.fill(0);
     this.wheelTravelOut.fill(0);
     this.wheelContactOut.fill(true);
@@ -681,6 +1151,33 @@ export class RapierVehiclePhysics {
     this.bodyQuatOut[1] = Math.sin(yaw * 0.5);
     this.bodyQuatOut[2] = 0;
     this.bodyQuatOut[3] = Math.cos(yaw * 0.5);
+  }
+
+  /** Instant upright recovery in place (keeps track progress and gentle damped momentum). */
+  public rightNow(posX: number, avgGroundY: number, posZ: number, yaw: number): void {
+    if (this.disposed) return;
+    const lv = this.carBody.linvel();
+    const targetBodyY = avgGroundY + this.wheelRadiusAvg + this.currentEqLen - this.wheelAttachY;
+    const halfYaw = yaw * 0.5;
+    const sinHY = Math.sin(halfYaw);
+    const cosHY = Math.cos(halfYaw);
+
+    this.floorBody.setTranslation({ x: posX, y: avgGroundY - ROAD_SLAB_HALF_H, z: posZ }, false);
+    this.floorBody.setRotation({ x: 0, y: 0, z: 0, w: 1 }, false);
+    this.carBody.setTranslation({ x: posX, y: targetBodyY + 0.14, z: posZ }, true);
+    this.carBody.setRotation({ x: 0, y: sinHY, z: 0, w: cosHY }, true);
+    this.carBody.setLinvel({ x: lv.x * 0.35, y: 1.5, z: lv.z * 0.35 }, true);
+    this.carBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+
+    this.bodyQuatOut[0] = 0;
+    this.bodyQuatOut[1] = sinHY;
+    this.bodyQuatOut[2] = 0;
+    this.bodyQuatOut[3] = cosHY;
+    this.upsideDownTimer = 0;
+    this.rightingTimer = 0;
+    this.prevGroundContactCount = 4;
+    this.prevAirborneMinVy = 0;
+    this.initializedPose = true;
   }
 
   public step(params: RapierStepParams): RapierStepResult {
@@ -921,7 +1418,50 @@ export class RapierVehiclePhysics {
       modeGrip *
       slipScale;
 
-    const longShift = clamp((-this.lastLongAccel / 18.0) * 0.12 * weightTransferScale, -0.16, 0.16);
+    // Subtle tire thermal dynamics (player only): warms during drifts/burnouts/donuts, cools on straights
+    const absSlipDegPre = Math.abs((Math.atan2(curLatVel, Math.max(2.0, absSpd)) * 180) / Math.PI);
+    if (!this.isNpc && !wasFlipped) {
+      const slipHeatRear =
+        clamp((absSlipDegPre - 5.5) / 22.0, 0, 1) * clamp(absSpd / 10.0, 0, 1);
+      const burnoutHeat = isStandingBurnout
+        ? 1.15 * params.throttle
+        : isDonutIntent
+          ? 0.95 * params.throttle
+          : 0;
+      const hbHeat =
+        params.handbrake && absSpd > 2.5 ? 0.78 * clamp(absSpd / 15.0, 0.25, 1.0) : 0;
+      const rearHeatRate = Math.max(slipHeatRear * 0.56, burnoutHeat * 0.68, hbHeat * 0.46);
+      const rearCoolRate = 0.075 + clamp(absSpd / 55.0, 0, 0.085);
+      if (rearHeatRate > 0.04) {
+        this.tireTempRear = clamp(
+          this.tireTempRear + rearHeatRate * dt * (1.0 - this.tireTempRear * 0.22),
+          0,
+          1,
+        );
+      } else {
+        this.tireTempRear = Math.max(0, this.tireTempRear - rearCoolRate * dt);
+      }
+
+      const frontHeatRate =
+        clamp((absSlipDegPre - 10.0) / 24.0, 0, 1) * 0.30 +
+        (params.brake > 0.5 && absSpd > 8.0 ? 0.28 : 0);
+      if (frontHeatRate > 0.04) {
+        this.tireTempFront = clamp(this.tireTempFront + frontHeatRate * dt, 0, 1);
+      } else {
+        this.tireTempFront = Math.max(0, this.tireTempFront - 0.11 * dt);
+      }
+    } else {
+      this.tireTempRear = Math.max(0, this.tireTempRear - 0.16 * dt);
+      this.tireTempFront = Math.max(0, this.tireTempFront - 0.16 * dt);
+    }
+
+    const rearHeatGripMult = 1.0 - this.tireTempRear * 0.14;
+    const rearHeatSideMult = 1.0 - this.tireTempRear * 0.17;
+    const frontHeatGripMult =
+      1.0 + Math.sin(this.tireTempFront * Math.PI) * 0.03 - this.tireTempFront * 0.05;
+
+    // Stronger longitudinal weight transfer for sharper front bite on braking & rear plant on launch
+    const longShift = clamp((-this.lastLongAccel / 15.0) * 0.19 * weightTransferScale, -0.25, 0.25);
     const trailBrakeActive = params.brake > 0.1 && Math.abs(this.steerState) > 0.08 && absSpd > 4.0;
     const trailBrakeFrontBoost = trailBrakeActive
       ? clamp(1.0 + 0.14 * (trailBrakeTurnIn - 1.0) * params.brake, 0.86, 1.24)
@@ -952,12 +1492,12 @@ export class RapierVehiclePhysics {
       }
 
       const axleGrip = isFront
-        ? frontGripScale * (1.0 + longShift) * trailBrakeFrontBoost
-        : rearGripScale * (1.0 - longShift) * trailBrakeRearLoosen;
+        ? frontGripScale * frontHeatGripMult * (1.0 + longShift) * trailBrakeFrontBoost
+        : rearGripScale * rearHeatGripMult * (1.0 - longShift) * trailBrakeRearLoosen;
       const sideStiff =
         (isFront
           ? (isDrift ? 1.0 : 0.98) * frontSideScale * trailBrakeFrontBoost * (isDonutIntent ? 1.18 : 1.0)
-          : (isDrift ? 0.76 : 1.12) * rearSideScale * trailBrakeRearLoosen * donutRearSideMult) *
+          : (isDrift ? 0.76 : 1.12) * rearSideScale * rearHeatSideMult * trailBrakeRearLoosen * donutRearSideMult) *
         sideFricScale;
 
       this.vehicle.setWheelSuspensionStiffness(i, suspStiff);
@@ -1150,22 +1690,125 @@ export class RapierVehiclePhysics {
       }
     }
 
+    // Expressive longitudinal pitch dive (braking) & squat (hard launch/throttle) around local left axis
+    let extraForceX = 0;
+    let extraForceY = 0;
+    let extraForceZ = 0;
+    let curbRumbleIntensity = 0;
+    const groundedPre = this.prevGroundContactCount > 0;
+    if (!wasFlipped && groundedPre) {
+      let targetPitchDrive = clamp((-this.lastLongAccel / 15.0) * 0.45, -0.75, 0.75);
+      if (params.brake > 0.06 && curFwdSpd > 1.2) {
+        targetPitchDrive += params.brake * clamp(curFwdSpd / 12.0, 0.35, 1.0) * 0.95;
+      } else if (isStandingBurnout) {
+        targetPitchDrive -= params.throttle * 0.52;
+      } else if (params.throttle > 0.12 && curFwdSpd >= -0.5) {
+        targetPitchDrive -= params.throttle * clamp(1.0 - Math.max(0, curFwdSpd) / 40.0, 0.28, 1.0) * 0.85;
+      }
+      targetPitchDrive = clamp(targetPitchDrive, -1.25, 1.25);
+      this.smoothPitchTransfer = damp(this.smoothPitchTransfer, targetPitchDrive, 10.5, dt);
+      const pitchTorque = clamp(
+        this.smoothPitchTransfer * this.spec.mass * 2.25 * weightTransferScale,
+        -this.spec.mass * 3.9,
+        this.spec.mass * 3.9,
+      );
+      torqX += bodyCosY * pitchTorque;
+      torqZ += -bodySinY * pitchTorque;
+    } else {
+      this.smoothPitchTransfer = damp(this.smoothPitchTransfer, 0, 8.0, dt);
+    }
+
     // Power-oversteer donut torque lets RWD/AWD whip crisp 360° donuts right in place!
     if (isDonutIntent && Math.abs(rawSteer) > 0.25) {
       const donutDir = Math.sign(rawSteer);
       const rearTorqueBias = this.drivetrain === 'rwd' ? 1.15 : this.drivetrain === 'awd' ? 0.92 : 0.72;
-      const targetDonutYaw = donutDir * (2.6 + 1.4 * params.throttle);
+      const heatDonutBoost = 1.0 + this.tireTempRear * 0.16;
+      const targetDonutYaw = donutDir * (2.6 + 1.45 * params.throttle) * heatDonutBoost;
       const yawDeficit = targetDonutYaw - curAv.y;
-      torqY += yawDeficit * this.spec.mass * 2.8 * rearTorqueBias * params.throttle * Math.abs(rawSteer);
+      torqY +=
+        yawDeficit *
+        this.spec.mass *
+        2.85 *
+        rearTorqueBias *
+        heatDonutBoost *
+        params.throttle *
+        Math.abs(rawSteer);
     }
     // Slight tail-kick during standing brake-stand burnout when steering
     if (isStandingBurnout && Math.abs(rawSteer) > 0.25) {
-      torqY += Math.sign(rawSteer) * this.spec.mass * 2.1 * params.throttle * Math.abs(rawSteer);
+      torqY += Math.sign(rawSteer) * this.spec.mass * 2.15 * params.throttle * Math.abs(rawSteer);
+    }
+
+    // Rhythmic curb (zebra) trepidation + asymmetric grass/dirt pull (when 2 wheels drop off asphalt)
+    const leftCurb = Math.max(w0.curbFactor, w2.curbFactor);
+    const rightCurb = Math.max(w1.curbFactor, w3.curbFactor);
+    const frontCurb = Math.max(w0.curbFactor, w1.curbFactor);
+    const rearCurb = Math.max(w2.curbFactor, w3.curbFactor);
+    const maxCurb = Math.max(leftCurb, rightCurb);
+
+    const leftOff = (clamp(w0.offRoadBlend, 0, 1) + clamp(w2.offRoadBlend, 0, 1)) * 0.5;
+    const rightOff = (clamp(w1.offRoadBlend, 0, 1) + clamp(w3.offRoadBlend, 0, 1)) * 0.5;
+    const avgOff = (leftOff + rightOff) * 0.5;
+    const offDiff = leftOff - rightOff;
+
+    if (!wasFlipped && groundedPre) {
+      if (maxCurb > 0.08 && absSpd > 2.2) {
+        const curbSpdScale = clamp(absSpd / 16.0, 0.25, 1.15);
+        const curbMag = clamp((maxCurb - 0.08) / 0.65, 0, 1) * clamp(curbSpdScale, 0.25, 1.0);
+        curbRumbleIntensity = curbMag;
+        this.curbRumblePhase += dt * (36.0 + Math.min(absSpd, 70.0) * 1.15);
+        const rMain = Math.sin(this.curbRumblePhase);
+        const rAlt = Math.sin(this.curbRumblePhase * 1.63 + 1.1);
+        const rPunch = Math.sign(rMain) * Math.pow(Math.abs(rMain), 0.65);
+
+        extraForceY += rPunch * this.spec.mass * 1.85 * curbMag;
+        const curbSideDiff = leftCurb - rightCurb;
+        const curbRollT =
+          -curbSideDiff * (0.42 + 0.72 * rPunch) * this.spec.mass * 1.65 * curbSpdScale;
+        torqX += bodySinY * curbRollT;
+        torqZ += bodyCosY * curbRollT;
+
+        const curbPitchT =
+          -(frontCurb - rearCurb) * rAlt * this.spec.mass * 0.75 * curbSpdScale;
+        torqX += bodyCosY * curbPitchT;
+        torqZ += -bodySinY * curbPitchT;
+
+        // Slight nibble toward whichever side rides the raised zebra
+        torqY += curbSideDiff * (0.35 + 0.65 * Math.abs(rMain)) * this.spec.mass * 0.68 * curbSpdScale;
+      }
+
+      if ((Math.abs(offDiff) > 0.04 || avgOff > 0.05) && absSpd > 1.8) {
+        const offTerrainMult = this.isOffroad ? 0.35 : 1.0;
+        const offSpdScale = clamp(absSpd / 18.0, 0.22, 1.2);
+        const fwdSign = curFwdSpd >= 0 ? 1 : -1;
+
+        // Differential rolling resistance pulls the car toward the grass/dirt side when only 2 wheels leave asphalt
+        if (Math.abs(offDiff) > 0.04) {
+          torqY += offDiff * fwdSign * this.spec.mass * 2.55 * offSpdScale * offTerrainMult;
+          const offRollBump =
+            Math.sin(this.curbRumblePhase * 0.61 + 0.7) * Math.abs(offDiff) * this.spec.mass * 0.72 * offSpdScale;
+          if (maxCurb <= 0.08) {
+            this.curbRumblePhase += dt * (22.0 + Math.min(absSpd, 60.0) * 0.65);
+          }
+          torqX += bodySinY * offRollBump;
+          torqZ += bodyCosY * offRollBump;
+        }
+        // Subtle off-road drag force slowing grass/dirt excursions
+        if (avgOff > 0.05) {
+          const offDrag =
+            avgOff * this.spec.mass * (this.isOffroad ? 0.52 : 1.42) * clamp(absSpd / 12.0, 0.2, 1.45);
+          extraForceX += bodySinY * offDrag * -fwdSign;
+          extraForceZ += bodyCosY * offDrag * -fwdSign;
+        }
+      }
+    }
+
+    if (Math.abs(extraForceX) > 1.0 || Math.abs(extraForceY) > 1.0 || Math.abs(extraForceZ) > 1.0) {
+      this.carBody.addForce({ x: extraForceX, y: extraForceY, z: extraForceZ }, true);
     }
 
     // Curb/lateral rollover trip impulse: aggressive high-speed sideways slides or riding tall curbs can genuinely tip & flip the car!
     if (!wasFlipped) {
-      const maxCurb = Math.max(w0.curbFactor, w1.curbFactor, w2.curbFactor, w3.curbFactor);
       const sideTripping = Math.abs(curLatVel) > 6.5 || (maxCurb > 0.35 && absSpd > 14.0 && Math.abs(this.steerState) > 0.45);
       if (sideTripping) {
         const stabilityResist = clamp(tune.stabilityControl, 0.15, 1.5);
@@ -1182,12 +1825,14 @@ export class RapierVehiclePhysics {
       }
     }
 
-    // ESC yaw stabilization (OFF during donuts, burnouts, handbrake & rollover!)
+    // ESC yaw stabilization (OFF during donuts, burnouts, handbrake & rollover; gently relaxes as rear tires warm up!)
     if (!params.handbrake && !isBurnoutOrDonut && !wasFlipped && absSpd > 7.5) {
       const brakingBoost = params.brake > 0.25 ? 1.25 : 1.0;
+      const heatEscRelax = 1.0 - this.tireTempRear * 0.28;
       const escGain =
         (isDrift ? 0.55 : isSport ? 0.88 : 0.96) *
         brakingBoost *
+        heatEscRelax *
         clamp(tune.stabilityControl, 0.15, 1.5);
       const desiredYaw = clamp((curFwdSpd * Math.tan(steerAngle)) / this.spec.wheelbase, -1.65, 1.65);
       const excessYaw = curAv.y - desiredYaw;
@@ -1196,7 +1841,7 @@ export class RapierVehiclePhysics {
       }
       const slipRad = Math.atan2(curLatVel, Math.max(2.0, absSpd));
       const slipDeg = Math.abs((slipRad * 180) / Math.PI);
-      const slipStartDeg = (isDrift ? 15.0 : 5.5) * maxDriftAngleScale;
+      const slipStartDeg = (isDrift ? 15.0 : 5.5) * maxDriftAngleScale + this.tireTempRear * 5.0;
       if (slipDeg > slipStartDeg) {
         const csBonus = isCounterSteering ? clamp(1.0 + 0.35 * (counterSteerAssist - 1.0), 0.7, 1.45) : 1.0;
         torqY +=
@@ -1258,15 +1903,28 @@ export class RapierVehiclePhysics {
     const bfX = 2 * (qx * qz + qw * qy);
     const bfY = 2 * (qy * qz - qw * qx);
     const bfZ = 1 - 2 * (qx * qx + qy * qy);
+    const brX = 1 - 2 * (qy * qy + qz * qz);
     const blY = 2 * (qx * qy + qw * qz);
+    const brZ = 2 * (qx * qz - qw * qy);
+    const buX = 2 * (qx * qy - qw * qz);
     const buY = 1 - 2 * (qx * qx + qz * qz);
+    const buZ = 2 * (qy * qz + qw * qx);
 
     // Exact world-Y half-extent of the rotated car cuboid so roof/sides/bumpers never penetrate asphalt
     const supportYPost =
       Math.abs(blY) * this.boxW + Math.abs(buY) * this.boxH + Math.abs(bfY) * this.boxL;
     const isTiltedNow = buY < 0.90;
     const minPostY = params.avgGroundY + (isTiltedNow ? supportYPost : Math.min(supportYPost, this.wheelRadiusAvg * 0.85));
+    const preClampVy = postLv.y;
+    const preClampVx = postLv.x;
+    const preClampVz = postLv.z;
+    let bodyGroundHit = false;
+    let groundImpactSpeed = 0;
     if (postPos.y < minPostY) {
+      bodyGroundHit = true;
+      if (preClampVy < -1.35) {
+        groundImpactSpeed = Math.abs(preClampVy);
+      }
       this.carBody.setTranslation({ x: postPos.x, y: minPostY, z: postPos.z }, true);
       const scraping = buY < 0.55;
       const dampXZ = scraping ? Math.exp(-dt * 2.4) : 1.0;
@@ -1279,6 +1937,34 @@ export class RapierVehiclePhysics {
       postPos = this.carBody.translation();
       postLv = this.carBody.linvel();
       postAv = this.carBody.angvel();
+    }
+
+    // Compute exact contact point under the lowest chassis face/corner (roof, side panel, or bumper)
+    const bodyNearGround = bodyGroundHit || postPos.y <= minPostY + 0.08;
+    const chassisHorizSpd = Math.hypot(preClampVx, preClampVz);
+    let bodyScrapeIntensity = 0;
+    let scrapeContactX = postPos.x;
+    let scrapeContactY = params.avgGroundY + 0.05;
+    let scrapeContactZ = postPos.z;
+    if (bodyNearGround && buY < 0.82 && (chassisHorizSpd > 0.9 || groundImpactSpeed > 1.35)) {
+      const sx = blY > 0.04 ? -1 : blY < -0.04 ? 1 : 0;
+      const sy = buY > 0.04 ? -1 : buY < -0.04 ? 1 : 0;
+      const sz = bfY > 0.04 ? -1 : bfY < -0.04 ? 1 : 0;
+      // Blend flat-face contact slightly toward center so sparks/smoke dance along the roof, door, or bumper
+      const flatX = Math.abs(blY) > 0.72 ? (Math.random() - 0.5) * 0.65 : sx * (0.85 + Math.random() * 0.15);
+      const flatY = Math.abs(buY) > 0.72 ? sy * 0.95 : sy * 0.85;
+      const flatZ = Math.abs(bfY) > 0.72 ? (Math.random() - 0.5) * 0.65 : sz * (0.80 + Math.random() * 0.20);
+      const lx = flatX * this.boxW;
+      const lyOff = flatY * this.boxH;
+      const lz = flatZ * this.boxL;
+      scrapeContactX = postPos.x + brX * lx + buX * lyOff + bfX * lz;
+      scrapeContactZ = postPos.z + brZ * lx + buZ * lyOff + bfZ * lz;
+      scrapeContactY = params.avgGroundY + 0.05;
+
+      const tiltFactor = clamp((0.82 - buY) / 0.55, 0.25, 1.0);
+      const spdFactor = clamp(chassisHorizSpd / 18.0, 0, 1.0);
+      const hitFactor = clamp(groundImpactSpeed / 8.0, 0, 1.0);
+      bodyScrapeIntensity = clamp(Math.max(spdFactor * tiltFactor, hitFactor * 0.75), 0, 1);
     }
 
     const rapYaw = Math.atan2(bfX, bfZ);
@@ -1359,6 +2045,20 @@ export class RapierVehiclePhysics {
           ? 0.32 * params.throttle * launchSpinScale
           : 0;
 
+    // Detect hard airborne wheel touchdowns so jumps deliver a weighty camera thump
+    const isNowAirborne = contactCount === 0;
+    if (isNowAirborne) {
+      if (preClampVy < this.prevAirborneMinVy) {
+        this.prevAirborneMinVy = preClampVy;
+      }
+    } else if (this.prevGroundContactCount === 0 && this.prevAirborneMinVy < -2.2) {
+      groundImpactSpeed = Math.max(groundImpactSpeed, Math.abs(this.prevAirborneMinVy));
+      this.prevAirborneMinVy = 0;
+    } else {
+      this.prevAirborneMinVy = 0;
+    }
+    this.prevGroundContactCount = contactCount;
+
     const res = this.result;
     res.speed = speed;
     res.latVel = latVel;
@@ -1373,10 +2073,21 @@ export class RapierVehiclePhysics {
     res.bodyHeightAboveGround = bodyHeightAboveGround;
     res.bodyCenterLocalY = bodyCenterLocalY;
     res.isFlipped = buY < 0.35;
+    res.isBodyTiltWarning = buY < 0.58;
     res.isBurnoutOrDonut = isBurnoutOrDonut;
-    res.isAirborne = contactCount === 0;
+    res.isAirborne = isNowAirborne;
+    res.bodyScrapeIntensity = bodyScrapeIntensity;
+    res.groundImpactSpeed = groundImpactSpeed;
+    res.scrapeContactX = scrapeContactX;
+    res.scrapeContactY = scrapeContactY;
+    res.scrapeContactZ = scrapeContactZ;
+    res.scrapeVx = preClampVx;
+    res.scrapeVz = preClampVz;
     res.deltaPosX = postPos.x - curPosPre.x;
     res.deltaPosZ = postPos.z - curPosPre.z;
+    res.tireTempRear = this.tireTempRear;
+    res.tireTempFront = this.tireTempFront;
+    res.curbRumbleIntensity = curbRumbleIntensity;
     res.heaveOffset = bodyOffsetY + travelSum * 0.02;
     res.wheelspinSlip = clamp(burnoutSlip, 0, 1);
     res.slipRatio = clamp(Math.max(res.wheelspinSlip, maxSideImpulse / Math.max(1, this.spec.mass * 2.2)), 0, 1);

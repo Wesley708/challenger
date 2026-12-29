@@ -607,10 +607,10 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     mistAlphaScale: 0.62,
   },
   {
-    // 05:21 — Alvorada: azul-claro frio no alto e faixa pêssego suave no horizonte
+    // 05:21 — Alvorada: azul-claro frio no alto e faixa pêssego suave refletida na atmosfera
     hour: 5.35,
     clearColor: Color3.FromHexString('#9aa5b5'),
-    fogColor: Color3.FromHexString('#9ba4b2'),
+    fogColor: Color3.FromHexString('#a9a7b0'),
     fogDensity: 0.00125,
     envIntensity: 0.24,
     hemiDiffuse: Color3.FromHexString('#8b9db8'),
@@ -626,15 +626,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#98a2b0'),
     cloudDiffuse: Color3.FromHexString('#ebd9cc'),
     cloudEmissive: Color3.FromHexString('#626d80'),
-    mistBase: Color3.FromHexString('#8c9cb2'),
-    mistSun: Color3.FromHexString('#b9c9da'),
+    mistBase: Color3.FromHexString('#989fae'),
+    mistSun: Color3.FromHexString('#dec4b4'),
     mistAlphaScale: 0.96,
   },
   {
-    // 06:06 — Nascer do sol: dourado suave sob céu azul-ardósia natural
+    // 06:06 — Nascer do sol: dourado suave refletido no ar sob céu azul-ardósia natural
     hour: 6.1,
     clearColor: Color3.FromHexString('#c9b29f'),
-    fogColor: Color3.FromHexString('#b0c0d0'),
+    fogColor: Color3.FromHexString('#c2bdba'),
     fogDensity: 0.00105,
     envIntensity: 0.29,
     hemiDiffuse: Color3.FromHexString('#96a9c4'),
@@ -650,8 +650,8 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c7af9a'),
     cloudDiffuse: Color3.FromHexString('#f5e1c9'),
     cloudEmissive: Color3.FromHexString('#7a7572'),
-    mistBase: Color3.FromHexString('#a8b8c9'),
-    mistSun: Color3.FromHexString('#c4d3e2'),
+    mistBase: Color3.FromHexString('#b3b9c4'),
+    mistSun: Color3.FromHexString('#ebd0b5'),
     mistAlphaScale: 0.86,
   },
   {
@@ -802,7 +802,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     // 16:54 — Golden hour suave: zênite azul-ardósia e horizonte dourado natural (sem roxo)
     hour: 16.9,
     clearColor: Color3.FromHexString('#c4ab92'),
-    fogColor: Color3.FromHexString('#a6b9cc'),
+    fogColor: Color3.FromHexString('#b8bec6'),
     fogDensity: 0.00076,
     envIntensity: 0.335,
     hemiDiffuse: Color3.FromHexString('#96a5ba'),
@@ -818,15 +818,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c2aa92'),
     cloudDiffuse: Color3.FromHexString('#f2dcc2'),
     cloudEmissive: Color3.FromHexString('#7f7775'),
-    mistBase: Color3.FromHexString('#a2b4c7'),
-    mistSun: Color3.FromHexString('#c1d0e0'),
+    mistBase: Color3.FromHexString('#aeb6c2'),
+    mistSun: Color3.FromHexString('#e2d1be'),
     mistAlphaScale: 0.68,
   },
   {
-    // 17:30 — Golden hour (padrão inicial): azul natural no alto, dourado equilibrado no horizonte
+    // 17:30 — Golden hour (padrão inicial): azul natural no alto, leve reflexo dourado no ar e horizonte
     hour: 17.5,
     clearColor: new Color3(0.76, 0.62, 0.50),
-    fogColor: Color3.FromHexString('#9fb2c8'),
+    fogColor: Color3.FromHexString('#b8b8c0'),
     fogDensity: 0.00088,
     envIntensity: 0.32,
     hemiDiffuse: Color3.FromHexString('#8b9eb8'),
@@ -842,15 +842,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c2a086'),
     cloudDiffuse: Color3.FromHexString('#f0d8be'),
     cloudEmissive: Color3.FromHexString('#6e686b'),
-    mistBase: Color3.FromHexString('#98abc0'),
-    mistSun: Color3.FromHexString('#b8c8da'),
+    mistBase: Color3.FromHexString('#a8aeb9'),
+    mistSun: Color3.FromHexString('#e6c6a8'),
     mistAlphaScale: 0.78,
   },
   {
-    // 18:12 — Pôr do sol: azul-aço profundo acima, faixa âmbar natural no horizonte (sem neon/roxo)
+    // 18:12 — Pôr do sol: azul-aço profundo acima, faixa âmbar suave refletida na névoa distante
     hour: 18.2,
     clearColor: Color3.FromHexString('#a67e6a'),
-    fogColor: Color3.FromHexString('#7e90a8'),
+    fogColor: Color3.FromHexString('#98939e'),
     fogDensity: 0.00095,
     envIntensity: 0.275,
     hemiDiffuse: Color3.FromHexString('#6f82a3'),
@@ -866,15 +866,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#a37d6b'),
     cloudDiffuse: Color3.FromHexString('#e8b28e'),
     cloudEmissive: Color3.FromHexString('#594c52'),
-    mistBase: Color3.FromHexString('#7b8da5'),
-    mistSun: Color3.FromHexString('#9eb0c6'),
+    mistBase: Color3.FromHexString('#8b8d9f'),
+    mistSun: Color3.FromHexString('#deb092'),
     mistAlphaScale: 0.78,
   },
   {
     // 18:51 — Crepúsculo: marinho limpo com resto de luz âmbar suave no horizonte
     hour: 18.85,
     clearColor: Color3.FromHexString('#5a5a70'),
-    fogColor: Color3.FromHexString('#5d5d72'),
+    fogColor: Color3.FromHexString('#6e6370'),
     fogDensity: 0.0010,
     envIntensity: 0.225,
     hemiDiffuse: Color3.FromHexString('#596c8e'),
@@ -890,8 +890,8 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#5d5c70'),
     cloudDiffuse: Color3.FromHexString('#b89488'),
     cloudEmissive: Color3.FromHexString('#363847'),
-    mistBase: Color3.FromHexString('#58677f'),
-    mistSun: Color3.FromHexString('#788aa4'),
+    mistBase: Color3.FromHexString('#63667a'),
+    mistSun: Color3.FromHexString('#ab8880'),
     mistAlphaScale: 0.68,
   },
   {
@@ -1067,7 +1067,7 @@ export function createEmptyDayNightState(): DayNightState {
     lightDir: new Vector3(-0.7, -0.2, 0.7),
     lightOffset: new Vector3(70, 21, -70),
     clearColor: new Color3(0.76, 0.62, 0.50),
-    fogColor: Color3.FromHexString('#9fb2c8'),
+    fogColor: Color3.FromHexString('#b8b8c0'),
     fogDensity: 0.00088,
     envIntensity: 0.32,
     hemiDiffuse: Color3.FromHexString('#8b9eb8'),
@@ -1083,8 +1083,8 @@ export function createEmptyDayNightState(): DayNightState {
     skyBelow: Color3.FromHexString('#c2a086'),
     cloudDiffuse: Color3.FromHexString('#f0d8be'),
     cloudEmissive: Color3.FromHexString('#6e686b'),
-    mistBase: Color3.FromHexString('#98abc0'),
-    mistSun: Color3.FromHexString('#b8c8da'),
+    mistBase: Color3.FromHexString('#a8aeb9'),
+    mistSun: Color3.FromHexString('#e6c6a8'),
     mistAlphaScale: 0.78,
     starAlpha: 0,
     sunGlowIntensity: 1.22,
@@ -1236,11 +1236,11 @@ function applyAlpineAtmosphereTint(out: DayNightState): void {
     tintColorMix(out.skyHorizon, 0.94, 0.76, 0.68, w);
     tintColorMix(out.skyBelow, 0.76, 0.68, 0.70, w);
     tintColorMix(out.clearColor, 0.76, 0.66, 0.68, w);
-    tintColorMix(out.fogColor, 0.66, 0.72, 0.80, w);
+    tintColorMix(out.fogColor, 0.74, 0.72, 0.78, w);
     tintColorMix(out.cloudDiffuse, 0.96, 0.86, 0.84, w);
     tintColorMix(out.cloudEmissive, 0.44, 0.40, 0.48, w);
-    tintColorMix(out.mistBase, 0.60, 0.67, 0.76, w);
-    tintColorMix(out.mistSun, 0.76, 0.82, 0.90, w);
+    tintColorMix(out.mistBase, 0.64, 0.67, 0.76, w);
+    tintColorMix(out.mistSun, 0.90, 0.78, 0.74, w);
     tintColorMix(out.hemiDiffuse, 0.58, 0.64, 0.78, w * 0.30);
   }
 }
@@ -1333,22 +1333,25 @@ function registerDayNightSkyDomeShaders() {
       vec3 linMid = pow(max(uSkyMid, 0.0), vec3(2.2));
       vec3 linHor = pow(max(uSkyHorizon, 0.0), vec3(2.2));
 
-      // Sun-side atmospheric scattering: rich golden Mie haze + luminous corona
+      // Sun-side atmospheric scattering: subtle golden-peach Mie haze radiating along the horizon
       float sunDot = max(dot(d, uSunDir), 0.0);
       float sunVis = smoothstep(-0.12, 0.04, uSunDir.y);
-      vec3 scatterTint = mix(linMid, linHor, 0.65);
+      float sunLow = 1.0 - smoothstep(0.02, 0.32, abs(uSunDir.y));
+      vec3 scatterTint = mix(linMid, linHor, 0.72);
+      vec3 lowSunGold = mix(vec3(1.0, 0.72, 0.44), linHor, 0.40);
       float horizonWeight = 1.0 - smoothstep(0.04, 0.58, e);
-      lin += scatterTint * pow(sunDot, 3.2) * (0.07 + 0.24 * horizonWeight) * (0.3 + 0.7 * sunVis);
-      lin += mix(vec3(1.0, 0.94, 0.84), linHor, 0.42) * pow(sunDot, 22.0) * 0.38 * min(uSunGlow, 1.45) * sunVis;
+      float wideHorizon = 1.0 - smoothstep(0.0, 0.34, e);
+      lin += scatterTint * pow(sunDot, 3.0) * (0.08 + 0.28 * horizonWeight) * (0.3 + 0.7 * sunVis);
+      lin += lowSunGold * pow(sunDot, 2.0) * wideHorizon * sunLow * 0.20 * (0.35 + 0.65 * sunVis) * (1.0 - uNight * 0.82);
+      lin += mix(vec3(1.0, 0.94, 0.84), linHor, 0.42) * pow(sunDot, 20.0) * (0.38 + 0.14 * sunLow) * min(uSunGlow, 1.45) * sunVis;
 
-      // Subtle anti-solar twilight band (Belt of Venus) without magenta cast
+      // Subtle anti-solar twilight band (Belt of Venus) with soft reflected peach warmth
       vec2 flatDir = normalize(d.xz + vec2(1e-4));
       float anti = max(dot(flatDir, -normalize(uSunDir.xz + vec2(1e-4))), 0.0);
       float anti2 = anti * anti;
-      float sunLow = 1.0 - smoothstep(0.02, 0.28, abs(uSunDir.y));
       float beltBand = (1.0 - smoothstep(0.07, 0.36, e)) * smoothstep(0.0, 0.06, e);
-      lin += mix(linMid, linHor, 0.4) * anti2 * beltBand * sunLow * 0.18 * (1.0 - uNight * 0.8);
-      lin *= 1.0 - anti2 * (1.0 - smoothstep(0.0, 0.09, e)) * sunLow * 0.14 * (1.0 - uNight);
+      lin += mix(linMid, linHor, 0.58) * anti2 * beltBand * sunLow * 0.24 * (1.0 - uNight * 0.8);
+      lin *= 1.0 - anti2 * (1.0 - smoothstep(0.0, 0.09, e)) * sunLow * 0.12 * (1.0 - uNight);
 
       // Moon: crisp cool halo + soft atmospheric scatter
       float moonDot = max(dot(d, uMoonDir), 0.0);
@@ -2264,9 +2267,11 @@ function registerValleyHazeShaders() {
       // Dynamic day/night valley mist converted from sRGB palette to linear HDR to match sky dome
       vec3 baseLin = pow(max(uMistBaseColor, 0.0), vec3(2.2));
       vec3 sunLin = pow(max(uMistSunColor, 0.0), vec3(2.2));
-      float sunScatter = clamp(pow(sunDot, 2.4) * 0.65 + uWarmBias * 0.14, 0.0, 1.0);
+      float lowSun = 1.0 - smoothstep(0.04, 0.34, abs(uSunDir.y));
+      float sunScatter = clamp(pow(sunDot, 2.0) * (0.65 + 0.24 * lowSun) + uWarmBias * 0.16, 0.0, 1.0);
       vec3 mistCol = mix(baseLin, sunLin, sunScatter);
-      mistCol += sunLin * (0.14 * pow(sunDot, 6.0) + 0.12 * pow(sunDot, 16.0) + 0.06 * smoothstep(0.25, 0.72, v));
+      mistCol += sunLin * (0.16 * pow(sunDot, 5.2) + 0.15 * pow(sunDot, 14.0) + 0.06 * smoothstep(0.25, 0.72, v));
+      mistCol += vec3(0.45, 0.26, 0.14) * lowSun * (0.10 + 0.22 * pow(sunDot, 1.9)) * smoothstep(-0.10, 0.06, uSunDir.y);
 
       float camHorizDist = length(vWorldPos.xz - uCamPos.xz);
       float nearFade = smoothstep(220.0, 460.0, camHorizDist);

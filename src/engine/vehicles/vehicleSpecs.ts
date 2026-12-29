@@ -220,6 +220,10 @@ export interface CarTelemetry {
   standings: RaceStandingEntry[];
   /** Resumo de chegada (preenchido apenas quando raceFinished). */
   finishSummary?: RaceFinishSummary | null;
+  /** True when the Rapier vehicle is flipped upside down or on its roof. */
+  isFlipped?: boolean;
+  /** True when the Rapier vehicle is tilted far enough to offer instant upright recovery. */
+  canRightCar?: boolean;
 }
 
 export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'urus';

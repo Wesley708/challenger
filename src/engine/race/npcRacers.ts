@@ -28,7 +28,12 @@ import type { CollisionSparkEvent } from '../effects/collisionSparks';
 import type { DestructibleVehicleCollider } from '../world/destructibleProps';
 import type { ExhaustVehicleSource } from '../effects/exhaustSmoke';
 import type { SkidVehicleSource } from '../effects/skidMarks';
-import type { RapierRivalImpulse, RapierRivalSyncInput } from '../physics/rapierVehiclePhysics';
+import {
+  bounceRapierRival,
+  type RapierRivalImpulse,
+  type RapierRivalSyncInput,
+  resetRapierRivals,
+} from '../physics/rapierVehiclePhysics';
 import {
   driveSurfaceHeightAt,
   driveSurfaceHeightAtToRef,
@@ -1094,6 +1099,23 @@ interface NpcCarInstance extends AiDriverState {
   gridRevBlip: boolean;
   gridPopPending: boolean;
   gridShudder: number;
+  rapier3DActive: boolean;
+  rapier3DPosX: number;
+  rapier3DPosY: number;
+  rapier3DPosZ: number;
+  rapier3DQuat: [number, number, number, number];
+  rapier3DCenterLocalY: number;
+  rapier3DVx: number;
+  rapier3DVy: number;
+  rapier3DVz: number;
+  rapier3DYaw: number;
+  rapier3DYawRate: number;
+  rapier3DScrape: number;
+  rapier3DScrapeX: number;
+  rapier3DScrapeY: number;
+  rapier3DScrapeZ: number;
+  rapier3DSparkCooldown: number;
+  rapier3DSmokeCooldown: number;
   readonly audioTag: string;
 }
 
@@ -1152,6 +1174,14 @@ export class NpcRacerManager {
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
   private audioSourcesBuf: NpcAudioSource[] = [];
   private sparkEventsBuf: CollisionSparkEvent[] = [];
+  private scrapeSmokeBuf: Array<{
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vz: number;
+    intensity: number;
+  }> = [];
   private rapierRivalsBuf: RapierRivalSyncInput[] = [];
   private nearbyCarsBuf: NearbyCarSample[] = Array.from({ length: 6 }, () => ({
     ahead: 0,
@@ -1406,6 +1436,21 @@ export class NpcRacerManager {
     npc.gridRevBlip = false;
     npc.gridPopPending = false;
     npc.gridShudder = 0;
+    npc.rapier3DActive = false;
+    npc.rapier3DScrape = 0;
+    npc.rapier3DSparkCooldown = 0;
+    npc.rapier3DSmokeCooldown = 0;
+    npc.rapier3DQuat[0] = 0;
+    npc.rapier3DQuat[1] = 0;
+    npc.rapier3DQuat[2] = 0;
+    npc.rapier3DQuat[3] = 1;
+    if (npc.blobShadow.parent !== npc.controller.rig.root) {
+      npc.blobShadow.parent = npc.controller.rig.root;
+    }
+    npc.blobShadow.position.set(0, 0.02, 0);
+    if (npc.blobShadow.rotationQuaternion) {
+      npc.blobShadow.rotationQuaternion.set(0, 0, 0, 1);
+    }
     npc.paceSmooth = 0;
     npc.nemesisBoost = 0;
     npc.lapProgress = startInfo.progress > 0.85 ? startInfo.progress - 1 : startInfo.progress;
@@ -1678,6 +1723,23 @@ export class NpcRacerManager {
         gridRevBlip: false,
         gridPopPending: false,
         gridShudder: 0,
+        rapier3DActive: false,
+        rapier3DPosX: spec.startX,
+        rapier3DPosY: 0.78,
+        rapier3DPosZ: spec.startZ,
+        rapier3DQuat: [0, 0, 0, 1],
+        rapier3DCenterLocalY: 0.78,
+        rapier3DVx: 0,
+        rapier3DVy: 0,
+        rapier3DVz: 0,
+        rapier3DYaw: 0,
+        rapier3DYawRate: 0,
+        rapier3DScrape: 0,
+        rapier3DScrapeX: spec.startX,
+        rapier3DScrapeY: 0.05,
+        rapier3DScrapeZ: spec.startZ,
+        rapier3DSparkCooldown: 0,
+        rapier3DSmokeCooldown: 0,
         paceSmooth: 0,
         nemesisBoost: 0,
         completedLaps: 0,
@@ -1722,6 +1784,7 @@ export class NpcRacerManager {
   }
 
   public resetRace() {
+    resetRapierRivals();
     this.raceResetCount += 1;
     this.raceElapsed = 0;
     this.playerWpHint = 0;
@@ -1759,10 +1822,31 @@ export class NpcRacerManager {
         this.resetSingleNpcInstance(npc);
       } else {
         npc.runtimeEnabled = false;
+        npc.rapier3DActive = false;
+        npc.rapier3DScrape = 0;
         npc.controller.rig.root.setEnabled(false);
         npc.blobShadow.setEnabled(false);
         npc.controller.syncExternalPose(9000 + i * 60, 9000 + i * 60, 0, 0);
       }
+    }
+  }
+
+  /** Restore all rivals back to normal flat racing mode (used when switching physics engine away from Rapier). */
+  public clearRapier3DStates(): void {
+    resetRapierRivals();
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      if (!npc.rapier3DActive) continue;
+      npc.rapier3DActive = false;
+      npc.rapier3DScrape = 0;
+      if (npc.blobShadow.parent !== npc.controller.rig.root) {
+        npc.blobShadow.parent = npc.controller.rig.root;
+      }
+      npc.blobShadow.position.set(0, 0.02, 0);
+      if (npc.blobShadow.rotationQuaternion) {
+        npc.blobShadow.rotationQuaternion.set(0, 0, 0, 1);
+      }
+      npc.controller.syncExternalPose(npc.controller.pos.x, npc.controller.pos.z, npc.controller.yaw, 0.65);
     }
   }
 
@@ -2656,6 +2740,48 @@ export class NpcRacerManager {
       npc.prevX = ctrl.pos.x;
       npc.prevZ = ctrl.pos.z;
 
+      if (npc.rapier3DActive) {
+        // Rival is currently sliding/spinning/tipping/flipping under Rapier's 3D solver.
+        // Skip AI steering & Havok velocity override so the reaction plays out authentically.
+        const wpIdx = findNearestWaypointIdx(npc.rapier3DPosX, npc.rapier3DPosZ, npc.trackIdx);
+        const wp = TRACK_WAYPOINTS[wpIdx];
+        if (wp) {
+          const rightX = wp.tanZ;
+          const rightZ = -wp.tanX;
+          const dx = npc.rapier3DPosX - wp.x;
+          const dz = npc.rapier3DPosZ - wp.z;
+          const latOff = dx * rightX + dz * rightZ;
+          const maxSafeLat = 8.4;
+          if (Math.abs(latOff) > maxSafeLat) {
+            const sideSign = Math.sign(latOff);
+            const nx = -rightX * sideSign;
+            const nz = -rightZ * sideSign;
+            const clampX = wp.x + rightX * (sideSign * maxSafeLat) + wp.tanX * (dx * wp.tanX + dz * wp.tanZ);
+            const clampZ = wp.z + rightZ * (sideSign * maxSafeLat) + wp.tanZ * (dx * wp.tanX + dz * wp.tanZ);
+            const bImp = bounceRapierRival(npc.spec.id, nx, nz, clampX, clampZ);
+            if (bImp > 1.8) {
+              const sp = ctrl.pendingSpark;
+              sp.active = true;
+              sp.worldX = clampX;
+              sp.worldY = Math.max(0.45, npc.rapier3DPosY);
+              sp.worldZ = clampZ;
+              sp.normalX = nx;
+              sp.normalZ = nz;
+              sp.carVx = npc.rapier3DVx;
+              sp.carVz = npc.rapier3DVz;
+              sp.deltaV = Math.max(2.6, bImp);
+              sp.scrapeFactor = clamp(bImp / 10, 0.35, 1.0);
+            }
+          }
+        }
+        npc.lastInput.throttle = 0;
+        npc.lastInput.brake = 0;
+        npc.lastInput.steerInput = 0;
+        npc.lastInput.handbrake = false;
+        npc.lastInput.revBlip = false;
+        continue;
+      }
+
       if (!effectiveRaceStarted || nodeCount === 0) {
         npc.driveState = 'GRID_HOLD';
         npc.stuckTimer = 0;
@@ -2929,6 +3055,47 @@ export class NpcRacerManager {
       const npc = this.npcs[i];
       if (!npc.runtimeEnabled) continue;
       const ctrl = npc.controller;
+      if (npc.rapier3DActive) {
+        // Apply exact full 3D Rapier rigid-body quaternion pivoted around chassis center of mass
+        const qx = npc.rapier3DQuat[0];
+        const qy = npc.rapier3DQuat[1];
+        const qz = npc.rapier3DQuat[2];
+        const qw = npc.rapier3DQuat[3];
+        const c = -npc.rapier3DCenterLocalY;
+        const offX = 2 * (qx * qy - qw * qz) * c;
+        const offY = (1 - 2 * (qx * qx + qz * qz)) * c;
+        const offZ = 2 * (qy * qz + qw * qx) * c;
+        const groundY = driveSurfaceHeightAtToRef(
+          npc.rapier3DPosX,
+          npc.rapier3DPosZ,
+          _npcGroundSample,
+        ).y;
+        const centerWorldY = Math.max(groundY + 0.35, npc.rapier3DPosY);
+        ctrl.rig.root.position.set(
+          npc.rapier3DPosX + offX,
+          centerWorldY + offY,
+          npc.rapier3DPosZ + offZ,
+        );
+        if (ctrl.rig.root.rotationQuaternion) {
+          ctrl.rig.root.rotationQuaternion.set(qx, qy, qz, qw);
+        }
+        // Keep contact shadow flat on the asphalt underneath the airborne / flipping rival
+        if (npc.blobShadow.parent !== null) {
+          npc.blobShadow.parent = null;
+        }
+        npc.blobShadow.position.set(npc.rapier3DPosX, groundY + 0.03, npc.rapier3DPosZ);
+        if (npc.blobShadow.rotationQuaternion) {
+          npc.blobShadow.rotationQuaternion.set(0, Math.sin(npc.rapier3DYaw * 0.5), 0, Math.cos(npc.rapier3DYaw * 0.5));
+        }
+        npc.heatBurst = Math.max(0, npc.heatBurst - safeDt * 3.8);
+        npc.trackIdx = findNearestWaypointIdx(npc.rapier3DPosX, npc.rapier3DPosZ, npc.trackIdx);
+        const rawU = (npc.trackIdx / n - FINISH_T + 1) % 1;
+        npc.lapProgress =
+          npc.completedLaps === 0 && npc.checkpointMask === 0 && rawU > 0.9 ? rawU - 1 : rawU;
+        npc.prevLapProgress = rawU;
+        continue;
+      }
+
       const telemetry = ctrl.postPhysicsSync(safeDt, npc.lastInput, this.npcFlags, this.isSoftwareGl, true);
       npc.lastRpm = telemetry.rpm;
       // Rev no grid: microtremor visual da carroceria enquanto o motor sobe de giro (sem tocar na física).
@@ -3130,15 +3297,17 @@ export class NpcRacerManager {
       if (!n.runtimeEnabled) continue;
       const ctrl = n.controller;
       const cmdVel = ctrl.getCommandedVelocity();
-      const halfW = Math.max(0.78, Math.min(1.28, ctrl.spec.physBoxSize[0] * 0.5));
-      const halfH = Math.max(0.44, Math.min(0.68, ctrl.spec.physBoxSize[1] * 0.44));
+      const halfW = Math.max(0.80, Math.min(1.28, ctrl.spec.physBoxSize[0] * 0.5));
+      // Full cabin roof height so flipped rivals rest cleanly on their roof without sinking into asphalt
+      const halfH = Math.max(0.56, Math.min(0.80, ctrl.spec.physBoxSize[1] * 0.52));
       const halfL = Math.max(1.85, Math.min(2.75, ctrl.spec.physBoxSize[2] * 0.48));
+      const groundY = driveSurfaceHeightAtToRef(ctrl.pos.x, ctrl.pos.z, _npcGroundSample).y;
       let entry = this.rapierRivalsBuf[outIdx];
       if (!entry) {
         entry = {
           id: n.spec.id,
           x: ctrl.pos.x,
-          y: ctrl.pos.y,
+          y: groundY,
           z: ctrl.pos.z,
           yaw: ctrl.yaw,
           vx: cmdVel.vx,
@@ -3153,7 +3322,7 @@ export class NpcRacerManager {
       } else {
         entry.id = n.spec.id;
         entry.x = ctrl.pos.x;
-        entry.y = ctrl.pos.y;
+        entry.y = groundY;
         entry.z = ctrl.pos.z;
         entry.yaw = ctrl.yaw;
         entry.vx = cmdVel.vx;
@@ -3170,16 +3339,108 @@ export class NpcRacerManager {
     return this.rapierRivalsBuf;
   }
 
-  public applyRapierImpulses(impulses: readonly RapierRivalImpulse[]): void {
+  public applyRapierImpulses(impulses: readonly RapierRivalImpulse[], dt = 1 / 60): void {
+    const safeDt = Math.min(0.05, Math.max(1 / 240, dt));
+    // Clear stale sparks from rivals currently controlled by Rapier 3D
+    for (let j = 0; j < this.npcs.length; j++) {
+      const n = this.npcs[j];
+      if (n.rapier3DActive) {
+        n.controller.pendingSpark.active = false;
+        n.rapier3DSparkCooldown = Math.max(0, n.rapier3DSparkCooldown - safeDt);
+        n.rapier3DSmokeCooldown = Math.max(0, n.rapier3DSmokeCooldown - safeDt);
+      }
+    }
+
     for (let i = 0; i < impulses.length; i++) {
       const imp = impulses[i];
       for (let j = 0; j < this.npcs.length; j++) {
         const n = this.npcs[j];
         if (!n.runtimeEnabled || n.spec.id !== imp.id) continue;
-        n.controller.applyExternalImpulse(imp.dvx, imp.dvz, imp.dYawRate);
-        if (imp.impactSpeed > 1.8) {
-          const sp = n.controller.pendingSpark;
-          const cmdVel = n.controller.getCommandedVelocity();
+        const ctrl = n.controller;
+
+        if (imp.recovered) {
+          n.rapier3DActive = false;
+          n.rapier3DScrape = 0;
+          if (n.blobShadow.parent !== ctrl.rig.root) {
+            n.blobShadow.parent = ctrl.rig.root;
+          }
+          n.blobShadow.position.set(0, 0.02, 0);
+          if (n.blobShadow.rotationQuaternion) {
+            n.blobShadow.rotationQuaternion.set(0, 0, 0, 1);
+          }
+          ctrl.syncExternalPose(imp.x, imp.z, imp.yaw, 0.72);
+          n.postRecoveryTimer = 0.85;
+          break;
+        }
+
+        if (imp.isDynamic3D) {
+          n.rapier3DActive = true;
+          n.rapier3DPosX = imp.x;
+          n.rapier3DPosY = imp.y;
+          n.rapier3DPosZ = imp.z;
+          n.rapier3DQuat[0] = imp.quat[0];
+          n.rapier3DQuat[1] = imp.quat[1];
+          n.rapier3DQuat[2] = imp.quat[2];
+          n.rapier3DQuat[3] = imp.quat[3];
+          n.rapier3DCenterLocalY = imp.centerLocalY;
+          n.rapier3DVx = imp.vx;
+          n.rapier3DVy = imp.vy;
+          n.rapier3DVz = imp.vz;
+          n.rapier3DYaw = imp.yaw;
+          n.rapier3DYawRate = imp.yawRate;
+          n.rapier3DScrape = imp.scrapeIntensity;
+          n.rapier3DScrapeX = imp.scrapeX;
+          n.rapier3DScrapeY = imp.scrapeY;
+          n.rapier3DScrapeZ = imp.scrapeZ;
+
+          const groundY = driveSurfaceHeightAtToRef(imp.x, imp.z, _npcGroundSample).y;
+          ctrl.pos.set(imp.x, groundY, imp.z);
+          ctrl.yaw = imp.yaw;
+          const sinY = Math.sin(imp.yaw);
+          const cosY = Math.cos(imp.yaw);
+          ctrl.speed = imp.vx * sinY + imp.vz * cosY;
+          ctrl.latVel = imp.vx * cosY - imp.vz * sinY;
+          ctrl.yawRate = imp.yawRate;
+
+          // Emit real contact sparks on impact OR continuous metallic scrape sparks when roof/side drags
+          const sp = ctrl.pendingSpark;
+          if (imp.impactSpeed > 1.6) {
+            const invImp = 1 / Math.max(0.01, imp.impactSpeed);
+            sp.active = true;
+            sp.worldX = imp.contactX;
+            sp.worldY = imp.contactY;
+            sp.worldZ = imp.contactZ;
+            sp.normalX = -imp.dvx * invImp;
+            sp.normalZ = -imp.dvz * invImp;
+            sp.carVx = imp.vx;
+            sp.carVz = imp.vz;
+            sp.deltaV = Math.max(2.6, imp.impactSpeed);
+            sp.scrapeFactor = Math.min(1, Math.max(0.35, imp.impactSpeed / 10));
+            n.rapier3DSparkCooldown = 0.036;
+          } else if (imp.scrapeIntensity > 0.08 && n.rapier3DSparkCooldown <= 0) {
+            const spd = Math.hypot(imp.vx, imp.vz);
+            const invSpd = spd > 0.5 ? 1 / spd : 0;
+            const sideSign = Math.random() < 0.5 ? -1 : 1;
+            sp.active = true;
+            sp.worldX = imp.scrapeX;
+            sp.worldY = imp.scrapeY;
+            sp.worldZ = imp.scrapeZ;
+            sp.normalX = -imp.vx * invSpd * 0.7 + imp.vz * invSpd * 0.35 * sideSign;
+            sp.normalZ = -imp.vz * invSpd * 0.7 - imp.vx * invSpd * 0.35 * sideSign;
+            sp.carVx = imp.vx;
+            sp.carVz = imp.vz;
+            sp.deltaV = Math.max(imp.groundImpactSpeed, 2.2 + spd * 0.38);
+            sp.scrapeFactor = Math.min(1, 0.45 + imp.scrapeIntensity * 0.55);
+            n.rapier3DSparkCooldown = 0.04;
+          }
+          break;
+        }
+
+        // Light flat contact nudge (below 3D flip/spin threshold)
+        ctrl.applyExternalImpulse(imp.dvx, imp.dvz, imp.dYawRate);
+        if (imp.impactSpeed > 1.4) {
+          const sp = ctrl.pendingSpark;
+          const cmdVel = ctrl.getCommandedVelocity();
           sp.active = true;
           sp.worldX = imp.contactX;
           sp.worldY = imp.contactY;
@@ -3194,6 +3455,46 @@ export class NpcRacerManager {
         break;
       }
     }
+  }
+
+  /** Collect dusty/burnt-metal smoke puffs for rivals currently scraping roof, sides, or bumpers in Rapier. */
+  public getRapierScrapeSmoke(): Array<{
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vz: number;
+    intensity: number;
+  }> {
+    let count = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      if (!n.runtimeEnabled || !n.rapier3DActive) continue;
+      if (n.rapier3DScrape <= 0.12 || n.rapier3DSmokeCooldown > 0) continue;
+      n.rapier3DSmokeCooldown = 0.052;
+      let entry = this.scrapeSmokeBuf[count];
+      if (!entry) {
+        entry = {
+          x: n.rapier3DScrapeX,
+          y: n.rapier3DScrapeY,
+          z: n.rapier3DScrapeZ,
+          vx: n.rapier3DVx,
+          vz: n.rapier3DVz,
+          intensity: n.rapier3DScrape,
+        };
+        this.scrapeSmokeBuf[count] = entry;
+      } else {
+        entry.x = n.rapier3DScrapeX;
+        entry.y = n.rapier3DScrapeY;
+        entry.z = n.rapier3DScrapeZ;
+        entry.vx = n.rapier3DVx;
+        entry.vz = n.rapier3DVz;
+        entry.intensity = n.rapier3DScrape;
+      }
+      count++;
+    }
+    this.scrapeSmokeBuf.length = count;
+    return this.scrapeSmokeBuf;
   }
 
   public getDestructibleColliders(): DestructibleVehicleCollider[] {

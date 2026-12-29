@@ -132,6 +132,8 @@ function registerCompositeShader(): string {
     uniform float uFarBlurDist;
     uniform float uBlurScale;
     uniform float uHazeStrength;
+    uniform float uSunWarmth;
+    uniform vec3 uSunTint;
 
     float readLinearDist(vec2 uv) {
       float d = texture2D(uDepthSampler, clamp(uv, 0.001, 0.999)).r;
@@ -199,15 +201,17 @@ function registerCompositeShader(): string {
         }
 
         // Subtle atmospheric veil that thickens with distance & picks up forward Mie scatter
-        // from either the sun or moon passing through the air.
+        // plus a delicate golden-hour/dawn reflection of low sunlight.
         if (uHazeStrength > 0.001) {
           float veilT = smoothstep(85.0, 920.0, distM) * (1.0 - smoothstep(uMaxZ * 0.84, uMaxZ * 0.98, distM));
           vec2 aspectScale = vec2(max(1.0, uAspect), 1.0);
           float sunDist = length((vUV - uSunPos) * aspectScale);
           float mieScatter = exp(-sunDist * 1.85) * clamp(uStrength * 2.2, 0.0, 1.0);
-          vec3 atmosTint = mix(uFogColor, uRayColor, mieScatter * 0.52);
-          float hazeAmt = veilT * (uHazeStrength * (0.28 + 0.58 * mieScatter));
-          sceneCol = mix(sceneCol, atmosTint, clamp(hazeAmt, 0.0, 0.34));
+          float warmMix = clamp(uSunWarmth * (0.28 + 0.42 * mieScatter), 0.0, 0.56);
+          vec3 baseAtmos = mix(uFogColor, uSunTint, warmMix);
+          vec3 atmosTint = mix(baseAtmos, uRayColor, mieScatter * 0.48);
+          float hazeAmt = veilT * (uHazeStrength * (0.28 + 0.14 * uSunWarmth + 0.58 * mieScatter));
+          sceneCol = mix(sceneCol, atmosTint, clamp(hazeAmt, 0.0, 0.36));
         }
       }
 
@@ -251,6 +255,10 @@ export class VolumetricLightSystem {
   private atmosBlurEnabled = false;
   private blurScale = 1.65;
   private hazeStrength = 0.36;
+  private sunWarmth = 0;
+  private sunTintR = 1.0;
+  private sunTintG = 0.72;
+  private sunTintB = 0.46;
   private fogR = 0.62;
   private fogG = 0.70;
   private fogB = 0.78;
@@ -316,6 +324,8 @@ export class VolumetricLightSystem {
         'uFarBlurDist',
         'uBlurScale',
         'uHazeStrength',
+        'uSunWarmth',
+        'uSunTint',
       ],
       ['uRaysSampler', 'uDepthSampler'],
       1.0,
@@ -351,6 +361,8 @@ export class VolumetricLightSystem {
       effect.setFloat('uFarBlurDist', 680.0);
       effect.setFloat('uBlurScale', this.blurScale);
       effect.setFloat('uHazeStrength', this.hazeStrength);
+      effect.setFloat('uSunWarmth', this.sunWarmth);
+      effect.setFloat3('uSunTint', this.sunTintR, this.sunTintG, this.sunTintB);
     };
 
     this.beforeRenderObserver = this.postProcess.onBeforeRenderObservable.add(() => {
@@ -486,6 +498,14 @@ export class VolumetricLightSystem {
       this.fogB = fogColor.b;
     }
     this.hazeStrength = enabled ? Math.max(0.12, Math.min(0.85, fogDensity * 420)) : 0;
+    const sunElevWarm = dayNight.sunDir.y;
+    const lowSunBand =
+      smoothstep(-0.08, 0.04, sunElevWarm) * (1.0 - smoothstep(0.10, 0.34, sunElevWarm));
+    this.sunWarmth = enabled ? lowSunBand * (1.0 - dayNight.nightFactor * 0.72) : 0;
+    const horizonClose = Math.max(0, Math.min(1, 1.0 - (sunElevWarm - 0.02) / 0.24));
+    this.sunTintR = 1.0;
+    this.sunTintG = 0.78 - horizonClose * 0.14;
+    this.sunTintB = 0.56 - horizonClose * 0.18;
 
     if (!enabled) {
       this.strength = 0;

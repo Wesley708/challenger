@@ -30,6 +30,8 @@ export interface ExhaustVehicleSource {
   frontTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
   heatBurst: number; // 0..1 (upshift / rev blip)
   isPlayer: boolean;
+  /** Subtle rear tire warmth (0..1, Rapier only) that lowers smoke threshold and thickens drift/donut plumes. */
+  tireHeat?: number;
   exhaustTipOffsets?: ReadonlyArray<readonly [number, number, number]>;
   rearTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
 }
@@ -511,6 +513,65 @@ export class VolumetricExhaustSmokeSystem {
     }
   }
 
+  /** Dusty/burnt-metal smoke plume when roof, sides, or bumpers scrape against asphalt. */
+  public emitBodyScrapeSmoke(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vz: number,
+    intensity: number,
+  ): void {
+    const strength = Math.max(0.15, Math.min(1.0, intensity));
+    const count = strength > 0.6 ? 2 : 1;
+    const speedMag = Math.hypot(vx, vz);
+    const invSpd = speedMag > 0.5 ? 1 / speedMag : 0;
+    const dirX = vx * invSpd;
+    const dirZ = vz * invSpd;
+
+    for (let k = 0; k < count; k++) {
+      const slot = this.allocSlot();
+      if (!slot) return;
+      slot.active = true;
+      slot.age = 0;
+      slot.life = 0.52 + strength * 0.28 + Math.random() * 0.14;
+      slot.startScale = 0.14 + strength * 0.08;
+      slot.endScale = 0.52 + strength * 0.36;
+      slot.aspectX = 0.95 + Math.random() * 0.22;
+      slot.aspectY = 0.85 + Math.random() * 0.18;
+      slot.aspectZ = 1.0;
+      slot.rotX = 0;
+      slot.rotY = 0;
+      slot.rotZ = Math.random() * Math.PI * 2;
+      slot.rotVelX = 0;
+      slot.rotVelY = 0;
+      slot.rotVelZ = (Math.random() - 0.5) * 3.0;
+
+      // Slightly warmer dark-gray tint than pure tire smoke (asphalt dust + scorched paint/metal)
+      const tone = 0.52 + Math.random() * 0.18;
+      slot.r = SMOKE_BASE_COLOR.r * tone * 1.05;
+      slot.g = SMOKE_BASE_COLOR.g * tone * 0.96;
+      slot.b = SMOKE_BASE_COLOR.b * tone * 0.88;
+      slot.peakAlpha = 0.22 + strength * 0.22;
+      slot.heat = 0.18 * strength;
+      slot.seed = Math.random();
+      slot.drag = 2.4 + Math.random() * 0.6;
+      slot.buoyancy = 0.42 + strength * 0.32 + Math.random() * 0.16;
+
+      slot.pos.set(
+        x + (Math.random() - 0.5) * 0.28,
+        y + 0.04 + Math.random() * 0.08,
+        z + (Math.random() - 0.5) * 0.28,
+      );
+      const trailSpd = Math.min(speedMag * 0.22, 4.5);
+      slot.vel.set(
+        -dirX * trailSpd + (Math.random() - 0.5) * 1.8,
+        0.28 + Math.random() * 0.36,
+        -dirZ * trailSpd + (Math.random() - 0.5) * 1.8,
+      );
+    }
+  }
+
   private allocSlot(): PuffParticle | null {
     let oldest: PuffParticle | null = null;
     let oldestFrac = -1;
@@ -573,7 +634,8 @@ export class VolumetricExhaustSmokeSystem {
       const frontSlipVal = src.frontSlip ?? 0;
       const frontTires =
         src.frontTireOffsets && src.frontTireOffsets.length > 0 ? src.frontTireOffsets : null;
-      const REAR_SMOKE_THRESHOLD = 0.42;
+      const tireHeat = src.tireHeat ? Math.max(0, Math.min(1, src.tireHeat)) : 0;
+      const REAR_SMOKE_THRESHOLD = 0.42 - tireHeat * 0.13;
       const FRONT_SMOKE_THRESHOLD = 0.58;
       const rearActive =
         (absSpd > 2.2 || (rearSlipVal > REAR_SMOKE_THRESHOLD && wheelspin > 0.30)) &&
@@ -599,7 +661,7 @@ export class VolumetricExhaustSmokeSystem {
             : carDistSq > 32 * 32
               ? 0.55
               : 0.85;
-        const emitHz = (24 + slipStrength * 32) * distScale;
+        const emitHz = (24 + slipStrength * 32) * (1.0 + tireHeat * 0.45) * distScale;
 
         const prevTireAcc = this.tireAccumByVehicle.get(src.id) ?? 0.65;
         let tireAcc = prevTireAcc + dt * emitHz;
@@ -623,11 +685,12 @@ export class VolumetricExhaustSmokeSystem {
             _localPt.set(tp[0] + jitterLat, contactY, tp[2] + jitterLong);
             Vector3.TransformCoordinatesToRef(_localPt, rootMat, _worldPt);
 
+            const heatBoost = isFront ? 0 : tireHeat;
             slot.active = true;
             slot.age = 0;
-            slot.life = 0.60 + strength * 0.12;
+            slot.life = (0.60 + strength * 0.12) * (1.0 + heatBoost * 0.22);
             slot.startScale = 0.11;
-            slot.endScale = 0.40 + strength * 0.10;
+            slot.endScale = (0.40 + strength * 0.10) * (1.0 + heatBoost * 0.26);
             slot.aspectX = 0.94 + Math.random() * 0.16;
             slot.aspectY = 0.88 + Math.random() * 0.14;
             slot.aspectZ = 1.0;
@@ -642,7 +705,10 @@ export class VolumetricExhaustSmokeSystem {
             slot.r = SMOKE_BASE_COLOR.r * tone;
             slot.g = SMOKE_BASE_COLOR.g * tone;
             slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha = (isFront ? 0.24 : 0.36) * (0.55 + 0.45 * strength);
+            slot.peakAlpha = Math.min(
+              0.56,
+              (isFront ? 0.24 : 0.36 * (1.0 + heatBoost * 0.28)) * (0.55 + 0.45 * strength),
+            );
             slot.heat = 0;
             slot.seed = Math.random();
             slot.drag = 2.1 + Math.random() * 0.5;

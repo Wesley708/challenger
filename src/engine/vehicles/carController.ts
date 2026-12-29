@@ -372,7 +372,15 @@ export class ChallengerMechanicsController {
   private externalBodyHeightAboveGround = 0.78;
   private externalBodyCenterLocalY = 0.78;
   private externalIsFlipped = false;
+  private externalIsAirborne = false;
+  private externalCanRightCar = false;
+  private externalBodyScrape = 0;
+  private externalBodyImpactSpeed = 0;
+  private readonly externalScrapeContact = { x: 0, y: 0, z: 0, vx: 0, vz: 0 };
   private externalIsBurnoutOrDonut = false;
+  private externalTireHeatRear = 0;
+  private externalTireHeatFront = 0;
+  private externalCurbRumble = 0;
   private externalActiveRpm: number | null = null;
   private externalUsingEngine = false;
   private disposed = false;
@@ -437,6 +445,8 @@ export class ChallengerMechanicsController {
     latAccel: 0,
     npcDots: [],
     standings: [],
+    isFlipped: false,
+    canRightCar: false,
   };
 
   constructor(
@@ -662,7 +672,14 @@ export class ChallengerMechanicsController {
       this.externalUseFullQuat = false;
       this.externalBodyOffsetY = 0;
       this.externalIsFlipped = false;
+      this.externalIsAirborne = false;
+      this.externalCanRightCar = false;
+      this.externalBodyScrape = 0;
+      this.externalBodyImpactSpeed = 0;
       this.externalIsBurnoutOrDonut = false;
+      this.externalTireHeatRear = 0;
+      this.externalTireHeatFront = 0;
+      this.externalCurbRumble = 0;
     }
     if (keep !== 'ammo' && this.ammoVehicle) {
       this.ammoVehicle.dispose();
@@ -913,7 +930,14 @@ export class ChallengerMechanicsController {
     this.externalUseFullQuat = false;
     this.externalBodyOffsetY = 0;
     this.externalIsFlipped = false;
+    this.externalIsAirborne = false;
+    this.externalCanRightCar = false;
+    this.externalBodyScrape = 0;
+    this.externalBodyImpactSpeed = 0;
     this.externalIsBurnoutOrDonut = false;
+    this.externalTireHeatRear = 0;
+    this.externalTireHeatFront = 0;
+    this.externalCurbRumble = 0;
     this.externalFullQuat[0] = 0;
     this.externalFullQuat[1] = Math.sin(yaw * 0.5);
     this.externalFullQuat[2] = 0;
@@ -1053,6 +1077,68 @@ export class ChallengerMechanicsController {
 
   public isVehicleFlipped(): boolean {
     return this.activePhysicsEngine === 'rapier' && this.externalIsFlipped;
+  }
+
+  public isVehicleAirborne(): boolean {
+    return this.activePhysicsEngine === 'rapier' && this.externalIsAirborne;
+  }
+
+  public canRightVehicle(): boolean {
+    return this.activePhysicsEngine === 'rapier' && this.externalCanRightCar;
+  }
+
+  public get bodyScrape(): number {
+    return this.activePhysicsEngine === 'rapier' ? this.externalBodyScrape : 0;
+  }
+
+  public get bodyScrapeContact(): { x: number; y: number; z: number; vx: number; vz: number } {
+    return this.externalScrapeContact;
+  }
+
+  public get bodyImpactSpeed(): number {
+    return this.activePhysicsEngine === 'rapier' ? this.externalBodyImpactSpeed : 0;
+  }
+
+  public get tireHeatRear(): number {
+    return this.activePhysicsEngine === 'rapier' ? this.externalTireHeatRear : 0;
+  }
+
+  public get tireHeatFront(): number {
+    return this.activePhysicsEngine === 'rapier' ? this.externalTireHeatFront : 0;
+  }
+
+  public get curbRumble(): number {
+    return this.activePhysicsEngine === 'rapier' ? this.externalCurbRumble : 0;
+  }
+
+  /** Instant upright recovery in place for Rapier vehicles (no-op on other engines). */
+  public rightVehicle(): boolean {
+    if (this.activePhysicsEngine !== 'rapier' || !this.rapierVehicle || this.disposed) {
+      return false;
+    }
+    const groundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
+    const horizSpd = Math.hypot(this.externalScrapeContact.vx, this.externalScrapeContact.vz);
+    const keepYaw = horizSpd > 2.5
+      ? Math.atan2(this.externalScrapeContact.vx, this.externalScrapeContact.vz)
+      : this.yaw;
+    this.rapierVehicle.rightNow(this.pos.x, groundY, this.pos.z, keepYaw);
+    this.yaw = keepYaw;
+    this.pitchRad = 0;
+    this.rollRad = 0;
+    this.externalPitchRad = 0;
+    this.externalRollRad = 0;
+    this.externalUseFullQuat = false;
+    this.externalIsFlipped = false;
+    this.externalCanRightCar = false;
+    this.externalBodyScrape = 0;
+    this.externalBodyImpactSpeed = 0;
+    this.externalBodyOffsetY = 0;
+    this.externalFullQuat[0] = 0;
+    this.externalFullQuat[1] = Math.sin(keepYaw * 0.5);
+    this.externalFullQuat[2] = 0;
+    this.externalFullQuat[3] = Math.cos(keepYaw * 0.5);
+    this.pendingCameraImpact = Math.max(this.pendingCameraImpact, 0.22);
+    return true;
   }
 
   public getBodyHeightAboveGround(): number {
@@ -1212,6 +1298,15 @@ export class ChallengerMechanicsController {
     this.pendingCameraImpact = 0;
     this.pendingCameraImpactSide = 0;
     this.pendingSpark.active = false;
+    this.externalBodyImpactSpeed = 0;
+    if (this.activePhysicsEngine !== 'rapier') {
+      this.externalBodyScrape = 0;
+      this.externalIsAirborne = false;
+      this.externalCanRightCar = false;
+      this.externalTireHeatRear = 0;
+      this.externalTireHeatFront = 0;
+      this.externalCurbRumble = 0;
+    }
     const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     let wallGrazeNormalX = 0;
     let wallGrazeNormalZ = 0;
@@ -1964,13 +2059,39 @@ export class ChallengerMechanicsController {
       this.externalBodyHeightAboveGround = rapRes.bodyHeightAboveGround;
       this.externalBodyCenterLocalY = rapRes.bodyCenterLocalY;
       this.externalIsFlipped = rapRes.isFlipped;
+      this.externalIsAirborne = rapRes.isAirborne;
+      this.externalCanRightCar = rapRes.isBodyTiltWarning || rapRes.isFlipped;
+      this.externalBodyScrape = rapRes.bodyScrapeIntensity;
+      this.externalBodyImpactSpeed = rapRes.groundImpactSpeed;
+      this.externalScrapeContact.x = rapRes.scrapeContactX;
+      this.externalScrapeContact.y = rapRes.scrapeContactY;
+      this.externalScrapeContact.z = rapRes.scrapeContactZ;
+      this.externalScrapeContact.vx = rapRes.scrapeVx;
+      this.externalScrapeContact.vz = rapRes.scrapeVz;
       this.externalIsBurnoutOrDonut = rapRes.isBurnoutOrDonut;
+      this.externalTireHeatRear = rapRes.tireTempRear;
+      this.externalTireHeatFront = rapRes.tireTempFront;
+      this.externalCurbRumble = rapRes.curbRumbleIntensity;
       this.externalUseFullQuat =
         rapRes.isFlipped ||
         rapRes.isAirborne ||
         Math.abs(rapRes.rollRad) > 0.14 ||
         Math.abs(rapRes.pitchRad) > 0.14 ||
         rapRes.bodyOffsetY > 0.18;
+      if (rapRes.groundImpactSpeed > 1.35) {
+        const camShakeHit = clamp(rapRes.groundImpactSpeed / 13.5, 0.12, 0.85);
+        if (camShakeHit > this.pendingCameraImpact) {
+          this.pendingCameraImpact = camShakeHit;
+          this.pendingCameraImpactSide = Math.sign(rapRes.rollRad) || (Math.random() < 0.5 ? -1 : 1);
+        }
+        if (this.impactCooldown <= 0 && rapRes.groundImpactSpeed > 1.8) {
+          this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, rapRes.groundImpactSpeed);
+          if (rapRes.bodyScrapeIntensity > 0.08) {
+            this.pendingImpactScrape = Math.max(this.pendingImpactScrape, rapRes.bodyScrapeIntensity * 0.85);
+          }
+          this.impactCooldown = 0.16;
+        }
+      }
       this.externalActiveRpm = rapRes.rpm;
       this.externalUsingEngine = true;
       if (flags.transmissionMode === 'auto') {
@@ -2825,6 +2946,8 @@ export class ChallengerMechanicsController {
       buf.raceFinished = false;
       buf.isVictory = false;
       buf.latAccel = this.speed * this.yawRate;
+      buf.isFlipped = this.isVehicleFlipped();
+      buf.canRightCar = this.canRightVehicle();
       return buf;
     }
 
@@ -2865,6 +2988,8 @@ export class ChallengerMechanicsController {
       latAccel: this.speed * this.yawRate,
       npcDots: [],
       standings: [],
+      isFlipped: this.isVehicleFlipped(),
+      canRightCar: this.canRightVehicle(),
     };
   }
 }
