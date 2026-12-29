@@ -1,4 +1,5 @@
 import type { Vector3 } from '@babylonjs/core';
+import type { EngineNativeParams } from './vehiclePhysicsEngine';
 
 export interface ArcadeVehicleConfig {
   drivetrain: 'rwd' | 'fwd' | 'awd';
@@ -74,6 +75,7 @@ export interface ArcadeStepParams {
   speedLimitMps: number;
   maxReverseSpeedMps: number;
   draftFactor: number;
+  nativeParams?: EngineNativeParams;
   wheels: readonly [
     ArcadeWheelStepInput,
     ArcadeWheelStepInput,
@@ -183,9 +185,22 @@ export class ArcadeRaycastVehicle {
     const surfaceGrip =
       1.0 - avgOffRoad * (1.0 - clamp(0.62 * params.offRoadGripScale, 0.35, 1.0)) * offRoadPenalty;
 
+    const native = params.nativeParams;
+    const aeroDragScale = native ? clamp(native.aeroDragScale, 0.5, 1.8) : 1.0;
+    const downforceScale = native ? clamp(native.downforceScale, 0.4, 2.0) : 1.0;
+    const arbFrontScale = native ? clamp(native.antiRollFrontScale, 0.4, 2.0) : 1.0;
+    const arbRearScale = native ? clamp(native.antiRollRearScale, 0.4, 2.0) : 1.0;
+    const frontGripBias = native ? clamp(native.frontGripBias, 0.7, 1.3) : 1.0;
+    const rearGripBias = native ? clamp(native.rearGripBias, 0.7, 1.3) : 1.0;
+    // Anti-roll balance: stiffer front slightly reduces front turn-in bite; stiffer rear frees tail rotation.
+    const arbFrontGrip = 1.0 - (arbFrontScale - 1.0) * 0.08;
+    const arbRearGrip = 1.0 - (arbRearScale - 1.0) * 0.11;
+    const arbRollAvg = 0.5 * (arbFrontScale + arbRearScale);
+
     const vSq = this.speed * this.speed;
     const aeroDragAccel =
-      (0.5 * 1.225 * cfg.dragCoefficient * cfg.frontArea * vSq) / Math.max(400, params.mass);
+      (0.5 * 1.225 * cfg.dragCoefficient * aeroDragScale * cfg.frontArea * vSq) /
+      Math.max(400, params.mass);
     const rollingDrag = 0.28 + avgOffRoad * 1.45 * offRoadPenalty;
 
     let longAccel = params.engineAccelMps2;
@@ -238,7 +253,7 @@ export class ArcadeRaycastVehicle {
     const vx = Math.max(0.8, Math.abs(this.speed));
     const downforceNorm =
       1.0 +
-      ((cfg.frontDownforceCoeff + cfg.rearDownforceCoeff) * vSq) /
+      ((cfg.frontDownforceCoeff + cfg.rearDownforceCoeff) * downforceScale * vSq) /
         Math.max(1000, params.mass * 9.81);
     // Progressive mid/high-speed lateral grip so corners feel planted (weaker in drift mode)
     const absSpeedNow = Math.abs(this.speed);
@@ -281,8 +296,8 @@ export class ArcadeRaycastVehicle {
         (params.isDriftMode
           ? 0.88 / clamp(params.driftSlideScale, 0.6, 1.5)
           : 1.05 + 0.05 * clamp(params.stabilityControl, 0, 1.5));
-      const maxLatF = peakLat * cfg.frontWeight * frontGripMult;
-      const maxLatR = peakLat * (1 - cfg.frontWeight) * rearGripMult;
+      const maxLatF = peakLat * cfg.frontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      const maxLatR = peakLat * (1 - cfg.frontWeight) * rearGripMult * rearGripBias * arbRearGrip;
       fyF = clamp(alphaF * cornerStiff * maxLatF * 0.48, -maxLatF, maxLatF);
       fyR = clamp(alphaR * cornerStiff * maxLatR * 0.48, -maxLatR, maxLatR);
       yawDampBase = 6.5;
@@ -329,8 +344,9 @@ export class ArcadeRaycastVehicle {
         rearGripMult *= 1 - clamp(hold * throttleLoad * driveShare * persist, 0, 0.45);
       }
 
-      const maxLatF = peakLat * cfg.frontWeight * frontGripMult;
-      const maxLatR = peakLat * (1 - cfg.frontWeight) * Math.max(0.1, rearGripMult);
+      const maxLatF = peakLat * cfg.frontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      const maxLatR =
+        peakLat * (1 - cfg.frontWeight) * Math.max(0.1, rearGripMult * rearGripBias * arbRearGrip);
       // Smooth magic-formula-like curve: initial slope = cornerStiff, peak at ~2.6/cornerStiff rad
       // (~11.5 deg normal, ~14 deg drift) then a gentle plateau/falloff instead of a hard clamp.
       const curveB = 0.666 * cornerStiff;
@@ -436,7 +452,11 @@ export class ArcadeRaycastVehicle {
     const wtScale = clamp(params.weightTransferScale, 0.4, 1.8);
     const pitchGain = actualLongAccel >= 0 ? 0.0022 : 0.0024; // squat ~1.1-1.5°, dive ~1.6-2.2°
     const targetPitch = clamp((-actualLongAccel * pitchGain * wtScale) / suspStiff, -0.050, 0.058);
-    const targetRoll = clamp((actualLatAccel * 0.0052 * wtScale) / suspStiff, -0.062, 0.062);
+    const targetRoll = clamp(
+      (actualLatAccel * 0.0052 * wtScale) / (suspStiff * arbRollAvg),
+      -0.062,
+      0.062,
+    );
 
     const alphaBody = 1 - Math.exp(-11.0 * dt);
     this.pitchRad += (targetPitch - this.pitchRad) * alphaBody;

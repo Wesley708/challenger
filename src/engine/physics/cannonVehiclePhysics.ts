@@ -5,6 +5,7 @@ import type {
   TransmissionMode,
   VehicleSpec,
 } from '../vehicles/vehicleSpecs';
+import type { EngineNativeParams } from './vehiclePhysicsEngine';
 
 const ROAD_SLAB_HALF_W = 50;
 const ROAD_SLAB_HALF_L = 50;
@@ -34,6 +35,7 @@ export interface CannonStepParams {
   transmissionMode: TransmissionMode;
   requestedGear: number; // -1 = R, 0 = N, 1..N
   tuning: CarHandlingTuning;
+  nativeParams?: EngineNativeParams;
   speedLimitMps: number;
   maxReverseSpeedMps: number;
   wheels: readonly [CannonWheelInput, CannonWheelInput, CannonWheelInput, CannonWheelInput];
@@ -159,6 +161,7 @@ export class CannonVehiclePhysics {
   private readonly baseBrakeRear: number;
   private readonly baseHandbrake: number;
   private readonly wheelRadii: [number, number, number, number];
+  private readonly baseMaxTravel: number;
 
   private lastSpeed = 0;
   private lastLatVel = 0;
@@ -276,6 +279,7 @@ export class CannonVehiclePhysics {
     const compDamp = 2 * Math.sqrt(this.baseSuspStiffness) * 0.34;
     const relaxDamp = 2 * Math.sqrt(this.baseSuspStiffness) * 0.44;
     const maxTravel = this.isOffroad ? 0.38 : 0.26;
+    this.baseMaxTravel = maxTravel;
 
     for (let i = 0; i < 4; i++) {
       const wd = wheelDefs[i];
@@ -483,15 +487,23 @@ export class CannonVehiclePhysics {
     this.vehicle.setSteeringValue(steerAngle, 0);
     this.vehicle.setSteeringValue(steerAngle, 1);
 
-    // 4. Per-wheel suspension, damping, friction & roll influence (off-road + mode + drift)
+    // 4. Per-wheel suspension, damping, friction, roll influence & max travel (off-road + mode + drift + native Cannon params)
+    const native = params.nativeParams;
+    const compScale = native ? clamp(native.compressionDampingScale, 0.5, 1.8) : 1.0;
+    const relaxScale = native ? clamp(native.relaxationDampingScale, 0.5, 1.8) : 1.0;
+    const slipScale = native ? clamp(native.frictionSlipScale, 0.6, 1.5) : 1.0;
+    const rollInfScale = native ? clamp(native.rollInfluenceScale, 0.2, 2.0) : 1.0;
+    const travelScale = native ? clamp(native.maxTravelScale, 0.6, 1.6) : 1.0;
+
     const suspStiff = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
-    const compDamp = 2 * Math.sqrt(suspStiff) * 0.34;
-    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.44;
+    const compDamp = 2 * Math.sqrt(suspStiff) * 0.34 * compScale;
+    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.44 * relaxScale;
     const modeGrip = isDrift ? 0.96 : isSport ? 1.1 : 1.0;
     const baseSlip =
       (this.isOffroad ? 2.2 : 2.5) *
       clamp(0.92 + (tune.lateralGripScale - 1.0) * 0.35, 0.78, 1.25) *
-      modeGrip;
+      modeGrip *
+      slipScale;
 
     for (let i = 0; i < 4; i++) {
       const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
@@ -503,7 +515,8 @@ export class CannonVehiclePhysics {
       wi.dampingCompression = compDamp;
       wi.dampingRelaxation = relaxDamp;
       wi.frictionSlip = baseSlip * offMult * rearDriftMult;
-      wi.rollInfluence = this.baseRollInfluence * (isDrift ? 1.1 : 1.0);
+      wi.rollInfluence = this.baseRollInfluence * (isDrift ? 1.1 : 1.0) * rollInfScale;
+      wi.maxSuspensionTravel = this.baseMaxTravel * travelScale;
     }
 
     // 5. Independent Gearbox, Engine Force, Brake & Reverse

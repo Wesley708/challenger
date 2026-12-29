@@ -38,6 +38,9 @@ import { CannonVehiclePhysics } from '../physics/cannonVehiclePhysics';
 import {
   type CarPhysicsEngineId,
   DEFAULT_CAR_PHYSICS_ENGINE,
+  DEFAULT_ENGINE_NATIVE_PARAMS,
+  type EngineNativeParams,
+  normalizeEngineNativeParams,
 } from '../physics/vehiclePhysicsEngine';
 import {
   distToRoadXZ,
@@ -349,6 +352,7 @@ export class ChallengerMechanicsController {
   private impactRollJolt = 0;
   private prevWheelCurb: [number, number, number, number] = [0, 0, 0, 0];
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
+  private nativePhysicsParams: EngineNativeParams = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
   private readonly isNpcController: boolean;
   private readonly arcadeVehicle: ArcadeRaycastVehicle;
   private activePhysicsEngine: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
@@ -1007,6 +1011,17 @@ export class ChallengerMechanicsController {
 
   public getHandlingTuning(): CarHandlingTuning {
     return { ...this.handlingTuning };
+  }
+
+  public setEngineNativeParams(next: Partial<EngineNativeParams>) {
+    this.nativePhysicsParams = normalizeEngineNativeParams({
+      ...this.nativePhysicsParams,
+      ...next,
+    });
+  }
+
+  public getEngineNativeParams(): EngineNativeParams {
+    return { ...this.nativePhysicsParams };
   }
 
   private sampleCornerGrounds(px: number, pz: number, sinY: number, cosY: number) {
@@ -1773,6 +1788,7 @@ export class ChallengerMechanicsController {
         transmissionMode: flags.transmissionMode,
         requestedGear: this.gear,
         tuning: tune,
+        nativeParams: this.nativePhysicsParams,
         speedLimitMps: maxCarSpeed,
         maxReverseSpeedMps: maxReverseSpeed,
         wheels: [
@@ -1829,6 +1845,7 @@ export class ChallengerMechanicsController {
         transmissionMode: flags.transmissionMode,
         requestedGear: this.gear,
         tuning: tune,
+        nativeParams: this.nativePhysicsParams,
         speedLimitMps: maxCarSpeed,
         maxReverseSpeedMps: maxReverseSpeed,
         wheels: [
@@ -1885,6 +1902,7 @@ export class ChallengerMechanicsController {
         transmissionMode: flags.transmissionMode,
         requestedGear: this.gear,
         tuning: tune,
+        nativeParams: this.nativePhysicsParams,
         speedLimitMps: maxCarSpeed,
         maxReverseSpeedMps: maxReverseSpeed,
         wheels: [
@@ -1941,6 +1959,7 @@ export class ChallengerMechanicsController {
         transmissionMode: flags.transmissionMode,
         requestedGear: this.gear,
         tuning: tune,
+        nativeParams: this.nativePhysicsParams,
         speedLimitMps: maxCarSpeed,
         maxReverseSpeedMps: maxReverseSpeed,
         wheels: [
@@ -1997,6 +2016,7 @@ export class ChallengerMechanicsController {
         speedLimitMps: maxCarSpeed,
         maxReverseSpeedMps: maxReverseSpeed,
         draftFactor,
+        nativeParams: this.nativePhysicsParams,
         wheels: [
           { steerAngleRad: physFlAngle, groundY: cg.gFL, offRoadBlend: flOffRoad },
           { steerAngleRad: physFrAngle, groundY: cg.gFR, offRoadBlend: frOffRoad },

@@ -107,6 +107,7 @@ import { buildSnowfall } from './snowfall';
 export interface AlpineSceneryOptions {
   shadowGenerator?: ShadowGenerator | null;
   isMobile?: boolean;
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean;
 }
 
 export interface AlpineSceneryHandle {
@@ -157,7 +158,7 @@ export function buildAlpineScenery(
   buildIceArch(scene, root, vcMat, iceMat, shadowCasters, shadowGenerator);
 
   // (4) Snowy pine groves (thin-instanced)
-  buildPines(scene, root, vcMat, isMobile);
+  buildPines(scene, root, vcMat, isMobile, options.isUnderMountain);
 
   // (5) Frozen lake shore dressing (ice-fishing huts, sled, snowman, skate rings)
   buildLake(scene, root, vcMat, warmBuf, isMobile);

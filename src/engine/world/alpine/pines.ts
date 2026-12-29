@@ -90,6 +90,7 @@ export function buildPines(
   parent: TransformNode,
   vcMat: PBRMaterial,
   isMobile: boolean,
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean,
 ): Mesh[] {
   const tallBuf = buildPineBuf(8.2, 4, 6, 1.3);
   const bushyBuf = buildPineBuf(5.4, 3, 6, 5.9);
@@ -111,6 +112,7 @@ export function buildPines(
       const z = center.z + Math.sin(ang) * rad;
       if (!roadClear(x, z, minDist)) continue;
       if (insideLake(x, z, 4)) continue;
+      if (isUnderMountain?.(x, z, 6)) continue;
       const isTall = hash01(i + 3, id, c.seed) > 0.35;
       const sc = isTall ? 0.78 + hash01(i + 21, id, c.seed) * 0.42 : 0.8 + hash01(i + 21, id, c.seed) * 0.5;
       const tint = 0.92 + hash01(i + 33, id, c.seed) * 0.16;

@@ -230,7 +230,8 @@ export function shouldFreezeStaticMaterial(mat: unknown): mat is PBRMaterial | S
     lower.includes('terrain') ||
     lower.includes('verge') ||
     lower.includes('gravel') ||
-    lower.includes('curb')
+    lower.includes('curb') ||
+    lower.includes('mountainrange')
   ) {
     return false;
   }
@@ -425,5 +426,184 @@ export function hslToRgb(h: number, s: number, l: number): [number, number, numb
   };
   c.set(f(0), f(8), f(4));
   return [c.r, c.g, c.b];
+}
+
+export interface MountainFootprint {
+  x: number;
+  z: number;
+  cos: number;
+  sin: number;
+  hx: number;
+  hz: number;
+  maxR: number;
+}
+
+export interface HorizonMountainPlacement {
+  x: number;
+  z: number;
+  yaw: number;
+  radius: number;
+  footprint: MountainFootprint;
+}
+
+/**
+ * Returns true if world position (x, z) falls within any horizon mountain/mesa
+ * oriented bounding box (expanded by `margin` metres).
+ */
+export function isInsideMountainFootprint(
+  x: number,
+  z: number,
+  footprints: ReadonlyArray<MountainFootprint>,
+  margin = 4,
+): boolean {
+  for (let i = 0; i < footprints.length; i++) {
+    const f = footprints[i];
+    const dx = x - f.x;
+    const dz = z - f.z;
+    const mr = f.maxR + margin;
+    if (dx * dx + dz * dz > mr * mr) continue;
+    // Exact orthogonal inverse of Babylon RotationYawPitchRoll(yaw, 0, 0):
+    // forward: dx = lx*c + lz*s, dz = -lx*s + lz*c
+    const lx = dx * f.cos - dz * f.sin;
+    const lz = dx * f.sin + dz * f.cos;
+    if (Math.abs(lx) <= f.hx + margin && Math.abs(lz) <= f.hz + margin) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function computeTrackCentroid(
+  roadSamples: ReadonlyArray<{ x: number; z: number }>,
+  fallbackX = 165,
+  fallbackZ = 45,
+): { x: number; z: number } {
+  if (!roadSamples.length) return { x: fallbackX, z: fallbackZ };
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < roadSamples.length; i++) {
+    sx += roadSamples[i].x;
+    sz += roadSamples[i].z;
+  }
+  return { x: sx / roadSamples.length, z: sz / roadSamples.length };
+}
+
+function mountainFootprintMinDist(
+  mx: number,
+  mz: number,
+  yaw: number,
+  wScale: number,
+  spanX: number,
+  spanZ: number,
+  distToRoadExact: (x: number, z: number) => number,
+): number {
+  // Matches Babylon Quaternion.RotationYawPitchRoll(yaw, 0, 0) in composeThinBuffer:
+  // local (lx, lz) -> (lx * cos(yaw) + lz * sin(yaw), -lx * sin(yaw) + lz * cos(yaw)).
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const hx = spanX * 0.5 * wScale;
+  const hz = spanZ * 0.5 * wScale * 0.94;
+  let best = Infinity;
+  for (let ix = 0; ix < 6; ix++) {
+    const lx = (-1 + (ix / 5) * 2) * hx;
+    for (let iz = 0; iz < 5; iz++) {
+      const lz = (-1 + (iz / 4) * 2) * hz;
+      const wx = mx + lx * c + lz * s;
+      const wz = mz - lx * s + lz * c;
+      const d = distToRoadExact(wx, wz);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * Places a wide low-poly mountain/mesa range segment parallel (tangent) to the
+ * track's outer contour along `ang` from the track centroid, then verifies the
+ * entire oriented mesh footprint clears the road by `minEdgeClearance`.
+ */
+export function placeHorizonMountainInstance(params: {
+  centroidX: number;
+  centroidZ: number;
+  ang: number;
+  tier: number;
+  index: number;
+  wScale: number;
+  spanX: number;
+  spanZ: number;
+  roadSamples: ReadonlyArray<{ x: number; z: number }>;
+  distToRoadExact: (x: number, z: number) => number;
+  pushStep?: number;
+}): HorizonMountainPlacement {
+  const {
+    centroidX,
+    centroidZ,
+    ang,
+    tier,
+    index,
+    wScale,
+    spanX,
+    spanZ,
+    roadSamples,
+    distToRoadExact,
+    pushStep = 24,
+  } = params;
+
+  const dirX = Math.cos(ang);
+  const dirZ = Math.sin(ang);
+
+  // Find the outermost track point in this angular sector so every mountain
+  // sits at a consistent distance outside the track (no sunken gaps, no spikes).
+  let outerR = 260;
+  for (let i = 0; i < roadSamples.length; i++) {
+    const px = roadSamples[i].x - centroidX;
+    const pz = roadSamples[i].z - centroidZ;
+    const pAng = Math.atan2(pz, px);
+    const dAng = Math.abs(Math.atan2(Math.sin(pAng - ang), Math.cos(pAng - ang)));
+    if (dAng < 0.28) {
+      const proj = px * dirX + pz * dirZ;
+      if (proj > outerR) outerR = proj;
+    }
+  }
+
+  // Oriented tangent to the ray (local X aligns perpendicular to dirX/dirZ).
+  const flipYaw = ((index >> 1) & 1) === 1 ? Math.PI : 0;
+  const yaw = Math.PI * 0.5 - ang + flipYaw + ((index % 5) - 2) * 0.08;
+
+  const tierOffset = (tier === 0 ? 210 : tier === 1 ? 380 : 600) + (index % 3) * 24;
+  const minEdgeClearance = tier === 0 ? 68 : tier === 1 ? 105 : 140;
+
+  let rad = outerR + tierOffset;
+  let mx = centroidX + dirX * rad;
+  let mz = centroidZ + dirZ * rad;
+  let guard = 0;
+  while (
+    mountainFootprintMinDist(mx, mz, yaw, wScale, spanX, spanZ, distToRoadExact) <
+      minEdgeClearance &&
+    guard < 28
+  ) {
+    rad += pushStep;
+    mx = centroidX + dirX * rad;
+    mz = centroidZ + dirZ * rad;
+    guard++;
+  }
+
+  const hx = spanX * 0.5 * wScale;
+  const hz = spanZ * 0.5 * wScale * 0.94;
+  return {
+    x: mx,
+    z: mz,
+    yaw,
+    radius: rad,
+    footprint: {
+      x: mx,
+      z: mz,
+      cos: Math.cos(yaw),
+      sin: Math.sin(yaw),
+      hx,
+      hz,
+      maxR: Math.hypot(hx, hz),
+    },
+  };
 }
 

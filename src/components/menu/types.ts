@@ -54,6 +54,7 @@ export const CAMERA_LABELS: Record<CameraPreset, string> = {
   hood: 'Capô',
   studio: 'Estúdio',
   suspension: 'Suspensão',
+  overview: 'Mapa',
 };
 
-export const CAMERA_ORDER: readonly CameraPreset[] = ['chase', 'hood', 'studio', 'suspension'];
+export const CAMERA_ORDER: readonly CameraPreset[] = ['chase', 'hood', 'studio', 'suspension', 'overview'];

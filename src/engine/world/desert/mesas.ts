@@ -127,9 +127,11 @@ export function buildMesaMesh(
   parent: TransformNode,
   material: PBRMaterial,
   spec: MesaSpec,
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean,
 ): Mesh | null {
   const site = siteAt(spec.progress, spec.lateral);
   if (!roadClear(site.x, site.z, Math.max(60, spec.lateral * 0.55))) return null;
+  if (isUnderMountain?.(site.x, site.z, 0)) return null;
   const buf = new GeoBuilder();
   appendMass(buf, {
     ox: 0,
@@ -252,10 +254,11 @@ export function buildMesas(
   material: PBRMaterial,
   shadowCasters: Mesh[],
   shadowGenerator: { addShadowCaster: (m: Mesh, includeDescendants?: boolean) => unknown } | null,
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean,
 ): Mesh[] {
   const out: Mesh[] = [];
   for (const spec of DESERT_MESA_SPECS) {
-    const mesh = buildMesaMesh(scene, parent, material, spec);
+    const mesh = buildMesaMesh(scene, parent, material, spec, isUnderMountain);
     if (!mesh) continue;
     out.push(mesh);
     shadowCasters.push(mesh);

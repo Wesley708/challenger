@@ -16,6 +16,7 @@ import {
   Texture,
   Vector3,
   Vector4,
+  VertexBuffer,
   VertexData,
 } from '@babylonjs/core';
 import { getActiveMapId } from './mapDefs';
@@ -626,14 +627,14 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     cloudDiffuse: Color3.FromHexString('#ebd9cc'),
     cloudEmissive: Color3.FromHexString('#626d80'),
     mistBase: Color3.FromHexString('#8c9cb2'),
-    mistSun: Color3.FromHexString('#e2c1a6'),
+    mistSun: Color3.FromHexString('#b9c9da'),
     mistAlphaScale: 0.96,
   },
   {
     // 06:06 — Nascer do sol: dourado suave sob céu azul-ardósia natural
     hour: 6.1,
     clearColor: Color3.FromHexString('#c9b29f'),
-    fogColor: Color3.FromHexString('#c9b09a'),
+    fogColor: Color3.FromHexString('#b0c0d0'),
     fogDensity: 0.00105,
     envIntensity: 0.29,
     hemiDiffuse: Color3.FromHexString('#96a9c4'),
@@ -649,8 +650,8 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c7af9a'),
     cloudDiffuse: Color3.FromHexString('#f5e1c9'),
     cloudEmissive: Color3.FromHexString('#7a7572'),
-    mistBase: Color3.FromHexString('#b3aba8'),
-    mistSun: Color3.FromHexString('#ecc49b'),
+    mistBase: Color3.FromHexString('#a8b8c9'),
+    mistSun: Color3.FromHexString('#c4d3e2'),
     mistAlphaScale: 0.86,
   },
   {
@@ -674,7 +675,7 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     cloudDiffuse: Color3.FromHexString('#f2f0ec'),
     cloudEmissive: Color3.FromHexString('#8b9db0'),
     mistBase: Color3.FromHexString('#afc3d6'),
-    mistSun: Color3.FromHexString('#e8dcc9'),
+    mistSun: Color3.FromHexString('#cbd9e6'),
     mistAlphaScale: 0.68,
   },
   {
@@ -770,14 +771,14 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     cloudDiffuse: Color3.FromHexString('#f5f2eb'),
     cloudEmissive: Color3.FromHexString('#919eab'),
     mistBase: Color3.FromHexString('#a6b6c6'),
-    mistSun: Color3.FromHexString('#dbd6ca'),
+    mistSun: Color3.FromHexString('#c8d5e2'),
     mistAlphaScale: 0.46,
   },
   {
     // 15:54 — Tarde: luz âmbar delicada com céu azul natural
     hour: 15.9,
     clearColor: Color3.FromHexString('#adb8c7'),
-    fogColor: Color3.FromHexString('#bfb8ac'),
+    fogColor: Color3.FromHexString('#adc0d2'),
     fogDensity: 0.00064,
     envIntensity: 0.355,
     hemiDiffuse: Color3.FromHexString('#a4b1c2'),
@@ -793,15 +794,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#b0a89b'),
     cloudDiffuse: Color3.FromHexString('#f5e8d3'),
     cloudEmissive: Color3.FromHexString('#968f86'),
-    mistBase: Color3.FromHexString('#b8b0a5'),
-    mistSun: Color3.FromHexString('#e8d3b3'),
+    mistBase: Color3.FromHexString('#a8b8c8'),
+    mistSun: Color3.FromHexString('#c5d4e2'),
     mistAlphaScale: 0.56,
   },
   {
     // 16:54 — Golden hour suave: zênite azul-ardósia e horizonte dourado natural (sem roxo)
     hour: 16.9,
     clearColor: Color3.FromHexString('#c4ab92'),
-    fogColor: Color3.FromHexString('#c8ab90'),
+    fogColor: Color3.FromHexString('#a6b9cc'),
     fogDensity: 0.00076,
     envIntensity: 0.335,
     hemiDiffuse: Color3.FromHexString('#96a5ba'),
@@ -817,15 +818,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c2aa92'),
     cloudDiffuse: Color3.FromHexString('#f2dcc2'),
     cloudEmissive: Color3.FromHexString('#7f7775'),
-    mistBase: Color3.FromHexString('#b7a596'),
-    mistSun: Color3.FromHexString('#e6c298'),
+    mistBase: Color3.FromHexString('#a2b4c7'),
+    mistSun: Color3.FromHexString('#c1d0e0'),
     mistAlphaScale: 0.68,
   },
   {
     // 17:30 — Golden hour (padrão inicial): azul natural no alto, dourado equilibrado no horizonte
     hour: 17.5,
     clearColor: new Color3(0.76, 0.62, 0.50),
-    fogColor: Color3.FromHexString('#c4a48a'),
+    fogColor: Color3.FromHexString('#9fb2c8'),
     fogDensity: 0.00088,
     envIntensity: 0.32,
     hemiDiffuse: Color3.FromHexString('#8b9eb8'),
@@ -841,15 +842,15 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#c2a086'),
     cloudDiffuse: Color3.FromHexString('#f0d8be'),
     cloudEmissive: Color3.FromHexString('#6e686b'),
-    mistBase: Color3.FromHexString('#b59884'),
-    mistSun: Color3.FromHexString('#e5b98c'),
+    mistBase: Color3.FromHexString('#98abc0'),
+    mistSun: Color3.FromHexString('#b8c8da'),
     mistAlphaScale: 0.78,
   },
   {
     // 18:12 — Pôr do sol: azul-aço profundo acima, faixa âmbar natural no horizonte (sem neon/roxo)
     hour: 18.2,
     clearColor: Color3.FromHexString('#a67e6a'),
-    fogColor: Color3.FromHexString('#a87e6a'),
+    fogColor: Color3.FromHexString('#7e90a8'),
     fogDensity: 0.00095,
     envIntensity: 0.275,
     hemiDiffuse: Color3.FromHexString('#6f82a3'),
@@ -865,8 +866,8 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#a37d6b'),
     cloudDiffuse: Color3.FromHexString('#e8b28e'),
     cloudEmissive: Color3.FromHexString('#594c52'),
-    mistBase: Color3.FromHexString('#99786a'),
-    mistSun: Color3.FromHexString('#e09e70'),
+    mistBase: Color3.FromHexString('#7b8da5'),
+    mistSun: Color3.FromHexString('#9eb0c6'),
     mistAlphaScale: 0.78,
   },
   {
@@ -889,8 +890,8 @@ const DAY_NIGHT_KEYFRAMES: readonly DayNightKeyframeData[] = [
     skyBelow: Color3.FromHexString('#5d5c70'),
     cloudDiffuse: Color3.FromHexString('#b89488'),
     cloudEmissive: Color3.FromHexString('#363847'),
-    mistBase: Color3.FromHexString('#5c5b70'),
-    mistSun: Color3.FromHexString('#b8846e'),
+    mistBase: Color3.FromHexString('#58677f'),
+    mistSun: Color3.FromHexString('#788aa4'),
     mistAlphaScale: 0.68,
   },
   {
@@ -1066,7 +1067,7 @@ export function createEmptyDayNightState(): DayNightState {
     lightDir: new Vector3(-0.7, -0.2, 0.7),
     lightOffset: new Vector3(70, 21, -70),
     clearColor: new Color3(0.76, 0.62, 0.50),
-    fogColor: Color3.FromHexString('#c4a48a'),
+    fogColor: Color3.FromHexString('#9fb2c8'),
     fogDensity: 0.00088,
     envIntensity: 0.32,
     hemiDiffuse: Color3.FromHexString('#8b9eb8'),
@@ -1082,8 +1083,8 @@ export function createEmptyDayNightState(): DayNightState {
     skyBelow: Color3.FromHexString('#c2a086'),
     cloudDiffuse: Color3.FromHexString('#f0d8be'),
     cloudEmissive: Color3.FromHexString('#6e686b'),
-    mistBase: Color3.FromHexString('#b59884'),
-    mistSun: Color3.FromHexString('#e5b98c'),
+    mistBase: Color3.FromHexString('#98abc0'),
+    mistSun: Color3.FromHexString('#b8c8da'),
     mistAlphaScale: 0.78,
     starAlpha: 0,
     sunGlowIntensity: 1.22,
@@ -1235,11 +1236,11 @@ function applyAlpineAtmosphereTint(out: DayNightState): void {
     tintColorMix(out.skyHorizon, 0.94, 0.76, 0.68, w);
     tintColorMix(out.skyBelow, 0.76, 0.68, 0.70, w);
     tintColorMix(out.clearColor, 0.76, 0.66, 0.68, w);
-    tintColorMix(out.fogColor, 0.76, 0.68, 0.72, w);
+    tintColorMix(out.fogColor, 0.66, 0.72, 0.80, w);
     tintColorMix(out.cloudDiffuse, 0.96, 0.86, 0.84, w);
     tintColorMix(out.cloudEmissive, 0.44, 0.40, 0.48, w);
-    tintColorMix(out.mistBase, 0.68, 0.64, 0.72, w);
-    tintColorMix(out.mistSun, 0.94, 0.78, 0.70, w);
+    tintColorMix(out.mistBase, 0.60, 0.67, 0.76, w);
+    tintColorMix(out.mistSun, 0.76, 0.82, 0.90, w);
     tintColorMix(out.hemiDiffuse, 0.58, 0.64, 0.78, w * 0.30);
   }
 }
@@ -1797,31 +1798,43 @@ export function criarNuvensLowPoly(scene: Scene): { mesh: Mesh; mat: StandardMat
     const cfg = cloudConfigs[i];
     const dirX = Math.cos(cfg.az);
     const dirZ = Math.sin(cfg.az);
-    const tanX = -dirZ;
-    const tanZ = dirX;
 
-    for (let p = 0; p < cfg.puffs; p++) {
-      const t = cfg.puffs === 1 ? 0 : p / (cfg.puffs - 1) - 0.5;
-      const centerWeight = 1 - Math.abs(t) * 0.48;
-      const puffRad = centerWeight * (10.5 + ((i * 2 + p) % 3) * 1.9) * cfg.scale;
-      const ico = MeshBuilder.CreateIcoSphere(
-        `cloudPuff_${i}_${p}`,
-        { radius: 1, subdivisions: 1 },
-        scene,
-      );
-      ico.convertToFlatShadedMesh();
-      ico.scaling.set(puffRad * 1.28, puffRad * 0.72, puffRad * 1.02);
-      const lateral = t * cfg.spread;
-      const depthJitter = (p % 2 === 0 ? 1 : -1) * 4.2 * cfg.scale;
-      ico.position.set(
-        dirX * (cfg.dist + depthJitter) + tanX * lateral,
-        cfg.y + centerWeight * 5.2 * cfg.scale,
-        dirZ * (cfg.dist + depthJitter) + tanZ * lateral,
-      );
-      ico.rotation.y = -cfg.az + p * 0.65;
-      ico.rotation.x = p % 2 === 0 ? 0.14 : -0.12;
-      cloudParts.push(ico);
+    const ico = MeshBuilder.CreateIcoSphere(
+      `cloudBlock_${i}`,
+      { radius: 1, subdivisions: 2 },
+      scene,
+    );
+
+    const halfW = cfg.spread * 0.52 + 12.5 * cfg.scale;
+    const halfH = 9.5 * cfg.scale;
+    const halfD = 12.0 * cfg.scale;
+    const phase = i * 2.17;
+    const positions = ico.getVerticesData(VertexBuffer.PositionKind);
+    if (positions) {
+      for (let v = 0; v < positions.length; v += 3) {
+        const px = positions[v];
+        const py = positions[v + 1];
+        const pz = positions[v + 2];
+        const lobe =
+          0.16 * Math.sin(px * 3.1 + phase) * Math.cos(pz * 2.2 - phase * 0.6) +
+          0.10 * Math.cos(px * 5.2 - phase * 0.8 + pz * 1.7) +
+          0.07 * Math.sin(py * 2.8 + px * 2.3 + phase * 1.3);
+        const radial = 1.0 + lobe;
+        const topArch = py > 0 ? 1.0 + 0.18 * (1.0 - px * px) : 1.0;
+        const bottomFlatten = py < 0 ? 0.58 : 1.0;
+        positions[v] = px * radial * halfW;
+        positions[v + 1] = py * radial * topArch * bottomFlatten * halfH;
+        positions[v + 2] = pz * radial * halfD;
+      }
+      ico.updateVerticesData(VertexBuffer.PositionKind, positions);
     }
+
+    ico.convertToFlatShadedMesh();
+    ico.position.set(dirX * cfg.dist, cfg.y + 4.2 * cfg.scale, dirZ * cfg.dist);
+    // Align wide axis (local X) tangent to the sky ring around the track.
+    ico.rotation.y = Math.PI * 0.5 - cfg.az;
+    ico.rotation.x = i % 2 === 0 ? 0.06 : -0.05;
+    cloudParts.push(ico);
   }
 
   const mergedClouds = Mesh.MergeMeshes(cloudParts, true, true, undefined, false, false);
@@ -2133,7 +2146,9 @@ function registerValleyHazeShaders() {
       vec3 mistCol = mix(baseLin, sunLin, sunScatter);
       mistCol += sunLin * (0.14 * pow(sunDot, 6.0) + 0.12 * pow(sunDot, 16.0) + 0.06 * smoothstep(0.25, 0.72, v));
 
-      float alpha = clamp(heightProfile * softBand * uLayerAlpha * uAlphaScale, 0.0, 0.48);
+      float camHorizDist = length(vWorldPos.xz - uCamPos.xz);
+      float nearFade = smoothstep(220.0, 460.0, camHorizDist);
+      float alpha = clamp(heightProfile * softBand * nearFade * uLayerAlpha * uAlphaScale, 0.0, 0.42);
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mistCol, alpha);
     }
@@ -2172,8 +2187,8 @@ export function createValleyHazeMaterial(
   );
   mat.setVector3('uSunDir', SUN_DIR);
   mat.setVector3('uCamPos', new Vector3(0, 2, -5));
-  mat.setColor3('uMistBaseColor', Color3.FromHexString('#b59884'));
-  mat.setColor3('uMistSunColor', Color3.FromHexString('#e5b98c'));
+  mat.setColor3('uMistBaseColor', Color3.FromHexString('#9fb2c8'));
+  mat.setColor3('uMistSunColor', Color3.FromHexString('#c2d2e2'));
   mat.setFloat('uAlphaScale', 1.0);
   mat.setFloat('uTime', 0);
   mat.setFloat('uLayerAlpha', layerAlpha);

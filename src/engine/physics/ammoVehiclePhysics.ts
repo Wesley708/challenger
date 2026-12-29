@@ -8,6 +8,7 @@ import type {
   TransmissionMode,
   VehicleSpec,
 } from '../vehicles/vehicleSpecs';
+import type { EngineNativeParams } from './vehiclePhysicsEngine';
 
 export type AmmoModule = typeof AmmoTypes;
 
@@ -84,6 +85,7 @@ export interface AmmoStepParams {
   transmissionMode: TransmissionMode;
   requestedGear: number; // -1 = R, 0 = N, 1..N
   tuning: CarHandlingTuning;
+  nativeParams?: EngineNativeParams;
   speedLimitMps: number;
   maxReverseSpeedMps: number;
   wheels: readonly [AmmoWheelInput, AmmoWheelInput, AmmoWheelInput, AmmoWheelInput];
@@ -281,6 +283,7 @@ export class AmmoVehiclePhysics {
   private readonly prevWheelCurb: [number, number, number, number] = [0, 0, 0, 0];
   private readonly wheelRumbleTravel: [number, number, number, number] = [0, 0, 0, 0];
   private readonly prevWheelSkid: [number, number, number, number] = [0, 0, 0, 0];
+  private lastMaxTravelScale = 1.0;
   private initializedPose = false;
   private disposed = false;
 
@@ -871,20 +874,31 @@ export class AmmoVehiclePhysics {
       0.96,
     );
 
+    const nat = params.nativeParams;
+    const compDampScale = clamp(nat?.compressionDampingScale ?? 1.0, 0.5, 1.8);
+    const relaxDampScale = clamp(nat?.relaxationDampingScale ?? 1.0, 0.5, 1.8);
+    const frictionSlipScale = clamp(nat?.frictionSlipScale ?? 1.0, 0.6, 1.5);
+    const rollInfluenceScale = clamp(nat?.rollInfluenceScale ?? 1.0, 0.2, 2.0);
+    const maxTravelScale = clamp(nat?.maxTravelScale ?? 1.0, 0.6, 1.6);
+    const travelChanged = Math.abs(maxTravelScale - this.lastMaxTravelScale) > 0.01;
+    if (travelChanged) {
+      this.lastMaxTravelScale = maxTravelScale;
+    }
+
     const suspStiff = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
     const dampSpeedBoost = 1.0 + clamp(absSpd / 55.0, 0, 0.26);
-    const compDamp = 2 * Math.sqrt(suspStiff) * 0.36 * dampSpeedBoost;
-    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.50 * dampSpeedBoost;
+    const compDamp = 2 * Math.sqrt(suspStiff) * 0.36 * dampSpeedBoost * compDampScale;
+    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.50 * dampSpeedBoost * relaxDampScale;
     const modeGrip = this.isNpc
       ? isDrift ? 0.99 : isSport ? 1.14 : 1.06
       : isDrift ? 0.94 : isSport ? 1.07 : 1.0;
-    const baseSlip = this.isNpc
+    const baseSlip = (this.isNpc
       ? (this.isOffroad ? 3.22 : 3.64) *
         clamp(0.95 + (tune.lateralGripScale - 1.0) * 0.35, 0.8, 1.35) *
         modeGrip
       : (this.isOffroad ? 1.68 : 1.78) *
         clamp(0.92 + (tune.lateralGripScale - 1.0) * 0.34, 0.72, 1.30) *
-        modeGrip;
+        modeGrip) * frictionSlipScale;
     const highSpeedGripNorm = !this.isNpc ? clamp((absSpd - 18.0) / 40.0, 0, 1) : 0;
 
     const nomWheelLoadN = this.spec.mass * 9.81 * 0.25;
@@ -1037,7 +1051,10 @@ export class AmmoVehiclePhysics {
           rearDriftMult *
           handbrakeRearDrop,
       );
-      wi.set_m_rollInfluence(this.baseRollInfluence * (isDrift ? 1.03 : 1.0));
+      wi.set_m_rollInfluence(this.baseRollInfluence * (isDrift ? 1.03 : 1.0) * rollInfluenceScale);
+      if (travelChanged) {
+        wi.set_m_maxSuspensionTravelCm(this.wheelMaxTravelCm * maxTravelScale);
+      }
     }
 
     // 5. RPM-Curve Gearbox, Gear-Ratio Torque, Shift Cut, Engine Braking & Progressive ABS

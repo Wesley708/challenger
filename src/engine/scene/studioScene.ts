@@ -112,9 +112,12 @@ import {
 import {
   type CarPhysicsEngineId,
   DEFAULT_CAR_PHYSICS_ENGINE,
+  DEFAULT_ENGINE_NATIVE_PARAMS,
+  type EngineNativeParams,
+  normalizeEngineNativeParams,
 } from '../physics/vehiclePhysicsEngine';
 
-export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension';
+export type CameraPreset = 'chase' | 'hood' | 'studio' | 'suspension' | 'overview';
 
 export interface StudioSceneCallbacks {
   onLoaded: () => void;
@@ -305,6 +308,7 @@ export class ChallengerStudioScene {
   };
   private manualHeadlightsOn = true;
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
+  private engineNativeParams: EngineNativeParams = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
   private physicsEngineId: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
   private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
@@ -524,10 +528,10 @@ export class ChallengerStudioScene {
     this.scene.skipPointerMovePicking = true;
     this.scene.clearColor = new Color4(0.76, 0.62, 0.50, 1);
 
-    // --- NEBLINA EXPONENCIAL (HORIZONTE NATURAL) ---
-    this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogColor = Color3.FromHexString('#c4a48a');
-    this.scene.fogDensity = 0.00088;
+    // --- NEBLINA DE DISTÂNCIA DESATIVADA (árvores e montanhas nítidas sem véu de cor) ---
+    this.scene.fogMode = Scene.FOGMODE_NONE;
+    this.scene.fogColor = Color3.FromHexString('#9fb2c8');
+    this.scene.fogDensity = 0;
 
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
@@ -1572,7 +1576,12 @@ export class ChallengerStudioScene {
         this.dayNightState.nightFactor,
       );
       this.speedRushSystem?.update(dt, this.camera, aspect, fxSpeedKmh, showWindLines);
-      this.volumetricLightSystem?.update(dt, aspect, this.dayNightState, !this.isSoftwareGl);
+      this.volumetricLightSystem?.update(
+        dt,
+        aspect,
+        this.dayNightState,
+        !this.isSoftwareGl && this.cameraPreset !== 'overview',
+      );
       this.speedBlurSystem?.update(
         dt,
         aspect,
@@ -1793,6 +1802,7 @@ export class ChallengerStudioScene {
     }
     this.streetLampLights?.registerCarMeshes('player', playerChildMeshes);
     ctrl.setHandlingTuning(this.handlingTuning);
+    ctrl.setEngineNativeParams(this.engineNativeParams);
     ctrl.setPhysicsEngine(this.physicsEngineId);
     this.controller = ctrl;
     this.selectedCarId = carId;
@@ -2035,6 +2045,18 @@ export class ChallengerStudioScene {
     return { ...this.handlingTuning };
   }
 
+  public setEngineNativeParams(next: Partial<EngineNativeParams>) {
+    this.engineNativeParams = normalizeEngineNativeParams({
+      ...this.engineNativeParams,
+      ...next,
+    });
+    this.controller?.setEngineNativeParams(this.engineNativeParams);
+  }
+
+  public getEngineNativeParams(): EngineNativeParams {
+    return { ...this.engineNativeParams };
+  }
+
   public setPhysicsEngine(engineId: CarPhysicsEngineId) {
     this.physicsEngineId = engineId;
     this.controller?.setPhysicsEngine(engineId);
@@ -2085,11 +2107,85 @@ export class ChallengerStudioScene {
     this.virtualInput = { ...this.virtualInput, ...next };
   }
 
+  private computeOverviewPose(): { target: Vector3; pos: Vector3; fov: number } {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < TRACK_WAYPOINTS.length; i++) {
+      const p = TRACK_WAYPOINTS[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    if (!Number.isFinite(minX)) {
+      minX = -400;
+      maxX = 600;
+      minZ = -450;
+      maxZ = 550;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    // Frame the full track plus surrounding mountain foothills inside the viewport.
+    const spanX = Math.max(400, (maxX - minX) * 1.45);
+    const spanZ = Math.max(400, (maxZ - minZ) * 1.45);
+    const fov = 48 * DEG2RAD;
+    const aspect = Math.max(
+      0.45,
+      this.engine.getRenderWidth() / Math.max(1, this.engine.getRenderHeight()),
+    );
+    const tanHalfV = Math.tan(fov * 0.5);
+    const tanHalfH = tanHalfV * aspect;
+    const height = Math.max(
+      (spanZ * 0.5) / tanHalfV,
+      (spanX * 0.5) / tanHalfH,
+      900,
+    );
+    return {
+      target: new Vector3(cx, 0, cz),
+      pos: new Vector3(cx, height, cz - height * 0.03),
+      fov,
+    };
+  }
+
   public setCameraPreset(preset: CameraPreset) {
     this.cameraPreset = preset;
     this.resetChaseOrbit(true);
-    this.camera.lowerRadiusLimit = 2.0;
-    if (preset === 'studio' || preset === 'suspension') {
+
+    const cloudsMesh = this.scene.getMeshByName('lowPolySunsetClouds');
+    if (preset === 'overview') {
+      this.camera.minZ = 1.0;
+      this.camera.maxZ = 7500;
+      this.camera.lowerRadiusLimit = 80;
+      this.camera.upperRadiusLimit = 4500;
+      this.camera.lowerBetaLimit = 0.02;
+      this.camera.upperBetaLimit = Math.PI * 0.46;
+      this.camera.panningSensibility = 1.5;
+      this.camera.wheelPrecision = 0.35;
+      this.scene.fogMode = Scene.FOGMODE_NONE;
+      if (cloudsMesh) cloudsMesh.isVisible = false;
+      const pose = this.computeOverviewPose();
+      this.camera.fov = pose.fov;
+      this.camera.setTarget(pose.target, false, true);
+      this.camera.setPosition(pose.pos);
+      this.camera.rotation.z = 0;
+      this.cameraTransitionActive = false;
+    } else {
+      this.camera.minZ = 0.15;
+      this.camera.maxZ = 3400;
+      this.camera.lowerRadiusLimit = 2.0;
+      this.camera.upperRadiusLimit = 65.0;
+      this.camera.lowerBetaLimit = 0.15;
+      this.camera.upperBetaLimit = Math.PI * 0.58;
+      this.camera.panningSensibility = 0;
+      this.camera.wheelPrecision = 20;
+      this.scene.fogMode = Scene.FOGMODE_NONE;
+      if (cloudsMesh) cloudsMesh.isVisible = true;
+      this.cameraTransitionActive = true;
+    }
+
+    if (preset === 'studio' || preset === 'suspension' || preset === 'overview') {
       if (!this.cameraControlAttached) {
         this.camera.attachControl(this.canvas, true);
         this.cameraControlAttached = true;
@@ -2103,7 +2199,6 @@ export class ChallengerStudioScene {
       this.cameraYawLag = 0;
       this.camLatOffset = 0;
     }
-    this.cameraTransitionActive = true;
     this.updateCanvasCursor();
     this.soundEngine.setCameraPerspective(preset === 'hood');
   }
@@ -2483,7 +2578,7 @@ export class ChallengerStudioScene {
     this.scene.clearColor.b = state.clearColor.b;
     this.scene.clearColor.a = 1;
     this.scene.fogColor.copyFrom(state.fogColor);
-    this.scene.fogDensity = state.fogDensity;
+    this.scene.fogDensity = 0;
     this.scene.environmentIntensity = state.envIntensity;
 
     const nightFactor = state.nightFactor;
@@ -3343,6 +3438,8 @@ export class ChallengerStudioScene {
         hoodAeroRoll +
         hoodTrackVibRoll;
       this.camera.rotation.z = damp(this.camera.rotation.z, hoodTargetRoll, 8.0, dt);
+    } else if (this.cameraPreset === 'overview') {
+      this.camera.rotation.z = 0;
     } else if (this.cameraTransitionActive) {
       const dMul = isPortrait ? 1.28 : 1.0;
       if (this.cameraPreset === 'studio') {

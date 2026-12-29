@@ -171,12 +171,418 @@ export function createAsphaltNormalTexture(scene: Scene, maxAniso: number): Text
   return createProceduralNormal('pbrAsphaltNormal', scene, maxAniso, 2, 2, 0.68, 0x10101, 2.2);
 }
 
+interface PairedGroundData {
+  albedoCanvas: HTMLCanvasElement;
+  height: Float32Array;
+  size: number;
+}
+
+const grassPairCache = new WeakMap<Scene, PairedGroundData>();
+const gravelPairCache = new WeakMap<Scene, PairedGroundData>();
+
+function buildSeamlessNormalFromHeight(
+  name: string,
+  scene: Scene,
+  maxAniso: number,
+  uScale: number,
+  vScale: number,
+  level: number,
+  height: Float32Array,
+  size: number,
+  strength: number,
+): Texture {
+  const tex = new DynamicTexture(name, { width: size, height: size }, scene, true);
+  const ctx = tex.getContext() as unknown as Ctx;
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    const row = y * size;
+    const rowM = ym * size;
+    const rowP = yp * size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (height[row + xp] - height[row + xm]) * strength;
+      const dy = (height[rowP + x] - height[rowM + x]) * strength;
+      const invLen = 1 / Math.hypot(-dx, -dy, 1);
+      const p = (row + x) * 4;
+      data[p] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      data[p + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      data[p + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = uScale;
+  tex.vScale = vScale;
+  tex.level = level;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  tex.update(true);
+  return tex;
+}
+
+function getOrBuildGrassPair(scene: Scene): PairedGroundData {
+  const existing = grassPairCache.get(scene);
+  if (existing) return existing;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+
+  // Soft balanced macro patches so aerial/overview camera sees natural lush meadow variation without tiling grid
+  const macro = makeTileableHeightField(size, 0x31a551, 4);
+  const fine = makeTileableHeightField(size, 0x77b829, 6);
+  const height = new Float32Array(size * size);
+  const rng = mulberry32(0x4f92a317);
+
+  // Rich, fresh, sunlit coastal lawn palette (never muddy olive or neon)
+  const deepRgb = [46, 94, 34];   // shadowed lush turf
+  const midRgb = [74, 132, 48];   // dominant fresh racetrack green
+  const sunRgb = [108, 162, 62];  // sunlit healthy lawn blades
+
+  for (let i = 0; i < size * size; i++) {
+    const m = macro[i];
+    const f = fine[i];
+    const t = Math.max(0, Math.min(1, m * 0.56 + f * 0.34 + (rng() - 0.5) * 0.1));
+    height[i] = f * 0.45 + m * 0.15;
+
+    let r: number;
+    let g: number;
+    let b: number;
+    if (t < 0.5) {
+      const k = t * 2;
+      r = deepRgb[0] + (midRgb[0] - deepRgb[0]) * k;
+      g = deepRgb[1] + (midRgb[1] - deepRgb[1]) * k;
+      b = deepRgb[2] + (midRgb[2] - deepRgb[2]) * k;
+    } else {
+      const k = (t - 0.5) * 2;
+      r = midRgb[0] + (sunRgb[0] - midRgb[0]) * k;
+      g = midRgb[1] + (sunRgb[1] - midRgb[1]) * k;
+      b = midRgb[2] + (sunRgb[2] - midRgb[2]) * k;
+    }
+
+    const p = i * 4;
+    data[p] = Math.max(0, Math.min(255, Math.round(r)));
+    data[p + 1] = Math.max(0, Math.min(255, Math.round(g)));
+    data[p + 2] = Math.max(0, Math.min(255, Math.round(b)));
+    data[p + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Subtle mowed-turf organic shading tufts (soft radial clusters wrapped seamlessly)
+  for (let i = 0; i < 360; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const rad = 10 + rng() * 24;
+    const isLight = rng() > 0.48;
+    const alpha = 0.045 + rng() * 0.055;
+    const col = isLight ? `rgba(132,182,76,${alpha.toFixed(3)})` : `rgba(34,68,26,${alpha.toFixed(3)})`;
+    for (const oy of [0, -size, size]) {
+      if (cy + oy < -rad || cy + oy > size + rad) continue;
+      for (const ox of [0, -size, size]) {
+        if (cx + ox < -rad || cx + ox > size + rad) continue;
+        const g = ctx.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, rad);
+        g.addColorStop(0, col);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Crisp wrapped grass blades & small tufts stamped into both albedo and heightmap
+  ctx.lineCap = 'round';
+  const bladeCount = 8200;
+  for (let i = 0; i < bladeCount; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 4.5 + rng() * 8.5;
+    const ang = rng() * Math.PI * 2;
+    const bend = (rng() - 0.5) * 4.5;
+    const dx = Math.cos(ang) * len;
+    const dy = Math.sin(ang) * len;
+    const nx = -Math.sin(ang) * bend;
+    const ny = Math.cos(ang) * bend;
+    const mx = x + dx * 0.5 + nx;
+    const my = y + dy * 0.5 + ny;
+    const ex = x + dx;
+    const ey = y + dy;
+
+    const shade = rng();
+    const lw = 0.8 + rng() * 1.1;
+    let bladeH = 0.5;
+    if (shade < 0.3) {
+      ctx.strokeStyle = `rgba(36,76,26,${(0.38 + rng() * 0.24).toFixed(2)})`;
+      bladeH = -0.14;
+    } else if (shade < 0.72) {
+      ctx.strokeStyle = `rgba(76,136,48,${(0.34 + rng() * 0.26).toFixed(2)})`;
+      bladeH = 0.14;
+    } else if (shade < 0.94) {
+      ctx.strokeStyle = `rgba(116,174,66,${(0.36 + rng() * 0.26).toFixed(2)})`;
+      bladeH = 0.24;
+    } else {
+      // Sparse crisp sunlit tip highlights
+      ctx.strokeStyle = `rgba(146,192,86,${(0.30 + rng() * 0.2).toFixed(2)})`;
+      bladeH = 0.3;
+    }
+
+    ctx.lineWidth = lw;
+    const xs = x < 16 ? [0, size] : x > size - 16 ? [0, -size] : [0];
+    const ys = y < 16 ? [0, size] : y > size - 16 ? [0, -size] : [0];
+    for (const ox of xs) {
+      for (const oy of ys) {
+        ctx.beginPath();
+        ctx.moveTo(x + ox, y + oy);
+        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
+        ctx.stroke();
+      }
+    }
+
+    // Stamp directional blade relief into heightfield for crisp sun glancing
+    const steps = 4;
+    for (let s = 0; s <= steps; s++) {
+      const u = s / steps;
+      const iu = 1 - u;
+      const px = ((Math.round(iu * iu * x + 2 * iu * u * mx + u * u * ex) % size) + size) % size;
+      const py = ((Math.round(iu * iu * y + 2 * iu * u * my + u * u * ey) % size) + size) % size;
+      const idx = py * size + px;
+      height[idx] = Math.max(0, Math.min(1, height[idx] + bladeH * (0.4 + 0.6 * u)));
+    }
+  }
+
+  const pair: PairedGroundData = { albedoCanvas: canvas, height, size };
+  grassPairCache.set(scene, pair);
+  return pair;
+}
+
+function getOrBuildGravelPair(scene: Scene): PairedGroundData {
+  const existing = gravelPairCache.get(scene);
+  if (existing) return existing;
+
+  const size = 512;
+  const grid = 24; // 576 angular crushed granite/limestone stones per tile (~10-20 cm each in world space)
+  const rng = mulberry32(0x9b4172d5);
+
+  const ptX = new Float32Array(grid * grid);
+  const ptY = new Float32Array(grid * grid);
+  const stoneColorR = new Float32Array(grid * grid);
+  const stoneColorG = new Float32Array(grid * grid);
+  const stoneColorB = new Float32Array(grid * grid);
+  const stoneHeight = new Float32Array(grid * grid);
+  const stoneTiltX = new Float32Array(grid * grid);
+  const stoneTiltY = new Float32Array(grid * grid);
+
+  // Clean crushed granite / limestone brita palette (neutral cool-light stone, zero muddy brown)
+  const palette: ReadonlyArray<readonly [number, number, number]> = [
+    [178, 182, 186], // light cool granite
+    [156, 160, 165], // mid neutral granite
+    [136, 141, 148], // slate grey brita
+    [118, 123, 130], // dark basaltic stone
+    [194, 195, 191], // pale quartz/limestone chip
+    [166, 164, 158], // subtle warm limestone accent
+    [144, 149, 156], // cool blue-grey granite
+  ];
+
+  for (let cy = 0; cy < grid; cy++) {
+    for (let cx = 0; cx < grid; cx++) {
+      const ci = cy * grid + cx;
+      ptX[ci] = cx + 0.14 + rng() * 0.72;
+      ptY[ci] = cy + 0.14 + rng() * 0.72;
+      const base = palette[Math.floor(rng() * palette.length)];
+      const bright = 0.88 + rng() * 0.22;
+      stoneColorR[ci] = Math.min(240, base[0] * bright);
+      stoneColorG[ci] = Math.min(240, base[1] * bright);
+      stoneColorB[ci] = Math.min(240, base[2] * bright);
+      stoneHeight[ci] = 0.62 + rng() * 0.34;
+      stoneTiltX[ci] = (rng() - 0.5) * 0.38;
+      stoneTiltY[ci] = (rng() - 0.5) * 0.38;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+  const height = new Float32Array(size * size);
+  const gritField = makeTileableHeightField(size, 0x2277bb, 4);
+
+  const cellScale = grid / size;
+  // Crevice bed between crushed stones (deep cool slate shadow)
+  const bedR = 64;
+  const bedG = 68;
+  const bedB = 74;
+
+  for (let y = 0; y < size; y++) {
+    const gy = y * cellScale;
+    const baseCy = Math.floor(gy);
+    const row = y * size;
+    for (let x = 0; x < size; x++) {
+      const gx = x * cellScale;
+      const baseCx = Math.floor(gx);
+
+      let d1 = 1e9;
+      let d2 = 1e9;
+      let bestCi = 0;
+      let bestDx = 0;
+      let bestDy = 0;
+
+      for (let oy = -1; oy <= 1; oy++) {
+        const ncy = (baseCy + oy + grid) % grid;
+        for (let ox = -1; ox <= 1; ox++) {
+          const ncx = (baseCx + ox + grid) % grid;
+          const ci = ncy * grid + ncx;
+          let sx = ptX[ci];
+          let sy = ptY[ci];
+          if (baseCx + ox < 0) sx -= grid;
+          else if (baseCx + ox >= grid) sx += grid;
+          if (baseCy + oy < 0) sy -= grid;
+          else if (baseCy + oy >= grid) sy += grid;
+
+          const dx = gx - sx;
+          const dy = gy - sy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < d1) {
+            d2 = d1;
+            d1 = dist;
+            bestCi = ci;
+            bestDx = dx;
+            bestDy = dy;
+          } else if (dist < d2) {
+            d2 = dist;
+          }
+        }
+      }
+
+      // Angular beveled stone height from Voronoi edge distance (flat tilted facets, not round domes)
+      const edge = d2 - d1;
+      const bevel = Math.min(1, Math.max(0, (edge - 0.045) / 0.16));
+      const smoothBevel = bevel * bevel * (3 - 2 * bevel);
+      const micro = (gritField[row + x] - 0.5) * 0.14;
+      const facetTilt = bestDx * stoneTiltX[bestCi] + bestDy * stoneTiltY[bestCi];
+      const h = smoothBevel * Math.max(0.25, stoneHeight[bestCi] + facetTilt * 0.45 + micro * 0.5);
+      height[row + x] = Math.max(0, Math.min(1, h));
+
+      // Crisp crevice AO + subtle stone top highlight + mineral grain
+      const ao = 0.42 + smoothBevel * 0.58;
+      const topLight = 1 + facetTilt * 0.34 + micro * 0.55;
+      const stoneBlend = Math.min(1, Math.max(0, (edge - 0.035) / 0.085));
+      const grain = (rng() - 0.5) * 14;
+
+      const sr = stoneColorR[bestCi] * topLight * ao + grain;
+      const sg = stoneColorG[bestCi] * topLight * ao + grain;
+      const sb = stoneColorB[bestCi] * topLight * ao + grain;
+
+      const p = (row + x) * 4;
+      data[p] = Math.max(0, Math.min(255, Math.round(bedR + (sr - bedR) * stoneBlend)));
+      data[p + 1] = Math.max(0, Math.min(255, Math.round(bedG + (sg - bedG) * stoneBlend)));
+      data[p + 2] = Math.max(0, Math.min(255, Math.round(bedB + (sb - bedB) * stoneBlend)));
+      data[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Secondary pass: crisp tiny angular gravel chips & dark grit specks along stone gaps (seamlessly wrapped)
+  const chipCount = 1900;
+  for (let i = 0; i < chipCount; i++) {
+    const cx = rng() * size;
+    const cy = rng() * size;
+    const r = 1.6 + rng() * 3.6;
+    const sides = 4 + Math.floor(rng() * 3);
+    const rot = rng() * Math.PI * 2;
+    const pick = rng();
+    let col: string;
+    let hBump = 0.14;
+    if (pick < 0.24) {
+      col = `rgba(54,58,64,${(0.55 + rng() * 0.3).toFixed(2)})`;
+      hBump = -0.18;
+    } else if (pick < 0.6) {
+      const v = 122 + Math.floor(rng() * 34);
+      col = `rgba(${v},${v + 2},${v + 5},${(0.65 + rng() * 0.28).toFixed(2)})`;
+      hBump = 0.14;
+    } else if (pick < 0.88) {
+      const v = 166 + Math.floor(rng() * 32);
+      col = `rgba(${v},${v + 1},${v + 2},${(0.62 + rng() * 0.3).toFixed(2)})`;
+      hBump = 0.22;
+    } else {
+      col = `rgba(208,208,203,${(0.58 + rng() * 0.28).toFixed(2)})`;
+      hBump = 0.26;
+    }
+    ctx.fillStyle = col;
+    const xs = cx < 8 ? [0, size] : cx > size - 8 ? [0, -size] : [0];
+    const ys = cy < 8 ? [0, size] : cy > size - 8 ? [0, -size] : [0];
+    for (const ox of xs) {
+      for (const oy of ys) {
+        ctx.beginPath();
+        for (let k = 0; k < sides; k++) {
+          const a = rot + (k / sides) * Math.PI * 2;
+          const rr = r * (0.62 + (((k * 29 + i * 17) % 10) / 22));
+          const vx = cx + ox + Math.cos(a) * rr;
+          const vy = cy + oy + Math.sin(a) * rr;
+          if (k === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    const ir = Math.max(1, Math.round(r * 0.8));
+    for (let dy = -ir; dy <= ir; dy++) {
+      const py = ((Math.round(cy + dy) % size) + size) % size;
+      for (let dx = -ir; dx <= ir; dx++) {
+        if (dx * dx + dy * dy > ir * ir) continue;
+        const px = ((Math.round(cx + dx) % size) + size) % size;
+        const idx = py * size + px;
+        height[idx] = Math.max(0, Math.min(1, height[idx] + hBump * 0.55));
+      }
+    }
+  }
+
+  const pair: PairedGroundData = { albedoCanvas: canvas, height, size };
+  gravelPairCache.set(scene, pair);
+  return pair;
+}
+
 export function createPbrGravelTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrGravelAlbedo', scene, maxAniso, 160, 165, 0x20202, [122, 118, 110], [84, 80, 74], [156, 150, 140], 256, 0.22);
+  const pair = getOrBuildGravelPair(scene);
+  const tex = new DynamicTexture('pbrGravelAlbedo', { width: pair.size, height: pair.size }, scene, true);
+  const ctx = tex.getContext() as unknown as Ctx;
+  ctx.drawImage(pair.albedoCanvas, 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  // ~5.25 m × 5.23 m per tile on the 1260×1360 m world (crisp ~10-20 cm crushed granite stones)
+  tex.uScale = 240;
+  tex.vScale = 260;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  tex.update(true);
+  return tex;
 }
 
 export function createPbrGrassTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrGrassAlbedo', scene, maxAniso, 76, 82, 0x30303, [72, 102, 48], [44, 68, 28], [102, 132, 68], 256, 0.14);
+  const pair = getOrBuildGrassPair(scene);
+  const tex = new DynamicTexture('pbrGrassAlbedo', { width: pair.size, height: pair.size }, scene, true);
+  const ctx = tex.getContext() as unknown as Ctx;
+  ctx.drawImage(pair.albedoCanvas, 0, 0);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  // ~11.2 m × 11.2 m per tile on the 1260×1360 m world (crisp grass blades up close, smooth from above)
+  tex.uScale = 112;
+  tex.vScale = 121;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  tex.update(true);
+  return tex;
 }
 
 export function createPbrConcreteTexture(scene: Scene, maxAniso: number): Texture {
@@ -225,7 +631,18 @@ export function createPbrConcreteNormalTexture(scene: Scene, maxAniso: number): 
 }
 
 export function createPbrGravelNormalTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralNormal('pbrGravelNormal', scene, maxAniso, 160, 165, 0.72, 0xa0a0a, 3.8);
+  const pair = getOrBuildGravelPair(scene);
+  return buildSeamlessNormalFromHeight(
+    'pbrGravelNormal',
+    scene,
+    maxAniso,
+    240,
+    260,
+    0.88,
+    pair.height,
+    pair.size,
+    3.6,
+  );
 }
 
 export function createPbrBrushedMetalTexture(scene: Scene, maxAniso: number): Texture {
@@ -258,7 +675,18 @@ export function createPbrWoodPlanksTexture(scene: Scene, maxAniso: number): Text
 }
 
 export function createPbrGrassNormalTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralNormal('pbrGrassNormal', scene, maxAniso, 76, 82, 0.45, 0xd0d0d, 2.8);
+  const pair = getOrBuildGrassPair(scene);
+  return buildSeamlessNormalFromHeight(
+    'pbrGrassNormal',
+    scene,
+    maxAniso,
+    112,
+    121,
+    0.62,
+    pair.height,
+    pair.size,
+    3.0,
+  );
 }
 
 export function createPbrDesertSandNormalTexture(scene: Scene, maxAniso: number): Texture {
@@ -1271,7 +1699,7 @@ export function createRoadEdgeBlendTexture(
       ? { base: [198, 160, 106], alt: [164, 128, 78], speck: [216, 184, 134], peakA: 0.72 }
       : theme === 'alpine'
         ? { base: [204, 218, 232], alt: [166, 184, 204], speck: [232, 240, 248], peakA: 0.68 }
-        : { base: [108, 101, 90], alt: [78, 74, 68], speck: [142, 132, 118], peakA: 0.62 };
+        : { base: [138, 141, 144], alt: [102, 106, 112], speck: [176, 178, 180], peakA: 0.56 };
 
   const img = ctx.createImageData(W, H);
   const d = img.data;
@@ -1355,32 +1783,59 @@ export function createShoulderSeamTexture(scene: Scene, maxAniso: number): Dynam
       const t = Math.max(0, Math.min(1, 1 - dist / 0.42));
       const soft = t * t * (3 - 2 * t);
       const a = soft * 0.72;
-      // Warm gravel toward u=0, mossy grass toward u=1
+      // Neutral crushed-granite gravel toward u=0, fresh lawn grass toward u=1
       const gMix = Math.max(0, Math.min(1, u * 1.15 - 0.07));
       const idx = (y * W + x) * 4;
-      d[idx] = (118 * (1 - gMix) + 74 * gMix) | 0;
-      d[idx + 1] = (110 * (1 - gMix) + 104 * gMix) | 0;
-      d[idx + 2] = (96 * (1 - gMix) + 60 * gMix) | 0;
+      d[idx] = (146 * (1 - gMix) + 74 * gMix) | 0;
+      d[idx + 1] = (150 * (1 - gMix) + 132 * gMix) | 0;
+      d[idx + 2] = (155 * (1 - gMix) + 48 * gMix) | 0;
       d[idx + 3] = (a * 255) | 0;
     }
   }
   ctx.putImageData(img, 0, 0);
 
-  // Mottled pebbles and grass tufts along the seam
-  for (let i = 0; i < 240; i++) {
-    const u = 0.16 + rng() * 0.68;
+  // Scattered angular crushed-stone chips and crisp grass blade tufts along the seam
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 320; i++) {
+    const u = 0.14 + rng() * 0.72;
     const sx = u * W;
     const sy = rng() * H;
-    const rad = 2.5 + rng() * 7.5;
-    const isGrass = u > 0.48 ? rng() > 0.25 : rng() > 0.7;
-    const col = isGrass ? '78, 114, 58' : '132, 122, 106';
-    const sa = 0.18 + rng() * 0.26;
-    ctx.fillStyle = `rgba(${col}, ${sa.toFixed(3)})`;
-    for (const oy of [sy, sy - H, sy + H]) {
-      if (oy < -16 || oy > H + 16) continue;
-      ctx.beginPath();
-      ctx.arc(sx, oy, rad, 0, TAU);
-      ctx.fill();
+    const isGrass = u > 0.46 ? rng() > 0.22 : rng() > 0.76;
+    if (isGrass) {
+      const sa = 0.28 + rng() * 0.36;
+      const gCol = rng() > 0.4 ? `rgba(74, 134, 48, ${sa.toFixed(3)})` : `rgba(108, 162, 62, ${sa.toFixed(3)})`;
+      ctx.strokeStyle = gCol;
+      ctx.lineWidth = 1.6 + rng() * 1.6;
+      const len = 5 + rng() * 9;
+      const ang = (rng() - 0.5) * 1.4 + Math.PI;
+      for (const oy of [sy, sy - H, sy + H]) {
+        if (oy < -16 || oy > H + 16) continue;
+        ctx.beginPath();
+        ctx.moveTo(sx, oy);
+        ctx.lineTo(sx + Math.cos(ang) * len, oy + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    } else {
+      const rad = 2.2 + rng() * 5.2;
+      const sides = 4 + Math.floor(rng() * 3);
+      const rot = rng() * TAU;
+      const v = 132 + Math.floor(rng() * 48);
+      const sa = 0.32 + rng() * 0.34;
+      ctx.fillStyle = `rgba(${v}, ${v + 2}, ${v + 5}, ${sa.toFixed(3)})`;
+      for (const oy of [sy, sy - H, sy + H]) {
+        if (oy < -16 || oy > H + 16) continue;
+        ctx.beginPath();
+        for (let k = 0; k < sides; k++) {
+          const ka = rot + (k / sides) * TAU;
+          const rr = rad * (0.65 + (((k * 31 + i * 13) % 10) / 24));
+          const px = sx + Math.cos(ka) * rr;
+          const py = oy + Math.sin(ka) * rr;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 
@@ -2903,3 +3358,562 @@ export function createDistanceBoardTexture(scene: Scene, label: string, maxAniso
   perScene.set(label, tex);
   return tex;
 }
+
+/**
+ * Tileable 512×512 procedural rock detail albedo (designed to multiply cleanly
+ * over per-triangle vertex colors so snow caps remain bright and rock faces
+ * gain real crags, fractures, and strata) plus a matching tangent-space normal map.
+ */
+export function createMountainRockTextures(
+  scene: Scene,
+  theme: 'coast' | 'alpine' | 'desert',
+  maxAniso: number,
+): { albedo: DynamicTexture; normal: DynamicTexture } {
+  const size = 512;
+  const albedo = new DynamicTexture(`mountainRockAlbedo_${theme}`, { width: size, height: size }, scene, true);
+  const normal = new DynamicTexture(`mountainRockNormal_${theme}`, { width: size, height: size }, scene, true);
+
+  const aCtx = albedo.getContext() as unknown as Ctx;
+  const nCtx = normal.getContext() as unknown as Ctx;
+  const aImg = aCtx.createImageData(size, size);
+  const nImg = nCtx.createImageData(size, size);
+  const aData = aImg.data;
+  const nData = nImg.data;
+
+  // Periodic hash-value noise (wraps seamlessly on [0, period) × [0, period)).
+  const hashPeriodic = (ix: number, iy: number, periodX: number, periodY: number, seed: number): number => {
+    const x = ((ix % periodX) + periodX) % periodX;
+    const y = ((iy % periodY) + periodY) % periodY;
+    let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 1442695041);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+
+  const smoothNoise = (u: number, v: number, periodX: number, periodY: number, seed: number): number => {
+    const fx = u * periodX;
+    const fy = v * periodY;
+    const ix = Math.floor(fx);
+    const iy = Math.floor(fy);
+    const tx = fx - ix;
+    const ty = fy - iy;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sy = ty * ty * (3 - 2 * ty);
+    const n00 = hashPeriodic(ix, iy, periodX, periodY, seed);
+    const n10 = hashPeriodic(ix + 1, iy, periodX, periodY, seed);
+    const n01 = hashPeriodic(ix, iy + 1, periodX, periodY, seed);
+    const n11 = hashPeriodic(ix + 1, iy + 1, periodX, periodY, seed);
+    const nx0 = n00 + (n10 - n00) * sx;
+    const nx1 = n01 + (n11 - n01) * sx;
+    return nx0 + (nx1 - nx0) * sy;
+  };
+
+  const isDesert = theme === 'desert';
+  const isAlpine = theme === 'alpine';
+  const heights = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = y * size + x;
+
+      // Multi-octave organic soil & terrain micro-noise
+      const warp = smoothNoise(u, v, 4, 4, 17) * 0.14 - 0.07;
+      const macro = smoothNoise(u + warp * 0.5, v + warp * 0.25, 6, 6, 31);
+      const mid = smoothNoise(u + warp, v, 14, 14, 59);
+      const fine = smoothNoise(u, v, 32, 32, 97);
+      const grain = smoothNoise(u, v, 64, 64, 131);
+
+      let h = 0.5;
+      let rMul = 1.0;
+      let gMul = 1.0;
+      let bMul = 1.0;
+
+      if (isDesert) {
+        // Sedimentary horizontal sandstone strata + vertical erosion rills
+        const bandPos = v * Math.PI * 2;
+        const strata =
+          0.5 +
+          0.26 * Math.sin(bandPos * 5.0 + warp * 8.0) +
+          0.14 * Math.sin(bandPos * 13.0 + macro * 2.2) +
+          0.10 * Math.cos(bandPos * 23.0 + mid * 1.4);
+        const shelf = Math.pow(Math.max(0, Math.min(1, strata)), 1.35);
+        const rill = 1.0 - Math.abs(smoothNoise(u, v, 24, 5, 211) * 2 - 1);
+        const erosion = Math.pow(rill, 2.2) * 0.28;
+
+        h = shelf * 0.56 + mid * 0.20 + fine * 0.12 + grain * 0.06 - erosion;
+        const lum = 0.72 + shelf * 0.28 + (mid - 0.5) * 0.18 + (grain - 0.5) * 0.09 - erosion * 0.55;
+        rMul = lum * (1.03 + shelf * 0.03);
+        gMul = lum * (0.98 + shelf * 0.02);
+        bMul = lum * (0.92 - shelf * 0.02);
+      } else if (isAlpine) {
+        // Alpine wind-scoured snow ridges & dark peat-earth erosion channels (no giant rock cracks)
+        const rill1 = Math.sin((u + warp * 0.55) * Math.PI * 2 * 7.0) * 0.5 + 0.5;
+        const rill2 = smoothNoise(u + warp * 0.4, v, 16, 6, 149);
+        const soilPatch = smoothNoise(u, v, 9, 9, 193);
+
+        h = macro * 0.36 + rill1 * 0.18 + rill2 * 0.20 + fine * 0.16 + grain * 0.10;
+        const lum = 0.80 + macro * 0.14 + (rill2 - 0.5) * 0.12 + (soilPatch - 0.5) * 0.08 + (grain - 0.5) * 0.08;
+        rMul = lum * 0.99;
+        gMul = lum * 0.99;
+        bMul = lum * 1.01;
+      } else {
+        // Coast: balanced woodland canopy stipple, soft clay strata & fine drainage rills
+        // (kept chromatically neutral-bright so lush greens and warm brown soil vertex colors both stay true)
+        const soilWarp = smoothNoise(u, v, 5, 5, 41) * 0.10 - 0.05;
+        const gullyA = 1.0 - Math.abs(smoothNoise(u + soilWarp, v, 14, 4, 73) * 2 - 1);
+        const gullyB = 1.0 - Math.abs(smoothNoise(u - soilWarp * 0.7, v, 24, 6, 149) * 2 - 1);
+        const rillCut = Math.pow(1.0 - gullyA, 2.2) * 0.14 + Math.pow(1.0 - gullyB, 2.2) * 0.08;
+        const foliageClump = smoothNoise(u, v, 22, 22, 181);
+        const canopyFine = smoothNoise(u, v, 48, 48, 227);
+        const clayBand = 0.5 + 0.28 * Math.sin(v * Math.PI * 2 * 3.5 + macro * 2.1) + 0.16 * smoothNoise(u, v, 8, 12, 193);
+
+        h =
+          macro * 0.26 +
+          foliageClump * 0.26 +
+          canopyFine * 0.18 +
+          clayBand * 0.14 +
+          mid * 0.10 +
+          grain * 0.06 -
+          rillCut;
+
+        const lum =
+          0.83 +
+          macro * 0.12 +
+          (foliageClump - 0.5) * 0.14 +
+          (canopyFine - 0.5) * 0.12 +
+          (grain - 0.5) * 0.08 -
+          rillCut * 0.28;
+
+        // Crisp, clean surface albedo multiplier without muddy brown cast
+        rMul = lum * 0.99;
+        gMul = lum * 1.01;
+        bMul = lum * 0.97;
+      }
+
+      heights[idx] = h;
+      const o = idx * 4;
+      aData[o] = Math.max(0, Math.min(255, Math.round(rMul * 255)));
+      aData[o + 1] = Math.max(0, Math.min(255, Math.round(gMul * 255)));
+      aData[o + 2] = Math.max(0, Math.min(255, Math.round(bMul * 255)));
+      aData[o + 3] = 255;
+    }
+  }
+
+  // Sobel tangent-space normal map from wrapped heightfield
+  const strength = isDesert ? 4.4 : isAlpine ? 2.6 : 2.0;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const tl = heights[ym * size + xm];
+      const t = heights[ym * size + x];
+      const tr = heights[ym * size + xp];
+      const l = heights[y * size + xm];
+      const r = heights[y * size + xp];
+      const bl = heights[yp * size + xm];
+      const b = heights[yp * size + x];
+      const br = heights[yp * size + xp];
+
+      const dX = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dY = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      let nx = -dX;
+      let ny = -dY;
+      let nz = 1.0;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const o = (y * size + x) * 4;
+      nData[o] = Math.round((nx * 0.5 + 0.5) * 255);
+      nData[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      nData[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      nData[o + 3] = 255;
+    }
+  }
+
+  aCtx.putImageData(aImg, 0, 0);
+  nCtx.putImageData(nImg, 0, 0);
+
+  albedo.wrapU = Texture.WRAP_ADDRESSMODE;
+  albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+  albedo.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  albedo.update(true);
+
+  normal.wrapU = Texture.WRAP_ADDRESSMODE;
+  normal.wrapV = Texture.WRAP_ADDRESSMODE;
+  normal.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  normal.update(true);
+
+  return { albedo, normal };
+}
+
+export interface MountainSplatTextures {
+  grassAlbedo: DynamicTexture;
+  grassNormal: DynamicTexture;
+  soilAlbedo: DynamicTexture;
+  soilNormal: DynamicTexture;
+  cliffAlbedo: DynamicTexture;
+  cliffNormal: DynamicTexture;
+  crestAlbedo: DynamicTexture;
+  crestNormal: DynamicTexture;
+}
+
+/**
+ * Generates 4 high-resolution (512x512) seamless procedural PBR texture pairs
+ * (Albedo + Sobel Tangent Normal) for world-space triplanar mountain splatting:
+ * 1) Grass & coastal shrubs (gentle base)
+ * 2) Packed dirt & crushed gravel (mid slopes)
+ * 3) Stratified cliff rock (steep walls)
+ * 4) Crest moss & pale weathered limestone (or Alpine snowpack)
+ */
+export function createMountainSplatTextures(
+  scene: Scene,
+  theme: 'coast' | 'alpine' | 'desert',
+  maxAniso: number,
+): MountainSplatTextures {
+  const size = 512;
+  const isAlpine = theme === 'alpine';
+  const aniso = Math.max(1, Math.min(8, maxAniso));
+
+  const hashPeriodic = (ix: number, iy: number, periodX: number, periodY: number, seed: number): number => {
+    const x = ((ix % periodX) + periodX) % periodX;
+    const y = ((iy % periodY) + periodY) % periodY;
+    let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 1442695041);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  };
+
+  const smoothNoise = (u: number, v: number, periodX: number, periodY: number, seed: number): number => {
+    const fx = u * periodX;
+    const fy = v * periodY;
+    const ix = Math.floor(fx);
+    const iy = Math.floor(fy);
+    const tx = fx - ix;
+    const ty = fy - iy;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sy = ty * ty * (3 - 2 * ty);
+    const n00 = hashPeriodic(ix, iy, periodX, periodY, seed);
+    const n10 = hashPeriodic(ix + 1, iy, periodX, periodY, seed);
+    const n01 = hashPeriodic(ix, iy + 1, periodX, periodY, seed);
+    const n11 = hashPeriodic(ix + 1, iy + 1, periodX, periodY, seed);
+    const nx0 = n00 + (n10 - n00) * sx;
+    const nx1 = n01 + (n11 - n01) * sx;
+    return nx0 + (nx1 - nx0) * sy;
+  };
+
+  // Seamless periodic cellular Voronoi stone/clump helper (returns closest edge distance + cell ID)
+  const voronoiCell = (u: number, v: number, cells: number, seed: number): { d1: number; edge: number; id: number } => {
+    const fx = u * cells;
+    const fy = v * cells;
+    const ix = Math.floor(fx);
+    const iy = Math.floor(fy);
+    let d1 = 99;
+    let d2 = 99;
+    let bestId = 0;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const cx = ix + ox;
+        const cy = iy + oy;
+        const jx = hashPeriodic(cx, cy, cells, cells, seed);
+        const jy = hashPeriodic(cx, cy, cells, cells, seed + 97);
+        const dx = cx + jx - fx;
+        const dy = cy + jy - fy;
+        const d = dx * dx + dy * dy;
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+          bestId = hashPeriodic(cx, cy, cells, cells, seed + 211);
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    }
+    const sd1 = Math.sqrt(d1);
+    const sd2 = Math.sqrt(d2);
+    return { d1: sd1, edge: sd2 - sd1, id: bestId };
+  };
+
+  const clamp255 = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+  const mix = (a: number, b: number, t: number): number => a + (b - a) * (t < 0 ? 0 : t > 1 ? 1 : t);
+  const smoothstep = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  const buildLayer = (
+    layerKey: string,
+    normalStrength: number,
+    evalPixel: (
+      u: number,
+      v: number,
+      outRgb: [number, number, number],
+    ) => number,
+  ): { albedo: DynamicTexture; normal: DynamicTexture } => {
+    const albedo = new DynamicTexture(`mtnSplat_${theme}_${layerKey}_alb`, { width: size, height: size }, scene, true);
+    const normal = new DynamicTexture(`mtnSplat_${theme}_${layerKey}_nrm`, { width: size, height: size }, scene, true);
+    const aCtx = albedo.getContext() as unknown as Ctx;
+    const nCtx = normal.getContext() as unknown as Ctx;
+    const aImg = aCtx.createImageData(size, size);
+    const nImg = nCtx.createImageData(size, size);
+    const aData = aImg.data;
+    const nData = nImg.data;
+    const heights = new Float32Array(size * size);
+    const rgb: [number, number, number] = [0, 0, 0];
+
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const idx = row + x;
+        heights[idx] = evalPixel(u, v, rgb);
+        const o = idx * 4;
+        aData[o] = clamp255(rgb[0]);
+        aData[o + 1] = clamp255(rgb[1]);
+        aData[o + 2] = clamp255(rgb[2]);
+        aData[o + 3] = 255;
+      }
+    }
+
+    for (let y = 0; y < size; y++) {
+      const ym = (y - 1 + size) % size;
+      const yp = (y + 1) % size;
+      for (let x = 0; x < size; x++) {
+        const xm = (x - 1 + size) % size;
+        const xp = (x + 1) % size;
+        const tl = heights[ym * size + xm];
+        const t = heights[ym * size + x];
+        const tr = heights[ym * size + xp];
+        const l = heights[y * size + xm];
+        const r = heights[y * size + xp];
+        const bl = heights[yp * size + xm];
+        const b = heights[yp * size + x];
+        const br = heights[yp * size + xp];
+
+        const dX = (tr + 2 * r + br - (tl + 2 * l + bl)) * normalStrength;
+        const dY = (bl + 2 * b + br - (tl + 2 * t + tr)) * normalStrength;
+        let nx = -dX;
+        let ny = -dY;
+        let nz = 1.0;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+
+        const o = (y * size + x) * 4;
+        nData[o] = Math.round((nx * 0.5 + 0.5) * 255);
+        nData[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nData[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nData[o + 3] = 255;
+      }
+    }
+
+    aCtx.putImageData(aImg, 0, 0);
+    nCtx.putImageData(nImg, 0, 0);
+    albedo.wrapU = Texture.WRAP_ADDRESSMODE;
+    albedo.wrapV = Texture.WRAP_ADDRESSMODE;
+    albedo.anisotropicFilteringLevel = aniso;
+    albedo.update(true);
+
+    normal.wrapU = Texture.WRAP_ADDRESSMODE;
+    normal.wrapV = Texture.WRAP_ADDRESSMODE;
+    normal.anisotropicFilteringLevel = aniso;
+    normal.update(true);
+    return { albedo, normal };
+  };
+
+  // 1. Grass & Highland Shrub Layer
+  const grass = buildLayer('grass', isAlpine ? 2.6 : 3.1, (u, v, out) => {
+    const macro = smoothNoise(u, v, 5, 5, 11);
+    const shrub = smoothNoise(u, v, 14, 14, 37);
+    const tuft = smoothNoise(u, v, 32, 32, 73);
+    const blades = smoothNoise(u, v, 72, 72, 139);
+    const dryPatch = smoothstep(0.62, 0.85, smoothNoise(u, v, 7, 7, 181));
+
+    if (isAlpine) {
+      const t = macro * 0.45 + shrub * 0.35 + blades * 0.2;
+      out[0] = mix(42, 82, t) + dryPatch * 14;
+      out[1] = mix(64, 108, t) + dryPatch * 10;
+      out[2] = mix(38, 66, t);
+      return shrub * 0.45 + tuft * 0.35 + blades * 0.2;
+    }
+
+    // Harmonized directly with trackside coastal grass (#2e5e22 .. #6ca23e) + darker shrub crowns
+    const clumpShade = smoothstep(0.32, 0.78, shrub * 0.65 + tuft * 0.35);
+    const deepR = 34;
+    const deepG = 72;
+    const deepB = 24;
+    const midR = 68;
+    const midG = 124;
+    const midB = 42;
+    const sunR = 104;
+    const sunG = 154;
+    const sunB = 58;
+
+    let r = mix(deepR, midR, clumpShade);
+    let g = mix(deepG, midG, clumpShade);
+    let b = mix(deepB, midB, clumpShade);
+
+    const sunHit = smoothstep(0.45, 0.9, macro * 0.55 + blades * 0.45);
+    r = mix(r, sunR, sunHit * 0.55);
+    g = mix(g, sunG, sunHit * 0.55);
+    b = mix(b, sunB, sunHit * 0.55);
+
+    // Subtle warm sage shrub accents
+    r = mix(r, 114, dryPatch * 0.28);
+    g = mix(g, 128, dryPatch * 0.22);
+    b = mix(b, 60, dryPatch * 0.25);
+
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    return macro * 0.22 + shrub * 0.42 + tuft * 0.24 + blades * 0.12;
+  });
+
+  // 2. Packed Dirt & Gravel Layer (mid-slopes & trails)
+  const soil = buildLayer('soil', 3.7, (u, v, out) => {
+    const warp = (smoothNoise(u, v, 5, 5, 23) - 0.5) * 0.12;
+    const loam = smoothNoise(u + warp, v, 8, 8, 53);
+    const rill = 1.0 - Math.abs(smoothNoise(u + warp * 0.8, v, 16, 5, 89) * 2 - 1);
+    const fineGrit = smoothNoise(u, v, 48, 48, 131);
+    const pebbleA = voronoiCell(u, v, 20, 167);
+    const pebbleB = voronoiCell(u, v, 38, 229);
+
+    const stoneMaskA = smoothstep(0.05, 0.18, pebbleA.edge) * (pebbleA.id > 0.38 ? 1 : 0);
+    const stoneMaskB = smoothstep(0.06, 0.19, pebbleB.edge) * (pebbleB.id > 0.46 ? 1 : 0);
+    const pebbleLift = Math.max(stoneMaskA * 0.85, stoneMaskB * 0.65);
+
+    let r = isAlpine ? mix(62, 92, loam) : mix(88, 132, loam);
+    let g = isAlpine ? mix(56, 82, loam) : mix(65, 98, loam);
+    let b = isAlpine ? mix(49, 72, loam) : mix(43, 66, loam);
+
+    // Rainwater erosion streaks
+    const rillDark = smoothstep(0.42, 0.92, rill) * 0.24;
+    r *= 1 - rillDark;
+    g *= 1 - rillDark;
+    b *= 1 - rillDark;
+
+    // Scattered multi-tone gravel stones
+    const stoneTone = pebbleA.id * 0.6 + pebbleB.id * 0.4;
+    const pR = isAlpine ? mix(88, 132, stoneTone) : mix(108, 164, stoneTone);
+    const pG = isAlpine ? mix(91, 136, stoneTone) : mix(100, 152, stoneTone);
+    const pB = isAlpine ? mix(96, 144, stoneTone) : mix(88, 132, stoneTone);
+
+    r = mix(r, pR, pebbleLift) + (fineGrit - 0.5) * 18;
+    g = mix(g, pG, pebbleLift) + (fineGrit - 0.5) * 16;
+    b = mix(b, pB, pebbleLift) + (fineGrit - 0.5) * 14;
+
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    return loam * 0.24 + (1 - rillDark) * 0.22 + pebbleLift * 0.38 + fineGrit * 0.16;
+  });
+
+  // 3. Stratified Cliff Rock Layer (steep slopes & cliff faces)
+  const cliff = buildLayer('cliff', 5.2, (u, v, out) => {
+    const fold = (smoothNoise(u, v, 4, 4, 41) - 0.5) * 0.16;
+    const foldFine = (smoothNoise(u, v, 10, 10, 79) - 0.5) * 0.05;
+    const vy = v + fold + foldFine;
+
+    // Sedimentary strata ledges (horizontal along world Y on cliff faces)
+    const band1 = Math.sin(vy * Math.PI * 2 * 6.0) * 0.5 + 0.5;
+    const band2 = Math.sin(vy * Math.PI * 2 * 15.0 + fold * 6.0) * 0.5 + 0.5;
+    const band3 = smoothNoise(u, vy, 6, 26, 113);
+    const strata = Math.pow(Math.max(0, Math.min(1, band1 * 0.5 + band2 * 0.3 + band3 * 0.2)), 1.28);
+
+    // Vertical weathering fractures & runoff crevices
+    const crackRaw = Math.abs(smoothNoise(u + fold * 0.5, v, 14, 4, 151) * 2 - 1);
+    const crack = smoothstep(0.0, 0.14, crackRaw);
+    const streak = smoothstep(0.55, 0.92, smoothNoise(u, v, 18, 3, 199));
+    const grain = smoothNoise(u, v, 56, 56, 239);
+    const ironOchre = smoothstep(0.52, 0.85, smoothNoise(u, vy, 5, 10, 271));
+
+    let r: number;
+    let g: number;
+    let b: number;
+    if (isAlpine) {
+      r = mix(62, 118, strata);
+      g = mix(66, 124, strata);
+      b = mix(74, 134, strata);
+    } else {
+      r = mix(72, 132, strata);
+      g = mix(65, 120, strata);
+      b = mix(57, 105, strata);
+      // Warm ochre mineral strata accents
+      r = mix(r, 146, ironOchre * 0.32);
+      g = mix(g, 116, ironOchre * 0.26);
+      b = mix(b, 84, ironOchre * 0.18);
+    }
+
+    // Darken crevices & rainwater streaks for crisp macro relief
+    const ao = (0.58 + 0.42 * crack) * (1 - streak * 0.22);
+    r = r * ao + (grain - 0.5) * 16;
+    g = g * ao + (grain - 0.5) * 15;
+    b = b * ao + (grain - 0.5) * 14;
+
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    return strata * 0.52 * crack + grain * 0.16 + band3 * 0.22 - streak * 0.12;
+  });
+
+  // 4. Crest Layer: Highland Moss & Pale Weathered Limestone (Coast) / Wind-Scoured Snowpack (Alpine)
+  const crest = buildLayer('crest', isAlpine ? 2.2 : 3.6, (u, v, out) => {
+    const macro = smoothNoise(u, v, 6, 6, 61);
+    const mid = smoothNoise(u, v, 16, 16, 107);
+    const fine = smoothNoise(u, v, 44, 44, 173);
+
+    if (isAlpine) {
+      const wind = smoothNoise(u * 1.4, v * 0.7, 12, 6, 211);
+      const drift = wind * 0.5 + macro * 0.3 + fine * 0.2;
+      out[0] = mix(196, 244, drift);
+      out[1] = mix(212, 248, drift);
+      out[2] = mix(228, 254, drift);
+      return drift * 0.75 + fine * 0.25;
+    }
+
+    // Pale weathered limestone/granite rock + mossy summit pockets + sunlit lichen
+    const mossPatch = smoothstep(0.42, 0.68, macro * 0.6 + mid * 0.4);
+    const lichenSpot = smoothstep(0.68, 0.90, smoothNoise(u, v, 24, 24, 257));
+    const pit = smoothNoise(u, v, 36, 36, 283);
+
+    let r = mix(118, 166, mid * 0.65 + pit * 0.35);
+    let g = mix(114, 160, mid * 0.65 + pit * 0.35);
+    let b = mix(102, 144, mid * 0.65 + pit * 0.35);
+
+    // Rich highland moss cushions
+    const mR = mix(64, 96, fine);
+    const mG = mix(94, 128, fine);
+    const mB = mix(42, 62, fine);
+    r = mix(r, mR, mossPatch * 0.82);
+    g = mix(g, mG, mossPatch * 0.82);
+    b = mix(b, mB, mossPatch * 0.82);
+
+    // Golden-olive rock lichen flecks
+    r = mix(r, 152, lichenSpot * 0.38);
+    g = mix(g, 142, lichenSpot * 0.38);
+    b = mix(b, 92, lichenSpot * 0.38);
+
+    out[0] = r + (fine - 0.5) * 14;
+    out[1] = g + (fine - 0.5) * 14;
+    out[2] = b + (fine - 0.5) * 12;
+    return (1 - mossPatch) * (mid * 0.38 + pit * 0.24) + mossPatch * (0.48 + fine * 0.32);
+  });
+
+  return {
+    grassAlbedo: grass.albedo,
+    grassNormal: grass.normal,
+    soilAlbedo: soil.albedo,
+    soilNormal: soil.normal,
+    cliffAlbedo: cliff.albedo,
+    cliffNormal: cliff.normal,
+    crestAlbedo: crest.albedo,
+    crestNormal: crest.normal,
+  };
+}
+
+

@@ -140,6 +140,7 @@ export interface HudTopBarProps {
   physicsEngine: CarPhysicsEngineId;
   physicsHudVisible: boolean;
   onCyclePhysicsEngine: () => void;
+  onOpenPhysicsTuning: () => void;
   selectedCarId: CarModelId;
   switchingCar: boolean;
   carHudVisible: boolean;
@@ -169,6 +170,7 @@ export const HudTopBar = React.memo(function HudTopBar({
   physicsEngine,
   physicsHudVisible,
   onCyclePhysicsEngine,
+  onOpenPhysicsTuning,
   selectedCarId,
   switchingCar,
   carHudVisible,
@@ -372,8 +374,15 @@ export const HudTopBar = React.memo(function HudTopBar({
               setGraphicsOpen(false);
               onCyclePhysicsEngine();
             }}
-            aria-label={`Motor de física: ${physicsMeta.label} — clique para alternar em tempo real`}
-            title={`Física: ${physicsMeta.label} — ${physicsMeta.description} (clique para alternar)`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setTimeOpen(false);
+              setGraphicsOpen(false);
+              onOpenPhysicsTuning();
+            }}
+            aria-label={`Motor de física: ${physicsMeta.label} — clique para alternar, botão direito para configurar`}
+            title={`Física: ${physicsMeta.label} — Clique: alternar · Botão direito: configurar este motor`}
             style={{
               borderColor: physicsEngine === 'arcade' ? undefined : physicsMeta.accentHex,
             }}

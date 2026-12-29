@@ -18,7 +18,13 @@ import {
   Vector3,
   VertexData,
 } from '@babylonjs/core';
-import { applyThinInstances } from './worldMeshUtils';
+import {
+  applyThinInstances,
+  computeTrackCentroid,
+  type MountainFootprint,
+  placeHorizonMountainInstance,
+} from './worldMeshUtils';
+import { createMountainRockTextures } from './worldTextures';
 import { SUN_DIR } from './dayNightSky';
 import { FINISH_T, getCurvePointAt, getCurveTangentAt } from './mapLayout';
 import type { MapWaterDef } from './mapDefs';
@@ -201,6 +207,7 @@ function createMesaVariantMesh(
   cols: number,
   rows: number,
   materialCache: Map<number, PBRMaterial>,
+  rockTex?: { albedo: Texture; normal: Texture },
 ): Mesh {
   const cellX = spanX / cols;
   const cellZ = spanZ / rows;
@@ -266,6 +273,7 @@ function createMesaVariantMesh(
 
   const pos: number[] = [];
   const norm: number[] = [];
+  const uvs: number[] = [];
   const colsOut: number[] = [];
   const indices: number[] = [];
   let vertCursor = 0;
@@ -316,6 +324,20 @@ function createMesaVariantMesh(
     const facetScale = 1 + facetJitter * 0.08;
     pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
     norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+
+    // Dominant-plane UVs keep horizontal sandstone strata aligned with altitude on cliffs.
+    const anx = Math.abs(nx);
+    const any = Math.abs(ny);
+    const anz = Math.abs(nz);
+    const invTile = 1 / 64;
+    if (any >= anx && any >= anz) {
+      uvs.push(ax * invTile, az * invTile, bx * invTile, bz * invTile, cx * invTile, cz * invTile);
+    } else if (anx >= anz) {
+      uvs.push(az * invTile, ay * invTile, bz * invTile, by * invTile, cz * invTile, cy * invTile);
+    } else {
+      uvs.push(ax * invTile, ay * invTile, bx * invTile, by * invTile, cx * invTile, cy * invTile);
+    }
+
     colsOut.push(
       Math.max(0, Math.min(1, cTmp.r * facetScale)), Math.max(0, Math.min(1, cTmp.g * facetScale)), Math.max(0, Math.min(1, cTmp.b * facetScale)), 1,
       Math.max(0, Math.min(1, cTmp.r * facetScale)), Math.max(0, Math.min(1, cTmp.g * facetScale)), Math.max(0, Math.min(1, cTmp.b * facetScale)), 1,
@@ -346,6 +368,7 @@ function createMesaVariantMesh(
   const vd = new VertexData();
   vd.positions = pos;
   vd.normals = norm;
+  vd.uvs = uvs;
   vd.colors = colsOut;
   vd.indices = indices;
   vd.applyToMesh(mesh, false);
@@ -358,7 +381,14 @@ function createMesaVariantMesh(
   if (!mat) {
     mat = new PBRMaterial(`desertMesaMat_${variantIdx}`, scene);
     mat.albedoColor = Color3.White();
-    mat.roughness = 0.95;
+    if (rockTex) {
+      mat.albedoTexture = rockTex.albedo;
+      mat.bumpTexture = rockTex.normal;
+      mat.bumpTexture.level = 0.85;
+      mat.invertNormalMapX = false;
+      mat.invertNormalMapY = false;
+    }
+    mat.roughness = 0.90;
     mat.metallic = 0.0;
     mat.environmentIntensity = 0.26;
     mat.maxSimultaneousLights = 4;
@@ -383,11 +413,16 @@ export interface DesertMesaContext {
   worldRoot: TransformNode;
   isMobile: boolean;
   distToRoadExact: (x: number, z: number) => number;
+  roadSamples?: ReadonlyArray<{ x: number; z: number }>;
+  maxAniso?: number;
+  onFootprint?: (fp: MountainFootprint) => void;
 }
 
-/** Horizon ring of sandstone mesas (same 3-tier / ~98-mesh layout as the alpine ranges). */
+/** Horizon ring of sandstone mesas (contour-following 3-tier layout). */
 export function buildDesertHorizonMesas(ctx: DesertMesaContext): void {
-  const { scene, worldRoot, isMobile, distToRoadExact } = ctx;
+  const { scene, worldRoot, isMobile, distToRoadExact, roadSamples = [], maxAniso = 4, onFootprint } = ctx;
+  const rockTex = createMountainRockTextures(scene, 'desert', maxAniso);
+  const centroid = computeTrackCentroid(roadSamples, 165, 45);
   const materialCache = new Map<number, PBRMaterial>();
   const buckets: Array<Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>> =
     MESA_VARIANTS.map(() => []);
@@ -412,20 +447,21 @@ export function buildDesertHorizonMesas(ctx: DesertMesaContext): void {
         : tier === 1
           ? 0.9 + ((i * 7) % 5) * 0.055
           : 1.06 + ((i * 5) % 4) * 0.06;
-    let radX = (tier === 0 ? 775 : tier === 1 ? 945 : 1190) + (i % 3) * 28;
-    let radZ = (tier === 0 ? 795 : tier === 1 ? 965 : 1215) + (i % 3) * 28;
-    let mx = 165 + Math.cos(ang) * radX;
-    let mz = 45 + Math.sin(ang) * radZ;
 
-    const minClearance = 205 * wScale + 40;
-    let guard = 0;
-    while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
-      radX += 38;
-      radZ += 38;
-      mx = 165 + Math.cos(ang) * radX;
-      mz = 45 + Math.sin(ang) * radZ;
-      guard++;
-    }
+    const placement = placeHorizonMountainInstance({
+      centroidX: centroid.x,
+      centroidZ: centroid.z,
+      ang,
+      tier,
+      index: i,
+      wScale,
+      spanX: 468,
+      spanZ: 256,
+      roadSamples,
+      distToRoadExact,
+      pushStep: 24,
+    });
+    onFootprint?.(placement.footprint);
 
     const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
     const color: [number, number, number] =
@@ -434,10 +470,9 @@ export function buildDesertHorizonMesas(ctx: DesertMesaContext): void {
         : tier === 1
           ? [0.95 + sunFacing * 0.05, 0.92 + sunFacing * 0.05, 0.90]
           : [1.0 + sunFacing * 0.04, 0.98 + sunFacing * 0.04, 0.95];
-    const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
     buckets[variantIdx].push({
-      pos: new Vector3(mx, -2.0, mz),
-      yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.1,
+      pos: new Vector3(placement.x, -2.0, placement.z),
+      yaw: placement.yaw,
       scale: new Vector3(wScale, hScale, wScale * 0.94),
       color,
     });
@@ -454,6 +489,7 @@ export function buildDesertHorizonMesas(ctx: DesertMesaContext): void {
       20,
       11,
       materialCache,
+      rockTex,
     );
     applyThinInstances(mMesh, buckets[v]);
   }

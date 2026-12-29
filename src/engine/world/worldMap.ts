@@ -1,9 +1,13 @@
 import {
+  type AbstractEngine,
   AbstractMesh,
+  type BaseTexture,
   Color3,
   Curve3,
   DynamicTexture,
+  Effect,
   Material,
+  MaterialPluginBase,
   Matrix,
   Mesh,
   MeshBuilder,
@@ -11,11 +15,14 @@ import {
   PointLight,
   Quaternion,
   Scene,
+  ShaderLanguage,
   ShaderMaterial,
   ShadowGenerator,
   StandardMaterial,
+  type SubMesh,
   Texture,
   TransformNode,
+  type UniformBuffer,
   Vector3,
   Vector4,
   VertexBuffer,
@@ -53,6 +60,7 @@ import {
   createAlpineTerrainTexture,
   createDummyAlpineWaterTextures,
   createFrozenLakeTextures,
+  type MountainSurfaceSample,
 } from './alpineTheme';
 import {
   clearCurbSurfaces,
@@ -74,13 +82,16 @@ import {
 import {
   applyThinInstances,
   ASSET_MODELS_DIR,
+  computeTrackCentroid,
   consolidateGlbMeshesByMaterial,
   createStaticBoxBody,
   createStaticCylinderBody,
   freezeStaticSubtree,
   hslToRgb,
+  isInsideMountainFootprint,
   loadThinInstancedGlb,
   mergeStaticGroup,
+  type MountainFootprint,
 } from './worldMeshUtils';
 import {
   createAsphaltNormalTexture,
@@ -89,6 +100,7 @@ import {
   createCircuitSponsorStripTexture,
   createDistanceBoardTexture,
   createLowPolyAsphaltTexture,
+  createMountainSplatTextures,
   createPalmFrondTexture,
   createPbrAlpineSnowNormalTexture,
   createPbrAlpineSnowTexture,
@@ -311,7 +323,15 @@ export function buildDrivingWorld(
     return Math.sqrt(minSq);
   };
 
-  // Shared exclusion check for road surface, curbs/shoulders, start-side pit plaza, diner apron, bridge, and trackside structures
+  // Oriented footprints of every horizon mountain/mesa (populated in section 2b before any props/vegetation scatter)
+  const mountainFootprints: MountainFootprint[] = [];
+  let continuousMountainCheck: ((px: number, pz: number, margin: number) => boolean) | null = null;
+  let mountainSurfaceSample: ((px: number, pz: number) => MountainSurfaceSample) | null = null;
+  const isUnderMountain = (px: number, pz: number, margin = 4): boolean =>
+    (continuousMountainCheck !== null && continuousMountainCheck(px, pz, margin)) ||
+    (mountainFootprints.length > 0 && isInsideMountainFootprint(px, pz, mountainFootprints, margin));
+
+  // Shared exclusion check for road surface, curbs/shoulders, start-side pit plaza, diner apron, bridge, trackside structures, and horizon mountains
   const isRestrictedPropZone = (
     px: number,
     pz: number,
@@ -319,6 +339,7 @@ export function buildDrivingWorld(
     structMargin = 1.5,
   ): boolean => {
     if (distToRoadFast(px, pz) < roadClearance) return true;
+    if (isUnderMountain(px, pz, Math.max(4, structMargin))) return true;
     if (isOverBridgeDeck(px, pz)) return true;
     // Coastal arch bridge corridor & abutment slopes (coast only)
     if (
@@ -560,18 +581,19 @@ export function buildDrivingWorld(
   terrainMat.bumpTexture = terrainNormalTexture;
   terrainMat.invertNormalMapX = false;
   terrainMat.invertNormalMapY = false;
-  terrainMat.roughness = 0.95;
+  terrainMat.roughness = 0.91;
   terrainMat.metallic = 0.0;
-  terrainMat.environmentIntensity = 0.4;
+  terrainMat.specularIntensity = 0.14;
+  terrainMat.environmentIntensity = 0.36;
   terrainMat.maxSimultaneousLights = 4;
   terrainMesh.material = terrainMat;
   terrainMesh.receiveShadows = true;
 
-  // Continuous low-poly outer ground skirt extending beneath all distant mountain tiers (128 tris, shared terrainMat)
+  // Continuous low-poly outer ground skirt stitched flush to terrainMesh border (128 tris, shared terrainMat)
   const horizonRingSegs = 64;
-  const horizonInnerHalfX = 620;
-  const horizonInnerHalfZ = 670;
-  const horizonOuterRadius = 1600;
+  const horizonInnerHalfX = 626;
+  const horizonInnerHalfZ = 676;
+  const horizonOuterRadius = 1650;
   const hPos: number[] = [];
   const hNorm: number[] = [];
   const hUvs: number[] = [];
@@ -586,7 +608,9 @@ export function buildDrivingWorld(
     const iz = 45 + sa * scaleInner;
     const ox = 165 + ca * horizonOuterRadius;
     const oz = 45 + sa * horizonOuterRadius;
-    hPos.push(ix, 4.0, iz, ox, 2.0, oz);
+    const iy = terrainProfileAt(ix, iz) - 0.15;
+    const oy = isDesert || isAlpine ? 1.5 : 1.0;
+    hPos.push(ix, iy, iz, ox, oy, oz);
     hNorm.push(0, 1, 0, 0, 1, 0);
     hUvs.push(u, 0, u, 1);
   }
@@ -623,417 +647,1520 @@ export function buildDrivingWorld(
     return Math.sqrt(minSq);
   };
 
-  // Coast-only alpine ranges. Desert builds layered sandstone mesas instead (desertScenery.ts).
+  const trackCentroid = computeTrackCentroid(roadSamples, 165, 45);
+  let hazeNearRadius = 760;
+  let hazeFarRadius = 960;
+
+  const mountainAtmosState = {
+    camPos: new Vector3(0, 2, -5),
+    horizonR: 0.42,
+    horizonG: 0.56,
+    horizonB: 0.72,
+    midR: 0.22,
+    midG: 0.42,
+    midB: 0.72,
+    mistBaseR: 0.35,
+    mistBaseG: 0.45,
+    mistBaseB: 0.58,
+    mistSunR: 0.55,
+    mistSunG: 0.65,
+    mistSunB: 0.78,
+    mistAlphaScale: 0.75,
+    sunX: SUN_DIR.x,
+    sunY: SUN_DIR.y,
+    sunZ: SUN_DIR.z,
+    nearDist: 420,
+    farDist: 1480,
+    maxStrength: isAlpine ? 0.64 : 0.70,
+    nightFactor: 0.0,
+    mistFloorY: isAlpine ? 2.5 : 1.5,
+    mistCeilingH: isAlpine ? 34.0 : 28.0,
+    mistDensity: isAlpine ? 0.44 : 0.50,
+  };
+
+  class MountainAtmospherePlugin extends MaterialPluginBase {
+    constructor(material: PBRMaterial) {
+      super(material, 'MountainAtmosphere', 200, undefined, true, true);
+      this.registerForExtraEvents = true;
+      this.doNotSerialize = true;
+    }
+
+    override isCompatible(shaderLanguage: ShaderLanguage): boolean {
+      return shaderLanguage === ShaderLanguage.GLSL;
+    }
+
+    override getUniforms() {
+      return {
+        externalUniforms: [
+          'uMtnCamPos',
+          'uMtnHorizonLin',
+          'uMtnMidLin',
+          'uMtnMistBaseLin',
+          'uMtnMistSunLin',
+          'uMtnSunDir',
+          'uMtnAerialParams',
+          'uMtnMistParams',
+        ],
+      };
+    }
+
+    override hardBindForSubMesh(
+      _uniformBuffer: UniformBuffer,
+      _scene: Scene,
+      _engine: AbstractEngine,
+      subMesh: SubMesh,
+    ): void {
+      const effect = subMesh.effect;
+      if (!effect) return;
+      effect.setFloat3(
+        'uMtnCamPos',
+        mountainAtmosState.camPos.x,
+        mountainAtmosState.camPos.y,
+        mountainAtmosState.camPos.z,
+      );
+      effect.setFloat3(
+        'uMtnHorizonLin',
+        mountainAtmosState.horizonR,
+        mountainAtmosState.horizonG,
+        mountainAtmosState.horizonB,
+      );
+      effect.setFloat3(
+        'uMtnMidLin',
+        mountainAtmosState.midR,
+        mountainAtmosState.midG,
+        mountainAtmosState.midB,
+      );
+      effect.setFloat3(
+        'uMtnMistBaseLin',
+        mountainAtmosState.mistBaseR,
+        mountainAtmosState.mistBaseG,
+        mountainAtmosState.mistBaseB,
+      );
+      effect.setFloat3(
+        'uMtnMistSunLin',
+        mountainAtmosState.mistSunR,
+        mountainAtmosState.mistSunG,
+        mountainAtmosState.mistSunB,
+      );
+      effect.setFloat3(
+        'uMtnSunDir',
+        mountainAtmosState.sunX,
+        mountainAtmosState.sunY,
+        mountainAtmosState.sunZ,
+      );
+      effect.setFloat4(
+        'uMtnAerialParams',
+        mountainAtmosState.nearDist,
+        mountainAtmosState.farDist,
+        mountainAtmosState.maxStrength,
+        mountainAtmosState.nightFactor,
+      );
+      effect.setFloat4(
+        'uMtnMistParams',
+        mountainAtmosState.mistFloorY,
+        mountainAtmosState.mistCeilingH,
+        mountainAtmosState.mistDensity * mountainAtmosState.mistAlphaScale,
+        (performance.now() * 0.001) % 3600,
+      );
+    }
+
+    override getCustomCode(shaderType: string) {
+      if (shaderType !== 'fragment') return null;
+      return {
+        CUSTOM_FRAGMENT_DEFINITIONS: `
+uniform vec3 uMtnCamPos;
+uniform vec3 uMtnHorizonLin;
+uniform vec3 uMtnMidLin;
+uniform vec3 uMtnMistBaseLin;
+uniform vec3 uMtnMistSunLin;
+uniform vec3 uMtnSunDir;
+uniform vec4 uMtnAerialParams;
+uniform vec4 uMtnMistParams;
+
+float mtnAtmosHash2(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float mtnAtmosNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mtnAtmosHash2(i), mtnAtmosHash2(i + vec2(1.0, 0.0)), u.x),
+    mix(mtnAtmosHash2(i + vec2(0.0, 1.0)), mtnAtmosHash2(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+`,
+        CUSTOM_FRAGMENT_BEFORE_FOG: `
+{
+  vec3 mToFrag = vPositionW - uMtnCamPos;
+  float mDist = length(mToFrag);
+  vec3 mDir = mToFrag / max(mDist, 0.001);
+  vec3 mGeoNAtmos = normalize(geometricNormalW);
+  float mSunDot = max(dot(mDir, uMtnSunDir), 0.0);
+  float mSunFacing = max(dot(mGeoNAtmos, uMtnSunDir), 0.0);
+
+  // 1. Golden-hour / dawn alpenglow on high sun-facing ridges & snow crests
+  float goldenElev = (1.0 - smoothstep(0.14, 0.56, max(uMtnSunDir.y, 0.0))) * smoothstep(-0.14, 0.05, uMtnSunDir.y);
+  float alpenglowMask = goldenElev * (1.0 - uMtnAerialParams.w * 0.90) * smoothstep(26.0, 108.0, vPositionW.y) * pow(mSunFacing, 1.45);
+  finalColor.rgb += uMtnMistSunLin * alpenglowMask * 0.24;
+
+  // 2. Height-exponential valley & gorge mist pooling along lower foothills & shaded basins
+  float hAboveMistFloor = max(0.0, vPositionW.y - uMtnMistParams.x);
+  float expHeightFog = exp(-hAboveMistFloor / max(uMtnMistParams.y, 1.0));
+  float mistDrift = uMtnMistParams.w * 0.012;
+  float mistWispA = mtnAtmosNoise2(vPositionW.xz * 0.0048 + vec2(mistDrift, mistDrift * 0.45));
+  float mistWispB = mtnAtmosNoise2(vPositionW.xz * 0.0135 - vec2(mistDrift * 0.7, 0.0));
+  float mistWisp = 0.68 + 0.42 * mistWispA + 0.18 * mistWispB;
+  float gorgePocket = 0.68 + 0.24 * clamp(mGeoNAtmos.y, 0.0, 1.0) + 0.26 * (1.0 - mSunFacing);
+  float mistRangeFade = smoothstep(340.0, 690.0, mDist);
+  float valleyMistAmt = clamp(expHeightFog * mistWisp * gorgePocket * mistRangeFade * uMtnMistParams.z, 0.0, 0.54);
+  vec3 valleyMistCol = mix(uMtnMistBaseLin, uMtnMistSunLin, clamp(pow(mSunDot, 2.6) * 0.68 + 0.12, 0.0, 1.0));
+  finalColor.rgb = mix(finalColor.rgb, valleyMistCol, valleyMistAmt);
+
+  // 3. Multi-plane distance aerial perspective blending far cordilleras smoothly into the sky
+  float mDistT = smoothstep(uMtnAerialParams.x, uMtnAerialParams.y, mDist);
+  float mHeightSky = clamp((vPositionW.y - 6.0) / 145.0, 0.0, 1.0);
+  float peakClarity = 1.0 - smoothstep(42.0, 165.0, vPositionW.y) * 0.24;
+  float mAerial = clamp(mDistT * uMtnAerialParams.z * peakClarity * (1.0 - uMtnAerialParams.w * 0.25), 0.0, 0.72);
+  vec3 mAtmosCol = mix(uMtnHorizonLin, uMtnMidLin, clamp(mHeightSky * 0.44, 0.0, 1.0));
+  vec3 mSunScatterCol = mix(uMtnMistSunLin * 0.75, uMtnHorizonLin * 0.60, 0.40);
+  mAtmosCol += mSunScatterCol * pow(mSunDot, 4.5) * 0.36 * (1.0 - uMtnAerialParams.w * 0.85);
+  finalColor.rgb = mix(finalColor.rgb, mAtmosCol, mAerial);
+}
+`,
+      };
+    }
+  }
+
+  // Coast-only rolling ranges. Desert builds layered sandstone mesas instead (desertScenery.ts).
   if (!isDesert) {
-    interface AlpinePeakSpec {
-      x: number;
-      z: number;
-      h: number;
-      rx: number;
-      rz: number;
-      rot: number;
-      ribAngles: number[];
-      ribStrength: number;
-      slopeExp: number;
+    const mountainSplatTex = createMountainSplatTextures(
+      scene,
+      isAlpine ? 'alpine' : 'coast',
+      maxAniso,
+    );
+
+    class MountainTerrainSplatPlugin extends MaterialPluginBase {
+      private readonly mtnTex = mountainSplatTex;
+      private readonly mtnIsAlpine = isAlpine;
+
+      constructor(material: PBRMaterial) {
+        super(material, 'MountainTerrainSplat', 150, undefined, true, true);
+        this.registerForExtraEvents = true;
+        this.doNotSerialize = true;
+      }
+
+      override isCompatible(shaderLanguage: ShaderLanguage): boolean {
+        return shaderLanguage === ShaderLanguage.GLSL;
+      }
+
+      override isReadyForSubMesh(): boolean {
+        return (
+          this.mtnTex.grassAlbedo.isReady() &&
+          this.mtnTex.grassNormal.isReady() &&
+          this.mtnTex.soilAlbedo.isReady() &&
+          this.mtnTex.soilNormal.isReady() &&
+          this.mtnTex.cliffAlbedo.isReady() &&
+          this.mtnTex.cliffNormal.isReady() &&
+          this.mtnTex.crestAlbedo.isReady() &&
+          this.mtnTex.crestNormal.isReady()
+        );
+      }
+
+      override getSamplers(samplers: string[]): void {
+        samplers.push(
+          'uMtnGrassAlb',
+          'uMtnGrassNrm',
+          'uMtnSoilAlb',
+          'uMtnSoilNrm',
+          'uMtnCliffAlb',
+          'uMtnCliffNrm',
+          'uMtnCrestAlb',
+          'uMtnCrestNrm',
+        );
+      }
+
+      override getUniforms() {
+        return {
+          externalUniforms: ['uMtnSplatParams'],
+        };
+      }
+
+      override hasTexture(texture: BaseTexture): boolean {
+        return (
+          texture === this.mtnTex.grassAlbedo ||
+          texture === this.mtnTex.grassNormal ||
+          texture === this.mtnTex.soilAlbedo ||
+          texture === this.mtnTex.soilNormal ||
+          texture === this.mtnTex.cliffAlbedo ||
+          texture === this.mtnTex.cliffNormal ||
+          texture === this.mtnTex.crestAlbedo ||
+          texture === this.mtnTex.crestNormal
+        );
+      }
+
+      override getActiveTextures(activeTextures: BaseTexture[]): void {
+        activeTextures.push(
+          this.mtnTex.grassAlbedo,
+          this.mtnTex.grassNormal,
+          this.mtnTex.soilAlbedo,
+          this.mtnTex.soilNormal,
+          this.mtnTex.cliffAlbedo,
+          this.mtnTex.cliffNormal,
+          this.mtnTex.crestAlbedo,
+          this.mtnTex.crestNormal,
+        );
+      }
+
+      override bindForSubMesh(
+        uniformBuffer: UniformBuffer,
+        _scene: Scene,
+        _engine: AbstractEngine,
+        _subMesh: SubMesh,
+      ): void {
+        uniformBuffer.setTexture('uMtnGrassAlb', this.mtnTex.grassAlbedo);
+        uniformBuffer.setTexture('uMtnGrassNrm', this.mtnTex.grassNormal);
+        uniformBuffer.setTexture('uMtnSoilAlb', this.mtnTex.soilAlbedo);
+        uniformBuffer.setTexture('uMtnSoilNrm', this.mtnTex.soilNormal);
+        uniformBuffer.setTexture('uMtnCliffAlb', this.mtnTex.cliffAlbedo);
+        uniformBuffer.setTexture('uMtnCliffNrm', this.mtnTex.cliffNormal);
+        uniformBuffer.setTexture('uMtnCrestAlb', this.mtnTex.crestAlbedo);
+        uniformBuffer.setTexture('uMtnCrestNrm', this.mtnTex.crestNormal);
+      }
+
+      override hardBindForSubMesh(
+        _uniformBuffer: UniformBuffer,
+        _scene: Scene,
+        _engine: AbstractEngine,
+        subMesh: SubMesh,
+      ): void {
+        const effect = subMesh.effect;
+        if (!effect) return;
+        effect.setFloat4(
+          'uMtnSplatParams',
+          2.0,
+          this.mtnIsAlpine ? 148.0 : 122.0,
+          this.mtnIsAlpine ? 1.0 : 0.0,
+          this.mtnIsAlpine ? 0.72 : 0.66,
+        );
+      }
+
+      override getCustomCode(shaderType: string) {
+        if (shaderType !== 'fragment') return null;
+        return {
+          CUSTOM_FRAGMENT_DEFINITIONS: `
+uniform vec4 uMtnSplatParams;
+uniform sampler2D uMtnGrassAlb;
+uniform sampler2D uMtnGrassNrm;
+uniform sampler2D uMtnSoilAlb;
+uniform sampler2D uMtnSoilNrm;
+uniform sampler2D uMtnCliffAlb;
+uniform sampler2D uMtnCliffNrm;
+uniform sampler2D uMtnCrestAlb;
+uniform sampler2D uMtnCrestNrm;
+
+float mtnSplatHash2(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float mtnSplatNoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mtnSplatHash2(i + vec2(0.0, 0.0)), mtnSplatHash2(i + vec2(1.0, 0.0)), u.x),
+    mix(mtnSplatHash2(i + vec2(0.0, 1.0)), mtnSplatHash2(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+vec3 mtnSplatTriAlbedo(sampler2D tex, vec3 posW, vec3 tw, float tile) {
+  vec3 col = vec3(0.0);
+  if (tw.x > 0.02) col += tw.x * texture2D(tex, posW.zy * tile).rgb;
+  if (tw.y > 0.02) col += tw.y * texture2D(tex, posW.xz * tile).rgb;
+  if (tw.z > 0.02) col += tw.z * texture2D(tex, posW.xy * tile).rgb;
+  return toLinearSpace(col);
+}
+
+vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float tile) {
+  vec3 p = vec3(0.0);
+  if (tw.x > 0.02) {
+    vec3 nx = texture2D(nrmTex, posW.zy * tile).xyz * 2.0 - 1.0;
+    float sx = geoN.x >= 0.0 ? 1.0 : -1.0;
+    p += tw.x * vec3(0.0, nx.y, nx.x * sx);
+  }
+  if (tw.y > 0.02) {
+    vec3 ny = texture2D(nrmTex, posW.xz * tile).xyz * 2.0 - 1.0;
+    float sy = geoN.y >= 0.0 ? 1.0 : -1.0;
+    p += tw.y * vec3(ny.x, 0.0, ny.y * sy);
+  }
+  if (tw.z > 0.02) {
+    vec3 nz = texture2D(nrmTex, posW.xy * tile).xyz * 2.0 - 1.0;
+    float sz = geoN.z >= 0.0 ? 1.0 : -1.0;
+    p += tw.z * vec3(nz.x * sz, nz.y, 0.0);
+  }
+  return p;
+}
+`,
+          CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
+{
+  vec3 mGeoN = normalize(geometricNormalW);
+  vec3 mTw = pow(max(abs(mGeoN), vec3(0.0001)), vec3(5.0));
+  mTw /= max(mTw.x + mTw.y + mTw.z, 0.0001);
+
+  float mSteep = clamp(1.0 - max(mGeoN.y, 0.0), 0.0, 1.0);
+  float mH = clamp((vPositionW.y - uMtnSplatParams.x) / max(uMtnSplatParams.y, 1.0), 0.0, 1.2);
+  float mMacro = mtnSplatNoise2(vPositionW.xz * 0.013);
+  float mDetail = mtnSplatNoise2(vPositionW.xz * 0.044);
+  float mWarp = (mMacro - 0.5) * 0.24 + (mDetail - 0.5) * 0.12;
+
+  float wGrass = 1.0;
+  float wSoil = 0.0;
+  float wCliff = 0.0;
+  float wCrest = 0.0;
+
+  if (uMtnSplatParams.z > 0.5) {
+    float soilMask = clamp(max(smoothstep(0.09, 0.20, mSteep + mWarp * 0.30), smoothstep(0.16, 0.42, mH + mWarp * 0.40) * 0.85), 0.0, 1.0);
+    wGrass *= (1.0 - soilMask);
+    wSoil = soilMask;
+
+    float cliffMask = smoothstep(0.17, 0.34, mSteep + mWarp * 0.20 + max(mH - 0.25, 0.0) * 0.10);
+    wGrass *= (1.0 - cliffMask);
+    wSoil *= (1.0 - cliffMask);
+    wCliff = cliffMask;
+
+    float snowMask = smoothstep(0.32, 0.52, mH + mWarp * 0.22 - mSteep * 0.44);
+    wGrass *= (1.0 - snowMask);
+    wSoil *= (1.0 - snowMask);
+    wCliff *= (1.0 - snowMask * 0.78);
+    wCrest = snowMask;
+  } else {
+    float soilSlope = smoothstep(0.075, 0.165, mSteep + mWarp * 0.34);
+    float soilAlt = smoothstep(0.17, 0.44, mH + mWarp * 0.42) * (1.0 - smoothstep(0.66, 0.94, mH + mWarp * 0.20));
+    float soilMask = clamp(max(soilSlope, soilAlt * 0.88), 0.0, 1.0);
+    wGrass *= (1.0 - soilMask);
+    wSoil = soilMask;
+
+    float cliffMask = smoothstep(0.125, 0.275, mSteep + mWarp * 0.24 + max(mH - 0.28, 0.0) * 0.13);
+    wGrass *= (1.0 - cliffMask);
+    wSoil *= (1.0 - cliffMask);
+    wCliff = cliffMask;
+
+    float crestSlope = 1.0 - smoothstep(0.16, 0.31, mSteep);
+    float crestMask = smoothstep(0.50, 0.78, mH + mWarp * 0.34) * crestSlope;
+    wGrass *= (1.0 - crestMask);
+    wSoil *= (1.0 - crestMask);
+    wCliff *= (1.0 - crestMask * 0.62);
+    wCrest = crestMask;
+  }
+
+  float wSum = max(wGrass + wSoil + wCliff + wCrest, 0.0001);
+  wGrass /= wSum;
+  wSoil /= wSum;
+  wCliff /= wSum;
+  wCrest /= wSum;
+
+  vec3 splatAlb = vec3(0.0);
+  vec3 splatNrm = vec3(0.0);
+  float macroShade = 0.88 + mMacro * 0.18 + (mDetail - 0.5) * 0.08;
+
+  if (wGrass > 0.015) {
+    vec3 gAlb = mtnSplatTriAlbedo(uMtnGrassAlb, vPositionW, mTw, 0.048);
+    gAlb *= mix(vec3(0.90, 0.98, 0.88), vec3(1.08, 1.02, 0.90), mMacro);
+    splatAlb += wGrass * gAlb;
+    splatNrm += wGrass * mtnSplatTriPerturb(uMtnGrassNrm, vPositionW, mGeoN, mTw, 0.048);
+  }
+  if (wSoil > 0.015) {
+    vec3 sAlb = mtnSplatTriAlbedo(uMtnSoilAlb, vPositionW, mTw, 0.056);
+    splatAlb += wSoil * sAlb;
+    splatNrm += wSoil * mtnSplatTriPerturb(uMtnSoilNrm, vPositionW, mGeoN, mTw, 0.056);
+  }
+  if (wCliff > 0.015) {
+    vec3 cAlb = mtnSplatTriAlbedo(uMtnCliffAlb, vPositionW, mTw, 0.036);
+    splatAlb += wCliff * cAlb;
+    splatNrm += wCliff * 1.25 * mtnSplatTriPerturb(uMtnCliffNrm, vPositionW, mGeoN, mTw, 0.036);
+  }
+  if (wCrest > 0.015) {
+    vec3 rAlb = mtnSplatTriAlbedo(uMtnCrestAlb, vPositionW, mTw, 0.044);
+    splatAlb += wCrest * rAlb;
+    splatNrm += wCrest * mtnSplatTriPerturb(uMtnCrestNrm, vPositionW, mGeoN, mTw, 0.044);
+  }
+
+  surfaceAlbedo = splatAlb * surfaceAlbedo * macroShade;
+  normalW = normalize(mGeoN + splatNrm * uMtnSplatParams.w);
+}
+`,
+        };
+      }
     }
+    const angSegs = isMobile ? 168 : 224;
+    const radSegs = isMobile ? 44 : 58;
+    const rOuter = 1620;
+    const cx = trackCentroid.x;
+    const cz = trackCentroid.z;
 
-    interface AlpineRidgeVariant {
-      peaks: AlpinePeakSpec[];
-      ridgeLinks: Array<[number, number, number]>; // [peakIdxA, peakIdxB, saddleWidth]
-      seed: number;
+    // 1. Compute a continuous 360° inner foothill toe curve that safely clears the track,
+    //    overlook/pit zones, and (for Coast) the entire coastal bay & arch bridge water channel.
+    const roadClearance = isAlpine ? 114 : 126;
+    const bayPerimeterPts: Array<{ x: number; z: number }> = [];
+    if (isCoast) {
+      // Water channel center (520, -140), width 380 (x: 330..710), depth 225 (z: -252.5..-27.5)
+      const minBx = 315;
+      const maxBx = 735;
+      const minBz = -270;
+      const maxBz = -12;
+      for (let s = 0; s <= 12; s++) {
+        const t = s / 12;
+        bayPerimeterPts.push({ x: minBx + (maxBx - minBx) * t, z: minBz });
+        bayPerimeterPts.push({ x: minBx + (maxBx - minBx) * t, z: maxBz });
+        bayPerimeterPts.push({ x: minBx, z: minBz + (maxBz - minBz) * t });
+        bayPerimeterPts.push({ x: maxBx, z: minBz + (maxBz - minBz) * t });
+      }
     }
+    const bayClearance = 44;
 
-    const mountainVariants: AlpineRidgeVariant[] = [
-      // Variant 0: Grand central alpine massif flanked by twin shoulder summits
-      {
-        seed: 17,
-        peaks: [
-          { x: -128, z: 14, h: 66, rx: 112, rz: 92, rot: 0.25, ribAngles: [-2.4, -0.7, 1.1, 2.5], ribStrength: 0.34, slopeExp: 1.24 },
-          { x: -8, z: -10, h: 96, rx: 132, rz: 108, rot: -0.18, ribAngles: [-2.1, -0.55, 0.95, 2.25], ribStrength: 0.38, slopeExp: 1.22 },
-          { x: 122, z: 12, h: 74, rx: 118, rz: 96, rot: 0.14, ribAngles: [-2.5, -0.85, 0.7, 2.0], ribStrength: 0.34, slopeExp: 1.25 },
-        ],
-        ridgeLinks: [
-          [0, 1, 74],
-          [1, 2, 76],
-        ],
-      },
-      // Variant 1: Twin scenic horns separated by a sweeping glacial col
-      {
-        seed: 43,
-        peaks: [
-          { x: -94, z: -6, h: 92, rx: 124, rz: 102, rot: -0.22, ribAngles: [-2.6, -1.0, 0.45, 1.9], ribStrength: 0.36, slopeExp: 1.21 },
-          { x: 6, z: 18, h: 52, rx: 98, rz: 86, rot: 0.12, ribAngles: [-2.2, -0.4, 1.5, 2.7], ribStrength: 0.28, slopeExp: 1.32 },
-          { x: 102, z: -8, h: 86, rx: 122, rz: 100, rot: 0.28, ribAngles: [-2.3, -0.7, 0.85, 2.45], ribStrength: 0.36, slopeExp: 1.22 },
-        ],
-        ridgeLinks: [
-          [0, 1, 72],
-          [1, 2, 72],
-        ],
-      },
-      // Variant 2: Sweeping asymmetric crest stepping down along terraced arêtes
-      {
-        seed: 79,
-        peaks: [
-          { x: -136, z: 18, h: 58, rx: 108, rz: 90, rot: -0.1, ribAngles: [-2.4, -0.8, 0.9, 2.3], ribStrength: 0.32, slopeExp: 1.28 },
-          { x: -34, z: -12, h: 100, rx: 136, rz: 108, rot: 0.2, ribAngles: [-2.55, -0.95, 0.55, 1.95], ribStrength: 0.38, slopeExp: 1.20 },
-          { x: 84, z: 6, h: 78, rx: 118, rz: 98, rot: -0.24, ribAngles: [-2.15, -0.5, 1.15, 2.55], ribStrength: 0.34, slopeExp: 1.24 },
-          { x: 158, z: 22, h: 48, rx: 94, rz: 80, rot: 0.15, ribAngles: [-2.3, -0.6, 1.2, 2.6], ribStrength: 0.28, slopeExp: 1.34 },
-        ],
-        ridgeLinks: [
-          [0, 1, 72],
-          [1, 2, 78],
-          [2, 3, 66],
-        ],
-      },
-      // Variant 3: Layered triplet with rugged foothill spurs facing the valley
-      {
-        seed: 113,
-        peaks: [
-          { x: -116, z: -14, h: 80, rx: 118, rz: 98, rot: 0.18, ribAngles: [-2.5, -0.85, 0.75, 2.25], ribStrength: 0.35, slopeExp: 1.23 },
-          { x: 14, z: 10, h: 90, rx: 128, rz: 104, rot: -0.14, ribAngles: [-2.25, -0.6, 0.95, 2.45], ribStrength: 0.37, slopeExp: 1.22 },
-          { x: 128, z: -10, h: 70, rx: 114, rz: 94, rot: 0.22, ribAngles: [-2.6, -0.9, 0.65, 2.1], ribStrength: 0.33, slopeExp: 1.26 },
-          { x: -42, z: -48, h: 42, rx: 86, rz: 66, rot: -0.32, ribAngles: [-2.4, -0.75, 0.9, 2.35], ribStrength: 0.30, slopeExp: 1.30 },
-        ],
-        ridgeLinks: [
-          [0, 1, 76],
-          [1, 2, 74],
-          [1, 3, 58],
-        ],
-      },
-    ];
+    const rInnerRaw = new Float32Array(angSegs);
+    for (let i = 0; i < angSegs; i++) {
+      const ang = (i / angSegs) * Math.PI * 2;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      let rReq = isAlpine ? 390 : 415;
 
-    // Coast: mossy olive foothills + neutral granite/slate rock with clean snow caps (no purple/pink cast).
-    // Alpine ("Pico Glacial"): frosty blue-slate rock, icy foothills and crisp snow.
-    const mtnLinFoothill = Color3.FromHexString(isAlpine ? '#8fa4ba' : '#4d5c38').toLinearSpace();
-    const mtnLinMeadowRock = Color3.FromHexString(isAlpine ? '#6f8096' : '#666254').toLinearSpace();
-    const mtnLinMidRock = Color3.FromHexString(isAlpine ? '#586a82' : '#606469').toLinearSpace();
-    const mtnLinCliffSlate = Color3.FromHexString(isAlpine ? '#3b4a60' : '#474d54').toLinearSpace();
-    const mtnLinUpperCrag = Color3.FromHexString(isAlpine ? '#9fb2c8' : '#85888c').toLinearSpace();
-    const mtnLinSnowDust = Color3.FromHexString(isAlpine ? '#d3e3f2' : '#b5bcc4').toLinearSpace();
-    const mtnLinSnowCap = Color3.FromHexString(isAlpine ? '#eef4fa' : '#e2e6eb').toLinearSpace();
-
-    const createMountainVariantMesh = (variantIdx: number, spec: AlpineRidgeVariant): Mesh => {
-      const spanX = 468;
-      const spanZ = 256;
-      const cols = 22;
-      const rows = 12;
-      const cellX = spanX / cols;
-      const cellZ = spanZ / rows;
-      const stride = cols + 1;
-
-      const hash2 = (a: number, b: number, salt: number): number => {
-        const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
-        return n - Math.floor(n);
-      };
-
-      const smax = (a: number, b: number, k: number): number => {
-        const h = Math.max(k - Math.abs(a - b), 0) / k;
-        return Math.max(a, b) + h * h * k * 0.25;
-      };
-
-      const evalHeight = (px: number, pz: number): number => {
-        let elev = 0;
-
-        for (let p = 0; p < spec.peaks.length; p++) {
-          const pk = spec.peaks[p];
-          const dx0 = px - pk.x;
-          const dz0 = pz - pk.z;
-          const cosR = Math.cos(pk.rot);
-          const sinR = Math.sin(pk.rot);
-          const dx = dx0 * cosR - dz0 * sinR;
-          const dz = dx0 * sinR + dz0 * cosR;
-          const r = Math.hypot(dx / pk.rx, dz / pk.rz);
-          if (r >= 1.35) continue;
-
-          const ang = Math.atan2(dz, dx);
-          let rib = 0;
-          for (let k = 0; k < pk.ribAngles.length; k++) {
-            const dAng = Math.abs(Math.atan2(Math.sin(ang - pk.ribAngles[k]), Math.cos(ang - pk.ribAngles[k])));
-            const angularCone = Math.max(0, 1 - dAng / 0.88);
-            rib = Math.max(rib, Math.pow(angularCone, 1.35));
-          }
-
-          const radialScale = 0.74 + pk.ribStrength * rib;
-          const u = r / radialScale;
-          if (u < 1) {
-            const hPeak = pk.h * Math.pow(Math.max(0, 1 - u), pk.slopeExp);
-            elev = smax(elev, hPeak, 9.5);
-          }
-        }
-
-        for (let l = 0; l < spec.ridgeLinks.length; l++) {
-          const [idxA, idxB, saddleW] = spec.ridgeLinks[l];
-          const a = spec.peaks[idxA];
-          const b = spec.peaks[idxB];
-          const abx = b.x - a.x;
-          const abz = b.z - a.z;
-          const abLenSq = abx * abx + abz * abz;
-          const t = abLenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - a.x) * abx + (pz - a.z) * abz) / abLenSq)) : 0;
-          const cx = a.x + abx * t;
-          const cz = a.z + abz * t;
-          const dSeg = Math.hypot(px - cx, pz - cz);
-          const uSeg = dSeg / saddleW;
-          if (uSeg < 1) {
-            const sag = 1 - 0.34 * Math.sin(t * Math.PI);
-            const ridgeH = (a.h * (1 - t) + b.h * t) * 0.62 * sag * Math.pow(1 - uSeg, 1.42);
-            elev = smax(elev, ridgeH, 11.0);
-          }
-        }
-
-        const ex = Math.max(0, Math.min(1, (spanX * 0.5 - Math.abs(px)) / 42));
-        const ez = Math.max(0, Math.min(1, (spanZ * 0.5 - Math.abs(pz)) / 34));
-        const skirtFade = ex * ex * (3 - 2 * ex) * ez * ez * (3 - 2 * ez);
-        return elev * skirtFade - 5.5;
-      };
-
-      const gridX = new Float32Array((cols + 1) * (rows + 1));
-      const gridY = new Float32Array((cols + 1) * (rows + 1));
-      const gridZ = new Float32Array((cols + 1) * (rows + 1));
-      let maxVariantH = 1;
-
-      for (let iz = 0; iz <= rows; iz++) {
-        for (let ix = 0; ix <= cols; ix++) {
-          const idx = iz * stride + ix;
-          const isEdgeX = ix === 0 || ix === cols;
-          const isEdgeZ = iz === 0 || iz === rows;
-          const jx = isEdgeX ? 0 : (hash2(ix, iz, spec.seed) - 0.5) * cellX * 0.52;
-          const jz = isEdgeZ ? 0 : (hash2(ix, iz, spec.seed + 19) - 0.5) * cellZ * 0.52;
-          const vx = -spanX * 0.5 + ix * cellX + jx;
-          const vz = -spanZ * 0.5 + iz * cellZ + jz;
-          const vy = evalHeight(vx, vz);
-          gridX[idx] = vx;
-          gridY[idx] = vy;
-          gridZ[idx] = vz;
-          if (vy > maxVariantH) maxVariantH = vy;
+      for (let s = 0; s < roadSamples.length; s++) {
+        const rp = roadSamples[s];
+        const dx = rp.x - cx;
+        const dz = rp.z - cz;
+        const proj = dx * ca + dz * sa;
+        if (proj <= 0) continue;
+        const perp = Math.abs(-dx * sa + dz * ca);
+        if (perp < roadClearance) {
+          const needR = proj + Math.sqrt(roadClearance * roadClearance - perp * perp);
+          if (needR > rReq) rReq = needR;
         }
       }
 
-      const pos: number[] = [];
-      const norm: number[] = [];
-      const colsOut: number[] = [];
-      const indices: number[] = [];
-      let vertCursor = 0;
-
-      const cTmp = new Color3();
-      const cRock = new Color3();
-      const mixColor = (a: Color3, b: Color3, t: number, out: Color3) => {
-        const k = Math.max(0, Math.min(1, t));
-        out.r = a.r + (b.r - a.r) * k;
-        out.g = a.g + (b.g - a.g) * k;
-        out.b = a.b + (b.b - a.b) * k;
-      };
-
-      const pushTriangle = (ia: number, ib: number, ic: number, triId: number) => {
-        const ax = gridX[ia];
-        const ay = gridY[ia];
-        const az = gridZ[ia];
-        const bx = gridX[ib];
-        const by = gridY[ib];
-        const bz = gridZ[ib];
-        const cx = gridX[ic];
-        const cy = gridY[ic];
-        const cz = gridZ[ic];
-
-        // Exact clockwise RHS flat normal matching Babylon _getFlattenedNormals: (p1 - p2) x (p3 - p2)
-        const p12x = ax - bx;
-        const p12y = ay - by;
-        const p12z = az - bz;
-        const p32x = cx - bx;
-        const p32y = cy - by;
-        const p32z = cz - bz;
-        let nx = p12y * p32z - p12z * p32y;
-        let ny = p12z * p32x - p12x * p32z;
-        let nz = p12x * p32y - p12y * p32x;
-        const nLen = Math.hypot(nx, ny, nz) || 1;
-        nx /= nLen;
-        ny /= nLen;
-        nz /= nLen;
-
-        const midY = (ay + by + cy) / 3;
-        const hRatio = Math.max(0, Math.min(1, midY / maxVariantH));
-        const steepness = Math.max(0, Math.min(1, 1 - ny));
-        const facetJitter = hash2(triId, variantIdx, spec.seed + 53) - 0.5;
-
-        if (hRatio < 0.22) {
-          mixColor(mtnLinFoothill, mtnLinMeadowRock, hRatio / 0.22, cTmp);
-        } else if (hRatio < 0.56) {
-          mixColor(mtnLinMeadowRock, mtnLinMidRock, (hRatio - 0.22) / 0.34, cTmp);
-        } else {
-          mixColor(mtnLinMidRock, mtnLinUpperCrag, (hRatio - 0.56) / 0.44, cTmp);
-        }
-
-        // Steeper faces expose cooler twilight slate crag stone
-        const cliffBlend = Math.max(0, Math.min(0.82, (steepness - 0.16) * 2.1));
-        mixColor(mtnLinCliffSlate, mtnLinMidRock, hRatio * 0.55, cRock);
-        mixColor(cTmp, cRock, cliffBlend, cTmp);
-
-        // Snow caps. Coast: gentle dusting on the highest crests. Alpine: thick snowline covering
-        // the upper slopes and most non-vertical faces (buttresses & gullies stay slate rock).
-        const snowScore = isAlpine
-          ? hRatio * 1.12 - steepness * 0.36 + facetJitter * 0.055
-          : hRatio - steepness * 0.26 + facetJitter * 0.045;
-        const snowFull = isAlpine ? 0.44 : 0.63;
-        const snowDust = isAlpine ? 0.34 : 0.54;
-        if (snowScore > snowFull) {
-          mixColor(cTmp, mtnLinSnowCap, Math.min(1, (snowScore - snowFull) / (isAlpine ? 0.07 : 0.10)), cTmp);
-        } else if (snowScore > snowDust) {
-          mixColor(cTmp, mtnLinSnowDust, ((snowScore - snowDust) / (snowFull - snowDust)) * (isAlpine ? 0.85 : 0.65), cTmp);
-        }
-
-        const facetScale = 1 + facetJitter * 0.07;
-        const r = Math.max(0, Math.min(1, cTmp.r * facetScale));
-        const g = Math.max(0, Math.min(1, cTmp.g * facetScale));
-        const b = Math.max(0, Math.min(1, cTmp.b * facetScale));
-
-        pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-        norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-        colsOut.push(r, g, b, 1, r, g, b, 1, r, g, b, 1);
-        indices.push(vertCursor, vertCursor + 1, vertCursor + 2);
-        vertCursor += 3;
-      };
-
-      let triId = 0;
-      for (let iz = 0; iz < rows; iz++) {
-        for (let ix = 0; ix < cols; ix++) {
-          const a = iz * stride + ix;
-          const b = a + 1;
-          const c = a + stride;
-          const d = c + 1;
-          // Align diagonal along the ridge contour (smaller elevation delta) for razor-sharp facets
-          if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
-            pushTriangle(a, b, d, triId++);
-            pushTriangle(a, d, c, triId++);
-          } else {
-            pushTriangle(a, b, c, triId++);
-            pushTriangle(b, d, c, triId++);
+      if (isCoast) {
+        for (let b = 0; b < bayPerimeterPts.length; b++) {
+          const bp = bayPerimeterPts[b];
+          const dx = bp.x - cx;
+          const dz = bp.z - cz;
+          const proj = dx * ca + dz * sa;
+          if (proj <= 0) continue;
+          const perp = Math.abs(-dx * sa + dz * ca);
+          if (perp < bayClearance) {
+            const needR = proj + Math.sqrt(bayClearance * bayClearance - perp * perp);
+            if (needR > rReq) rReq = needR;
           }
         }
       }
 
-      const mesh = new Mesh(`mountainRangeVar_${variantIdx}`, scene);
-      const vd = new VertexData();
-      vd.positions = pos;
-      vd.normals = norm;
-      vd.colors = colsOut;
-      vd.indices = indices;
-      vd.applyToMesh(mesh, false);
-      mesh.parent = worldRoot;
-      mesh.isPickable = false;
-      mesh.receiveShadows = false;
-      mesh.disableEdgesRendering();
+      // Organic outward undulation so the foothill skirt weaves naturally around the valley
+      const organicPush =
+        26 +
+        Math.sin(ang * 3.0 + 0.65) * 18 +
+        Math.sin(ang * 5.0 - 1.25) * 12 +
+        Math.cos(ang * 8.0 + 2.1) * 7;
+      rInnerRaw[i] = Math.min(920, rReq + Math.max(4, organicPush));
+    }
 
-      const mat = new PBRMaterial(`mountainRangeMat_${variantIdx}`, scene);
-      mat.albedoColor = Color3.White();
-      mat.roughness = 0.94;
-      mat.metallic = 0.0;
-      mat.environmentIntensity = 0.24;
-      mat.maxSimultaneousLights = 4;
-      mat.fogEnabled = true;
-      mat.backFaceCulling = true;
-      mesh.material = mat;
-      return mesh;
+    // Smooth the inner foothill curve while guaranteeing it never dips below rReq
+    const rInnerArr = new Float32Array(angSegs);
+    const rInnerMinFloor = new Float32Array(rInnerRaw);
+    for (let i = 0; i < angSegs; i++) rInnerArr[i] = rInnerRaw[i];
+    for (let pass = 0; pass < 4; pass++) {
+      const prev = new Float32Array(rInnerArr);
+      for (let i = 0; i < angSegs; i++) {
+        const im2 = (i - 2 + angSegs) % angSegs;
+        const im1 = (i - 1 + angSegs) % angSegs;
+        const ip1 = (i + 1) % angSegs;
+        const ip2 = (i + 2) % angSegs;
+        const avg =
+          prev[im2] * 0.12 +
+          prev[im1] * 0.24 +
+          prev[i] * 0.28 +
+          prev[ip1] * 0.24 +
+          prev[ip2] * 0.12;
+        rInnerArr[i] = Math.max(rInnerMinFloor[i] - 10, avg);
+      }
+    }
+
+    let minInnerR = Infinity;
+    let avgInnerR = 0;
+    for (let i = 0; i < angSegs; i++) {
+      if (rInnerArr[i] < minInnerR) minInnerR = rInnerArr[i];
+      avgInnerR += rInnerArr[i];
+    }
+    avgInnerR /= angSegs;
+    hazeNearRadius = avgInnerR + 180;
+    hazeFarRadius = avgInnerR + 480;
+
+    // Register fast polar footprint exclusion so props/trees never spawn inside the rising mountain ring
+    continuousMountainCheck = (px: number, pz: number, margin: number): boolean => {
+      const dx = px - cx;
+      const dz = pz - cz;
+      const distSq = dx * dx + dz * dz;
+      const safeThreshold = minInnerR + 14 - margin;
+      if (distSq < safeThreshold * safeThreshold) return false;
+      let ang = Math.atan2(dz, dx);
+      if (ang < 0) ang += Math.PI * 2;
+      const fIdx = (ang / (Math.PI * 2)) * angSegs;
+      const i0 = Math.floor(fIdx) % angSegs;
+      const i1 = (i0 + 1) % angSegs;
+      const frac = fIdx - Math.floor(fIdx);
+      const rEdge = rInnerArr[i0] + (rInnerArr[i1] - rInnerArr[i0]) * frac;
+      return Math.sqrt(distSq) >= rEdge + 14 - margin;
     };
 
-    const mountainVariantBuckets: Array<
-      Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }>
-    > = mountainVariants.map(() => []);
-    const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
-    const mountainCount = 98;
-    for (let i = 0; i < mountainCount; i++) {
-      const tier = i < 42 ? 0 : i < 72 ? 1 : 2;
-      const tierIdx = tier === 0 ? i : tier === 1 ? i - 42 : i - 72;
-      const tierTotal = tier === 0 ? 42 : tier === 1 ? 30 : mountainCount - 72;
-      const ang = (tierIdx / tierTotal) * Math.PI * 2 + tier * 0.095;
-      const variantIdx = (i + tier * 2) % mountainVariants.length;
+    // 2. Sculpting helpers: rotated FBM, domain warping, Musgrave ridged multifractal,
+    //    deep cross-range valleys, drainage gorges, and asymmetric terraced plateaus.
+    const smoothstep = (edge0: number, edge1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    };
 
-      const wScale =
-        tier === 0
-          ? 0.86 + (i % 4) * 0.06
-          : tier === 1
-            ? 1.06 + (i % 4) * 0.07
-            : 1.32 + (i % 3) * 0.10;
-      const alpineHBoost = isAlpine ? 1.14 : 1;
-      const hScale =
-        (tier === 0
-          ? 0.78 + ((i * 7) % 5) * 0.05
-          : tier === 1
-            ? 0.98 + ((i * 7) % 5) * 0.06
-            : 1.18 + ((i * 5) % 4) * 0.07) * alpineHBoost;
-      let radX = (tier === 0 ? 755 : tier === 1 ? 925 : 1170) + (i % 3) * 28;
-      let radZ = (tier === 0 ? 775 : tier === 1 ? 945 : 1195) + (i % 3) * 28;
-      let mx = 165 + Math.cos(ang) * radX;
-      let mz = 45 + Math.sin(ang) * radZ;
+    const hash2 = (a: number, b: number, salt: number): number => {
+      const n = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
 
-      const minClearance = 195 * wScale + 36;
-      let guard = 0;
-      while (distToRoadExact(mx, mz) < minClearance && guard < 12) {
-        radX += 36;
-        radZ += 36;
-        mx = 165 + Math.cos(ang) * radX;
-        mz = 45 + Math.sin(ang) * radZ;
-        guard++;
+    const vnoise = (x: number, z: number, freq: number, salt: number): number => {
+      const fx = x * freq;
+      const fz = z * freq;
+      const ix = Math.floor(fx);
+      const iz = Math.floor(fz);
+      const tx = fx - ix;
+      const tz = fz - iz;
+      const sx = tx * tx * (3 - 2 * tx);
+      const sz = tz * tz * (3 - 2 * tz);
+      const a = hash2(ix, iz, salt);
+      const b = hash2(ix + 1, iz, salt);
+      const c = hash2(ix, iz + 1, salt);
+      const d = hash2(ix + 1, iz + 1, salt);
+      return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+    };
+
+    const fbm2 = (
+      x: number,
+      z: number,
+      octaves: number,
+      freq: number,
+      lacunarity: number,
+      gain: number,
+      salt: number,
+    ): number => {
+      let sum = 0;
+      let norm = 0;
+      let amp = 1;
+      let rx = x * freq;
+      let rz = z * freq;
+      for (let o = 0; o < octaves; o++) {
+        sum += vnoise(rx, rz, 1, salt + o * 19) * amp;
+        norm += amp;
+        const nx = rx * 0.8 - rz * 0.6;
+        const nz = rx * 0.6 + rz * 0.8;
+        rx = nx * lacunarity;
+        rz = nz * lacunarity;
+        amp *= gain;
+      }
+      return sum / Math.max(norm, 1e-6);
+    };
+
+    const ridgedMF = (
+      x: number,
+      z: number,
+      octaves: number,
+      freq: number,
+      salt: number,
+    ): number => {
+      let sum = 0;
+      let norm = 0;
+      let weight = 1.0;
+      let amp = 0.54;
+      let rx = x * freq;
+      let rz = z * freq;
+      for (let o = 0; o < octaves; o++) {
+        let n = vnoise(rx, rz, 1, salt + o * 23);
+        n = 1.0 - Math.abs(n * 2.0 - 1.0);
+        n = n * n * weight;
+        weight = Math.max(0.08, Math.min(1.0, n * 1.9));
+        sum += n * amp;
+        norm += amp;
+        const nx = rx * 0.8 - rz * 0.6;
+        const nz = rx * 0.6 + rz * 0.8;
+        rx = nx * 2.09;
+        rz = nz * 2.09;
+        amp *= 0.48;
+      }
+      return sum / Math.max(norm, 1e-6);
+    };
+
+    // Match the exact underlying horizonGroundMesh height so the inner skirt emerges seamlessly
+    const outerGroundY = isAlpine ? 1.5 : 1.0;
+    const horizonBaseYAt = (wx: number, wz: number, ang: number, rad: number): number => {
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const scaleInner = 1 / Math.max(Math.abs(ca) / horizonInnerHalfX, Math.abs(sa) / horizonInnerHalfZ);
+      if (rad <= scaleInner) {
+        return terrainProfileAt(wx, wz);
+      }
+      const ix = 165 + ca * scaleInner;
+      const iz = 45 + sa * scaleInner;
+      const iy = terrainProfileAt(ix, iz) - 0.15;
+      const tH = Math.max(0, Math.min(1, (rad - scaleInner) / (horizonOuterRadius - scaleInner)));
+      return iy + (outerGroundY - iy) * tH;
+    };
+
+    const mtnSeed = isAlpine ? 173 : 89;
+    const evalCordilleraHeight = (
+      wx: number,
+      wz: number,
+      ang: number,
+      rad: number,
+      tRad: number,
+    ): { y: number; ridgeFactor: number; gorgeDepth: number } => {
+      const baseGround = horizonBaseYAt(wx, wz, ang, rad);
+
+      // 2D Domain Warping so ranges curve, fork, and cluster asymmetrically
+      const warpX = (fbm2(wx, wz, 3, 0.0017, 2.05, 0.5, mtnSeed + 11) - 0.5) * 190;
+      const warpZ = (fbm2(wx, wz, 3, 0.0017, 2.05, 0.5, mtnSeed + 53) - 0.5) * 190;
+      const sx = wx + warpX;
+      const sz = wz + warpZ;
+
+      // Radial belt envelope: gradual foothill toe at tRad=0, tall back spine, smooth drop before rOuter
+      const inSkirt = smoothstep(0.0, 0.14, tRad);
+      const outSkirt = 1.0 - smoothstep(0.84, 1.0, tRad);
+      const beltMask = inSkirt * outSkirt;
+      if (beltMask <= 0.0005) {
+        const edgeDip = (1.0 - smoothstep(0.0, 0.04, tRad)) * 0.9 + smoothstep(0.92, 1.0, tRad) * 1.4;
+        return { y: baseGround - edgeDip, ridgeFactor: 0, gorgeDepth: 0 };
       }
 
-      const sunFacing = 0.5 - 0.5 * Math.cos(ang - sunAzimuth);
-      const color: [number, number, number] = isAlpine
-        ? tier === 2
-          ? [0.80 + sunFacing * 0.10, 0.88 + sunFacing * 0.08, 1.00]
-          : tier === 1
-            ? [0.88 + sunFacing * 0.09, 0.94 + sunFacing * 0.07, 1.00]
-            : [0.94 + sunFacing * 0.07, 0.98 + sunFacing * 0.06, 1.02]
-        : tier === 2
-          ? [0.84 + sunFacing * 0.07, 0.87 + sunFacing * 0.06, 0.94]
-          : tier === 1
-            ? [0.90 + sunFacing * 0.06, 0.92 + sunFacing * 0.06, 0.97]
-            : [0.96 + sunFacing * 0.04, 0.97 + sunFacing * 0.04, 1.00];
-      const flipYaw = ((i >> 1) & 1) === 1 ? Math.PI : 0;
+      const tShift = (fbm2(sx, sz, 2, 0.0021, 2.0, 0.5, mtnSeed + 97) - 0.5) * 0.22;
+      const tW = Math.max(0, Math.min(1, tRad + tShift));
+      const foothillWave = Math.sin(smoothstep(0.03, 0.55, tW) * Math.PI) * 0.44;
+      const mainCordilleraWave = Math.pow(Math.sin(smoothstep(0.18, 0.96, tW) * Math.PI), 0.85);
+      const radialTier = Math.max(foothillWave, mainCordilleraWave * (0.68 + 0.36 * tW));
 
-      mountainVariantBuckets[variantIdx].push({
-        pos: new Vector3(mx, -2.0, mz),
-        yaw: ang + Math.PI * 0.5 + flipYaw + ((i % 5) - 2) * 0.10,
-        scale: new Vector3(wScale, hScale, wScale * 0.94),
-        color,
+      // Multi-octave base mass + Musgrave ridged multifractal eroded spines
+      const massFbm = fbm2(sx, sz, 4, 0.0023, 2.04, 0.5, mtnSeed + 131);
+      const ridgeCrests = ridgedMF(sx, sz, 4, 0.0031, mtnSeed + 179);
+      const microSpurs = ridgedMF(sx * 1.35, sz * 1.35, 3, 0.0074, mtnSeed + 227);
+
+      // Deep cross-range valleys & mountain passes breaking the skyline naturally
+      const valleyBand = Math.abs(fbm2(sx * 0.92, sz * 0.92, 3, 0.00145, 2.0, 0.52, mtnSeed + 271) - 0.5) * 2.0;
+      const valleyFactor = 0.22 + 0.78 * smoothstep(0.08, 0.42, valleyBand);
+
+      // Asymmetric summit shaping: combine sweeping FBM swells with sharp eroded ridges
+      const maxCordilleraH = isAlpine ? 172 : 138;
+      let rawNorm =
+        (massFbm * 0.46 + ridgeCrests * 0.54 + microSpurs * 0.14) *
+        radialTier *
+        valleyFactor;
+
+      // Directional tilt + localized terraced plateau benches so crests form asymmetrical shoulders & mesas
+      const benchPresence = smoothstep(0.46, 0.78, fbm2(sx, sz, 2, 0.0020, 2.0, 0.5, mtnSeed + 313));
+      if (benchPresence > 0.01 && rawNorm > 0.14) {
+        const tilt = (sx - cx) * 0.00018 - (sz - cz) * 0.00014;
+        const strata = rawNorm * 4.4 + tilt;
+        const sFloor = Math.floor(strata);
+        const sFrac = strata - sFloor;
+        const terraced = (sFloor + smoothstep(0.18, 0.84, sFrac) * 0.92 + sFrac * 0.08 - tilt) / 4.4;
+        rawNorm = rawNorm * (1 - benchPresence * 0.36) + terraced * (benchPresence * 0.36);
+      }
+
+      // Soft asymmetric crest leveling (prevents needle cones while keeping jagged Alpine arêtes)
+      const capLimit = isAlpine ? 0.94 : 0.82;
+      if (rawNorm > capLimit) {
+        rawNorm = capLimit + (rawNorm - capLimit) * (isAlpine ? 0.42 : 0.30);
+      }
+
+      let elev = rawNorm * maxCordilleraH * beltMask;
+
+      // Drainage gorges carved down mid-slopes toward the valley floor
+      const slopeZone = smoothstep(0.08, 0.34, tRad) * (1.0 - smoothstep(0.76, 0.95, tRad));
+      const gorgeField = Math.abs(
+        fbm2(
+          sx + Math.cos(ang) * 75,
+          sz + Math.sin(ang) * 75,
+          3,
+          0.0056,
+          2.08,
+          0.5,
+          mtnSeed + 359,
+        ) - 0.5,
+      ) * 2.0;
+      const gorgeCutNorm = 1.0 - smoothstep(0.03, 0.24, gorgeField);
+      const gorgeDepth = gorgeCutNorm * slopeZone * Math.min(1, elev / 38) * (isAlpine ? 26 : 21);
+      elev = Math.max(0, elev - gorgeDepth);
+
+      // Gentle ground skirt tuck only at very inner/outer borders to prevent any seam or gap
+      const edgeDip = (1.0 - smoothstep(0.0, 0.038, tRad)) * 0.85 + smoothstep(0.93, 1.0, tRad) * 1.4;
+      return {
+        y: baseGround - edgeDip + elev,
+        ridgeFactor: ridgeCrests * valleyFactor,
+        gorgeDepth,
+      };
+    };
+
+    // 3. Build indexed polar ring mesh with exact 360° normal seam closure
+    const stride = angSegs + 1;
+    const vCount = stride * (radSegs + 1);
+    const gridX = new Float32Array(vCount);
+    const gridY = new Float32Array(vCount);
+    const gridZ = new Float32Array(vCount);
+    const gridNx = new Float32Array(vCount);
+    const gridNy = new Float32Array(vCount);
+    const gridNz = new Float32Array(vCount);
+    const gridRidge = new Float32Array(vCount);
+    const gridGorge = new Float32Array(vCount);
+    let maxPeakY = 1;
+
+    for (let ir = 0; ir <= radSegs; ir++) {
+      const tRad = ir / radSegs;
+      const radialEase = Math.pow(tRad, 1.15);
+      for (let ia = 0; ia <= angSegs; ia++) {
+        const iaWrapped = ia === angSegs ? 0 : ia;
+        const ang = (iaWrapped / angSegs) * Math.PI * 2;
+        const rInner = rInnerArr[iaWrapped];
+        const rad = rInner + (rOuter - rInner) * radialEase;
+        const wx = cx + Math.cos(ang) * rad;
+        const wz = cz + Math.sin(ang) * rad;
+        const idx = ir * stride + ia;
+
+        if (ia === angSegs) {
+          const seamStart = ir * stride;
+          gridX[idx] = gridX[seamStart];
+          gridY[idx] = gridY[seamStart];
+          gridZ[idx] = gridZ[seamStart];
+          gridRidge[idx] = gridRidge[seamStart];
+          gridGorge[idx] = gridGorge[seamStart];
+        } else {
+          const sample = evalCordilleraHeight(wx, wz, ang, rad, tRad);
+          gridX[idx] = wx;
+          gridY[idx] = sample.y;
+          gridZ[idx] = wz;
+          gridRidge[idx] = sample.ridgeFactor;
+          gridGorge[idx] = sample.gorgeDepth;
+          if (sample.y > maxPeakY) maxPeakY = sample.y;
+        }
+      }
+    }
+
+    const accumTriNormal = (ia: number, ib: number, ic: number) => {
+      const ax = gridX[ia], ay = gridY[ia], az = gridZ[ia];
+      const bx = gridX[ib], by = gridY[ib], bz = gridZ[ib];
+      const cxV = gridX[ic], cyV = gridY[ic], czV = gridZ[ic];
+      const p12x = ax - bx, p12y = ay - by, p12z = az - bz;
+      const p32x = cxV - bx, p32y = cyV - by, p32z = czV - bz;
+      const fnx = p12y * p32z - p12z * p32y;
+      const fny = p12z * p32x - p12x * p32z;
+      const fnz = p12x * p32y - p12y * p32x;
+      gridNx[ia] += fnx; gridNy[ia] += fny; gridNz[ia] += fnz;
+      gridNx[ib] += fnx; gridNy[ib] += fny; gridNz[ib] += fnz;
+      gridNx[ic] += fnx; gridNy[ic] += fny; gridNz[ic] += fnz;
+    };
+
+    const indices: number[] = [];
+    for (let ir = 0; ir < radSegs; ir++) {
+      for (let ia = 0; ia < angSegs; ia++) {
+        const a = ir * stride + ia;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        if (Math.abs(gridY[a] - gridY[d]) <= Math.abs(gridY[b] - gridY[c])) {
+          indices.push(a, d, b, a, c, d);
+          accumTriNormal(a, d, b);
+          accumTriNormal(a, c, d);
+        } else {
+          indices.push(a, c, b, b, c, d);
+          accumTriNormal(a, c, b);
+          accumTriNormal(b, c, d);
+        }
+      }
+    }
+
+    // Stitch column 0 and column angSegs normals so there is zero lighting crease at ang = 0
+    for (let ir = 0; ir <= radSegs; ir++) {
+      const i0 = ir * stride;
+      const iEnd = i0 + angSegs;
+      const sx = gridNx[i0] + gridNx[iEnd];
+      const sy = gridNy[i0] + gridNy[iEnd];
+      const sz = gridNz[i0] + gridNz[iEnd];
+      gridNx[i0] = sx; gridNy[i0] = sy; gridNz[i0] = sz;
+      gridNx[iEnd] = sx; gridNy[iEnd] = sy; gridNz[iEnd] = sz;
+    }
+
+    const pos = new Float32Array(vCount * 3);
+    const norm = new Float32Array(vCount * 3);
+    const uvs = new Float32Array(vCount * 2);
+    const colsOut = new Float32Array(vCount * 4);
+    const sunAzimuth = Math.atan2(SUN_DIR.z, SUN_DIR.x);
+
+    for (let ir = 0; ir <= radSegs; ir++) {
+      const vCoord = (ir / radSegs) * 8.0;
+      for (let ia = 0; ia <= angSegs; ia++) {
+        const i = ir * stride + ia;
+        const len = Math.hypot(gridNx[i], gridNy[i], gridNz[i]) || 1;
+        const nx = gridNx[i] / len;
+        const ny = gridNy[i] / len;
+        const nz = gridNz[i] / len;
+
+        pos[i * 3] = gridX[i];
+        pos[i * 3 + 1] = gridY[i];
+        pos[i * 3 + 2] = gridZ[i];
+        norm[i * 3] = nx;
+        norm[i * 3 + 1] = ny;
+        norm[i * 3 + 2] = nz;
+        uvs[i * 2] = (ia / angSegs) * 24.0;
+        uvs[i * 2 + 1] = vCoord;
+
+        // Ambient occlusion & warm/cool slope contrast (deep drainage gorges slightly darker, high crests sunlit)
+        const hRatio = Math.max(0, Math.min(1, gridY[i] / maxPeakY));
+        const steepness = Math.max(0, Math.min(1, 1 - ny));
+        const gorgeAO = Math.min(0.20, gridGorge[i] * 0.0085);
+        const sunFacing = Math.max(-1, Math.min(1, nx * Math.cos(sunAzimuth) + nz * Math.sin(sunAzimuth)));
+        const ao = Math.max(
+          0.74,
+          Math.min(1.06, 0.93 + hRatio * 0.09 + gridRidge[i] * 0.05 - steepness * 0.14 - gorgeAO + sunFacing * 0.04),
+        );
+        colsOut[i * 4] = ao;
+        colsOut[i * 4 + 1] = ao;
+        colsOut[i * 4 + 2] = Math.min(1.06, ao * (isAlpine ? 1.015 : 1.0));
+        colsOut[i * 4 + 3] = 1.0;
+      }
+    }
+
+    mountainSurfaceSample = (px: number, pz: number): MountainSurfaceSample => {
+      const dx = px - cx;
+      const dz = pz - cz;
+      const rad = Math.hypot(dx, dz);
+      let ang = Math.atan2(dz, dx);
+      if (ang < 0) ang += Math.PI * 2;
+      const fA = (ang / (Math.PI * 2)) * angSegs;
+      const ia0 = Math.floor(fA) % angSegs;
+      const ia1 = (ia0 + 1) % angSegs;
+      const wa = fA - Math.floor(fA);
+      const rInner = rInnerArr[ia0] + (rInnerArr[ia1] - rInnerArr[ia0]) * wa;
+      if (rad < rInner || rad > rOuter) {
+        return { onMountain: false, y: terrainProfileAt(px, pz), ny: 1, tRad: 0 };
+      }
+      const uRad = Math.max(0, Math.min(1, (rad - rInner) / (rOuter - rInner)));
+      const tRad = Math.pow(uRad, 1 / 1.15);
+      const fR = tRad * radSegs;
+      const ir0 = Math.min(radSegs - 1, Math.floor(fR));
+      const ir1 = ir0 + 1;
+      const wr = fR - ir0;
+
+      const i00 = ir0 * stride + ia0;
+      const i10 = ir0 * stride + (ia0 + 1);
+      const i01 = ir1 * stride + ia0;
+      const i11 = ir1 * stride + (ia0 + 1);
+
+      const y0 = gridY[i00] * (1 - wa) + gridY[i10] * wa;
+      const y1 = gridY[i01] * (1 - wa) + gridY[i11] * wa;
+      const ny0 = norm[i00 * 3 + 1] * (1 - wa) + norm[i10 * 3 + 1] * wa;
+      const ny1 = norm[i01 * 3 + 1] * (1 - wa) + norm[i11 * 3 + 1] * wa;
+
+      return {
+        onMountain: true,
+        y: y0 * (1 - wr) + y1 * wr,
+        ny: ny0 * (1 - wr) + ny1 * wr,
+        tRad,
+      };
+    };
+
+    const cordilleraMesh = new Mesh('mountainCordilleraRing', scene);
+    const vd = new VertexData();
+    vd.positions = pos;
+    vd.normals = norm;
+    vd.uvs = uvs;
+    vd.colors = colsOut;
+    vd.indices = indices;
+    vd.applyToMesh(cordilleraMesh, false);
+    cordilleraMesh.parent = worldRoot;
+    cordilleraMesh.isPickable = false;
+    cordilleraMesh.receiveShadows = false;
+    cordilleraMesh.disableEdgesRendering();
+
+    const cordilleraMat = new PBRMaterial('mountainCordilleraMat', scene);
+    cordilleraMat.albedoColor = Color3.White();
+    cordilleraMat.roughness = isAlpine ? 0.88 : 0.90;
+    cordilleraMat.metallic = 0.0;
+    cordilleraMat.specularIntensity = isAlpine ? 0.16 : 0.12;
+    cordilleraMat.environmentIntensity = isAlpine ? 0.24 : 0.30;
+    cordilleraMat.maxSimultaneousLights = 4;
+    cordilleraMat.fogEnabled = false;
+    cordilleraMat.backFaceCulling = true;
+    new MountainTerrainSplatPlugin(cordilleraMat);
+    new MountainAtmospherePlugin(cordilleraMat);
+    cordilleraMesh.material = cordilleraMat;
+    cordilleraMesh.alwaysSelectAsActiveMesh = true;
+    freezeStaticSubtree(cordilleraMesh, { freezeMaterials: false, freezeBounds: true });
+
+    // 4. Scenic Finale (Coast & Alpine): Cascading gorge waterfalls + drifting orographic peak clouds
+    const cascadeSectorCount = 5;
+    const waterfallRibbonParts: Array<{
+      pos: number[];
+      norm: number[];
+      uvs: number[];
+      idx: number[];
+      plungeX: number;
+      plungeY: number;
+      plungeZ: number;
+    }> = [];
+
+    for (let sec = 0; sec < cascadeSectorCount; sec++) {
+      const iaStart = Math.floor((sec / cascadeSectorCount) * angSegs);
+      const iaEnd = Math.floor(((sec + 1) / cascadeSectorCount) * angSegs);
+      let bestScore = -Infinity;
+      let bestIa = -1;
+      let bestIr = -1;
+
+      const irMinSearch = Math.max(4, Math.floor(radSegs * 0.14));
+      const irMaxSearch = Math.min(radSegs - 2, Math.floor(radSegs * 0.46));
+      for (let ia = iaStart; ia < iaEnd; ia++) {
+        const ang = (ia / angSegs) * Math.PI * 2;
+        const inDirX = -Math.cos(ang);
+        const inDirZ = -Math.sin(ang);
+        for (let ir = irMinSearch; ir <= irMaxSearch; ir++) {
+          const i = ir * stride + ia;
+          const y = gridY[i];
+          if (y < (isAlpine ? 34 : 28)) continue;
+          const wx = gridX[i];
+          const wz = gridZ[i];
+          if (isCoast && wx > 320 && wx < 720 && wz > -265 && wz < -18) continue;
+
+          const nx = norm[i * 3];
+          const ny = norm[i * 3 + 1];
+          const nz = norm[i * 3 + 2];
+          if (ny < 0.34 || ny > 0.84) continue;
+          const inwardDot = nx * inDirX + nz * inDirZ;
+          if (inwardDot < 0.25) continue;
+
+          const gorgeBonus = Math.min(18, gridGorge[i]) * 1.4;
+          const steepBonus = (1 - ny) * 32;
+          const score = y * 0.55 + inwardDot * 26 + gorgeBonus + steepBonus;
+          if (score > bestScore) {
+            bestScore = score;
+            bestIa = ia;
+            bestIr = ir;
+          }
+        }
+      }
+
+      if (bestIa < 0 || bestIr < 5) continue;
+
+      // Trace steepest descent down into the foothill valley trough
+      const tracePts: Array<{ x: number; y: number; z: number; nx: number; nz: number }> = [];
+      let curIa = bestIa;
+      const irBotMin = Math.max(2, Math.floor(radSegs * 0.04));
+      for (let ir = bestIr; ir >= irBotMin; ir--) {
+        if (ir < bestIr) {
+          let lowIa = curIa;
+          let lowY = gridY[ir * stride + curIa];
+          for (const dIa of [-1, 1]) {
+            const candIa = (curIa + dIa + angSegs) % angSegs;
+            const candY = gridY[ir * stride + candIa];
+            if (candY < lowY) {
+              lowY = candY;
+              lowIa = candIa;
+            }
+          }
+          curIa = lowIa;
+        }
+        const idx = ir * stride + curIa;
+        const px = gridX[idx];
+        const py = gridY[idx];
+        const pz = gridZ[idx];
+        tracePts.push({ x: px, y: py, z: pz, nx: norm[idx * 3], nz: norm[idx * 3 + 2] });
+        if (tracePts.length >= 4 && py < 8.0) break;
+      }
+
+      if (tracePts.length < 4) continue;
+      const topPt = tracePts[0];
+      const botPt = tracePts[tracePts.length - 1];
+      if (topPt.y - botPt.y < 18) continue;
+
+      // Subdivide path smoothly so cascade drapes over rock ledges cleanly
+      const smoothPts: Array<{ x: number; y: number; z: number; nx: number; nz: number }> = [];
+      for (let k = 0; k < tracePts.length - 1; k++) {
+        const p0 = tracePts[k];
+        const p1 = tracePts[k + 1];
+        smoothPts.push(p0);
+        const mx = (p0.x + p1.x) * 0.5;
+        const mz = (p0.z + p1.z) * 0.5;
+        const ms = mountainSurfaceSample(mx, mz);
+        smoothPts.push({
+          x: mx,
+          y: ms.onMountain ? ms.y : (p0.y + p1.y) * 0.5,
+          z: mz,
+          nx: (p0.nx + p1.nx) * 0.5,
+          nz: (p0.nz + p1.nz) * 0.5,
+        });
+      }
+      smoothPts.push(tracePts[tracePts.length - 1]);
+
+      const colsAcross = 3; // 4 vertices across width -> convex water chute profile
+      const wPos: number[] = [];
+      const wNorm: number[] = [];
+      const wUv: number[] = [];
+      const wIdx: number[] = [];
+
+      for (let row = 0; row < smoothPts.length; row++) {
+        const vT = row / (smoothPts.length - 1);
+        const pt = smoothPts[row];
+        const prev = smoothPts[Math.max(0, row - 1)];
+        const next = smoothPts[Math.min(smoothPts.length - 1, row + 1)];
+        let fx = next.x - prev.x;
+        let fy = next.y - prev.y;
+        let fz = next.z - prev.z;
+        const fLen = Math.hypot(fx, fy, fz) || 1;
+        fx /= fLen;
+        fy /= fLen;
+        fz /= fLen;
+
+        // Lateral tangent perpendicular to flow & world UP
+        let sx = fz;
+        let sz = -fx;
+        const sLen = Math.hypot(sx, sz) || 1;
+        sx /= sLen;
+        sz /= sLen;
+
+        // Surface outward normal (point into valley)
+        let onx = fy * sz;
+        let ony = fz * sx - fx * sz;
+        let onz = -fy * sx;
+        const oLen = Math.hypot(onx, ony, onz) || 1;
+        onx /= oLen;
+        ony /= oLen;
+        onz /= oLen;
+        if (onx * pt.nx + onz * pt.nz < 0) {
+          onx = -onx;
+          ony = -ony;
+          onz = -onz;
+          sx = -sx;
+          sz = -sz;
+        }
+
+        const halfWidth = (2.6 + Math.sin(sec * 1.9) * 0.55) * (0.78 + vT * 0.72);
+        for (let col = 0; col <= colsAcross; col++) {
+          const uT = col / colsAcross;
+          const across = (uT - 0.5) * 2; // -1..1
+          const crownArch = (1 - across * across) * 0.65 + 0.35;
+          const vx = pt.x + sx * across * halfWidth + onx * crownArch;
+          const vy = pt.y + ony * crownArch;
+          const vz = pt.z + sz * across * halfWidth + onz * crownArch;
+          wPos.push(vx, vy, vz);
+          wNorm.push(onx, ony, onz);
+          wUv.push(uT, vT);
+        }
+      }
+
+      const rStride = colsAcross + 1;
+      for (let row = 0; row < smoothPts.length - 1; row++) {
+        for (let col = 0; col < colsAcross; col++) {
+          const a = row * rStride + col;
+          const b = a + 1;
+          const c = a + rStride;
+          const d = c + 1;
+          wIdx.push(a, b, d, a, d, c);
+        }
+      }
+
+      waterfallRibbonParts.push({
+        pos: wPos,
+        norm: wNorm,
+        uvs: wUv,
+        idx: wIdx,
+        plungeX: botPt.x + botPt.nx * 2.5,
+        plungeY: botPt.y,
+        plungeZ: botPt.z + botPt.nz * 2.5,
       });
     }
 
-    for (let v = 0; v < mountainVariants.length; v++) {
-      const mMesh = createMountainVariantMesh(v, mountainVariants[v]);
-      applyThinInstances(mMesh, mountainVariantBuckets[v]);
+    let waterfallMat: ShaderMaterial | null = null;
+    if (waterfallRibbonParts.length > 0) {
+      if (!Effect.ShadersStore.mountainWaterfallVertexShader) {
+        Effect.ShadersStore.mountainWaterfallVertexShader = `
+          precision highp float;
+          attribute vec3 position;
+          attribute vec3 normal;
+          attribute vec2 uv;
+          uniform mat4 world;
+          uniform mat4 worldViewProjection;
+          varying vec3 vWorldPos;
+          varying vec3 vNormalW;
+          varying vec2 vUv;
+          void main(void) {
+            vec4 wp = world * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            vNormalW = normalize((world * vec4(normal, 0.0)).xyz);
+            vUv = uv;
+            gl_Position = worldViewProjection * vec4(position, 1.0);
+          }
+        `;
+        Effect.ShadersStore.mountainWaterfallFragmentShader = `
+          precision highp float;
+          varying vec3 vWorldPos;
+          varying vec3 vNormalW;
+          varying vec2 vUv;
+          uniform float uTime;
+          uniform float uIsAlpine;
+          uniform float uNight;
+          uniform vec3 uCamPos;
+          uniform vec3 uSunDir;
+          uniform vec3 uMistBaseLin;
+          uniform vec3 uMistSunLin;
+          uniform vec3 uHorizonLin;
+
+          float wfHash(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+          }
+
+          float wfNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(wfHash(i), wfHash(i + vec2(1.0, 0.0)), u.x),
+              mix(wfHash(i + vec2(0.0, 1.0)), wfHash(i + vec2(1.0, 1.0)), u.x),
+              u.y
+            );
+          }
+
+          void main(void) {
+            // Smooth feathering on ribbon edges & top/bottom ends so cascade blends cleanly into rock & mist
+            float edgeX = smoothstep(0.0, 0.24, vUv.x) * (1.0 - smoothstep(0.76, 1.0, vUv.x));
+            float edgeY = smoothstep(0.0, 0.09, vUv.y) * (1.0 - smoothstep(0.84, 1.0, vUv.y));
+            float fallSpeed = 1.0 + vUv.y * 0.65;
+            vec2 uvFast = vec2(vUv.x * 7.5, vUv.y * 14.0 - uTime * 2.1 * fallSpeed);
+            vec2 uvFine = vec2(vUv.x * 16.0 + 1.7, vUv.y * 26.0 - uTime * 3.3 * fallSpeed);
+            float streakA = wfNoise(uvFast);
+            float streakB = wfNoise(uvFine);
+            float streak = streakA * 0.62 + streakB * 0.38;
+
+            float steep = clamp(1.0 - abs(vNormalW.y), 0.0, 1.0);
+            float plungeBoil = smoothstep(0.68, 0.94, vUv.y);
+            float foam = clamp(smoothstep(0.32, 0.78, streak + steep * 0.24 + plungeBoil * 0.36), 0.0, 1.0);
+
+            vec3 waterBase = uIsAlpine > 0.5
+              ? vec3(0.32, 0.58, 0.78)
+              : vec3(0.18, 0.48, 0.52);
+            vec3 foamBase = uIsAlpine > 0.5
+              ? vec3(0.92, 0.97, 1.0)
+              : vec3(0.88, 0.95, 0.96);
+
+            float sunDiff = max(dot(normalize(vNormalW), uSunDir), 0.0);
+            vec3 sunLight = mix(uMistBaseLin * 0.95, uMistSunLin * 1.15 + vec3(0.55), sunDiff * (1.0 - uNight * 0.78));
+            vec3 cascadeCol = mix(waterBase, foamBase, foam * 0.85) * (0.42 + 0.58 * sunLight);
+
+            float dist = length(vWorldPos - uCamPos);
+            float hazeT = smoothstep(420.0, 1450.0, dist) * 0.52;
+            cascadeCol = mix(cascadeCol, uHorizonLin, hazeT);
+
+            float alpha = clamp(edgeX * edgeY * (0.46 + foam * 0.48), 0.0, 0.92);
+            if (alpha < 0.02) discard;
+            gl_FragColor = vec4(cascadeCol, alpha);
+          }
+        `;
+      }
+
+      const mergedPos: number[] = [];
+      const mergedNorm: number[] = [];
+      const mergedUv: number[] = [];
+      const mergedIdx: number[] = [];
+      let vCursor = 0;
+
+      for (let p = 0; p < waterfallRibbonParts.length; p++) {
+        const part = waterfallRibbonParts[p];
+        mergedPos.push(...part.pos);
+        mergedNorm.push(...part.norm);
+        mergedUv.push(...part.uvs);
+        for (let k = 0; k < part.idx.length; k++) {
+          mergedIdx.push(part.idx[k] + vCursor);
+        }
+        vCursor += part.pos.length / 3;
+      }
+
+      const waterfallMesh = new Mesh('mountainWaterfalls', scene);
+      const wVd = new VertexData();
+      wVd.positions = mergedPos;
+      wVd.normals = mergedNorm;
+      wVd.uvs = mergedUv;
+      wVd.indices = mergedIdx;
+      wVd.applyToMesh(waterfallMesh, false);
+      waterfallMesh.parent = worldRoot;
+      waterfallMesh.isPickable = false;
+      waterfallMesh.receiveShadows = false;
+      waterfallMesh.alwaysSelectAsActiveMesh = true;
+
+      waterfallMat = new ShaderMaterial(
+        'mountainWaterfallMat',
+        scene,
+        { vertex: 'mountainWaterfall', fragment: 'mountainWaterfall' },
+        {
+          attributes: ['position', 'normal', 'uv'],
+          uniforms: [
+            'world',
+            'worldViewProjection',
+            'uTime',
+            'uIsAlpine',
+            'uNight',
+            'uCamPos',
+            'uSunDir',
+            'uMistBaseLin',
+            'uMistSunLin',
+            'uHorizonLin',
+          ],
+          needAlphaBlending: true,
+        },
+      );
+      waterfallMat.setFloat('uTime', 0);
+      waterfallMat.setFloat('uIsAlpine', isAlpine ? 1.0 : 0.0);
+      waterfallMat.setFloat('uNight', 0.0);
+      waterfallMat.setVector3('uCamPos', mountainAtmosState.camPos);
+      waterfallMat.setVector3('uSunDir', SUN_DIR);
+      waterfallMat.setVector3('uMistBaseLin', new Vector3(0.35, 0.45, 0.58));
+      waterfallMat.setVector3('uMistSunLin', new Vector3(0.55, 0.65, 0.78));
+      waterfallMat.setVector3('uHorizonLin', new Vector3(0.42, 0.56, 0.72));
+      waterfallMat.backFaceCulling = false;
+      waterfallMat.disableDepthWrite = true;
+      waterfallMesh.material = waterfallMat;
+      freezeStaticSubtree(waterfallMesh, { freezeMaterials: false, freezeBounds: true });
+
+      // Plunge-pool spray mist clouds at the base of each waterfall
+      const plungeParts: Mesh[] = [];
+      for (let p = 0; p < waterfallRibbonParts.length; p++) {
+        const part = waterfallRibbonParts[p];
+        for (let lobe = 0; lobe < 2; lobe++) {
+          const puff = MeshBuilder.CreateIcoSphere(
+            `wfMist_${p}_${lobe}`,
+            { radius: 1, subdivisions: 1 },
+            scene,
+          );
+          puff.scaling.set(7.5 + lobe * 3.0, 3.2 + lobe * 1.4, 7.5 + lobe * 3.0);
+          puff.position.set(
+            part.plungeX + (lobe - 0.5) * 3.6,
+            part.plungeY + 1.6 + lobe * 1.2,
+            part.plungeZ + (lobe - 0.5) * 2.8,
+          );
+          plungeParts.push(puff);
+        }
+      }
+      const plungeMistMesh = Mesh.MergeMeshes(plungeParts, true, true, undefined, false, false);
+      if (plungeMistMesh) {
+        plungeMistMesh.name = 'mountainWaterfallPlungeMist';
+        plungeMistMesh.parent = worldRoot;
+        plungeMistMesh.isPickable = false;
+        plungeMistMesh.receiveShadows = false;
+        plungeMistMesh.alwaysSelectAsActiveMesh = true;
+        const plungeMat = new StandardMaterial('mountainWaterfallMistMat', scene);
+        plungeMat.diffuseColor = Color3.FromHexString('#e4f2f8');
+        plungeMat.emissiveColor = Color3.FromHexString('#89a8ba');
+        plungeMat.specularColor = Color3.Black();
+        plungeMat.fogEnabled = false;
+        plungeMat.disableDepthWrite = true;
+        plungeMat.alpha = isAlpine ? 0.24 : 0.20;
+        plungeMistMesh.material = plungeMat;
+        freezeStaticSubtree(plungeMistMesh, { freezeMaterials: false, freezeBounds: true });
+        dynamicSceneryUpdaters.push((_dt, elapsed) => {
+          plungeMat.alpha = (isAlpine ? 0.24 : 0.20) * (0.86 + 0.14 * Math.sin(elapsed * 1.6));
+          if (cloudsResult) {
+            plungeMat.diffuseColor.copyFrom(cloudsResult.mat.diffuseColor);
+            plungeMat.emissiveColor.copyFrom(cloudsResult.mat.emissiveColor);
+          }
+        });
+      }
+
+      const activeWaterfallMat = waterfallMat;
+      dynamicSceneryUpdaters.push((_dt, elapsed) => {
+        activeWaterfallMat.setFloat('uTime', elapsed);
+        activeWaterfallMat.setVector3('uCamPos', mountainAtmosState.camPos);
+        activeWaterfallMat.setFloat('uNight', mountainAtmosState.nightFactor);
+        activeWaterfallMat.setVector3(
+          'uSunDir',
+          new Vector3(mountainAtmosState.sunX, mountainAtmosState.sunY, mountainAtmosState.sunZ),
+        );
+        activeWaterfallMat.setVector3(
+          'uMistBaseLin',
+          new Vector3(mountainAtmosState.mistBaseR, mountainAtmosState.mistBaseG, mountainAtmosState.mistBaseB),
+        );
+        activeWaterfallMat.setVector3(
+          'uMistSunLin',
+          new Vector3(mountainAtmosState.mistSunR, mountainAtmosState.mistSunG, mountainAtmosState.mistSunB),
+        );
+        activeWaterfallMat.setVector3(
+          'uHorizonLin',
+          new Vector3(mountainAtmosState.horizonR, mountainAtmosState.horizonG, mountainAtmosState.horizonB),
+        );
+      });
+    }
+
+    // Orographic clouds hovering & gently drifting across the tallest cordillera summits
+    const peakCloudParts: Mesh[] = [];
+    const peakSectors = 7;
+    const irPeakMin = Math.max(4, Math.floor(radSegs * 0.44));
+    const irPeakMax = Math.min(radSegs - 3, Math.floor(radSegs * 0.86));
+    for (let s = 0; s < peakSectors; s++) {
+      const iaStart = Math.floor((s / peakSectors) * angSegs);
+      const iaEnd = Math.floor(((s + 1) / peakSectors) * angSegs);
+      let topY = -Infinity;
+      let topX = 0;
+      let topZ = 0;
+      let topAng = 0;
+
+      for (let ia = iaStart; ia < iaEnd; ia++) {
+        for (let ir = irPeakMin; ir <= irPeakMax; ir++) {
+          const i = ir * stride + ia;
+          if (gridY[i] > topY) {
+            topY = gridY[i];
+            topX = gridX[i];
+            topZ = gridZ[i];
+            topAng = (ia / angSegs) * Math.PI * 2;
+          }
+        }
+      }
+
+      if (topY < (isAlpine ? 76 : 62)) continue;
+      for (let bank = 0; bank < 2; bank++) {
+        const puff = MeshBuilder.CreateIcoSphere(
+          `peakCloud_${s}_${bank}`,
+          { radius: 1, subdivisions: 2 },
+          scene,
+        );
+        const halfW = (92 + bank * 34) * (isAlpine ? 1.05 : 1.12);
+        const halfH = 14 + bank * 4;
+        const halfD = 38 + bank * 14;
+        const phase = s * 1.9 + bank * 2.7;
+        const positions = puff.getVerticesData(VertexBuffer.PositionKind);
+        if (positions) {
+          for (let v = 0; v < positions.length; v += 3) {
+            const px = positions[v];
+            const py = positions[v + 1];
+            const pz = positions[v + 2];
+            const lobe =
+              0.22 * Math.sin(px * 3.0 + phase) * Math.cos(pz * 2.4 - phase) +
+              0.12 * Math.cos(px * 5.1 + py * 2.1);
+            const radial = 1.0 + lobe;
+            const bottomFlat = py < 0 ? 0.36 : 1.0;
+            positions[v] = px * radial * halfW;
+            positions[v + 1] = py * radial * bottomFlat * halfH;
+            positions[v + 2] = pz * radial * halfD;
+          }
+          puff.updateVerticesData(VertexBuffer.PositionKind, positions);
+        }
+        puff.convertToFlatShadedMesh();
+        // Relative to peakCloudsPivot centered at (cx, 0, cz)
+        const bankShift = (bank - 0.5) * 74;
+        puff.position.set(
+          topX - cx - Math.sin(topAng) * bankShift,
+          topY * (0.86 + bank * 0.09) + 3.5,
+          topZ - cz + Math.cos(topAng) * bankShift,
+        );
+        puff.rotation.y = Math.PI * 0.5 - topAng + (bank - 0.5) * 0.25;
+        peakCloudParts.push(puff);
+      }
+    }
+
+    if (peakCloudParts.length > 0) {
+      const peakCloudsPivot = new TransformNode('mountainPeakCloudsPivot', scene);
+      peakCloudsPivot.parent = worldRoot;
+      peakCloudsPivot.position.set(cx, 0, cz);
+
+      const peakCloudsMesh = Mesh.MergeMeshes(peakCloudParts, true, true, undefined, false, false);
+      if (peakCloudsMesh) {
+        peakCloudsMesh.name = 'mountainPeakClouds';
+        peakCloudsMesh.parent = peakCloudsPivot;
+        peakCloudsMesh.convertToFlatShadedMesh();
+        peakCloudsMesh.disableEdgesRendering();
+        peakCloudsMesh.isPickable = false;
+        peakCloudsMesh.receiveShadows = false;
+        peakCloudsMesh.alwaysSelectAsActiveMesh = true;
+
+        const peakCloudMat = new StandardMaterial('mountainPeakCloudMat', scene);
+        peakCloudMat.diffuseColor = Color3.FromHexString('#f0d8be');
+        peakCloudMat.emissiveColor = Color3.FromHexString('#6e686b');
+        peakCloudMat.specularColor = Color3.Black();
+        peakCloudMat.fogEnabled = false;
+        peakCloudMat.maxSimultaneousLights = 2;
+        peakCloudMat.alpha = isAlpine ? 0.42 : 0.34;
+        peakCloudMat.disableDepthWrite = true;
+        peakCloudsMesh.material = peakCloudMat;
+        dynamicSceneryUpdaters.push((_dt, elapsed) => {
+          peakCloudsPivot.rotation.y = elapsed * 0.0042;
+          peakCloudsPivot.position.y = Math.sin(elapsed * 0.28) * 1.4;
+          if (cloudsResult) {
+            peakCloudMat.diffuseColor.copyFrom(cloudsResult.mat.diffuseColor);
+            peakCloudMat.emissiveColor.copyFrom(cloudsResult.mat.emissiveColor);
+          }
+        });
+      }
     }
   } else {
-    buildDesertHorizonMesas({ scene, worldRoot, isMobile, distToRoadExact });
+    buildDesertHorizonMesas({
+      scene,
+      worldRoot,
+      isMobile,
+      distToRoadExact,
+      roadSamples,
+      maxAniso,
+      onFootprint: (fp) => mountainFootprints.push(fp),
+    });
   }
 
-  // 2c. Layered Airy Valley Atmospheric Mist Rings nestled between mountain tiers
-  const hazeLayerSpecs = [
-    { name: 'valleyHazeNear', radius: 875, height: 86, y: 20, alpha: isAlpine ? 0.06 : 0.08, warmBias: isDesert ? 0.18 : isAlpine ? 0.0 : 0.03, phase: 0.4 },
-    { name: 'valleyHazeFar', radius: 1110, height: 110, y: 28, alpha: isAlpine ? 0.09 : 0.12, warmBias: isDesert ? 0.24 : isAlpine ? 0.01 : 0.05, phase: 2.8 },
-  ];
+  // 2c. Low-slung drifting valley mist belts nestled between foreground foothills and far cordillera ridges
+  const hazeLayerSpecs = isDesert
+    ? []
+    : [
+        {
+          name: 'valleyHazeNear',
+          radius: hazeNearRadius,
+          height: isAlpine ? 48 : 44,
+          y: isAlpine ? 18 : 16,
+          alpha: isAlpine ? 0.095 : 0.11,
+          warmBias: 0.14,
+          phase: 0.4,
+        },
+        {
+          name: 'valleyHazeFar',
+          radius: hazeFarRadius,
+          height: isAlpine ? 68 : 62,
+          y: isAlpine ? 25 : 22,
+          alpha: isAlpine ? 0.13 : 0.15,
+          warmBias: 0.20,
+          phase: 2.8,
+        },
+      ];
   const hazeMats: ShaderMaterial[] = [];
-  for (const spec of hazeLayerSpecs) {
-    const hazeMat = createValleyHazeMaterial(
-      scene,
-      `${spec.name}Mat`,
-      spec.alpha,
-      spec.warmBias,
-      spec.phase,
-    );
-    const hazeRing = MeshBuilder.CreateCylinder(
+  for (let i = 0; i < hazeLayerSpecs.length; i++) {
+    const spec = hazeLayerSpecs[i];
+    const hazeCyl = MeshBuilder.CreateCylinder(
       spec.name,
       {
-        diameter: spec.radius * 2,
         height: spec.height,
-        tessellation: isMobile ? 48 : 72,
+        diameter: spec.radius * 2,
+        tessellation: isMobile ? 48 : 64,
         cap: Mesh.NO_CAP,
-        sideOrientation: Mesh.BACKSIDE,
+        sideOrientation: Mesh.DOUBLESIDE,
       },
       scene,
     );
-    hazeRing.parent = worldRoot;
-    hazeRing.position.set(165, spec.y, 45);
-    hazeRing.material = hazeMat;
-    hazeRing.isPickable = false;
+    hazeCyl.parent = worldRoot;
+    hazeCyl.position.set(trackCentroid.x, spec.y, trackCentroid.z);
+    hazeCyl.isPickable = false;
+    hazeCyl.alwaysSelectAsActiveMesh = true;
+    const hazeMat = createValleyHazeMaterial(scene, `${spec.name}Mat`, spec.alpha, spec.warmBias, spec.phase);
+    hazeCyl.material = hazeMat;
     hazeMats.push(hazeMat);
+    freezeStaticSubtree(hazeCyl, { freezeMaterials: false, freezeBounds: true });
   }
 
   // 3. Stylized Low-Poly Flat-Shaded Water with Faceted Wave Geometry & Caustic Sparkle
@@ -1991,9 +3118,10 @@ export function buildDrivingWorld(
     !isDesert && !isAlpine ? createPbrGravelNormalTexture(scene, maxAniso) : terrainNormalTexture;
   gravelMat.invertNormalMapX = false;
   gravelMat.invertNormalMapY = false;
-  gravelMat.roughness = 0.94;
+  gravelMat.roughness = 0.88;
   gravelMat.metallic = 0.0;
-  gravelMat.environmentIntensity = 0.42;
+  gravelMat.specularIntensity = 0.28;
+  gravelMat.environmentIntensity = 0.44;
   gravelMat.backFaceCulling = true;
   gravelMat.zOffset = 0;
   gravelMat.zOffsetUnits = -1;
@@ -2021,9 +3149,10 @@ export function buildDrivingWorld(
   vergeMat.bumpTexture = terrainNormalTexture;
   vergeMat.invertNormalMapX = false;
   vergeMat.invertNormalMapY = false;
-  vergeMat.roughness = 0.95;
+  vergeMat.roughness = 0.91;
   vergeMat.metallic = 0.0;
-  vergeMat.environmentIntensity = 0.4;
+  vergeMat.specularIntensity = 0.14;
+  vergeMat.environmentIntensity = 0.36;
   vergeMat.backFaceCulling = true;
   vergeMat.zOffset = 0;
   vergeMat.zOffsetUnits = -1;
@@ -3908,6 +5037,7 @@ export function buildDrivingWorld(
       worldRoot,
       isMobile,
       terrainSurfaceHeightAt,
+      mountainSurfaceSample: mountainSurfaceSample ?? undefined,
       distToRoadFast,
       isRestrictedPropZone,
       addCylCol,
@@ -3993,6 +5123,60 @@ export function buildDrivingWorld(
 
       const sc = 0.88 + ((attempt * 19) % 52) / 100;
       addTreeInstance(tx, tz, sc);
+    }
+
+    // 12c. Foothill & Valley Treeline Forest climbing the lower mountain slopes
+    if (mountainSurfaceSample) {
+      const foothillTreeTarget = isMobile ? 280 : 520;
+      let fPlaced = 0;
+      let fTry = 0;
+      while (fPlaced < foothillTreeTarget && fTry < 7200) {
+        fTry++;
+        const a = fTry * 2.39996 + 0.37;
+        const rad = 425 + Math.pow(((fTry * 73) % 1000) / 1000, 1.25) * 475;
+        const tx = trackCentroid.x + Math.cos(a) * rad;
+        const tz = trackCentroid.z + Math.sin(a) * rad;
+        if (distToRoadFast(tx, tz) < 24) continue;
+        if (isCoast && tx > 315 && tx < 735 && tz > -270 && tz < -12) continue;
+
+        const ms = mountainSurfaceSample(tx, tz);
+        if (!ms.onMountain || ms.tRad > 0.35 || ms.ny < 0.80) continue;
+        const treelineY =
+          35 +
+          Math.sin(tx * 0.014 + tz * 0.011) * 7 +
+          Math.cos(tx * 0.029 - tz * 0.023) * 4;
+        if (ms.y < WATER_LEVEL + 1.4 || ms.y > treelineY) continue;
+
+        const cove = fbm3(tx * 0.0085 + 2.4, 0.4, tz * 0.0085 - 1.9, 2);
+        if (cove < 0.34 && fTry % 4 !== 0) continue;
+
+        treeId++;
+        const altRatio = Math.max(0, Math.min(1, (ms.y - 4) / Math.max(1, treelineY - 4)));
+        const baseSc = (0.94 + ((fTry * 29) % 55) / 100) * (1.30 - 0.42 * altRatio);
+        const pos = new Vector3(tx, ms.y - 0.24 * baseSc, tz);
+        const yaw = (treeId * 1.1) % (Math.PI * 2);
+        const hueTint = 0.84 + (treeId % 7) * 0.032;
+        const color: [number, number, number] = [
+          hueTint * (0.94 + (treeId % 3) * 0.035),
+          hueTint * (1.01 + ((treeId + 1) % 3) * 0.03),
+          hueTint * (0.90 + (treeId % 4) * 0.03),
+        ];
+
+        // Higher foothill elevations transition cleanly into alpine/conifer pine groves
+        const isPine = altRatio > 0.42 || treeId % 10 < 8;
+        if (isPine) {
+          const pineSc = baseSc * 0.46;
+          const pineScale = new Vector3(pineSc, pineSc * (0.96 + ((treeId * 13) % 24) / 100), pineSc);
+          pineTrunkInst.push({ pos, yaw, scale: pineScale });
+          pineCanopyInst.push({ pos, yaw, scale: pineScale, color });
+        } else {
+          const leafySc = baseSc * 0.52;
+          const leafyScale = new Vector3(leafySc, leafySc * (0.92 + ((treeId * 13) % 26) / 100), leafySc);
+          leafyTrunkInst.push({ pos, yaw, scale: leafyScale });
+          leafyCanopyInst.push({ pos, yaw, scale: leafyScale, color });
+        }
+        fPlaced++;
+      }
     }
 
     loadThinInstancedGlb(
@@ -5077,6 +6261,41 @@ export function buildDrivingWorld(
       addCylCol(`roadsideBoulderCol_${i}`, bx, by + 0.5, bz, 0.95 * bs, 1.4);
     }
   }
+  if (!isDesert && mountainSurfaceSample) {
+    const mtnBoulderTarget = isAlpine ? (isMobile ? 45 : 85) : isMobile ? 95 : 175;
+    let mPlaced = 0;
+    let mTry = 0;
+    while (mPlaced < mtnBoulderTarget && mTry < 4800) {
+      mTry++;
+      const ang = mTry * 2.39996 + 0.55;
+      const rad = 425 + Math.pow(((mTry * 59) % 1000) / 1000, 1.18) * 520;
+      const bx = trackCentroid.x + Math.cos(ang) * rad;
+      const bz = trackCentroid.z + Math.sin(ang) * rad;
+      if (distToRoadFast(bx, bz) < 24) continue;
+      if (isCoast && bx > 315 && bx < 735 && bz > -270 && bz < -12) continue;
+
+      const ms = mountainSurfaceSample(bx, bz);
+      if (!ms.onMountain || ms.tRad > 0.34) continue;
+      if (ms.y < 3.5 || ms.y > 68 || ms.ny < 0.62 || ms.ny > 0.92) continue;
+      const cluster = fbm3(bx * 0.013 + 5.1, 0.4, bz * 0.013 + 2.3, 2);
+      if (cluster < 0.44 && mTry % 4 !== 0) continue;
+
+      const bs = 1.55 + ((mTry * 31) % 245) / 100;
+      boulderInst.push({
+        pos: new Vector3(bx, ms.y - 0.34 * bs, bz),
+        yaw: mTry * 1.17,
+        scale: new Vector3(
+          bs * (1.05 + (mTry % 4) * 0.14),
+          bs * (0.72 + (mTry % 3) * 0.12),
+          bs * (0.95 + (mTry % 5) * 0.10),
+        ),
+        color: isAlpine
+          ? [0.70 + (mTry % 5) * 0.03, 0.78 + (mTry % 4) * 0.03, 0.92 + (mTry % 6) * 0.025]
+          : [0.84 + (mTry % 5) * 0.035, 0.85 + (mTry % 4) * 0.035, 0.87 + (mTry % 6) * 0.03],
+      });
+      mPlaced++;
+    }
+  }
   loadThinInstancedGlb(scene, worldRoot, 'rock_boulder.glb', () => boulderInst, {
     shadowGenerator,
     castShadows: false,
@@ -5154,6 +6373,35 @@ export function buildDrivingWorld(
             ? [0.64 + (i % 5) * 0.035, 0.62 + (i % 4) * 0.03, 0.55 + (i % 3) * 0.04]
             : [0.88 + (i % 5) * 0.035, 0.92 + (i % 4) * 0.03, 0.84 + (i % 3) * 0.04],
       });
+    }
+  }
+  if (!isDesert && mountainSurfaceSample) {
+    const mtnShrubTarget = isAlpine ? (isMobile ? 45 : 90) : isMobile ? 110 : 210;
+    let msPlaced = 0;
+    let msTry = 0;
+    while (msPlaced < mtnShrubTarget && msTry < 4200) {
+      msTry++;
+      const ang = msTry * 2.39996 + 1.07;
+      const rad = 420 + Math.pow(((msTry * 41) % 1000) / 1000, 1.32) * 420;
+      const sx = trackCentroid.x + Math.cos(ang) * rad;
+      const sz = trackCentroid.z + Math.sin(ang) * rad;
+      if (distToRoadFast(sx, sz) < 22) continue;
+      if (isCoast && sx > 315 && sx < 735 && sz > -270 && sz < -12) continue;
+
+      const ms = mountainSurfaceSample(sx, sz);
+      if (!ms.onMountain || ms.tRad > 0.26) continue;
+      if (ms.y < 2.5 || ms.y > 28 || ms.ny < 0.78) continue;
+
+      const ss = 0.85 + ((msTry * 19) % 85) / 100;
+      shrubInst.push({
+        pos: new Vector3(sx, ms.y - 0.10 * ss, sz),
+        yaw: msTry * 1.41,
+        scale: new Vector3(ss * 1.15, ss * 0.92, ss * 1.15),
+        color: isAlpine
+          ? [0.64 + (msTry % 6) * 0.035, 0.62 + (msTry % 5) * 0.035, 0.56 + (msTry % 4) * 0.035]
+          : [0.84 + (msTry % 6) * 0.035, 0.89 + (msTry % 5) * 0.035, 0.80 + (msTry % 4) * 0.04],
+      });
+      msPlaced++;
     }
   }
   loadThinInstancedGlb(scene, worldRoot, 'bush_shrub.glb', () => shrubInst, {
@@ -5556,6 +6804,7 @@ export function buildDrivingWorld(
     const desertScenery = buildDesertScenery(scene, worldRoot, {
       shadowGenerator: null,
       isMobile,
+      isUnderMountain,
     });
     for (let i = 0; i < desertScenery.shadowCasters.length; i++) {
       shadowCasters.push(desertScenery.shadowCasters[i]);
@@ -5694,6 +6943,7 @@ export function buildDrivingWorld(
   const CELESTIAL_DIST = 2350;
   let lastSkyGradientHour = -999;
   const updateCelestialPositions = (state: DayNightState, camPos: Vector3) => {
+    mountainAtmosState.camPos.copyFrom(camPos);
     const sunVis = state.sunDir.y > -0.14;
     celestialBodies.sunMesh.isVisible = sunVis;
     if (sunVis) {
@@ -5741,6 +6991,34 @@ export function buildDrivingWorld(
         hazeMats[i].setColor3('uMistSunColor', state.mistSun);
         hazeMats[i].setFloat('uAlphaScale', state.mistAlphaScale);
       }
+
+      mountainAtmosState.camPos.copyFrom(camPos);
+      const horBaseR = Math.pow(Math.max(0, state.skyHorizon.r), 2.2);
+      const horBaseG = Math.pow(Math.max(0, state.skyHorizon.g), 2.2);
+      const horBaseB = Math.pow(Math.max(0, state.skyHorizon.b), 2.2);
+      const mistBaseR = Math.pow(Math.max(0, state.mistBase.r), 2.2);
+      const mistBaseG = Math.pow(Math.max(0, state.mistBase.g), 2.2);
+      const mistBaseB = Math.pow(Math.max(0, state.mistBase.b), 2.2);
+      const mistSunR = Math.pow(Math.max(0, state.mistSun.r), 2.2);
+      const mistSunG = Math.pow(Math.max(0, state.mistSun.g), 2.2);
+      const mistSunB = Math.pow(Math.max(0, state.mistSun.b), 2.2);
+      mountainAtmosState.horizonR = mistBaseR * 0.46 + horBaseR * 0.54;
+      mountainAtmosState.horizonG = mistBaseG * 0.46 + horBaseG * 0.54;
+      mountainAtmosState.horizonB = mistBaseB * 0.46 + horBaseB * 0.54;
+      mountainAtmosState.midR = Math.pow(Math.max(0, state.skyMid.r), 2.2);
+      mountainAtmosState.midG = Math.pow(Math.max(0, state.skyMid.g), 2.2);
+      mountainAtmosState.midB = Math.pow(Math.max(0, state.skyMid.b), 2.2);
+      mountainAtmosState.mistBaseR = mistBaseR;
+      mountainAtmosState.mistBaseG = mistBaseG;
+      mountainAtmosState.mistBaseB = mistBaseB;
+      mountainAtmosState.mistSunR = mistSunR;
+      mountainAtmosState.mistSunG = mistSunG;
+      mountainAtmosState.mistSunB = mistSunB;
+      mountainAtmosState.mistAlphaScale = state.mistAlphaScale;
+      mountainAtmosState.sunX = state.sunDir.x;
+      mountainAtmosState.sunY = state.sunDir.y;
+      mountainAtmosState.sunZ = state.sunDir.z;
+      mountainAtmosState.nightFactor = state.nightFactor;
 
       updateCelestialPositions(state, camPos);
     },

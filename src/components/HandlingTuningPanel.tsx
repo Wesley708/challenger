@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Copy, Gauge, Check, RotateCcw, SlidersHorizontal, Sparkles, X, Move } from 'lucide-react';
+import { Copy, Gamepad2, Gauge, Check, RotateCcw, SlidersHorizontal, Sparkles, X, Move } from 'lucide-react';
 import {
   type CarHandlingTuning,
   DEFAULT_HANDLING_TUNING,
@@ -7,7 +7,21 @@ import {
   type SteeringControlMode,
   type TransmissionMode,
 } from '../engine/vehicles/carMechanics';
-import { OFFICIAL_HANDLING_PRESETS, OfficialHandlingPreset } from '../engine/physics/handlingPresets';
+import {
+  ENGINE_REAL_GAME_PRESETS,
+  OFFICIAL_HANDLING_PRESETS,
+  type OfficialHandlingPreset,
+  type RealGameEnginePreset,
+} from '../engine/physics/handlingPresets';
+import {
+  type CarPhysicsEngineId,
+  DEFAULT_CAR_PHYSICS_ENGINE,
+  DEFAULT_ENGINE_NATIVE_PARAMS,
+  ENGINE_NATIVE_SLIDERS,
+  type EngineNativeParams,
+  getCarPhysicsEngineMeta,
+  PHYSICS_ENGINE_TUNING_KEYS,
+} from '../engine/physics/vehiclePhysicsEngine';
 
 interface SliderDef {
   key: keyof CarHandlingTuning;
@@ -218,11 +232,15 @@ const HANDLING_SECTIONS: SectionDef[] = [
 
 interface HandlingTuningPanelProps {
   tuning: CarHandlingTuning;
+  nativeParams?: EngineNativeParams;
+  physicsEngine?: CarPhysicsEngineId;
   driveMode: DriveMode;
   transmissionMode: TransmissionMode;
   steeringMode: SteeringControlMode;
   onChangeTuning: (patch: Partial<CarHandlingTuning>) => void;
   onResetTuning: () => void;
+  onChangeNativeParams?: (patch: Partial<EngineNativeParams>) => void;
+  onResetNativeParams?: () => void;
   onChangeDriveMode: (mode: DriveMode) => void;
   onChangeTransmissionMode: (mode: TransmissionMode) => void;
   onChangeSteeringMode: (mode: SteeringControlMode) => void;
@@ -231,11 +249,15 @@ interface HandlingTuningPanelProps {
 
 export function HandlingTuningPanel({
   tuning,
+  nativeParams = DEFAULT_ENGINE_NATIVE_PARAMS,
+  physicsEngine = DEFAULT_CAR_PHYSICS_ENGINE,
   driveMode,
   transmissionMode,
   steeringMode,
   onChangeTuning,
   onResetTuning,
+  onChangeNativeParams,
+  onResetNativeParams,
   onChangeDriveMode,
   onChangeTransmissionMode,
   onChangeSteeringMode,
@@ -256,29 +278,122 @@ export function HandlingTuningPanel({
   const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
   const resizeStartRef = useRef({ x: 0, y: 0, w: initialW, h: initialH });
 
-  const tuningKeys = Object.keys(DEFAULT_HANDLING_TUNING) as Array<keyof CarHandlingTuning>;
-  const isModified = tuningKeys.some(
-    (k) => Math.abs(tuning[k] - DEFAULT_HANDLING_TUNING[k]) > 0.001,
-  );
+  const physicsMeta = getCarPhysicsEngineMeta(physicsEngine);
+  const engineKeys = PHYSICS_ENGINE_TUNING_KEYS[physicsEngine];
+  const engineKeySet = new Set<keyof CarHandlingTuning>(engineKeys);
+  const nativeSliders = ENGINE_NATIVE_SLIDERS[physicsEngine];
+  const visibleSections = HANDLING_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => engineKeySet.has(item.key)),
+  })).filter((section) => section.items.length > 0);
+
+  const isModified =
+    engineKeys.some((k) => Math.abs(tuning[k] - DEFAULT_HANDLING_TUNING[k]) > 0.001) ||
+    nativeSliders.some(
+      (s) => Math.abs(nativeParams[s.key] - DEFAULT_ENGINE_NATIVE_PARAMS[s.key]) > 0.001,
+    );
+  const realGamePresets = ENGINE_REAL_GAME_PRESETS[physicsEngine] ?? [];
+  const activeRealPreset =
+    realGamePresets.find((preset) => {
+      const mergedNative = { ...DEFAULT_ENGINE_NATIVE_PARAMS, ...preset.nativeParams };
+      return (
+        engineKeys.every((k) => Math.abs(tuning[k] - preset.tuning[k]) <= 0.001) &&
+        nativeSliders.every((s) => Math.abs(nativeParams[s.key] - mergedNative[s.key]) <= 0.001)
+      );
+    }) ?? null;
+  const activeRealPresetId = activeRealPreset?.id ?? null;
+
   const activePresetId =
     OFFICIAL_HANDLING_PRESETS.find((preset) =>
-      tuningKeys.every((k) => Math.abs(tuning[k] - preset.tuning[k]) <= 0.001),
+      engineKeys.every((k) => Math.abs(tuning[k] - preset.tuning[k]) <= 0.001),
     )?.id ?? null;
+
+  const handleSelectRealPreset = (preset: RealGameEnginePreset) => {
+    onChangeTuning(preset.tuning);
+    onChangeNativeParams?.({ ...DEFAULT_ENGINE_NATIVE_PARAMS, ...preset.nativeParams });
+  };
 
   const handleSelectPreset = (preset: OfficialHandlingPreset) => {
     onChangeTuning(preset.tuning);
   };
 
-  const handleCopyCodeSnippet = () => {
-    const formattedCode = `  {
-    id: 'custom_mode_${Date.now()}',
-    name: 'Meu Modo Personalizado',
-    description: 'Modo customizado criado pelo jogador.',
-    tuning: ${JSON.stringify(tuning, null, 4)},
-  },`;
-    void navigator.clipboard.writeText(formattedCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2500);
+  const handleResetAll = () => {
+    onResetTuning();
+    onResetNativeParams?.();
+  };
+
+  const handleCopyCodeSnippet = async () => {
+    const driveModeLabel =
+      driveMode === 'normal' ? 'Normal' : driveMode === 'sport' ? 'Sport' : 'Drift';
+    const txLabel = transmissionMode === 'auto' ? 'Automático' : 'Manual';
+    const steerLabel =
+      steeringMode === 'arrows'
+        ? 'Setas'
+        : steeringMode === 'wheel'
+          ? 'Volante'
+          : steeringMode === 'slider'
+            ? 'Barra'
+            : 'Giro';
+
+    const lines: string[] = [
+      `Motor de Física: ${physicsMeta.label} (${physicsEngine})`,
+      `Modo Base: ${driveModeLabel} | Câmbio: ${txLabel} | Controle: ${steerLabel}`,
+    ];
+    if (activeRealPreset) {
+      lines.push(`Perfil Real: ${activeRealPreset.gameTitle} (${activeRealPreset.subtitle})`);
+    }
+
+    if (nativeSliders.length > 0) {
+      lines.push('');
+      lines.push(`Solver Nativo (${physicsMeta.shortLabel}):`);
+      for (const s of nativeSliders) {
+        const val = nativeParams[s.key];
+        const isDef = Math.abs(val - DEFAULT_ENGINE_NATIVE_PARAMS[s.key]) <= 0.001;
+        lines.push(`- ${s.label} (${s.key}): ${pct(val)}${isDef ? ' [padrão]' : ''}`);
+      }
+    }
+
+    lines.push('');
+    lines.push('Dirigibilidade:');
+    for (const section of visibleSections) {
+      for (const item of section.items) {
+        const val = tuning[item.key];
+        const isDef = Math.abs(val - DEFAULT_HANDLING_TUNING[item.key]) <= 0.001;
+        const formatted = item.format ? item.format(val) : pct(val);
+        lines.push(`- ${item.label} (${item.key}): ${formatted}${isDef ? ' [padrão]' : ''}`);
+      }
+    }
+
+    const text = lines.join('\n');
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2500);
+    }
   };
 
   const handlePointerDownDrag = (e: React.PointerEvent) => {
@@ -341,6 +456,7 @@ export function HandlingTuningPanel({
         top: `${pos.y}px`,
         width: `${size.w}px`,
         height: `${size.h}px`,
+        borderColor: `${physicsMeta.accentHex}66`,
       }}
     >
       <header
@@ -350,18 +466,25 @@ export function HandlingTuningPanel({
         className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-white/20 bg-white/[0.08] cursor-grab active:cursor-grabbing"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-xl bg-white/15 border border-white/30 flex items-center justify-center text-white shrink-0 shadow-[0_0_12px_rgba(255,255,255,0.25)]">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-white" />
+          <div
+            className="w-7 h-7 rounded-xl border flex items-center justify-center text-white shrink-0"
+            style={{
+              backgroundColor: `${physicsMeta.accentHex}26`,
+              borderColor: `${physicsMeta.accentHex}88`,
+              boxShadow: `0 0 12px ${physicsMeta.accentHex}40`,
+            }}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" style={{ color: physicsMeta.accentHex }} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <h2 className="font-display text-xs sm:text-sm font-bold tracking-wider uppercase text-white leading-tight truncate">
-                Dirigibilidade & Modos
+                {physicsMeta.label}
               </h2>
-              <Move className="w-3 h-3 text-white/60" />
+              <Move className="w-3 h-3 text-white/60 shrink-0" />
             </div>
-            <p className="text-[10px] text-white/70 leading-tight font-mono">
-              10 Modos Oficiais · Arraste para mover
+            <p className="text-[10px] text-white/70 leading-tight font-mono truncate">
+              {nativeSliders.length + engineKeys.length} ajustes deste motor · Arraste para mover
             </p>
           </div>
         </div>
@@ -369,10 +492,25 @@ export function HandlingTuningPanel({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={onResetTuning}
+            onClick={() => void handleCopyCodeSnippet()}
+            title="Copiar nome do motor e todas as configurações para colar no chat"
+            className="h-7 px-2 rounded-xl border text-[10.5px] font-semibold tracking-wide flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
+            style={{
+              borderColor: copiedCode ? 'rgba(110, 231, 183, 0.7)' : `${physicsMeta.accentHex}77`,
+              backgroundColor: copiedCode ? 'rgba(16, 185, 129, 0.25)' : `${physicsMeta.accentHex}22`,
+              color: copiedCode ? '#d1fae5' : '#ffffff',
+            }}
+          >
+            {copiedCode ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedCode ? 'Copiado!' : 'Copiar'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetAll}
             disabled={!isModified}
-            title="Restaurar todos os valores padrão"
-            className={`h-7 px-2.5 rounded-xl border text-[10.5px] font-semibold tracking-wide flex items-center gap-1 transition-colors whitespace-nowrap ${
+            title="Restaurar todos os valores padrão deste motor"
+            className={`h-7 px-2 rounded-xl border text-[10.5px] font-semibold tracking-wide flex items-center gap-1 transition-colors whitespace-nowrap ${
               isModified
                 ? 'border-amber-300/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35 cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]'
                 : 'border-white/10 bg-white/5 text-white/40 cursor-not-allowed'
@@ -395,7 +533,178 @@ export function HandlingTuningPanel({
       </header>
 
       <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5 custom-scrollbar">
-        <section className="space-y-1.5">
+        <div
+          className="rounded-xl border px-2.5 py-2 text-[10.5px] leading-snug text-white/85"
+          style={{
+            borderColor: `${physicsMeta.accentHex}44`,
+            backgroundColor: `${physicsMeta.accentHex}14`,
+          }}
+        >
+          <span className="font-semibold" style={{ color: physicsMeta.accentHex }}>
+            Configuração exclusiva:
+          </span>{' '}
+          {physicsMeta.description}
+        </div>
+
+        {realGamePresets.length > 0 && (
+          <section className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Gamepad2 className="w-3.5 h-3.5 shrink-0" style={{ color: physicsMeta.accentHex }} />
+                <h3
+                  className="font-display text-[10.5px] font-bold uppercase tracking-widest"
+                  style={{ color: physicsMeta.accentHex }}
+                >
+                  Perfis Reais de Jogos · {physicsMeta.shortLabel}
+                </h3>
+              </div>
+              <span className="text-[9.5px] font-mono text-white/55">
+                {realGamePresets.length} jogos
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5">
+              {realGamePresets.map((preset) => {
+                const active = activeRealPresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handleSelectRealPreset(preset)}
+                    className="w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer"
+                    style={{
+                      borderColor: active ? physicsMeta.accentHex : `${physicsMeta.accentHex}33`,
+                      backgroundColor: active ? `${physicsMeta.accentHex}29` : 'rgba(0,0,0,0.35)',
+                      boxShadow: active ? `0 0 14px ${physicsMeta.accentHex}45` : undefined,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-display text-[11px] font-bold tracking-wide uppercase text-white leading-tight truncate">
+                          {preset.gameTitle}
+                        </div>
+                        <div
+                          className="text-[10px] font-semibold leading-tight"
+                          style={{ color: physicsMeta.accentHex }}
+                        >
+                          {preset.subtitle}
+                        </div>
+                      </div>
+                      {active && (
+                        <span
+                          className="shrink-0 text-[9px] font-mono font-bold text-white px-1.5 py-0.5 rounded border"
+                          style={{
+                            borderColor: `${physicsMeta.accentHex}99`,
+                            backgroundColor: `${physicsMeta.accentHex}44`,
+                          }}
+                        >
+                          ATIVO
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[10px] text-white/70 leading-snug">
+                      {preset.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {nativeSliders.length > 0 && (
+          <section className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <h3
+                className="font-display text-[10.5px] font-bold uppercase tracking-widest"
+                style={{ color: physicsMeta.accentHex }}
+              >
+                Solver Nativo · {physicsMeta.shortLabel}
+              </h3>
+              <span className="text-[9.5px] font-mono text-white/55">
+                {nativeSliders.length} exclusivos
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {nativeSliders.map((item) => {
+                const value = nativeParams[item.key];
+                const defaultVal = DEFAULT_ENGINE_NATIVE_PARAMS[item.key];
+                const changed = Math.abs(value - defaultVal) > 0.001;
+
+                return (
+                  <div
+                    key={item.key}
+                    className="rounded-xl border bg-black/35 px-3 py-2 space-y-1.5 shadow-sm"
+                    style={{
+                      borderColor: changed ? `${physicsMeta.accentHex}88` : `${physicsMeta.accentHex}33`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`native-${physicsEngine}-${item.key}`}
+                        className="text-[11px] font-semibold text-white leading-tight"
+                      >
+                        {item.label}
+                      </label>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {changed && onChangeNativeParams && (
+                          <button
+                            type="button"
+                            onClick={() => onChangeNativeParams({ [item.key]: defaultVal })}
+                            title="Voltar este parâmetro ao padrão"
+                            className="text-[9.5px] text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+                          >
+                            padrão
+                          </button>
+                        )}
+                        <span
+                          className="font-display text-[11px] font-bold tabular-nums whitespace-nowrap"
+                          style={{ color: changed ? physicsMeta.accentHex : '#ffffff' }}
+                        >
+                          {pct(value)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <input
+                      id={`native-${physicsEngine}-${item.key}`}
+                      type="range"
+                      min={item.min}
+                      max={item.max}
+                      step={item.step}
+                      value={value}
+                      onChange={(e) => {
+                        const parsed = Number.parseFloat(e.target.value);
+                        if (Number.isFinite(parsed)) {
+                          onChangeNativeParams?.({ [item.key]: parsed });
+                        }
+                      }}
+                      onPointerUp={(e) => e.currentTarget.blur()}
+                      onKeyDown={(e) => {
+                        if (
+                          e.code === 'ArrowUp' ||
+                          e.code === 'ArrowDown' ||
+                          e.code === 'ArrowLeft' ||
+                          e.code === 'ArrowRight' ||
+                          e.code === 'Space'
+                        ) {
+                          e.preventDefault();
+                        }
+                      }}
+                      className="w-full h-1.5 rounded-lg appearance-none bg-white/20 cursor-pointer border border-white/30"
+                      style={{ accentColor: physicsMeta.accentHex }}
+                    />
+
+                    <p className="text-[10px] text-white/65 leading-snug">{item.hint}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <section className="space-y-1.5 pt-2 border-t border-white/15">
           <div className="flex items-center justify-between text-[10px] font-display font-bold uppercase tracking-widest text-white/90">
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-3 h-3 text-amber-300" />
@@ -403,12 +712,12 @@ export function HandlingTuningPanel({
             </div>
             <button
               type="button"
-              onClick={handleCopyCodeSnippet}
-              title="Copiar configuração atual em formato de código para enviar ao desenvolvedor"
+              onClick={() => void handleCopyCodeSnippet()}
+              title="Copiar nome do motor de física e configurações atuais para colar no chat"
               className="flex items-center gap-1 text-[9.5px] text-white bg-white/15 border border-white/30 px-2 py-0.5 rounded-lg hover:bg-white/25 transition-colors cursor-pointer shadow-[0_0_10px_rgba(255,255,255,0.2)]"
             >
               {copiedCode ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
-              <span>{copiedCode ? 'Copiado p/ Enviar!' : 'Mandar p/ IA'}</span>
+              <span>{copiedCode ? 'Copiado p/ Chat!' : 'Copiar p/ Chat'}</span>
             </button>
           </div>
 
@@ -520,7 +829,7 @@ export function HandlingTuningPanel({
           </div>
         </section>
 
-        {HANDLING_SECTIONS.map((section) => (
+        {visibleSections.map((section) => (
           <section key={section.id} className="space-y-2 pt-2 border-t border-white/15">
             <h3 className="font-display text-[10.5px] font-bold uppercase tracking-widest text-white/90">
               {section.title}

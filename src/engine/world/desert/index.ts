@@ -70,6 +70,7 @@ import { buildFun } from './fun';
 export interface DesertSceneryOptions {
   shadowGenerator?: ShadowGenerator | null;
   isMobile?: boolean;
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean;
 }
 
 export interface DesertSceneryHandle {
@@ -92,6 +93,7 @@ export function buildDesertScenery(
 
   const isMobile = options.isMobile ?? false;
   const shadowGenerator = options.shadowGenerator ?? null;
+  const isUnderMountain = options.isUnderMountain;
 
   const root = new TransformNode('desertSceneryRoot', scene);
   root.parent = worldRoot;
@@ -100,7 +102,7 @@ export function buildDesertScenery(
   const vcMat = createVertexColorPBR(scene, 'desertSceneryVCMat', { envIntensity: 0.32 });
 
   // (1) Monumental mesas (postcard skyline per straight)
-  buildMesas(scene, root, vcMat, shadowCasters, shadowGenerator);
+  buildMesas(scene, root, vcMat, shadowCasters, shadowGenerator, isUnderMountain);
 
   // (2) Stone arch + rustic sign
   buildArch(scene, root, vcMat, shadowCasters, shadowGenerator);
@@ -121,7 +123,7 @@ export function buildDesertScenery(
   buildTufts(scene, root, vcMat, isMobile);
 
   // (7) Dust devils (own translucent material)
-  const fun = buildFun(scene, root, isMobile);
+  const fun = buildFun(scene, root, isMobile, isUnderMountain);
 
   const update = (dtSec: number, elapsedSec: number): void => {
     void dtSec;

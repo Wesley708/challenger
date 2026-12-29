@@ -54,6 +54,7 @@ export function buildFun(
   scene: Scene,
   parent: TransformNode,
   isMobile: boolean,
+  isUnderMountain?: (x: number, z: number, margin?: number) => boolean,
 ): FunHandle {
   const dustMat = new PBRMaterial('desertDustDevilMat', scene);
   dustMat.albedoColor.set(1, 1, 1);
@@ -77,6 +78,7 @@ export function buildFun(
     const s = sites[k];
     const site = siteAt(s.progress, s.lateral);
     if (!roadClear(site.x, site.z, 40)) continue;
+    if (isUnderMountain?.(site.x, site.z, 12)) continue;
     const buf = new GeoBuilder();
     appendDustShell(buf, s.height, 1.0, 0.55, 1.3 + k * 2.1, false);
     appendDustShell(buf, s.height * 0.72, 0.55, 0.85, 5.6 + k, true);

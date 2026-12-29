@@ -6,6 +6,7 @@ import type {
   TransmissionMode,
   VehicleSpec,
 } from '../vehicles/vehicleSpecs';
+import type { EngineNativeParams } from './vehiclePhysicsEngine';
 
 type JoltModule = typeof JoltTypes;
 
@@ -79,6 +80,7 @@ export interface JoltStepParams {
   transmissionMode: TransmissionMode;
   requestedGear: number; // -1 = R, 0 = N, 1..6 (used when manual)
   tuning: CarHandlingTuning;
+  nativeParams?: EngineNativeParams;
   speedLimitMps: number;
   maxReverseSpeedMps: number;
   wheels: readonly [JoltWheelInput, JoltWheelInput, JoltWheelInput, JoltWheelInput];
@@ -308,6 +310,10 @@ export class JoltVehiclePhysics {
   private readonly baseAntiRollFront: number;
   private readonly baseAntiRollRear: number;
   private readonly baseSuspFreq: number;
+  private readonly baseSuspDamping: number;
+  private readonly baseClutchStrength = 80.0;
+  private readonly baseLimitedSlipRatio = 1.45;
+  private readonly baseMaxPitchRollAngle = 0.32;
   private readonly wheelFrictionMult: [number, number, number, number] = [1, 1, 1, 1];
   private readonly wheelLatGripBias: [number, number, number, number] = [1, 1, 1, 1];
 
@@ -319,7 +325,13 @@ export class JoltVehiclePhysics {
   private initializedPose = false;
   private lastTransmissionMode: TransmissionMode = 'auto';
   private lastSuspScale = 1.0;
+  private lastDampingScale = 1.0;
   private lastWeightScale = 1.0;
+  private lastArbFrontScale = 1.0;
+  private lastArbRearScale = 1.0;
+  private lastClutchScale = 1.0;
+  private lastLsdScale = 1.0;
+  private lastMaxTiltScale = 1.0;
   private lastBrakeScale = 1.0;
   private lastHbScale = 1.0;
   private disposed = false;
@@ -436,6 +448,7 @@ export class JoltVehiclePhysics {
     this.wheelAttachY = -boxH * 0.45;
     this.baseFrontSteerRad = (clamp(spec.maxSteerDeg, 28, 42) * Math.PI) / 180;
     this.baseSuspFreq = isOffroad ? 1.50 : isSuv ? 1.70 : 1.85;
+    this.baseSuspDamping = isOffroad ? 0.62 : 0.72;
     // Jolt's native VehicleAntiRollBar default stiffness is 1000 N/m; exceeding ~3500 causes instability at 60 Hz.
     this.baseAntiRollFront = isOffroad ? 1100 : isSuv ? 1850 : 1650;
     this.baseAntiRollRear = isOffroad ? 1000 : isSuv ? 1700 : 1500;
@@ -472,7 +485,7 @@ export class JoltVehiclePhysics {
     const vehicleSettings = new J.VehicleConstraintSettings();
     vehicleSettings.mUp = new J.Vec3(0, 1, 0);
     vehicleSettings.mForward = new J.Vec3(0, 0, 1);
-    vehicleSettings.mMaxPitchRollAngle = 0.32;
+    vehicleSettings.mMaxPitchRollAngle = this.baseMaxPitchRollAngle;
 
     const makeLongCurve = () => {
       const peak = isOffroad ? 2.10 : 2.30;
@@ -558,7 +571,7 @@ export class JoltVehiclePhysics {
       ws.mSuspensionPreloadLength = 0.0;
       ws.mSuspensionSpring.mMode = J.ESpringMode_FrequencyAndDamping;
       ws.mSuspensionSpring.mFrequency = wd.isFront ? this.baseSuspFreq : this.baseSuspFreq * 0.96;
-      ws.mSuspensionSpring.mDamping = isOffroad ? 0.62 : 0.72;
+      ws.mSuspensionSpring.mDamping = this.baseSuspDamping;
       ws.mInertia = wd.isFront ? 0.9 : 1.1;
       ws.mAngularDamping = 0.14;
       ws.mMaxSteerAngle = wd.isFront ? this.baseFrontSteerRad : 0.0;
@@ -608,7 +621,7 @@ export class JoltVehiclePhysics {
     ctrlSettings.mTransmission.mSwitchTime = 0.06;
     ctrlSettings.mTransmission.mSwitchLatency = 0.02;
     ctrlSettings.mTransmission.mClutchReleaseTime = 0.04;
-    ctrlSettings.mTransmission.mClutchStrength = 80.0;
+    ctrlSettings.mTransmission.mClutchStrength = this.baseClutchStrength;
     ctrlSettings.mTransmission.mShiftUpRPM = eng.shiftUpRpm;
     ctrlSettings.mTransmission.mShiftDownRPM = eng.shiftDownRpm;
 
@@ -632,10 +645,10 @@ export class JoltVehiclePhysics {
     rDiff.mRightWheel = 3;
     rDiff.mDifferentialRatio = spec.finalDrive;
     rDiff.mLeftRightSplit = 0.5;
-    rDiff.mLimitedSlipRatio = 1.45;
+    rDiff.mLimitedSlipRatio = this.baseLimitedSlipRatio;
     rDiff.mEngineTorqueRatio = 1.0 - frontSplit;
     ctrlSettings.mDifferentials.push_back(rDiff);
-    ctrlSettings.mDifferentialLimitedSlipRatio = 1.45;
+    ctrlSettings.mDifferentialLimitedSlipRatio = this.baseLimitedSlipRatio;
 
     vehicleSettings.mController = ctrlSettings;
 
@@ -771,7 +784,16 @@ export class JoltVehiclePhysics {
 
     // 1. Update live tuning parameters on Jolt's real VehicleConstraint only when changed
     const tune = params.tuning;
-    if (Math.abs(tune.suspensionStiffnessScale - this.lastSuspScale) > 0.01) {
+    const nat = params.nativeParams;
+    const dampingScale = clamp(nat?.springDampingScale ?? 1.0, 0.5, 1.8);
+    const arbFrontScale = clamp(nat?.antiRollFrontScale ?? 1.0, 0.4, 2.0);
+    const arbRearScale = clamp(nat?.antiRollRearScale ?? 1.0, 0.4, 2.0);
+    const clutchScale = clamp(nat?.clutchStrengthScale ?? 1.0, 0.5, 1.8);
+    const lsdScale = clamp(nat?.limitedSlipRatioScale ?? 1.0, 0.7, 1.8);
+    const maxTiltScale = clamp(nat?.maxPitchRollScale ?? 1.0, 0.5, 1.8);
+
+    const suspChanged = Math.abs(tune.suspensionStiffnessScale - this.lastSuspScale) > 0.01;
+    if (suspChanged) {
       this.lastSuspScale = tune.suspensionStiffnessScale;
       const fScale = Math.sqrt(clamp(tune.suspensionStiffnessScale, 0.7, 1.4));
       for (let i = 0; i < 4; i++) {
@@ -779,15 +801,40 @@ export class JoltVehiclePhysics {
         ws.mSuspensionSpring.mFrequency = (i < 2 ? this.baseSuspFreq : this.baseSuspFreq * 0.96) * fScale;
       }
     }
+    if (Math.abs(dampingScale - this.lastDampingScale) > 0.01) {
+      this.lastDampingScale = dampingScale;
+      const nextDamp = clamp(this.baseSuspDamping * dampingScale, 0.25, 1.35);
+      for (let i = 0; i < 4; i++) {
+        const ws = this.constraint.GetWheel(i).GetSettings();
+        ws.mSuspensionSpring.mDamping = nextDamp;
+      }
+    }
     if (
       Math.abs(tune.weightTransferScale - this.lastWeightScale) > 0.01 ||
-      Math.abs(tune.suspensionStiffnessScale - this.lastSuspScale) > 0.01
+      suspChanged ||
+      Math.abs(arbFrontScale - this.lastArbFrontScale) > 0.01 ||
+      Math.abs(arbRearScale - this.lastArbRearScale) > 0.01
     ) {
       this.lastWeightScale = tune.weightTransferScale;
+      this.lastArbFrontScale = arbFrontScale;
+      this.lastArbRearScale = arbRearScale;
       const arbScale = clamp(tune.suspensionStiffnessScale / Math.max(0.55, tune.weightTransferScale), 0.65, 1.55);
       const arbs = this.constraint.GetAntiRollBars();
-      arbs.at(0).mStiffness = clamp(this.baseAntiRollFront * arbScale, 450, 2900);
-      arbs.at(1).mStiffness = clamp(this.baseAntiRollRear * arbScale, 450, 2700);
+      arbs.at(0).mStiffness = clamp(this.baseAntiRollFront * arbScale * arbFrontScale, 350, 3400);
+      arbs.at(1).mStiffness = clamp(this.baseAntiRollRear * arbScale * arbRearScale, 350, 3200);
+    }
+    if (Math.abs(maxTiltScale - this.lastMaxTiltScale) > 0.01) {
+      this.lastMaxTiltScale = maxTiltScale;
+      this.constraint.SetMaxPitchRollAngle(clamp(this.baseMaxPitchRollAngle * maxTiltScale, 0.14, 0.62));
+    }
+    if (Math.abs(lsdScale - this.lastLsdScale) > 0.01) {
+      this.lastLsdScale = lsdScale;
+      const targetLsd = clamp(this.baseLimitedSlipRatio * lsdScale, 1.05, 3.2);
+      this.controller.SetDifferentialLimitedSlipRatio(targetLsd);
+      const diffs = this.controller.GetDifferentials();
+      for (let i = 0; i < diffs.size(); i++) {
+        diffs.at(i).mLimitedSlipRatio = targetLsd;
+      }
     }
     if (Math.abs(tune.brakeForceScale - this.lastBrakeScale) > 0.01) {
       this.lastBrakeScale = tune.brakeForceScale;
@@ -804,8 +851,12 @@ export class JoltVehiclePhysics {
       }
     }
 
-    // 2. Sync transmission mode (Auto / Manual)
+    // 2. Sync transmission mode (Auto / Manual) & native clutch strength
     const tx = this.controller.GetTransmission();
+    if (Math.abs(clutchScale - this.lastClutchScale) > 0.01) {
+      this.lastClutchScale = clutchScale;
+      tx.mClutchStrength = clamp(this.baseClutchStrength * clutchScale, 25, 180);
+    }
     if (params.transmissionMode !== this.lastTransmissionMode) {
       this.lastTransmissionMode = params.transmissionMode;
       tx.mMode =

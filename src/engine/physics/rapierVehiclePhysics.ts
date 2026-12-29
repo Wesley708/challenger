@@ -5,6 +5,7 @@ import type {
   TransmissionMode,
   VehicleSpec,
 } from '../vehicles/vehicleSpecs';
+import type { EngineNativeParams } from './vehiclePhysicsEngine';
 
 const ROAD_SLAB_HALF_W = 50;
 const ROAD_SLAB_HALF_L = 50;
@@ -68,6 +69,7 @@ export interface RapierStepParams {
   transmissionMode: TransmissionMode;
   requestedGear: number; // -1 = R, 0 = N, 1..N
   tuning: CarHandlingTuning;
+  nativeParams?: EngineNativeParams;
   speedLimitMps: number;
   maxReverseSpeedMps: number;
   wheels: readonly [RapierWheelInput, RapierWheelInput, RapierWheelInput, RapierWheelInput];
@@ -192,6 +194,8 @@ export class RapierVehiclePhysics {
   private readonly baseHandbrake: number;
   private readonly isOffroad: boolean;
   private readonly wheelRadii: [number, number, number, number];
+  private readonly baseMaxTravel: number;
+  private lastMaxTravelScale = 1.0;
 
   private lastSpeed = 0;
   private lastLatVel = 0;
@@ -313,6 +317,7 @@ export class RapierVehiclePhysics {
     const compDamp = 2 * Math.sqrt(this.baseSuspStiffness) * 0.55;
     const relaxDamp = 2 * Math.sqrt(this.baseSuspStiffness) * 0.65;
     const maxTravel = this.isOffroad ? 0.34 : 0.24;
+    this.baseMaxTravel = maxTravel;
 
     for (let i = 0; i < 4; i++) {
       const wd = wheelDefs[i];
@@ -514,28 +519,41 @@ export class RapierVehiclePhysics {
     this.vehicle.setWheelSteering(0, steerAngle);
     this.vehicle.setWheelSteering(1, steerAngle);
 
-    // 4. Independent suspension & tire friction update per wheel (off-road + drive mode + drift)
+    // 4. Independent suspension & tire friction update per wheel (off-road + drive mode + drift + native Rapier params)
+    const native = params.nativeParams;
+    const compScale = native ? clamp(native.compressionDampingScale, 0.5, 1.8) : 1.0;
+    const relaxScale = native ? clamp(native.relaxationDampingScale, 0.5, 1.8) : 1.0;
+    const slipScale = native ? clamp(native.frictionSlipScale, 0.6, 1.5) : 1.0;
+    const sideFricScale = native ? clamp(native.sideFrictionScale, 0.6, 1.5) : 1.0;
+    const travelScale = native ? clamp(native.maxTravelScale, 0.6, 1.6) : 1.0;
+    const travelChanged = Math.abs(travelScale - this.lastMaxTravelScale) > 0.005;
+    if (travelChanged) this.lastMaxTravelScale = travelScale;
+
     const suspStiff = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
-    const compDamp = 2 * Math.sqrt(suspStiff) * 0.55;
-    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.65;
+    const compDamp = 2 * Math.sqrt(suspStiff) * 0.55 * compScale;
+    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.65 * relaxScale;
     const modeGrip = isDrift ? 0.96 : isSport ? 1.08 : 1.0;
     const baseSlip =
       (this.isOffroad ? 1.85 : 2.05) *
       clamp(0.92 + (tune.lateralGripScale - 1.0) * 0.35, 0.78, 1.25) *
-      modeGrip;
+      modeGrip *
+      slipScale;
 
     for (let i = 0; i < 4; i++) {
       const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
       const offMult = 1.0 - off * (1.0 - clamp(this.spec.offRoadRetention * tune.offRoadGripScale, 0.52, 0.98));
       const rearDriftMult =
         isDrift && i >= 2 ? clamp(0.74 / Math.max(0.65, tune.driftSlideScale), 0.62, 0.86) : 1.0;
-      const sideStiff = i < 2 ? (isDrift ? 1.0 : 0.98) : isDrift ? 0.8 : 1.15;
+      const sideStiff = (i < 2 ? (isDrift ? 1.0 : 0.98) : isDrift ? 0.8 : 1.15) * sideFricScale;
 
       this.vehicle.setWheelSuspensionStiffness(i, suspStiff);
       this.vehicle.setWheelSuspensionCompression(i, compDamp);
       this.vehicle.setWheelSuspensionRelaxation(i, relaxDamp);
       this.vehicle.setWheelFrictionSlip(i, baseSlip * offMult * rearDriftMult);
       this.vehicle.setWheelSideFrictionStiffness(i, sideStiff);
+      if (travelChanged) {
+        this.vehicle.setWheelMaxSuspensionTravel(i, this.baseMaxTravel * travelScale);
+      }
     }
 
     // 5. Independent Gearbox, Engine Force, Brake & Reverse

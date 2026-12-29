@@ -518,11 +518,19 @@ function buildSnowyBoulderMesh(
   return base;
 }
 
+export interface MountainSurfaceSample {
+  onMountain: boolean;
+  y: number;
+  ny: number;
+  tRad: number;
+}
+
 export interface AlpineFloraContext {
   scene: Scene;
   worldRoot: TransformNode;
   isMobile: boolean;
   terrainSurfaceHeightAt: (x: number, z: number) => number;
+  mountainSurfaceSample?: (x: number, z: number) => MountainSurfaceSample;
   distToRoadFast: (x: number, z: number) => number;
   isRestrictedPropZone: (x: number, z: number, roadClearance: number, structMargin?: number) => boolean;
   addCylCol: (name: string, x: number, y: number, z: number, radius: number, height: number) => void;
@@ -531,7 +539,7 @@ export interface AlpineFloraContext {
 
 /**
  * Snowy pine forest: dense corridors framing the whole circuit (climbing the slopes) + field
- * groves, plus snow-capped gray-blue boulders concentrated on corner entries/apices.
+ * groves, foothill timberline clusters, plus snow-capped gray-blue boulders concentrated on corners and cliff toes.
  */
 export function buildAlpineFlora(ctx: AlpineFloraContext): void {
   const {
@@ -539,6 +547,7 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
     worldRoot,
     isMobile,
     terrainSurfaceHeightAt,
+    mountainSurfaceSample,
     distToRoadFast,
     isRestrictedPropZone,
     addCylCol,
@@ -615,6 +624,42 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
     const sc = 0.72 + pineHash(attempts, 37) * 0.58;
     if (pushPine(sx, sz, sc, id++)) placed++;
   }
+
+  // 3) Foothill & glacial-valley snow pines climbing the mountain skirts up to the alpine timberline
+  if (mountainSurfaceSample) {
+    const foothillPineTarget = isMobile ? 220 : 420;
+    let fPlaced = 0;
+    let fTry = 0;
+    while (fPlaced < foothillPineTarget && fTry < 6400) {
+      fTry++;
+      const ang = fTry * 2.39996 + 0.19;
+      const rad = 415 + Math.pow(pineHash(fTry, 141), 1.25) * 465;
+      const fx = 165 + Math.cos(ang) * rad;
+      const fz = 45 + Math.sin(ang) * rad;
+      if (distToRoadFast(fx, fz) < 26) continue;
+      const ms = mountainSurfaceSample(fx, fz);
+      if (!ms.onMountain || ms.tRad > 0.34 || ms.ny < 0.78) continue;
+      const timberlineY = 30 + Math.sin(fx * 0.014 + fz * 0.011) * 7 + Math.cos(fx * 0.027 - fz * 0.022) * 4;
+      if (ms.y < WATER_LEVEL + 1.2 || ms.y > timberlineY) continue;
+      const cove = pinePatchNoise(fx * 0.0085 + 2.7, fz * 0.0085 - 5.1);
+      if (cove < 0.42) continue;
+
+      const altT = Math.max(0, Math.min(1, (ms.y - 4) / Math.max(1, timberlineY - 4)));
+      const sc = (0.88 + pineHash(fTry, 149) * 0.62) * (1.28 - 0.42 * altT);
+      const tint = 0.86 + pineHash(fTry, 157) * 0.20;
+      pineInst.push({
+        pos: new Vector3(fx, ms.y - 0.22 * sc, fz),
+        yaw: pineHash(fTry, 163) * Math.PI * 2,
+        scale: new Vector3(
+          sc * (0.9 + pineHash(fTry, 167) * 0.22),
+          sc * (0.94 + pineHash(fTry, 173) * 0.24),
+          sc * (0.9 + pineHash(fTry, 179) * 0.22),
+        ),
+        color: [tint * 0.96, tint * 1.01, tint * 1.02],
+      });
+      fPlaced++;
+    }
+  }
   pineMesh.receiveShadows = true;
   applyThinInstances(pineMesh, pineInst, true);
 
@@ -675,6 +720,39 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
     if (sx < -360 || sx > 640 || sz < -440 || sz > 590) continue;
     if (distToRoadFast(sx, sz) < 22) continue;
     pushRock(sx, sz, 0.55 + pineHash(i, 113) * 0.8, rIdx++);
+  }
+  // larger angular talus outcrops along the lower mountain toes & rocky chutes
+  if (mountainSurfaceSample) {
+    const mtnRockTarget = isMobile ? 80 : 145;
+    let rPlaced = 0;
+    let rTry = 0;
+    while (rPlaced < mtnRockTarget && rTry < 4200) {
+      rTry++;
+      const ang = rTry * 2.39996 + 0.73;
+      const rad = 420 + Math.pow(pineHash(rTry, 191), 1.18) * 510;
+      const rx = 165 + Math.cos(ang) * rad;
+      const rz = 45 + Math.sin(ang) * rad;
+      if (distToRoadFast(rx, rz) < 24) continue;
+      const ms = mountainSurfaceSample(rx, rz);
+      if (!ms.onMountain || ms.tRad > 0.34) continue;
+      if (ms.y < 3.5 || ms.y > 66 || ms.ny < 0.60 || ms.ny > 0.91) continue;
+      const cluster = pinePatchNoise(rx * 0.014 + 7.3, rz * 0.014 + 1.9);
+      if (cluster < 0.45) continue;
+
+      const sc = 1.45 + pineHash(rTry, 197) * 2.15;
+      const tint = 0.86 + pineHash(rTry, 211) * 0.20;
+      rockInst.push({
+        pos: new Vector3(rx, ms.y - 0.32 * sc, rz),
+        yaw: pineHash(rTry, 223) * Math.PI * 2,
+        scale: new Vector3(
+          sc * (0.95 + pineHash(rTry, 227) * 0.42),
+          sc * (0.68 + pineHash(rTry, 229) * 0.32),
+          sc * (0.90 + pineHash(rTry, 233) * 0.38),
+        ),
+        color: [tint * 0.94, tint * 0.98, tint * 1.04],
+      });
+      rPlaced++;
+    }
   }
   applyThinInstances(rockMesh, rockInst, true);
 }
