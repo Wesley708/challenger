@@ -69,6 +69,7 @@ export interface ArcadeStepParams {
   suspensionStiffnessScale: number;
   weightTransferScale: number;
   driftSlideScale: number;
+  launchWheelspinScale?: number;
   handbrakePowerScale: number;
   stabilityControl: number;
   maxDriftAngleRad: number;
@@ -192,6 +193,20 @@ export class ArcadeRaycastVehicle {
     const arbRearScale = native ? clamp(native.antiRollRearScale, 0.4, 2.0) : 1.0;
     const frontGripBias = native ? clamp(native.frontGripBias, 0.7, 1.3) : 1.0;
     const rearGripBias = native ? clamp(native.rearGripBias, 0.7, 1.3) : 1.0;
+    const rollingDragScale = native ? clamp(native.havokRollingDragScale, 0.3, 2.5) : 1.0;
+    const cornerStiffScale = native ? clamp(native.havokCornerStiffnessScale, 0.6, 1.6) : 1.0;
+    const speedGripBoostScale = native ? clamp(native.havokSpeedGripBoostScale, 0.0, 2.0) : 1.0;
+    const yawDampScale = native ? clamp(native.havokYawDampingScale, 0.4, 2.0) : 1.0;
+    const brakeGripCapScale = native ? clamp(native.havokBrakeGripCapScale, 0.7, 1.5) : 1.0;
+    const powerOversteerScale = native ? clamp(native.havokPowerOversteerScale, 0.2, 2.0) : 1.0;
+    const slideCarryScale = native ? clamp(native.havokSlideCarryScale, 0.2, 2.0) : 1.0;
+    const frontWeightOff = native ? clamp(native.havokFrontWeightOffset, -0.12, 0.12) : 0.0;
+    const pitchDiveScale = native ? clamp(native.havokPitchDiveScale, 0.3, 2.0) : 1.0;
+    const bodyRollScale = native ? clamp(native.havokBodyRollScale, 0.3, 2.0) : 1.0;
+    const bodyDampScale = native ? clamp(native.havokBodyDampingScale, 0.5, 2.0) : 1.0;
+    const heaveDampScale = native ? clamp(native.havokHeaveDampingScale, 0.5, 2.0) : 1.0;
+    const launchSpinScale = clamp(params.launchWheelspinScale ?? 0.85, 0.0, 1.6);
+    const activeFrontWeight = clamp(cfg.frontWeight + frontWeightOff, 0.32, 0.68);
     // Anti-roll balance: stiffer front slightly reduces front turn-in bite; stiffer rear frees tail rotation.
     const arbFrontGrip = 1.0 - (arbFrontScale - 1.0) * 0.08;
     const arbRearGrip = 1.0 - (arbRearScale - 1.0) * 0.11;
@@ -201,7 +216,7 @@ export class ArcadeRaycastVehicle {
     const aeroDragAccel =
       (0.5 * 1.225 * cfg.dragCoefficient * aeroDragScale * cfg.frontArea * vSq) /
       Math.max(400, params.mass);
-    const rollingDrag = 0.28 + avgOffRoad * 1.45 * offRoadPenalty;
+    const rollingDrag = (0.28 + avgOffRoad * 1.45 * offRoadPenalty) * rollingDragScale;
 
     let longAccel = params.engineAccelMps2;
     // Clear-but-forgiving longitudinal grip limit: excess brake demand saturates at the tire limit
@@ -209,7 +224,7 @@ export class ArcadeRaycastVehicle {
     let brakeLockOut = 0;
     let brakeDemand = params.brakeDecelMps2;
     if (brakeDemand > 0.4) {
-      const brakeGripCap = params.peakLatAccelMps2 * surfaceGrip * 1.08;
+      const brakeGripCap = params.peakLatAccelMps2 * surfaceGrip * 1.08 * brakeGripCapScale;
       const brakeRatio = brakeDemand / Math.max(1.5, brakeGripCap);
       brakeLockOut = clamp((brakeRatio - 0.80) / 0.25, 0, 1);
       if (brakeDemand > brakeGripCap) {
@@ -245,8 +260,8 @@ export class ArcadeRaycastVehicle {
     this.speed = nextSpeed;
 
     // Bicycle + brush tire lateral & yaw solver
-    const a = params.wheelbase * (1 - cfg.frontWeight);
-    const b = params.wheelbase * cfg.frontWeight;
+    const a = params.wheelbase * (1 - activeFrontWeight);
+    const b = params.wheelbase * activeFrontWeight;
     const avgSteer = 0.5 * (params.wheels[0].steerAngleRad + params.wheels[1].steerAngleRad);
 
     const speedSign = this.speed >= -0.3 ? 1 : -1;
@@ -258,8 +273,8 @@ export class ArcadeRaycastVehicle {
     // Progressive mid/high-speed lateral grip so corners feel planted (weaker in drift mode)
     const absSpeedNow = Math.abs(this.speed);
     const speedGripBoost = params.isDriftMode
-      ? (params.isNpc ? 1.04 : 1.02)
-      : 1.0 + 0.10 * clamp((absSpeedNow - 10) / 30, 0, 1);
+      ? (params.isNpc ? 1.04 : 1.0 + 0.02 * speedGripBoostScale)
+      : 1.0 + 0.10 * speedGripBoostScale * clamp((absSpeedNow - 10) / 30, 0, 1);
     const peakLat = params.peakLatAccelMps2 * surfaceGrip * downforceNorm * speedGripBoost;
 
     const alphaF =
@@ -271,13 +286,14 @@ export class ArcadeRaycastVehicle {
         ? -Math.atan2(this.latVel - b * this.yawRate, vx)
         : -Math.atan2(-this.latVel + b * this.yawRate, vx);
 
-    const cornerStiff = params.isNpc
-      ? 14.5
-      : params.isDriftMode
-        ? 10.5
-        : params.isSportMode
-          ? 13.4
-          : 13.0;
+    const cornerStiff =
+      (params.isNpc
+        ? 14.5
+        : params.isDriftMode
+          ? 10.5
+          : params.isSportMode
+            ? 13.4
+            : 13.0) * cornerStiffScale;
 
     let frontGripMult: number;
     let rearGripMult: number;
@@ -296,11 +312,11 @@ export class ArcadeRaycastVehicle {
         (params.isDriftMode
           ? 0.88 / clamp(params.driftSlideScale, 0.6, 1.5)
           : 1.05 + 0.05 * clamp(params.stabilityControl, 0, 1.5));
-      const maxLatF = peakLat * cfg.frontWeight * frontGripMult * frontGripBias * arbFrontGrip;
-      const maxLatR = peakLat * (1 - cfg.frontWeight) * rearGripMult * rearGripBias * arbRearGrip;
+      const maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      const maxLatR = peakLat * (1 - activeFrontWeight) * rearGripMult * rearGripBias * arbRearGrip;
       fyF = clamp(alphaF * cornerStiff * maxLatF * 0.48, -maxLatF, maxLatF);
       fyR = clamp(alphaR * cornerStiff * maxLatR * 0.48, -maxLatR, maxLatR);
-      yawDampBase = 6.5;
+      yawDampBase = 6.5 * yawDampScale;
     } else {
       // ---- Player path (NFSU2-like): smooth saturating tire curve, throttle-driven power oversteer,
       // handbrake drift that can be sustained with throttle, and stability assist outside drift.
@@ -331,8 +347,8 @@ export class ArcadeRaycastVehicle {
         0,
         1,
       );
-      const slideGain = params.isDriftMode ? 0.52 : params.isSportMode ? 0.34 : 0.30;
-      rearGripMult *= 1 - clamp(driveShare * throttleLoad * slideGain, 0, 0.6);
+      const slideGain = (params.isDriftMode ? 0.52 : params.isSportMode ? 0.34 : 0.30) * powerOversteerScale;
+      rearGripMult *= 1 - clamp(driveShare * throttleLoad * slideGain, 0, 0.65);
 
       // Slide carry: once the tail is sliding and the driver stays on throttle, the spinning
       // rear tires keep reduced lateral grip. Lifting / straightening lets the car hook up cleanly.
@@ -340,21 +356,23 @@ export class ArcadeRaycastVehicle {
         const bodySlip = Math.atan2(-this.latVel, absSpeedNow);
         const slipMag = Math.abs(bodySlip);
         const hold = clamp((slipMag - 0.09) / 0.22, 0, 1);
-        const persist = params.isDriftMode ? 0.40 : 0.20;
-        rearGripMult *= 1 - clamp(hold * throttleLoad * driveShare * persist, 0, 0.45);
+        const persist = (params.isDriftMode ? 0.40 : 0.20) * slideCarryScale;
+        rearGripMult *= 1 - clamp(hold * throttleLoad * driveShare * persist, 0, 0.52);
       }
 
-      const maxLatF = peakLat * cfg.frontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      const maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
       const maxLatR =
-        peakLat * (1 - cfg.frontWeight) * Math.max(0.1, rearGripMult * rearGripBias * arbRearGrip);
+        peakLat * (1 - activeFrontWeight) * Math.max(0.1, rearGripMult * rearGripBias * arbRearGrip);
       // Smooth magic-formula-like curve: initial slope = cornerStiff, peak at ~2.6/cornerStiff rad
       // (~11.5 deg normal, ~14 deg drift) then a gentle plateau/falloff instead of a hard clamp.
       const curveB = 0.666 * cornerStiff;
       fyF = maxLatF * Math.sin(1.5 * Math.atan(curveB * alphaF));
       fyR = maxLatR * Math.sin(1.5 * Math.atan(curveB * alphaR));
-      yawDampBase = params.isDriftMode
-        ? 1.1 + params.stabilityControl * 0.2
-        : (2.3 + params.stabilityControl * 1.4) * (params.handbrake ? 0.65 : 1.0);
+      yawDampBase =
+        (params.isDriftMode
+          ? 1.1 + params.stabilityControl * 0.2
+          : (2.3 + params.stabilityControl * 1.4) * (params.handbrake ? 0.65 : 1.0)) *
+        yawDampScale;
     }
 
     let latAccel = (fyF + fyR) * speedSign - this.speed * this.yawRate;
@@ -451,14 +469,14 @@ export class ArcadeRaycastVehicle {
     const suspStiff = clamp(params.suspensionStiffnessScale, 0.5, 2.0);
     const wtScale = clamp(params.weightTransferScale, 0.4, 1.8);
     const pitchGain = actualLongAccel >= 0 ? 0.0022 : 0.0024; // squat ~1.1-1.5°, dive ~1.6-2.2°
-    const targetPitch = clamp((-actualLongAccel * pitchGain * wtScale) / suspStiff, -0.050, 0.058);
+    const targetPitch = clamp((-actualLongAccel * pitchGain * wtScale * pitchDiveScale) / suspStiff, -0.075, 0.085);
     const targetRoll = clamp(
-      (actualLatAccel * 0.0052 * wtScale) / (suspStiff * arbRollAvg),
-      -0.062,
-      0.062,
+      (actualLatAccel * 0.0052 * wtScale * bodyRollScale) / (suspStiff * arbRollAvg),
+      -0.095,
+      0.095,
     );
 
-    const alphaBody = 1 - Math.exp(-11.0 * dt);
+    const alphaBody = 1 - Math.exp(-11.0 * bodyDampScale * dt);
     this.pitchRad += (targetPitch - this.pitchRad) * alphaBody;
     this.rollRad += (targetRoll - this.rollRad) * alphaBody;
 
@@ -475,9 +493,9 @@ export class ArcadeRaycastVehicle {
     const gDelta = gMean - this.prevGroundMean;
     this.prevGroundMean = gMean;
     this.heaveOffset = clamp(
-      (this.heaveOffset - gDelta * 0.35) * Math.exp(-9.0 * dt),
-      -0.06,
-      0.06,
+      (this.heaveOffset - gDelta * 0.35) * Math.exp(-9.0 * heaveDampScale * dt),
+      -0.08,
+      0.08,
     );
 
     const frontPitchTerm = (params.wheelbase * 0.5) * this.pitchRad;
@@ -509,7 +527,7 @@ export class ArcadeRaycastVehicle {
 
     const speedMoveGate = clamp((Math.abs(this.speed) - 1.2) / 3.0, 0, 1);
     const wheelspinSlip = clamp(
-      ((Math.max(0, params.engineAccelMps2) / 16.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) +
+      ((Math.max(0, params.engineAccelMps2) / 16.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) * (0.45 + 0.65 * launchSpinScale) +
         avgOffRoad * 0.28 * clamp(Math.abs(params.engineAccelMps2) / 8, 0, 1)) *
         speedMoveGate,
       0,

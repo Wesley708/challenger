@@ -2619,6 +2619,7 @@ export class ChallengerMechanicsController {
   private readonly headlightProfile: VehicleHeadlightProfile;
   private nightFactor = 0;
   private forwardObstacleDist = 132;
+  private smoothedSpotRange = 132;
   private leftSpotLight: SpotLight | null = null;
   private rightSpotLight: SpotLight | null = null;
   private headlightFlareMesh: Mesh | null = null;
@@ -2780,6 +2781,9 @@ export class ChallengerMechanicsController {
         };
         this.leftSpotLight = makeSpot('L', -1);
         this.rightSpotLight = makeSpot('R', 1);
+        const carMeshes = rig.root.getChildMeshes(false);
+        this.leftSpotLight.excludedMeshes = carMeshes;
+        this.rightSpotLight.excludedMeshes = carMeshes;
       }
     }
   }
@@ -4304,11 +4308,11 @@ export class ChallengerMechanicsController {
         const spotIntensity = (0.95 + nf * 4.45) * 0.63;
         this.leftSpotLight.intensity = spotIntensity;
         this.rightSpotLight.intensity = spotIntensity;
-        // Adaptive range stops the headlight beam cleanly at the surface of obstacles ahead (rival cars, barriers, walls)
-        // so light physically stops and never penetrates through objects
-        const targetRange = clamp(this.forwardObstacleDist + 0.4, 3.2, 132);
-        this.leftSpotLight.range = targetRange;
-        this.rightSpotLight.range = targetRange;
+        // Smooth range prevents hard-step flickering when passing rival cars or trackside walls
+        const rawTarget = clamp(this.forwardObstacleDist + 0.4, 6.0, 132);
+        this.smoothedSpotRange += (rawTarget - this.smoothedSpotRange) * Math.min(1.0, dt * 7.5);
+        this.leftSpotLight.range = this.smoothedSpotRange;
+        this.rightSpotLight.range = this.smoothedSpotRange;
         // Adaptive cornering aim subtly sweeps the beams straight down the lane into turns
         const cornerYaw = clamp(this.steer, -1, 1) * 0.14;
         this.leftSpotLight.direction.set(-0.018 + cornerYaw, -0.0168, 1.0).normalize();

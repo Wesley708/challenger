@@ -40,9 +40,9 @@ export interface StreetLampSite {
 
 const LIGHT_COUNT = 4;
 const CAR_LIGHT_COUNT = 2;
-const HALO_SIZE = 1.45;
-const CONE_RADIUS_FACTOR = 0.56;
-const POOL_RADIUS_FACTOR = 2.32;
+const HALO_SIZE = 1.75;
+const CONE_RADIUS_FACTOR = 0.64;
+const POOL_RADIUS_FACTOR = 2.42;
 const POOL_GRID = 6;
 const POOL_VERTS_PER_LAMP = (POOL_GRID + 1) * (POOL_GRID + 1);
 const POOL_INDICES_PER_LAMP = POOL_GRID * POOL_GRID * 6;
@@ -88,9 +88,9 @@ function ensureShaders(): void {
       vec2 p = vHaloUv * 2.0 - 1.0;
       float d = length(p);
       if (d >= 1.0) discard;
-      float core = exp(-d * d * 42.0) * 0.75 + exp(-d * d * 12.0) * 0.28;
-      core *= 1.0 - smoothstep(0.32, 0.92, d);
-      float a = core * vHalo.a * 0.48 * uIntensity;
+      float core = exp(-d * d * 34.0) * 0.80 + exp(-d * d * 9.5) * 0.36;
+      core *= 1.0 - smoothstep(0.32, 0.96, d);
+      float a = core * vHalo.a * 0.64 * uIntensity;
       if (a < 0.002) discard;
       gl_FragColor = vec4(vHalo.rgb, a);
     }
@@ -131,16 +131,24 @@ function ensureShaders(): void {
     uniform float uIntensity;
     uniform vec3 uCamPos;
     void main(void) {
-      vec3 V = normalize(uCamPos - vConePos);
+      vec3 camToFrag = vConePos - uCamPos;
+      float dist = length(camToFrag);
+      vec3 V = -camToFrag / max(dist, 0.001);
       float ndv = abs(dot(normalize(vConeNormal), V));
-      float radial = pow(ndv, 2.35);
-      // Softly fade near ground (uv.y = 0) and right at lamp apex (uv.y = 1) for pure volumetric mist.
-      float bottomFade = smoothstep(0.02, 0.28, vConeUv.y);
-      float topFade = smoothstep(1.0, 0.88, vConeUv.y);
-      float shaftGradient = 0.14 + 0.86 * pow(vConeUv.y, 1.25);
-      float a = radial * bottomFade * topFade * shaftGradient * 0.1056 * vCone.a * uIntensity;
+      // Soft outer volumetric mist + tighter luminous core inside the light shaft
+      float outerMist = pow(ndv, 1.55) * 0.62;
+      float innerCore = pow(ndv, 4.2) * 0.56;
+      float radial = outerMist + innerCore;
+      // Softly fade near ground (uv.y = 0) and right at lamp apex (uv.y = 1)
+      float bottomFade = smoothstep(0.01, 0.26, vConeUv.y);
+      float topFade = smoothstep(1.0, 0.86, vConeUv.y);
+      float shaftGradient = 0.18 + 0.82 * pow(vConeUv.y, 1.15);
+      // Keep distant overlapping lamp shafts airy and prevent horizon blow-out
+      float distFade = 1.0 - smoothstep(220.0, 820.0, dist) * 0.52;
+      float a = radial * bottomFade * topFade * shaftGradient * distFade * 0.24 * vCone.a * uIntensity;
       if (a < 0.002) discard;
-      gl_FragColor = vec4(vCone.rgb, a);
+      vec3 col = mix(vCone.rgb, vec3(1.0, 0.95, 0.86), innerCore * vConeUv.y * 0.45);
+      gl_FragColor = vec4(col, a);
     }
   `;
 
@@ -173,7 +181,7 @@ function ensureShaders(): void {
       float core = exp(-d2 * 7.0) * 0.42;
       float edgeFade = 1.0 - smoothstep(0.55, 1.0, r);
       float falloff = (invSq * 0.68 + core) * edgeFade;
-      float a = falloff * vPoolColor.a * 0.2304 * uIntensity;
+      float a = falloff * vPoolColor.a * 0.36 * uIntensity;
       if (a < 0.002) discard;
       vec3 col = mix(vPoolColor.rgb, vec3(1.0, 0.92, 0.78), core * 0.45);
       gl_FragColor = vec4(col, a);
@@ -647,7 +655,7 @@ export class StreetLampLights {
     const nightBlend = on ? Math.max(0, Math.min(1, (k - 0.02) / 0.98)) : 0;
 
     // Lamp bulb emissive: completely OFF by day, blazing ON across the entire track by night.
-    const targetBulbInt = on ? nightBlend * 1.536 : 0;
+    const targetBulbInt = on ? nightBlend * 2.25 : 0;
     this._targetBulbInt = targetBulbInt;
     if (this.bulbMaterial) {
       if (this.bulbMaterial.isFrozen) this.bulbMaterial.unfreeze();

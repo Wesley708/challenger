@@ -590,10 +590,11 @@ export function buildDrivingWorld(
   terrainMesh.receiveShadows = true;
 
   // Continuous low-poly outer ground skirt stitched flush to terrainMesh border (128 tris, shared terrainMat)
+  // Uses world-space UVs matching terrainMesh and tucks beneath cordillera gorges/rim on Coast & Alpine.
   const horizonRingSegs = 64;
   const horizonInnerHalfX = 626;
   const horizonInnerHalfZ = 676;
-  const horizonOuterRadius = 1650;
+  const horizonOuterRadius = isDesert ? 1650 : 1540;
   const hPos: number[] = [];
   const hNorm: number[] = [];
   const hUvs: number[] = [];
@@ -609,10 +610,14 @@ export function buildDrivingWorld(
     const ox = 165 + ca * horizonOuterRadius;
     const oz = 45 + sa * horizonOuterRadius;
     const iy = terrainProfileAt(ix, iz) - 0.15;
-    const oy = isDesert || isAlpine ? 1.5 : 1.0;
+    const oy = isDesert ? 1.5 : -4.0;
+    const iu = (ix - (165 - terrainW * 0.5)) / terrainW;
+    const iv = (iz - (45 - terrainD * 0.5)) / terrainD;
+    const ou = (ox - (165 - terrainW * 0.5)) / terrainW;
+    const ov = (oz - (45 - terrainD * 0.5)) / terrainD;
     hPos.push(ix, iy, iz, ox, oy, oz);
     hNorm.push(0, 1, 0, 0, 1, 0);
-    hUvs.push(u, 0, u, 1);
+    hUvs.push(iu, iv, ou, ov);
   }
   for (let i = 0; i < horizonRingSegs; i++) {
     const a = i * 2;
@@ -669,13 +674,17 @@ export function buildDrivingWorld(
     sunX: SUN_DIR.x,
     sunY: SUN_DIR.y,
     sunZ: SUN_DIR.z,
-    nearDist: 420,
-    farDist: 1480,
-    maxStrength: isAlpine ? 0.64 : 0.70,
+    nearDist: 440,
+    farDist: 1380,
+    maxStrength: isAlpine ? 0.78 : 0.84,
     nightFactor: 0.0,
     mistFloorY: isAlpine ? 2.5 : 1.5,
     mistCeilingH: isAlpine ? 34.0 : 28.0,
     mistDensity: isAlpine ? 0.44 : 0.50,
+    rimCenterX: trackCentroid.x,
+    rimCenterZ: trackCentroid.z,
+    rimFadeInner: 1120,
+    rimFadeOuter: 1595,
   };
 
   class MountainAtmospherePlugin extends MaterialPluginBase {
@@ -700,6 +709,7 @@ export function buildDrivingWorld(
           'uMtnSunDir',
           'uMtnAerialParams',
           'uMtnMistParams',
+          'uMtnRimParams',
         ],
       };
     }
@@ -762,6 +772,13 @@ export function buildDrivingWorld(
         mountainAtmosState.mistDensity * mountainAtmosState.mistAlphaScale,
         (performance.now() * 0.001) % 3600,
       );
+      effect.setFloat4(
+        'uMtnRimParams',
+        mountainAtmosState.rimCenterX,
+        mountainAtmosState.rimCenterZ,
+        mountainAtmosState.rimFadeInner,
+        mountainAtmosState.rimFadeOuter,
+      );
     }
 
     override getCustomCode(shaderType: string) {
@@ -776,6 +793,7 @@ uniform vec3 uMtnMistSunLin;
 uniform vec3 uMtnSunDir;
 uniform vec4 uMtnAerialParams;
 uniform vec4 uMtnMistParams;
+uniform vec4 uMtnRimParams;
 
 float mtnAtmosHash2(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -821,14 +839,18 @@ float mtnAtmosNoise2(vec2 p) {
   vec3 valleyMistCol = mix(uMtnMistBaseLin, uMtnMistSunLin, clamp(pow(mSunDot, 2.6) * 0.68 + 0.12, 0.0, 1.0));
   finalColor.rgb = mix(finalColor.rgb, valleyMistCol, valleyMistAmt);
 
-  // 3. Multi-plane distance aerial perspective blending far cordilleras smoothly into the sky
+  // 3. Multi-plane distance aerial perspective + full radial horizon dissolve at outer rim
   float mDistT = smoothstep(uMtnAerialParams.x, uMtnAerialParams.y, mDist);
-  float mHeightSky = clamp((vPositionW.y - 6.0) / 145.0, 0.0, 1.0);
-  float peakClarity = 1.0 - smoothstep(42.0, 165.0, vPositionW.y) * 0.24;
-  float mAerial = clamp(mDistT * uMtnAerialParams.z * peakClarity * (1.0 - uMtnAerialParams.w * 0.25), 0.0, 0.72);
-  vec3 mAtmosCol = mix(uMtnHorizonLin, uMtnMidLin, clamp(mHeightSky * 0.44, 0.0, 1.0));
-  vec3 mSunScatterCol = mix(uMtnMistSunLin * 0.75, uMtnHorizonLin * 0.60, 0.40);
-  mAtmosCol += mSunScatterCol * pow(mSunDot, 4.5) * 0.36 * (1.0 - uMtnAerialParams.w * 0.85);
+  float mHeightSky = clamp((vPositionW.y - 6.0) / 160.0, 0.0, 1.0);
+  float peakClarity = 1.0 - smoothstep(48.0, 180.0, vPositionW.y) * 0.24;
+  float mRadialRim = smoothstep(uMtnRimParams.z, uMtnRimParams.w, length(vPositionW.xz - uMtnRimParams.xy));
+  float mBaseAerial = mDistT * uMtnAerialParams.z * peakClarity * (1.0 - uMtnAerialParams.w * 0.22);
+  float mAerial = clamp(max(mBaseAerial, mRadialRim), 0.0, 1.0);
+  float mMoonDot = max(dot(mDir, -uMtnSunDir), 0.0);
+  vec3 mAtmosCol = mix(uMtnHorizonLin, uMtnMidLin, clamp(mHeightSky * 0.34 * (1.0 - mRadialRim), 0.0, 1.0));
+  vec3 mSunScatterCol = mix(uMtnMistSunLin * 0.72, uMtnHorizonLin * 0.62, 0.42);
+  mAtmosCol += mSunScatterCol * pow(mSunDot, 4.5) * 0.34 * (1.0 - uMtnAerialParams.w * 0.85) * (1.0 - mRadialRim * 0.72);
+  mAtmosCol += vec3(0.18, 0.28, 0.50) * pow(mMoonDot, 4.0) * 0.32 * uMtnAerialParams.w * (1.0 - mRadialRim * 0.65);
   finalColor.rgb = mix(finalColor.rgb, mAtmosCol, mAerial);
 }
 `,
@@ -943,9 +965,9 @@ float mtnAtmosNoise2(vec2 p) {
         effect.setFloat4(
           'uMtnSplatParams',
           2.0,
-          this.mtnIsAlpine ? 148.0 : 122.0,
+          this.mtnIsAlpine ? 148.0 : 126.0,
           this.mtnIsAlpine ? 1.0 : 0.0,
-          this.mtnIsAlpine ? 0.72 : 0.66,
+          this.mtnIsAlpine ? 0.76 : 0.72,
         );
       }
 
@@ -980,27 +1002,54 @@ float mtnSplatNoise2(vec2 p) {
   );
 }
 
+float mtnSplatFbm2(vec2 p) {
+  float s = mtnSplatNoise2(p) * 0.62;
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  s += mtnSplatNoise2(rot * p * 2.08 + vec2(17.3, 9.2)) * 0.38;
+  return s;
+}
+
 vec3 mtnSplatTriAlbedo(sampler2D tex, vec3 posW, vec3 tw, float tile) {
   vec3 col = vec3(0.0);
-  if (tw.x > 0.02) col += tw.x * texture2D(tex, posW.zy * tile).rgb;
-  if (tw.y > 0.02) col += tw.y * texture2D(tex, posW.xz * tile).rgb;
-  if (tw.z > 0.02) col += tw.z * texture2D(tex, posW.xy * tile).rgb;
+  if (tw.x > 0.03) col += tw.x * texture2D(tex, posW.zy * tile).rgb;
+  if (tw.y > 0.03) col += tw.y * texture2D(tex, posW.xz * tile).rgb;
+  if (tw.z > 0.03) col += tw.z * texture2D(tex, posW.xy * tile).rgb;
   return toLinearSpace(col);
+}
+
+vec3 mtnSplatTriAlbedoAntiTile(sampler2D tex, vec3 posW, vec3 tw, float tile, float blendMask) {
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float macroTile = tile * 0.37;
+  vec3 colA = vec3(0.0);
+  vec3 colB = vec3(0.0);
+  if (tw.x > 0.03) {
+    colA += tw.x * texture2D(tex, posW.zy * tile).rgb;
+    colB += tw.x * texture2D(tex, rot * posW.zy * macroTile + vec2(0.31, 0.73)).rgb;
+  }
+  if (tw.y > 0.03) {
+    colA += tw.y * texture2D(tex, posW.xz * tile).rgb;
+    colB += tw.y * texture2D(tex, rot * posW.xz * macroTile + vec2(0.57, 0.19)).rgb;
+  }
+  if (tw.z > 0.03) {
+    colA += tw.z * texture2D(tex, posW.xy * tile).rgb;
+    colB += tw.z * texture2D(tex, rot * posW.xy * macroTile + vec2(0.13, 0.41)).rgb;
+  }
+  return toLinearSpace(mix(colA, colB, clamp(blendMask, 0.0, 1.0)));
 }
 
 vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float tile) {
   vec3 p = vec3(0.0);
-  if (tw.x > 0.02) {
+  if (tw.x > 0.03) {
     vec3 nx = texture2D(nrmTex, posW.zy * tile).xyz * 2.0 - 1.0;
     float sx = geoN.x >= 0.0 ? 1.0 : -1.0;
     p += tw.x * vec3(0.0, nx.y, nx.x * sx);
   }
-  if (tw.y > 0.02) {
+  if (tw.y > 0.03) {
     vec3 ny = texture2D(nrmTex, posW.xz * tile).xyz * 2.0 - 1.0;
     float sy = geoN.y >= 0.0 ? 1.0 : -1.0;
     p += tw.y * vec3(ny.x, 0.0, ny.y * sy);
   }
-  if (tw.z > 0.02) {
+  if (tw.z > 0.03) {
     vec3 nz = texture2D(nrmTex, posW.xy * tile).xyz * 2.0 - 1.0;
     float sz = geoN.z >= 0.0 ? 1.0 : -1.0;
     p += tw.z * vec3(nz.x * sz, nz.y, 0.0);
@@ -1011,14 +1060,17 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
           CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
 {
   vec3 mGeoN = normalize(geometricNormalW);
-  vec3 mTw = pow(max(abs(mGeoN), vec3(0.0001)), vec3(5.0));
+  vec3 mTw = pow(max(abs(mGeoN), vec3(0.0001)), vec3(4.5));
   mTw /= max(mTw.x + mTw.y + mTw.z, 0.0001);
 
   float mSteep = clamp(1.0 - max(mGeoN.y, 0.0), 0.0, 1.0);
-  float mH = clamp((vPositionW.y - uMtnSplatParams.x) / max(uMtnSplatParams.y, 1.0), 0.0, 1.2);
-  float mMacro = mtnSplatNoise2(vPositionW.xz * 0.013);
-  float mDetail = mtnSplatNoise2(vPositionW.xz * 0.044);
-  float mWarp = (mMacro - 0.5) * 0.24 + (mDetail - 0.5) * 0.12;
+  float mH = clamp((vPositionW.y - uMtnSplatParams.x) / max(uMtnSplatParams.y, 1.0), 0.0, 1.25);
+  float mSuperMacro = mtnSplatFbm2(vPositionW.xz * 0.0032);
+  float mMacro = mtnSplatFbm2(vPositionW.xz * 0.0115);
+  float mDetail = mtnSplatNoise2(vPositionW.xz * 0.038);
+  float mCrag = mtnSplatNoise2(vPositionW.xz * 0.022 + vec2(mMacro * 2.1, -mSuperMacro * 1.8));
+  float mWarp = (mSuperMacro - 0.5) * 0.22 + (mMacro - 0.5) * 0.18 + (mDetail - 0.5) * 0.08;
+  float antiTileMix = smoothstep(0.22, 0.78, mSuperMacro * 0.65 + mMacro * 0.35);
 
   float wGrass = 1.0;
   float wSoil = 0.0;
@@ -1026,38 +1078,45 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   float wCrest = 0.0;
 
   if (uMtnSplatParams.z > 0.5) {
-    float soilMask = clamp(max(smoothstep(0.09, 0.20, mSteep + mWarp * 0.30), smoothstep(0.16, 0.42, mH + mWarp * 0.40) * 0.85), 0.0, 1.0);
+    float soilMask = clamp(max(smoothstep(0.055, 0.145, mSteep + mWarp * 0.24), smoothstep(0.14, 0.34, mH + mWarp * 0.32) * 0.72), 0.0, 1.0);
     wGrass *= (1.0 - soilMask);
     wSoil = soilMask;
 
-    float cliffMask = smoothstep(0.17, 0.34, mSteep + mWarp * 0.20 + max(mH - 0.25, 0.0) * 0.10);
+    float cliffSlope = smoothstep(0.075, 0.20, mSteep + mWarp * 0.16 + max(mH - 0.14, 0.0) * 0.20);
+    float cliffCrag = smoothstep(0.30, 0.56, mH + (mCrag - 0.35) * 0.36) * smoothstep(0.035, 0.12, mSteep + (mCrag - 0.45) * 0.12);
+    float cliffMask = clamp(max(cliffSlope, cliffCrag), 0.0, 1.0);
     wGrass *= (1.0 - cliffMask);
     wSoil *= (1.0 - cliffMask);
     wCliff = cliffMask;
 
-    float snowMask = smoothstep(0.32, 0.52, mH + mWarp * 0.22 - mSteep * 0.44);
+    float snowSlope = 1.0 - smoothstep(0.12, 0.29, mSteep - mWarp * 0.12);
+    float snowMask = smoothstep(0.30, 0.52, mH + mWarp * 0.24) * snowSlope;
     wGrass *= (1.0 - snowMask);
     wSoil *= (1.0 - snowMask);
-    wCliff *= (1.0 - snowMask * 0.78);
+    wCliff *= (1.0 - snowMask * 0.90);
     wCrest = snowMask;
   } else {
-    float soilSlope = smoothstep(0.075, 0.165, mSteep + mWarp * 0.34);
-    float soilAlt = smoothstep(0.17, 0.44, mH + mWarp * 0.42) * (1.0 - smoothstep(0.66, 0.94, mH + mWarp * 0.20));
-    float soilMask = clamp(max(soilSlope, soilAlt * 0.88), 0.0, 1.0);
+    // Coast: lush valley grass -> subtle scree -> bold granite/slate rock -> crisp snow-capped peaks
+    float skirtKeep = smoothstep(0.06, 0.16, mH + mSteep * 0.65);
+    float soilSlope = smoothstep(0.045, 0.125, mSteep + mWarp * 0.24);
+    float soilAlt = smoothstep(0.13, 0.32, mH + mWarp * 0.32) * (1.0 - smoothstep(0.48, 0.72, mH + mWarp * 0.18));
+    float soilMask = clamp(max(soilSlope, soilAlt * 0.78), 0.0, 1.0) * skirtKeep;
     wGrass *= (1.0 - soilMask);
     wSoil = soilMask;
 
-    float cliffMask = smoothstep(0.125, 0.275, mSteep + mWarp * 0.24 + max(mH - 0.28, 0.0) * 0.13);
+    float cliffSlope = smoothstep(0.062, 0.18, mSteep + mWarp * 0.18 + max(mH - 0.16, 0.0) * 0.22);
+    float cliffCrag = smoothstep(0.28, 0.58, mH + (mCrag - 0.32) * 0.38) * smoothstep(0.032, 0.105, mSteep + (mCrag - 0.42) * 0.12);
+    float cliffMask = clamp(max(cliffSlope, cliffCrag), 0.0, 1.0) * skirtKeep;
     wGrass *= (1.0 - cliffMask);
     wSoil *= (1.0 - cliffMask);
     wCliff = cliffMask;
 
-    float crestSlope = 1.0 - smoothstep(0.16, 0.31, mSteep);
-    float crestMask = smoothstep(0.50, 0.78, mH + mWarp * 0.34) * crestSlope;
-    wGrass *= (1.0 - crestMask);
-    wSoil *= (1.0 - crestMask);
-    wCliff *= (1.0 - crestMask * 0.62);
-    wCrest = crestMask;
+    float snowSlope = 1.0 - smoothstep(0.11, 0.27, mSteep - mWarp * 0.10);
+    float snowMask = smoothstep(0.40, 0.63, mH + mWarp * 0.26) * snowSlope;
+    wGrass *= (1.0 - snowMask);
+    wSoil *= (1.0 - snowMask);
+    wCliff *= (1.0 - snowMask * 0.90);
+    wCrest = snowMask;
   }
 
   float wSum = max(wGrass + wSoil + wCliff + wCrest, 0.0001);
@@ -1068,28 +1127,31 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
 
   vec3 splatAlb = vec3(0.0);
   vec3 splatNrm = vec3(0.0);
-  float macroShade = 0.88 + mMacro * 0.18 + (mDetail - 0.5) * 0.08;
+  float macroBlend = smoothstep(0.02, 0.18, mH);
+  float macroShade = mix(1.0, 0.91 + mSuperMacro * 0.14 + (mMacro - 0.5) * 0.08 + (mDetail - 0.5) * 0.05, macroBlend);
 
   if (wGrass > 0.015) {
-    vec3 gAlb = mtnSplatTriAlbedo(uMtnGrassAlb, vPositionW, mTw, 0.048);
-    gAlb *= mix(vec3(0.90, 0.98, 0.88), vec3(1.08, 1.02, 0.90), mMacro);
+    vec3 gAlb = mtnSplatTriAlbedoAntiTile(uMtnGrassAlb, vPositionW, mTw, 0.052, antiTileMix);
+    vec3 gTint = mix(vec3(0.95, 1.00, 0.94), vec3(1.06, 1.02, 0.92), mSuperMacro);
+    gAlb *= mix(vec3(1.0), gTint, macroBlend);
     splatAlb += wGrass * gAlb;
-    splatNrm += wGrass * mtnSplatTriPerturb(uMtnGrassNrm, vPositionW, mGeoN, mTw, 0.048);
+    splatNrm += wGrass * 0.85 * mtnSplatTriPerturb(uMtnGrassNrm, vPositionW, mGeoN, mTw, 0.052);
   }
   if (wSoil > 0.015) {
-    vec3 sAlb = mtnSplatTriAlbedo(uMtnSoilAlb, vPositionW, mTw, 0.056);
+    vec3 sAlb = mtnSplatTriAlbedoAntiTile(uMtnSoilAlb, vPositionW, mTw, 0.056, antiTileMix);
     splatAlb += wSoil * sAlb;
     splatNrm += wSoil * mtnSplatTriPerturb(uMtnSoilNrm, vPositionW, mGeoN, mTw, 0.056);
   }
   if (wCliff > 0.015) {
-    vec3 cAlb = mtnSplatTriAlbedo(uMtnCliffAlb, vPositionW, mTw, 0.036);
+    vec3 cAlb = mtnSplatTriAlbedoAntiTile(uMtnCliffAlb, vPositionW, mTw, 0.032, antiTileMix);
+    cAlb *= mix(vec3(0.86, 0.88, 0.91), vec3(1.12, 1.08, 1.02), mCrag);
     splatAlb += wCliff * cAlb;
-    splatNrm += wCliff * 1.25 * mtnSplatTriPerturb(uMtnCliffNrm, vPositionW, mGeoN, mTw, 0.036);
+    splatNrm += wCliff * 1.38 * mtnSplatTriPerturb(uMtnCliffNrm, vPositionW, mGeoN, mTw, 0.032);
   }
   if (wCrest > 0.015) {
-    vec3 rAlb = mtnSplatTriAlbedo(uMtnCrestAlb, vPositionW, mTw, 0.044);
+    vec3 rAlb = mtnSplatTriAlbedoAntiTile(uMtnCrestAlb, vPositionW, mTw, 0.038, antiTileMix);
     splatAlb += wCrest * rAlb;
-    splatNrm += wCrest * mtnSplatTriPerturb(uMtnCrestNrm, vPositionW, mGeoN, mTw, 0.044);
+    splatNrm += wCrest * 0.65 * mtnSplatTriPerturb(uMtnCrestNrm, vPositionW, mGeoN, mTw, 0.038);
   }
 
   surfaceAlbedo = splatAlb * surfaceAlbedo * macroShade;
@@ -1357,9 +1419,9 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       const valleyFactor = 0.22 + 0.78 * smoothstep(0.08, 0.42, valleyBand);
 
       // Asymmetric summit shaping: combine sweeping FBM swells with sharp eroded ridges
-      const maxCordilleraH = isAlpine ? 172 : 138;
+      const maxCordilleraH = isAlpine ? 196 : 178;
       let rawNorm =
-        (massFbm * 0.46 + ridgeCrests * 0.54 + microSpurs * 0.14) *
+        (massFbm * 0.40 + ridgeCrests * 0.60 + microSpurs * 0.18) *
         radialTier *
         valleyFactor;
 
@@ -1400,7 +1462,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       elev = Math.max(0, elev - gorgeDepth);
 
       // Gentle ground skirt tuck only at very inner/outer borders to prevent any seam or gap
-      const edgeDip = (1.0 - smoothstep(0.0, 0.038, tRad)) * 0.85 + smoothstep(0.93, 1.0, tRad) * 1.4;
+      const edgeDip = (1.0 - smoothstep(0.0, 0.032, tRad)) * 0.25 + smoothstep(0.93, 1.0, tRad) * 1.4;
       return {
         y: baseGround - edgeDip + elev,
         ridgeFactor: ridgeCrests * valleyFactor,
@@ -1525,10 +1587,12 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         const steepness = Math.max(0, Math.min(1, 1 - ny));
         const gorgeAO = Math.min(0.20, gridGorge[i] * 0.0085);
         const sunFacing = Math.max(-1, Math.min(1, nx * Math.cos(sunAzimuth) + nz * Math.sin(sunAzimuth)));
-        const ao = Math.max(
+        const baseAo = Math.max(
           0.74,
           Math.min(1.06, 0.93 + hRatio * 0.09 + gridRidge[i] * 0.05 - steepness * 0.14 - gorgeAO + sunFacing * 0.04),
         );
+        const skirtAoBlend = Math.min(1, ir / 4.0);
+        const ao = 1.0 + (baseAo - 1.0) * skirtAoBlend;
         colsOut[i * 4] = ao;
         colsOut[i * 4 + 1] = ao;
         colsOut[i * 4 + 2] = Math.min(1.06, ao * (isAlpine ? 1.015 : 1.0));
@@ -1593,7 +1657,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     cordilleraMat.roughness = isAlpine ? 0.88 : 0.90;
     cordilleraMat.metallic = 0.0;
     cordilleraMat.specularIntensity = isAlpine ? 0.16 : 0.12;
-    cordilleraMat.environmentIntensity = isAlpine ? 0.24 : 0.30;
+    cordilleraMat.environmentIntensity = isAlpine ? 0.34 : 0.36;
     cordilleraMat.maxSimultaneousLights = 4;
     cordilleraMat.fogEnabled = false;
     cordilleraMat.backFaceCulling = true;
@@ -3118,16 +3182,147 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     !isDesert && !isAlpine ? createPbrGravelNormalTexture(scene, maxAniso) : terrainNormalTexture;
   gravelMat.invertNormalMapX = false;
   gravelMat.invertNormalMapY = false;
-  gravelMat.roughness = 0.88;
+  if (!isDesert && !isAlpine) {
+    gravelMat.useParallax = true;
+    gravelMat.useParallaxOcclusion = !isMobile;
+    gravelMat.parallaxScaleBias = isMobile ? 0.012 : 0.016;
+    gravelMat.roughness = 0.80;
+    gravelMat.specularIntensity = 0.36;
+    gravelMat.environmentIntensity = 0.42;
+  } else {
+    gravelMat.roughness = 0.88;
+    gravelMat.specularIntensity = 0.28;
+    gravelMat.environmentIntensity = 0.44;
+  }
   gravelMat.metallic = 0.0;
-  gravelMat.specularIntensity = 0.28;
-  gravelMat.environmentIntensity = 0.44;
   gravelMat.backFaceCulling = true;
   gravelMat.zOffset = 0;
   gravelMat.zOffsetUnits = -1;
   gravelMat.maxSimultaneousLights = 4;
   gravelMesh.material = gravelMat;
   gravelMesh.receiveShadows = true;
+
+  // Real 3D angular loose pebbles & edge cobbles nestled along the Coast gravel strip (1 thin-instanced draw call)
+  if (!isDesert && !isAlpine) {
+    const pebbleProto = MeshBuilder.CreateIcoSphere(
+      'tracksideGravelPebbles',
+      { radius: 1, subdivisions: 1, flat: true },
+      scene,
+    );
+    const pPos = pebbleProto.getVerticesData(VertexBuffer.PositionKind);
+    if (pPos) {
+      for (let k = 0; k < pPos.length; k += 3) {
+        const vx = pPos[k];
+        const vy = pPos[k + 1];
+        const vz = pPos[k + 2];
+        const facetNoise = 0.78 + 0.28 * Math.sin(vx * 5.7 + vz * 4.3 + vy * 3.1);
+        pPos[k] = vx * facetNoise * 1.18;
+        pPos[k + 1] = vy > 0 ? vy * 0.62 * facetNoise : vy * 0.35;
+        pPos[k + 2] = vz * facetNoise * 0.96;
+      }
+      pebbleProto.updateVerticesData(VertexBuffer.PositionKind, pPos);
+      pebbleProto.createNormals(false);
+    }
+    pebbleProto.convertToFlatShadedMesh();
+    pebbleProto.disableEdgesRendering();
+    pebbleProto.isPickable = false;
+    pebbleProto.receiveShadows = true;
+    pebbleProto.parent = worldRoot;
+
+    const pebbleMat = new PBRMaterial('tracksideGravelPebbleMat', scene);
+    pebbleMat.albedoColor = Color3.White();
+    pebbleMat.roughness = 0.82;
+    pebbleMat.metallic = 0.0;
+    pebbleMat.specularIntensity = 0.30;
+    pebbleMat.environmentIntensity = 0.42;
+    pebbleMat.maxSimultaneousLights = 4;
+    pebbleProto.material = pebbleMat;
+
+    const stonePalette: ReadonlyArray<readonly [number, number, number]> = [
+      [0.64, 0.66, 0.69],
+      [0.54, 0.56, 0.59],
+      [0.44, 0.47, 0.50],
+      [0.36, 0.39, 0.43],
+      [0.74, 0.74, 0.71],
+      [0.59, 0.58, 0.55],
+    ];
+
+    const matsList: number[] = [];
+    const colsList: number[] = [];
+    const tmpM = new Matrix();
+    const tmpQ = new Quaternion();
+    const tmpS = new Vector3();
+    const tmpP = new Vector3();
+
+    const pStep = isMobile ? 3 : 2;
+    const perSegSide = isMobile ? 3 : 5;
+    let pSeed = 0x41c64e6d;
+    const pRand = () => {
+      pSeed = (Math.imul(pSeed, 1664525) + 1013904223) >>> 0;
+      return pSeed / 4294967296;
+    };
+
+    for (let i = 0; i < segments; i += pStep) {
+      const curr = pts[i];
+      if (isBridgeCorridor(curr.x, curr.z)) continue;
+      const next = pts[(i + 1) % segments];
+      const dx = next.x - curr.x;
+      const dz = next.z - curr.z;
+      const dLen = Math.hypot(dx, dz) || 1;
+      const tx = dx / dLen;
+      const tz = dz / dLen;
+      const rxDir = tz;
+      const rzDir = -tx;
+
+      for (let side = -1; side <= 1; side += 2) {
+        const edgeBorder = side === -1 ? (i % 4 === 0 ? 1 : 0) : 1;
+        for (let k = 0; k < perSegSide; k++) {
+          const isBorderCobble = k === perSegSide - 1 && edgeBorder === 1 && pRand() < 0.72;
+          const alongOff = (pRand() - 0.5) * dLen * pStep * 0.92;
+          const latFrac = isBorderCobble ? 0.86 + pRand() * 0.20 : 0.08 + Math.pow(pRand(), 0.72) * 0.84;
+          const latOff = halfW + curbW + latFrac * gravelW;
+          const sx = curr.x + tx * alongOff + rxDir * side * latOff;
+          const sz = curr.z + tz * alongOff + rzDir * side * latOff;
+          if (isBridgeCorridor(sx, sz)) continue;
+          const sy = groundHeightAt(sx, sz) + 0.008;
+
+          const baseSize = isBorderCobble ? 0.085 + pRand() * 0.095 : 0.042 + pRand() * 0.056;
+          tmpS.set(
+            baseSize * (0.85 + pRand() * 0.65),
+            baseSize * (isBorderCobble ? 0.58 + pRand() * 0.36 : 0.42 + pRand() * 0.34),
+            baseSize * (0.85 + pRand() * 0.65),
+          );
+          Quaternion.RotationYawPitchRollToRef(
+            pRand() * Math.PI * 2,
+            (pRand() - 0.5) * 0.35,
+            (pRand() - 0.5) * 0.35,
+            tmpQ,
+          );
+          tmpP.set(sx, sy + tmpS.y * 0.14, sz);
+          Matrix.ComposeToRef(tmpS, tmpQ, tmpP, tmpM);
+          matsList.push(...tmpM.m);
+
+          const col = stonePalette[Math.floor(pRand() * stonePalette.length)];
+          const jit = 0.86 + pRand() * 0.28;
+          colsList.push(
+            Math.min(1, col[0] * jit),
+            Math.min(1, col[1] * jit),
+            Math.min(1, col[2] * jit),
+            1,
+          );
+        }
+      }
+    }
+
+    if (matsList.length > 0) {
+      pebbleProto.thinInstanceSetBuffer('matrix', new Float32Array(matsList), 16, true);
+      pebbleProto.thinInstanceSetBuffer('color', new Float32Array(colsList), 4, true);
+      pebbleProto.thinInstanceRefreshBoundingInfo(true);
+      pebbleProto.freezeWorldMatrix();
+    } else {
+      pebbleProto.dispose();
+    }
+  }
 
   // Soft Roadside Verge mesh & material
   const vergeMesh = new Mesh('vergeRibbon', scene);

@@ -22,6 +22,9 @@ export function shouldGlowMesh(mesh: AbstractMesh): boolean {
     matLower.includes('vidro') ||
     lower.includes('skydome') ||
     lower.includes('skynightstars') ||
+    lower.includes('celestialcorona') ||
+    lower.includes('suncorona') ||
+    lower.includes('mooncorona') ||
     lower.includes('haze') ||
     lower.includes('cloud') ||
     lower.includes('smoke') ||
@@ -139,6 +142,9 @@ export function shouldExcludeFromGlowLayer(mesh: AbstractMesh): mesh is Mesh {
     matLower.includes('vidro') ||
     lower.includes('skydome') ||
     lower.includes('skynightstars') ||
+    lower.includes('celestialcorona') ||
+    lower.includes('suncorona') ||
+    lower.includes('mooncorona') ||
     lower.includes('haze') ||
     lower.includes('cloud') ||
     lower.includes('smoke') ||

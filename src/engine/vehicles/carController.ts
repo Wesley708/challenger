@@ -354,6 +354,7 @@ export class ChallengerMechanicsController {
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
   private nativePhysicsParams: EngineNativeParams = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
   private readonly isNpcController: boolean;
+  private readonly drivetrain: 'rwd' | 'fwd' | 'awd';
   private readonly arcadeVehicle: ArcadeRaycastVehicle;
   private activePhysicsEngine: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
   private joltVehicle: JoltVehiclePhysics | null = null;
@@ -365,6 +366,13 @@ export class ChallengerMechanicsController {
   private ammoInitPending = false;
   private externalPitchRad = 0;
   private externalRollRad = 0;
+  private externalUseFullQuat = false;
+  private readonly externalFullQuat: [number, number, number, number] = [0, 0, 0, 1];
+  private externalBodyOffsetY = 0;
+  private externalBodyHeightAboveGround = 0.78;
+  private externalBodyCenterLocalY = 0.78;
+  private externalIsFlipped = false;
+  private externalIsBurnoutOrDonut = false;
   private externalActiveRpm: number | null = null;
   private externalUsingEngine = false;
   private disposed = false;
@@ -444,6 +452,12 @@ export class ChallengerMechanicsController {
     this.initialZ = options.initialZ ?? 0;
     const physPrefix = options.physPrefix ?? 'player_';
     this.isNpcController = physPrefix.startsWith('npc') || spec.peakLatAccel.sport > 40;
+    this.drivetrain =
+      spec.id === 'i30'
+        ? 'fwd'
+        : spec.id === 'baja_buggy' || spec.id === 'urus'
+          ? 'awd'
+          : 'rwd';
     this.arcadeVehicle = createArcadeRaycastVehicle(spec, this.isNpcController);
     const enableHeadlightSpots = options.enableHeadlightSpots ?? true;
     const startY = driveSurfaceHeightAt(this.initialX, this.initialZ).y;
@@ -571,6 +585,7 @@ export class ChallengerMechanicsController {
       return;
     }
     this.activePhysicsEngine = engineId;
+    this.disposeInactiveEngines(engineId);
     if (engineId === 'jolt') {
       const J = getJoltModule();
       if (J) {
@@ -632,6 +647,31 @@ export class ChallengerMechanicsController {
 
   public getPhysicsEngine(): CarPhysicsEngineId {
     return this.activePhysicsEngine;
+  }
+
+  private disposeInactiveEngines(keep: CarPhysicsEngineId): void {
+    if (keep !== 'jolt' && this.joltVehicle) {
+      this.joltVehicle.dispose();
+      this.joltVehicle = null;
+    }
+    if (keep !== 'rapier' && this.rapierVehicle) {
+      this.rapierVehicle.dispose();
+      this.rapierVehicle = null;
+    }
+    if (keep !== 'rapier') {
+      this.externalUseFullQuat = false;
+      this.externalBodyOffsetY = 0;
+      this.externalIsFlipped = false;
+      this.externalIsBurnoutOrDonut = false;
+    }
+    if (keep !== 'ammo' && this.ammoVehicle) {
+      this.ammoVehicle.dispose();
+      this.ammoVehicle = null;
+    }
+    if (keep !== 'cannon' && this.cannonVehicle) {
+      this.cannonVehicle.dispose();
+      this.cannonVehicle = null;
+    }
   }
 
   private createAndSyncJolt(J: NonNullable<ReturnType<typeof getJoltModule>>): void {
@@ -870,11 +910,44 @@ export class ChallengerMechanicsController {
     this.cannonVehicle?.reset(x, startY, z, yaw);
     this.externalPitchRad = 0;
     this.externalRollRad = 0;
+    this.externalUseFullQuat = false;
+    this.externalBodyOffsetY = 0;
+    this.externalIsFlipped = false;
+    this.externalIsBurnoutOrDonut = false;
+    this.externalFullQuat[0] = 0;
+    this.externalFullQuat[1] = Math.sin(yaw * 0.5);
+    this.externalFullQuat[2] = 0;
+    this.externalFullQuat[3] = Math.cos(yaw * 0.5);
     this.externalActiveRpm = null;
     this.wheelOmega = [0, 0, 0, 0];
     this.wheelTravelM = [0, 0, 0, 0];
     this.heaveOffset = 0;
     this.hasSampledCornersThisStep = false;
+  }
+
+  /** Apply an immediate world-space velocity & spin impulse (used when Rapier collides rigidly with another car). */
+  public applyExternalImpulse(dvx: number, dvz: number, dYawRate: number): void {
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const dFwd = dvx * sinY + dvz * cosY;
+    const dLat = dvx * cosY - dvz * sinY;
+    this.speed = clamp(this.speed + dFwd, -24, 95);
+    this.latVel = clamp(this.latVel + dLat, -36, 36);
+    this.yawRate = clamp(this.yawRate + dYawRate, -6.5, 6.5);
+    const impStrength = Math.min(1.5, Math.hypot(dvx, dvz) * 0.14);
+    this.impactPitchJolt = clamp(this.impactPitchJolt + Math.sign(dFwd || 1) * impStrength * 0.028, -0.06, 0.06);
+    this.impactRollJolt = clamp(this.impactRollJolt + Math.sign(dLat || 1) * impStrength * 0.032, -0.06, 0.06);
+    const vx = sinY * this.speed + cosY * this.latVel;
+    const vz = cosY * this.speed - sinY * this.latVel;
+    this.lastCommandedVx = vx;
+    this.lastCommandedVz = vz;
+    _tmpLinVel.set(vx, 0, vz);
+    _tmpAngVel.set(0, this.yawRate, 0);
+    this.physBody.setLinearVelocity(_tmpLinVel);
+    this.physBody.setAngularVelocity(_tmpAngVel);
+    if (this.activePhysicsEngine === 'arcade') {
+      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
+    }
   }
 
   public syncExternalPose(x: number, z: number, yaw: number, speedScale = 0.85) {
@@ -972,6 +1045,18 @@ export class ChallengerMechanicsController {
     } else if (this.gear === 0 && this.speed < 2.2) {
       this.gear = -1;
     }
+  }
+
+  public isVehicleRolloverActive(): boolean {
+    return this.activePhysicsEngine === 'rapier' && this.externalUseFullQuat;
+  }
+
+  public isVehicleFlipped(): boolean {
+    return this.activePhysicsEngine === 'rapier' && this.externalIsFlipped;
+  }
+
+  public getBodyHeightAboveGround(): number {
+    return this.externalBodyHeightAboveGround;
   }
 
   public get surfaceCurb(): number {
@@ -1871,6 +1956,21 @@ export class ChallengerMechanicsController {
       resBrakeLock = rapRes.brakeLock;
       this.externalPitchRad = rapRes.pitchRad;
       this.externalRollRad = rapRes.rollRad;
+      this.externalFullQuat[0] = rapRes.bodyQuat[0];
+      this.externalFullQuat[1] = rapRes.bodyQuat[1];
+      this.externalFullQuat[2] = rapRes.bodyQuat[2];
+      this.externalFullQuat[3] = rapRes.bodyQuat[3];
+      this.externalBodyOffsetY = rapRes.bodyOffsetY;
+      this.externalBodyHeightAboveGround = rapRes.bodyHeightAboveGround;
+      this.externalBodyCenterLocalY = rapRes.bodyCenterLocalY;
+      this.externalIsFlipped = rapRes.isFlipped;
+      this.externalIsBurnoutOrDonut = rapRes.isBurnoutOrDonut;
+      this.externalUseFullQuat =
+        rapRes.isFlipped ||
+        rapRes.isAirborne ||
+        Math.abs(rapRes.rollRad) > 0.14 ||
+        Math.abs(rapRes.pitchRad) > 0.14 ||
+        rapRes.bodyOffsetY > 0.18;
       this.externalActiveRpm = rapRes.rpm;
       this.externalUsingEngine = true;
       if (flags.transmissionMode === 'auto') {
@@ -2010,6 +2110,7 @@ export class ChallengerMechanicsController {
         suspensionStiffnessScale: tune.suspensionStiffnessScale,
         weightTransferScale: tune.weightTransferScale,
         driftSlideScale: this.isNpcController ? 0.35 : tune.driftSlideScale,
+        launchWheelspinScale: tune.launchWheelspinScale,
         handbrakePowerScale: tune.handbrakePowerScale,
         stabilityControl,
         maxDriftAngleRad,
@@ -2086,14 +2187,15 @@ export class ChallengerMechanicsController {
           Math.max(resBrakeLock, 0.35 + 0.65 * smoothstep(0.60, 0.95, input.brake))
         : 0;
     const handbrakeLock = input.handbrake && nextAbsSpeed > 3.5 ? 0.92 : 0;
-    const driveFront = this.arcadeVehicle.config.drivetrain !== 'rwd';
-    const driveRear = this.arcadeVehicle.config.drivetrain !== 'fwd';
+    const activeDrivetrain = this.drivetrain;
+    const driveFront = activeDrivetrain !== 'rwd';
+    const driveRear = activeDrivetrain !== 'fwd';
     const frontTargetSlip = clamp(
       Math.max(
         frontCornerSlip,
         nextAbsSpeed > 4.5 ? brakeLockRaw * 0.85 : 0,
         driveFront && (nextAbsSpeed > 7.5 || input.throttle > 0.20)
-          ? movingWheelspin * (this.arcadeVehicle.config.drivetrain === 'fwd' ? 0.95 : 0.55)
+          ? movingWheelspin * (activeDrivetrain === 'fwd' ? 0.95 : 0.55)
           : 0,
       ),
       0,
@@ -2119,6 +2221,19 @@ export class ChallengerMechanicsController {
     );
 
     // 5. Command Havok rigid-body velocities (forward + lateral slip + barrier separation) & terrain-tracking suspension
+    const isHavokEngine = this.activePhysicsEngine === 'arcade';
+    const hSpringScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokSpringVyScale, 0.5, 2.0) : 1.0;
+    const hAngDampScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokAngularDampingScale, 0.2, 2.5) : 1.0;
+    const hRestitScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokImpactRestitutionScale, 0.0, 2.5) : 1.0;
+    const hFricScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokBodyFrictionScale, 0.0, 3.0) : 1.0;
+    this.physBody.setAngularDamping(2.0 * hAngDampScale);
+    if (this.physBody.shape) {
+      this.physBody.shape.material = {
+        restitution: 0.12 * hRestitScale,
+        friction: 0.03 * hFricScale,
+      };
+    }
+
     let vx = sinY * this.speed + cosY * this.latVel;
     let vz = cosY * this.speed - sinY * this.latVel;
     if (wallGrazeNormalX !== 0 || wallGrazeNormalZ !== 0) {
@@ -2132,9 +2247,9 @@ export class ChallengerMechanicsController {
     const groundDeltaVel = (cg.avgGroundY - this.prevGroundY) / Math.max(safeDt, 0.008);
     this.prevGroundY = cg.avgGroundY;
     const suspStiffSqrt = Math.sqrt(clamp(tune.suspensionStiffnessScale, 0.45, 2.0));
-    const springVy = clamp((cg.avgGroundY - this.physNode.position.y) * 22.3 * suspStiffSqrt, -10, 10);
+    const springVy = clamp((cg.avgGroundY - this.physNode.position.y) * 22.3 * suspStiffSqrt * hSpringScale, -10, 10);
     const dampedTargetVy = springVy + clamp(groundDeltaVel * 0.20, -2.5, 2.5);
-    this.smoothVy = damp(this.smoothVy, dampedTargetVy, 27.7 * suspStiffSqrt, safeDt);
+    this.smoothVy = damp(this.smoothVy, dampedTargetVy, 27.7 * suspStiffSqrt * Math.sqrt(hSpringScale), safeDt);
     const vy = clamp(this.smoothVy, -10, 10);
 
     this.lastCommandedVx = vx;
@@ -2218,9 +2333,10 @@ export class ChallengerMechanicsController {
     const solvedFrontOmega = (this.wheelOmega[0] + this.wheelOmega[1]) * 0.5;
     const solvedRearOmega = (this.wheelOmega[2] + this.wheelOmega[3]) * 0.5;
     const isBurnout =
-      (input.handbrake || (this.gear >= 1 && input.brake > 0.14)) &&
-      effectiveThrottle > 0.25 &&
-      absSpeed < 3.4;
+      this.externalIsBurnoutOrDonut ||
+      ((input.handbrake || (this.gear >= 1 && input.brake > 0.14)) &&
+        effectiveThrottle > 0.25 &&
+        absSpeed < 3.4);
 
     // Faithful visual wheel rotation: road speed / radius, with visible lock under handbrake / hard
     // braking (ABS-stuttered at speed) and wheelspin on launch/burnout.
@@ -2228,7 +2344,7 @@ export class ChallengerMechanicsController {
     const visRearRadius = Math.max(0.15, this.spec.rearRadius);
     let frontOmegaVis = this.speed / visFrontRadius;
     let rearOmegaVis = this.speed / visRearRadius;
-    const driveType = this.arcadeVehicle.config.drivetrain;
+    const driveType = this.drivetrain;
     const spinDir = this.speed >= -0.2 ? 1 : -1;
     const brakeVis = input.brake > 0.5 && absSpeed > 1.0 && !isBurnout;
     if (brakeVis) {
@@ -2293,14 +2409,14 @@ export class ChallengerMechanicsController {
       const gearIdx = clamp(this.gear - 1, 0, this.spec.gearRatios.length - 1);
       const ratio = this.gear === -1 ? 2.68 : this.spec.gearRatios[gearIdx];
       const drivenOmega =
-        this.arcadeVehicle.config.drivetrain === 'fwd'
+        this.drivetrain === 'fwd'
           ? Math.abs(solvedFrontOmega)
-          : this.arcadeVehicle.config.drivetrain === 'awd'
+          : this.drivetrain === 'awd'
             ? (Math.abs(solvedFrontOmega) + Math.abs(solvedRearOmega)) * 0.5
             : Math.abs(solvedRearOmega);
       const shaftRpm = (drivenOmega * 60) / (2 * Math.PI);
       const roadWheelRpm =
-        (absSpeed / (2 * Math.PI * (this.arcadeVehicle.config.drivetrain === 'fwd' ? frontRadius : rearRadius))) * 60;
+        (absSpeed / (2 * Math.PI * (this.drivetrain === 'fwd' ? frontRadius : rearRadius))) * 60;
       const wheelRpm = Math.max(shaftRpm, roadWheelRpm * (input.handbrake ? 0.35 : 0.85));
       const spinSource = Math.max(this.slipRatio, this.wheelspinSlip);
       const slipRpmFlare = effectiveThrottle * spinSource * 720;
@@ -2524,10 +2640,18 @@ export class ChallengerMechanicsController {
       const bodyHeave =
         clamp(this.heaveOffset * 0.45, -0.014, 0.016) -
         clamp(Math.abs(this.pitchRad) * 0.05 + Math.abs(this.rollRad) * 0.07, 0, 0.013);
+      const useRapierFullPose = this.activePhysicsEngine === 'rapier' && this.externalUseFullQuat;
       if (this.rig.bodyShell) {
-        this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY + bodyHeave + bodyMicroHeave;
-        this.rig.bodyShell.rotation.x = this.pitchRad + staticPitchRad + bodyMicroPitch;
-        this.rig.bodyShell.rotation.z = this.rollRad + bodyMicroRoll;
+        if (useRapierFullPose) {
+          // Root carries the full unclamped 3D rollover/airborne quaternion so bodyShell stays neutral
+          this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
+          this.rig.bodyShell.rotation.x = staticPitchRad;
+          this.rig.bodyShell.rotation.z = 0;
+        } else {
+          this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY + bodyHeave + bodyMicroHeave;
+          this.rig.bodyShell.rotation.x = this.pitchRad + staticPitchRad + bodyMicroPitch;
+          this.rig.bodyShell.rotation.z = this.rollRad + bodyMicroRoll;
+        }
       }
 
       const bodyCornerFront = -this.pitchRad * (wheelbase * 0.5) + bodyHeave;
@@ -2537,16 +2661,40 @@ export class ChallengerMechanicsController {
       this.suspOffsets[2] = (tRL - (bodyCornerRear + this.rollRad * rearHalfTrack) + this.wheelTravelM[2] * 0.25) * 1000;
       this.suspOffsets[3] = (tRR - (bodyCornerRear - this.rollRad * rearHalfTrack) + this.wheelTravelM[3] * 0.25) * 1000;
 
-      // Apply visual car root transform (true physical yaw + ground slope)
-      this.rig.root.position.set(this.pos.x, this.heaveY, this.pos.z);
-      if (this.rig.root.rotationQuaternion) {
-        Quaternion.RotationYawPitchRollToRef(
-          this.yaw,
-          this.slopePitchRad,
-          this.slopeRollRad,
-          this.rig.root.rotationQuaternion,
+      // Apply visual car root transform: when Rapier rolls/flips/jumps, pivot around the REAL chassis center of mass
+      // (rig.root local y=0 is at the tires, so rotating around y=0 without offsetting flips the roof underground!).
+      if (useRapierFullPose) {
+        const qx = this.externalFullQuat[0];
+        const qy = this.externalFullQuat[1];
+        const qz = this.externalFullQuat[2];
+        const qw = this.externalFullQuat[3];
+        // Rotate local offset (0, -bodyCenterLocalY, 0) by unit quaternion q
+        const c = -this.externalBodyCenterLocalY;
+        const offX = 2 * (qx * qy - qw * qz) * c;
+        const offY = (1 - 2 * (qx * qx + qz * qz)) * c;
+        const offZ = 2 * (qy * qz + qw * qx) * c;
+        const centerWorldY = this.heaveY + this.externalBodyHeightAboveGround;
+        this.rig.root.position.set(
+          this.pos.x + offX,
+          centerWorldY + offY,
+          this.pos.z + offZ,
         );
+        if (this.rig.root.rotationQuaternion) {
+          this.rig.root.rotationQuaternion.set(qx, qy, qz, qw);
+        }
+      } else {
+        this.rig.root.position.set(this.pos.x, this.heaveY, this.pos.z);
+        if (this.rig.root.rotationQuaternion) {
+          Quaternion.RotationYawPitchRollToRef(
+            this.yaw,
+            this.slopePitchRad,
+            this.slopeRollRad,
+            this.rig.root.rotationQuaternion,
+          );
+        }
       }
+      void this.externalBodyOffsetY;
+      void this.externalIsFlipped;
 
     // 8. Articulated Doors (only animate when open or closing)
     if (flags.doorsOpen || this.doorAnim > 0.001) {
@@ -2587,7 +2735,7 @@ export class ChallengerMechanicsController {
       const showBeam = hlOn && !isSoftwareGl && beamNightBlend > 0.005;
       this.headlightBeamMesh.isVisible = showBeam;
       if (showBeam) {
-        const beamInt = Math.min(0.1152, beamNightBlend * 0.1056);
+        const beamInt = Math.min(0.28, beamNightBlend * 0.26);
         this.headlightBeamMat.setFloat('uIntensity', beamInt);
       }
     }

@@ -1159,13 +1159,19 @@ function registerHeadlightBeamShaders(): void {
     varying vec2 vUv;
     void main(void) {
       vec3 viewDir = normalize(uCamPos - vWorldPos);
-      // Soft edge fade at silhouette grazing angles so the cones never show hard geometry edges
-      float fresnel = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.65);
+      float ndv = abs(dot(normalize(vWorldNormal), viewDir));
+      // Soft outer volumetric mist + tighter bright inner headlight core
+      float outerMist = pow(ndv, 1.45) * 0.56;
+      float innerCore = pow(ndv, 3.8) * 0.52;
+      float radial = outerMist + innerCore;
       // vUv.y runs 0 at headlight lens -> 1 at far end of beam
-      float nearFade = smoothstep(0.0, 0.08, vUv.y);
-      float farFade = pow(1.0 - vUv.y, 2.35);
-      float alpha = fresnel * nearFade * farFade * uIntensity;
-      gl_FragColor = vec4(uBeamColor * alpha, 1.0);
+      float nearFade = smoothstep(0.0, 0.06, vUv.y);
+      float farFade = pow(1.0 - vUv.y, 1.95);
+      // Warm-white luminous core near the lamp lens fading to beam tint downrange
+      vec3 col = mix(uBeamColor, vec3(1.0, 0.98, 0.94), innerCore * (1.0 - vUv.y) * 0.5);
+      float alpha = radial * nearFade * farFade * uIntensity;
+      if (alpha < 0.002) discard;
+      gl_FragColor = vec4(col * alpha, 1.0);
     }
   `;
 }
@@ -1179,10 +1185,10 @@ export function buildHeadlightBeamMesh(
   registerHeadlightBeamShaders();
 
   const [hx, hy, hz] = headlightPos;
-  const beamLen = 15.0;
-  const rNear = 0.16;
-  const rFar = 1.85;
-  const radialSegs = 12;
+  const beamLen = 22.0;
+  const rNear = 0.17;
+  const rFar = 2.45;
+  const radialSegs = 14;
 
   const positions: number[] = [];
   const normals: number[] = [];

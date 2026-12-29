@@ -9,6 +9,7 @@ import {
   ColorCurves,
   Constants,
   DefaultRenderingPipeline,
+  DepthRenderer,
   DirectionalLight,
   DynamicTexture,
   Engine,
@@ -54,6 +55,10 @@ import {
   NpcRacerManager,
   type NpcTuningConfig,
 } from '../race/npcRacers';
+import {
+  consumeRapierRivalImpulses,
+  syncRapierRivals,
+} from '../physics/rapierVehiclePhysics';
 import { createProceduralBajaBuggyRoot } from '../vehicles/bajaBuggyProcedural';
 import {
   CAR_SPECS,
@@ -246,6 +251,7 @@ export class ChallengerStudioScene {
   private speedLinesSystem: SpeedLinesSystem | null = null;
   private speedRushSystem: SpeedRushSystem | null = null;
   private speedBlurSystem: SpeedBlurSystem | null = null;
+  private depthRenderer: DepthRenderer | null = null;
   private volumetricLightSystem: VolumetricLightSystem | null = null;
   private dragDebrisSystem: DragDebrisSystem | null = null;
   private exhaustFlames: ExhaustFlamesSystem | null = null;
@@ -528,10 +534,10 @@ export class ChallengerStudioScene {
     this.scene.skipPointerMovePicking = true;
     this.scene.clearColor = new Color4(0.76, 0.62, 0.50, 1);
 
-    // --- NEBLINA DE DISTÂNCIA DESATIVADA (árvores e montanhas nítidas sem véu de cor) ---
-    this.scene.fogMode = Scene.FOGMODE_NONE;
+    // --- ATMOSFERA & PERSPECTIVA AÉREA (névoa exponencial sincronizada ao ciclo dia/noite) ---
+    this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogColor = Color3.FromHexString('#9fb2c8');
-    this.scene.fogDensity = 0;
+    this.scene.fogDensity = 0.00095;
 
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
@@ -854,13 +860,26 @@ export class ChallengerStudioScene {
         this.pipeline.automaticBuild = true;
       }
 
-      // Volumetric sun/moon god-rays (before speed blur so high-speed blur smears light shafts naturally)
+      // Depth buffer for subtle depth-aware distant atmospheric softening ("embaçado" in the far field)
+      const caps = this.engine.getCaps();
+      if (!this.isSoftwareGl && (caps.textureHalfFloatRender || caps.textureFloatRender)) {
+        this.depthRenderer = this.scene.enableDepthRenderer(
+          this.camera,
+          false,
+          false,
+          Texture.BILINEAR_SAMPLINGMODE,
+        );
+        this.depthRenderer.enabled = false;
+      }
+
+      // Volumetric sun/moon god-rays + depth-aware atmospheric haze (before speed blur)
       this.volumetricLightSystem = new VolumetricLightSystem(
         this.engine,
         this.camera,
         this.isMobile,
         this.isSoftwareGl,
       );
+      this.syncAtmosphericEffects();
 
       // Radial screen-edge speed blur (attached after pipeline so tone mapping & bloom stay clean)
       this.speedBlurSystem = new SpeedBlurSystem(
@@ -1511,14 +1530,33 @@ export class ChallengerStudioScene {
 
     // Grounded blobShadow offset follows player car; sunLight position snaps in shadow-texel increments
     const { pos } = this.controller;
+    const rolloverActive = this.controller.isVehicleRolloverActive();
+    const roadGroundY = driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y;
     if (this.contactShadow) {
       this.contactShadow.isVisible = true;
-      const groundDeltaY =
-        driveSurfaceHeightAtToRef(pos.x, pos.z, _groundSample).y - this.controller.rig.root.position.y;
-      this.contactShadow.position.set(0, Math.max(-0.08, groundDeltaY + 0.02), this.contactShadowOffsetZ);
+      const sinY = Math.sin(this.controller.yaw);
+      const cosY = Math.cos(this.controller.yaw);
+      const zOff = rolloverActive ? 0 : this.contactShadowOffsetZ;
+      this.contactShadow.position.set(
+        pos.x + sinY * zOff,
+        roadGroundY + 0.024,
+        pos.z + cosY * zOff,
+      );
+      if (this.contactShadow.rotationQuaternion) {
+        Quaternion.RotationYawPitchRollToRef(
+          this.controller.yaw,
+          this.controller.slopePitchRad,
+          this.controller.slopeRollRad,
+          this.contactShadow.rotationQuaternion,
+        );
+      }
+      const [cw, ch] = this.controller.spec.contactShadowSize;
+      const lift = Math.max(0, this.controller.getBodyHeightAboveGround() - 0.85);
+      const airScale = rolloverActive ? 1.0 + Math.min(0.45, lift * 0.22) : 1.0;
+      this.contactShadow.scaling.set((cw / 2.78) * airScale, 1, (ch / 5.6) * airScale);
     }
     if (this.tireContactShadows.length === 4) {
-      // Each tire shadow sticks to the ground sampled right under its own contact patch.
+      // Hide tire shadows when car is flipped/rolling/airborne so they never float glued to upside-down wheels.
       const wheelGrounds = this.controller.getWheelGroundHeights();
       const rootY = this.controller.rig.root.position.y;
       const slopePitch = this.controller.slopePitchRad;
@@ -1526,6 +1564,10 @@ export class ChallengerStudioScene {
       for (let i = 0; i < 4; i++) {
         const patch = this.tireContactShadows[i];
         if (!patch.parent) continue;
+        if (rolloverActive) {
+          patch.isVisible = false;
+          continue;
+        }
         patch.isVisible = true;
         const planeY = rootY - slopePitch * patch.position.z + slopeRoll * patch.position.x;
         patch.position.y = clamp(wheelGrounds[i] - planeY, -0.35, 0.35) + 0.012;
@@ -1581,6 +1623,8 @@ export class ChallengerStudioScene {
         aspect,
         this.dayNightState,
         !this.isSoftwareGl && this.cameraPreset !== 'overview',
+        this.scene.fogColor,
+        this.scene.fogDensity,
       );
       this.speedBlurSystem?.update(
         dt,
@@ -1909,8 +1953,13 @@ export class ChallengerStudioScene {
           : carId === 'porsche_911'
             ? -0.09
             : 0;
-      this.contactShadow.parent = playerRoot;
-      this.contactShadow.position.set(0, 0.02, this.contactShadowOffsetZ);
+      // Keep contact shadow in world space so it always stays flat on the asphalt even when the car flips upside down
+      this.contactShadow.parent = null;
+      this.contactShadow.position.set(
+        playerRoot.position.x,
+        playerRoot.position.y + 0.024,
+        playerRoot.position.z + this.contactShadowOffsetZ,
+      );
       if (this.contactShadow.rotationQuaternion) {
         this.contactShadow.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
       }
@@ -2163,7 +2212,8 @@ export class ChallengerStudioScene {
       this.camera.upperBetaLimit = Math.PI * 0.46;
       this.camera.panningSensibility = 1.5;
       this.camera.wheelPrecision = 0.35;
-      this.scene.fogMode = Scene.FOGMODE_NONE;
+      this.scene.fogMode = Scene.FOGMODE_EXP2;
+      this.scene.fogDensity = this.getEffectiveFogDensity();
       if (cloudsMesh) cloudsMesh.isVisible = false;
       const pose = this.computeOverviewPose();
       this.camera.fov = pose.fov;
@@ -2180,10 +2230,12 @@ export class ChallengerStudioScene {
       this.camera.upperBetaLimit = Math.PI * 0.58;
       this.camera.panningSensibility = 0;
       this.camera.wheelPrecision = 20;
-      this.scene.fogMode = Scene.FOGMODE_NONE;
+      this.scene.fogMode = Scene.FOGMODE_EXP2;
+      this.scene.fogDensity = this.getEffectiveFogDensity();
       if (cloudsMesh) cloudsMesh.isVisible = true;
       this.cameraTransitionActive = true;
     }
+    this.syncAtmosphericEffects();
 
     if (preset === 'studio' || preset === 'suspension' || preset === 'overview') {
       if (!this.cameraControlAttached) {
@@ -2341,6 +2393,30 @@ export class ChallengerStudioScene {
     }
 
     this.applyAlphaQualitySettings();
+    this.syncAtmosphericEffects();
+  }
+
+  private getEffectiveFogDensity(): number {
+    const base = Math.max(0.00025, this.dayNightState.fogDensity);
+    return this.cameraPreset === 'overview' ? base * 0.16 : base * 1.18;
+  }
+
+  private syncAtmosphericEffects(): void {
+    const presetId = this.graphicsPreset?.id ?? 'high';
+    const allowAtmosBlur =
+      Boolean(this.depthRenderer) &&
+      !this.isSoftwareGl &&
+      this.cameraPreset !== 'overview' &&
+      presetId !== 'performance';
+    if (this.depthRenderer) {
+      this.depthRenderer.enabled = allowAtmosBlur;
+    }
+    const blurScale = presetId === 'ultra' ? 2.05 : presetId === 'high' ? 1.7 : 1.25;
+    this.volumetricLightSystem?.setDepthTexture(
+      allowAtmosBlur && this.depthRenderer ? this.depthRenderer.getDepthMap() : null,
+      allowAtmosBlur,
+      blurScale,
+    );
   }
 
   private applyAlphaQualitySettings(): void {
@@ -2577,8 +2653,9 @@ export class ChallengerStudioScene {
     this.scene.clearColor.g = state.clearColor.g;
     this.scene.clearColor.b = state.clearColor.b;
     this.scene.clearColor.a = 1;
+    this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogColor.copyFrom(state.fogColor);
-    this.scene.fogDensity = 0;
+    this.scene.fogDensity = this.getEffectiveFogDensity();
     this.scene.environmentIntensity = state.envIntensity;
 
     const nightFactor = state.nightFactor;
@@ -3793,7 +3870,13 @@ export class ChallengerStudioScene {
           : this.playerPrevProgress;
       const playerTotalProg = this.playerCompletedLaps + signedPlayerU;
 
+      if (this.physicsEngineId === 'rapier' && this.npcManager) {
+        syncRapierRivals(this.npcManager.getRapierRivals());
+      }
       this.controller.prePhysicsStep(dt, effectiveInput, effectiveFlags);
+      if (this.physicsEngineId === 'rapier' && this.npcManager) {
+        this.npcManager.applyRapierImpulses(consumeRapierRivalImpulses());
+      }
       this.npcPlayerCtxBuf.x = this.controller.pos.x;
       this.npcPlayerCtxBuf.z = this.controller.pos.z;
       this.npcPlayerCtxBuf.speed = this.controller.speed;
@@ -3957,6 +4040,10 @@ export class ChallengerStudioScene {
     this.speedBlurSystem = null;
     this.volumetricLightSystem?.dispose();
     this.volumetricLightSystem = null;
+    if (this.depthRenderer) {
+      this.scene.disableDepthRenderer(this.camera);
+      this.depthRenderer = null;
+    }
     this.dragDebrisSystem?.dispose();
     this.dragDebrisSystem = null;
     this.wheelMotionBlur.dispose();

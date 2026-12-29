@@ -154,6 +154,7 @@ function registerSkidMarkShaders() {
 }
 
 export class SkidMarkSystem {
+  private readonly scene: Scene;
   private mesh: Mesh;
   private material: ShaderMaterial;
   private pool: SkidSegment[] = [];
@@ -165,6 +166,7 @@ export class SkidMarkSystem {
   private tireCursors = new Map<string, TireTrackCursor[]>();
 
   constructor(scene: Scene, isMobile: boolean, isSoftwareGl: boolean) {
+    this.scene = scene;
     this.maxSkids = isMobile || isSoftwareGl ? MAX_SKIDS_MOBILE : MAX_SKIDS_DESKTOP;
     this.matrices = new Float32Array(this.maxSkids * 16);
     this.params = new Float32Array(this.maxSkids * 4);
@@ -226,6 +228,8 @@ export class SkidMarkSystem {
   public update(dt: number, camera: Camera, vehicles: SkidVehicleSource[]) {
     const camPos = camera.globalPosition;
     this.material.setVector3('uCameraPos', camPos);
+    this.material.setColor3('uFogColor', this.scene.fogColor);
+    this.material.setFloat('uFogDensity', this.scene.fogDensity);
 
     for (let v = 0; v < vehicles.length; v++) {
       const src = vehicles[v];

@@ -28,6 +28,7 @@ import type { CollisionSparkEvent } from '../effects/collisionSparks';
 import type { DestructibleVehicleCollider } from '../world/destructibleProps';
 import type { ExhaustVehicleSource } from '../effects/exhaustSmoke';
 import type { SkidVehicleSource } from '../effects/skidMarks';
+import type { RapierRivalImpulse, RapierRivalSyncInput } from '../physics/rapierVehiclePhysics';
 import {
   driveSurfaceHeightAt,
   driveSurfaceHeightAtToRef,
@@ -1151,6 +1152,7 @@ export class NpcRacerManager {
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
   private audioSourcesBuf: NpcAudioSource[] = [];
   private sparkEventsBuf: CollisionSparkEvent[] = [];
+  private rapierRivalsBuf: RapierRivalSyncInput[] = [];
   private nearbyCarsBuf: NearbyCarSample[] = Array.from({ length: 6 }, () => ({
     ahead: 0,
     relLat: 0,
@@ -3119,6 +3121,79 @@ export class NpcRacerManager {
     }
     this.sparkEventsBuf.length = count;
     return this.sparkEventsBuf;
+  }
+
+  public getRapierRivals(): RapierRivalSyncInput[] {
+    let outIdx = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      if (!n.runtimeEnabled) continue;
+      const ctrl = n.controller;
+      const cmdVel = ctrl.getCommandedVelocity();
+      const halfW = Math.max(0.78, Math.min(1.28, ctrl.spec.physBoxSize[0] * 0.5));
+      const halfH = Math.max(0.44, Math.min(0.68, ctrl.spec.physBoxSize[1] * 0.44));
+      const halfL = Math.max(1.85, Math.min(2.75, ctrl.spec.physBoxSize[2] * 0.48));
+      let entry = this.rapierRivalsBuf[outIdx];
+      if (!entry) {
+        entry = {
+          id: n.spec.id,
+          x: ctrl.pos.x,
+          y: ctrl.pos.y,
+          z: ctrl.pos.z,
+          yaw: ctrl.yaw,
+          vx: cmdVel.vx,
+          vz: cmdVel.vz,
+          yawRate: ctrl.yawRate,
+          mass: ctrl.spec.mass,
+          halfW,
+          halfH,
+          halfL,
+        };
+        this.rapierRivalsBuf[outIdx] = entry;
+      } else {
+        entry.id = n.spec.id;
+        entry.x = ctrl.pos.x;
+        entry.y = ctrl.pos.y;
+        entry.z = ctrl.pos.z;
+        entry.yaw = ctrl.yaw;
+        entry.vx = cmdVel.vx;
+        entry.vz = cmdVel.vz;
+        entry.yawRate = ctrl.yawRate;
+        entry.mass = ctrl.spec.mass;
+        entry.halfW = halfW;
+        entry.halfH = halfH;
+        entry.halfL = halfL;
+      }
+      outIdx++;
+    }
+    this.rapierRivalsBuf.length = outIdx;
+    return this.rapierRivalsBuf;
+  }
+
+  public applyRapierImpulses(impulses: readonly RapierRivalImpulse[]): void {
+    for (let i = 0; i < impulses.length; i++) {
+      const imp = impulses[i];
+      for (let j = 0; j < this.npcs.length; j++) {
+        const n = this.npcs[j];
+        if (!n.runtimeEnabled || n.spec.id !== imp.id) continue;
+        n.controller.applyExternalImpulse(imp.dvx, imp.dvz, imp.dYawRate);
+        if (imp.impactSpeed > 1.8) {
+          const sp = n.controller.pendingSpark;
+          const cmdVel = n.controller.getCommandedVelocity();
+          sp.active = true;
+          sp.worldX = imp.contactX;
+          sp.worldY = imp.contactY;
+          sp.worldZ = imp.contactZ;
+          sp.normalX = -imp.dvx / Math.max(0.01, imp.impactSpeed);
+          sp.normalZ = -imp.dvz / Math.max(0.01, imp.impactSpeed);
+          sp.carVx = cmdVel.vx;
+          sp.carVz = cmdVel.vz;
+          sp.deltaV = imp.impactSpeed;
+          sp.scrapeFactor = Math.min(1, imp.impactSpeed / 10);
+        }
+        break;
+      }
+    }
   }
 
   public getDestructibleColliders(): DestructibleVehicleCollider[] {

@@ -190,6 +190,7 @@ function buildSeamlessNormalFromHeight(
   height: Float32Array,
   size: number,
   strength: number,
+  packHeightInAlpha = false,
 ): Texture {
   const tex = new DynamicTexture(name, { width: size, height: size }, scene, true);
   const ctx = tex.getContext() as unknown as Ctx;
@@ -212,7 +213,9 @@ function buildSeamlessNormalFromHeight(
       data[p] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
       data[p + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
       data[p + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
-      data[p + 3] = 255;
+      data[p + 3] = packHeightInAlpha
+        ? Math.max(8, Math.min(255, Math.round(height[row + x] * 255)))
+        : 255;
     }
   }
   ctx.putImageData(imgData, 0, 0);
@@ -222,7 +225,7 @@ function buildSeamlessNormalFromHeight(
   tex.vScale = vScale;
   tex.level = level;
   tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
-  tex.update(true);
+  tex.update(true, false);
   return tex;
 }
 
@@ -404,9 +407,9 @@ function getOrBuildGravelPair(scene: Scene): PairedGroundData {
       stoneColorR[ci] = Math.min(240, base[0] * bright);
       stoneColorG[ci] = Math.min(240, base[1] * bright);
       stoneColorB[ci] = Math.min(240, base[2] * bright);
-      stoneHeight[ci] = 0.62 + rng() * 0.34;
-      stoneTiltX[ci] = (rng() - 0.5) * 0.38;
-      stoneTiltY[ci] = (rng() - 0.5) * 0.38;
+      stoneHeight[ci] = 0.48 + rng() * 0.50;
+      stoneTiltX[ci] = (rng() - 0.5) * 0.52;
+      stoneTiltY[ci] = (rng() - 0.5) * 0.52;
     }
   }
 
@@ -420,10 +423,10 @@ function getOrBuildGravelPair(scene: Scene): PairedGroundData {
   const gritField = makeTileableHeightField(size, 0x2277bb, 4);
 
   const cellScale = grid / size;
-  // Crevice bed between crushed stones (deep cool slate shadow)
-  const bedR = 64;
-  const bedG = 68;
-  const bedB = 74;
+  // Deep crevice shadow bed between crushed stones for bold 3D separation
+  const bedR = 34;
+  const bedG = 38;
+  const bedB = 44;
 
   for (let y = 0; y < size; y++) {
     const gy = y * cellScale;
@@ -466,20 +469,21 @@ function getOrBuildGravelPair(scene: Scene): PairedGroundData {
         }
       }
 
-      // Angular beveled stone height from Voronoi edge distance (flat tilted facets, not round domes)
+      // Crisp beveled angular stone height with strong contrast for Parallax Occlusion Mapping
       const edge = d2 - d1;
-      const bevel = Math.min(1, Math.max(0, (edge - 0.045) / 0.16));
+      const bevel = Math.min(1, Math.max(0, (edge - 0.042) / 0.145));
       const smoothBevel = bevel * bevel * (3 - 2 * bevel);
-      const micro = (gritField[row + x] - 0.5) * 0.14;
+      const micro = (gritField[row + x] - 0.5) * 0.18;
       const facetTilt = bestDx * stoneTiltX[bestCi] + bestDy * stoneTiltY[bestCi];
-      const h = smoothBevel * Math.max(0.25, stoneHeight[bestCi] + facetTilt * 0.45 + micro * 0.5);
+      const h = smoothBevel * Math.max(0.28, stoneHeight[bestCi] + facetTilt * 0.55 + micro * 0.55);
       height[row + x] = Math.max(0, Math.min(1, h));
 
-      // Crisp crevice AO + subtle stone top highlight + mineral grain
-      const ao = 0.42 + smoothBevel * 0.58;
-      const topLight = 1 + facetTilt * 0.34 + micro * 0.55;
-      const stoneBlend = Math.min(1, Math.max(0, (edge - 0.035) / 0.085));
-      const grain = (rng() - 0.5) * 14;
+      // Deep crevice AO + crisp sunlit bevel rim + mineral grain
+      const ao = 0.22 + smoothBevel * 0.78;
+      const crestRim = Math.max(0, Math.min(1, (smoothBevel - 0.55) / 0.45)) * 0.10;
+      const topLight = 1 + facetTilt * 0.44 + micro * 0.62 + crestRim;
+      const stoneBlend = Math.min(1, Math.max(0, (edge - 0.032) / 0.075));
+      const grain = (rng() - 0.5) * 16;
 
       const sr = stoneColorR[bestCi] * topLight * ao + grain;
       const sg = stoneColorG[bestCi] * topLight * ao + grain;
@@ -506,19 +510,19 @@ function getOrBuildGravelPair(scene: Scene): PairedGroundData {
     let col: string;
     let hBump = 0.14;
     if (pick < 0.24) {
-      col = `rgba(54,58,64,${(0.55 + rng() * 0.3).toFixed(2)})`;
-      hBump = -0.18;
+      col = `rgba(30,34,40,${(0.68 + rng() * 0.26).toFixed(2)})`;
+      hBump = -0.26;
     } else if (pick < 0.6) {
       const v = 122 + Math.floor(rng() * 34);
-      col = `rgba(${v},${v + 2},${v + 5},${(0.65 + rng() * 0.28).toFixed(2)})`;
-      hBump = 0.14;
+      col = `rgba(${v},${v + 2},${v + 5},${(0.70 + rng() * 0.25).toFixed(2)})`;
+      hBump = 0.16;
     } else if (pick < 0.88) {
-      const v = 166 + Math.floor(rng() * 32);
-      col = `rgba(${v},${v + 1},${v + 2},${(0.62 + rng() * 0.3).toFixed(2)})`;
-      hBump = 0.22;
-    } else {
-      col = `rgba(208,208,203,${(0.58 + rng() * 0.28).toFixed(2)})`;
+      const v = 168 + Math.floor(rng() * 34);
+      col = `rgba(${v},${v + 1},${v + 2},${(0.68 + rng() * 0.26).toFixed(2)})`;
       hBump = 0.26;
+    } else {
+      col = `rgba(216,216,211,${(0.65 + rng() * 0.28).toFixed(2)})`;
+      hBump = 0.30;
     }
     ctx.fillStyle = col;
     const xs = cx < 8 ? [0, size] : cx > size - 8 ? [0, -size] : [0];
@@ -638,10 +642,11 @@ export function createPbrGravelNormalTexture(scene: Scene, maxAniso: number): Te
     maxAniso,
     240,
     260,
-    0.88,
+    1.35,
     pair.height,
     pair.size,
-    3.6,
+    6.4,
+    true,
   );
 }
 
@@ -3742,36 +3747,37 @@ export function createMountainSplatTextures(
       return shrub * 0.45 + tuft * 0.35 + blades * 0.2;
     }
 
-    // Harmonized directly with trackside coastal grass (#2e5e22 .. #6ca23e) + darker shrub crowns
-    const clumpShade = smoothstep(0.32, 0.78, shrub * 0.65 + tuft * 0.35);
-    const deepR = 34;
-    const deepG = 72;
-    const deepB = 24;
-    const midR = 68;
-    const midG = 124;
-    const midB = 42;
-    const sunR = 104;
-    const sunG = 154;
-    const sunB = 58;
+    // Harmonized 1:1 with trackside coastal grass (getOrBuildGrassPair: 46/94/34 .. 108/162/62)
+    // with softer macro contrast so overhead overview never shows repeating dark plaid tiles.
+    const clumpShade = smoothstep(0.24, 0.80, macro * 0.48 + shrub * 0.34 + tuft * 0.18);
+    const deepR = 46;
+    const deepG = 94;
+    const deepB = 34;
+    const midR = 74;
+    const midG = 132;
+    const midB = 48;
+    const sunR = 108;
+    const sunG = 162;
+    const sunB = 62;
 
     let r = mix(deepR, midR, clumpShade);
     let g = mix(deepG, midG, clumpShade);
     let b = mix(deepB, midB, clumpShade);
 
-    const sunHit = smoothstep(0.45, 0.9, macro * 0.55 + blades * 0.45);
-    r = mix(r, sunR, sunHit * 0.55);
-    g = mix(g, sunG, sunHit * 0.55);
-    b = mix(b, sunB, sunHit * 0.55);
+    const sunHit = smoothstep(0.46, 0.90, macro * 0.55 + blades * 0.45);
+    r = mix(r, sunR, sunHit * 0.48);
+    g = mix(g, sunG, sunHit * 0.48);
+    b = mix(b, sunB, sunHit * 0.48);
 
-    // Subtle warm sage shrub accents
-    r = mix(r, 114, dryPatch * 0.28);
-    g = mix(g, 128, dryPatch * 0.22);
-    b = mix(b, 60, dryPatch * 0.25);
+    // Subtle warm meadow sage accents
+    r = mix(r, 114, dryPatch * 0.22);
+    g = mix(g, 134, dryPatch * 0.16);
+    b = mix(b, 64, dryPatch * 0.18);
 
     out[0] = r;
     out[1] = g;
     out[2] = b;
-    return macro * 0.22 + shrub * 0.42 + tuft * 0.24 + blades * 0.12;
+    return macro * 0.20 + shrub * 0.38 + tuft * 0.26 + blades * 0.16;
   });
 
   // 2. Packed Dirt & Gravel Layer (mid-slopes & trails)
@@ -3836,21 +3842,22 @@ export function createMountainSplatTextures(
     let g: number;
     let b: number;
     if (isAlpine) {
-      r = mix(62, 118, strata);
-      g = mix(66, 124, strata);
-      b = mix(74, 134, strata);
+      r = mix(70, 134, strata);
+      g = mix(74, 140, strata);
+      b = mix(84, 152, strata);
     } else {
-      r = mix(72, 132, strata);
-      g = mix(65, 120, strata);
-      b = mix(57, 105, strata);
+      // Crisp cool-slate & warm granite strata so exposed rock stands out against both grass and snow
+      r = mix(82, 148, strata);
+      g = mix(78, 138, strata);
+      b = mix(72, 126, strata);
       // Warm ochre mineral strata accents
-      r = mix(r, 146, ironOchre * 0.32);
-      g = mix(g, 116, ironOchre * 0.26);
-      b = mix(b, 84, ironOchre * 0.18);
+      r = mix(r, 160, ironOchre * 0.26);
+      g = mix(g, 132, ironOchre * 0.22);
+      b = mix(b, 102, ironOchre * 0.16);
     }
 
     // Darken crevices & rainwater streaks for crisp macro relief
-    const ao = (0.58 + 0.42 * crack) * (1 - streak * 0.22);
+    const ao = (0.64 + 0.36 * crack) * (1 - streak * 0.18);
     r = r * ao + (grain - 0.5) * 16;
     g = g * ao + (grain - 0.5) * 15;
     b = b * ao + (grain - 0.5) * 14;
@@ -3861,47 +3868,26 @@ export function createMountainSplatTextures(
     return strata * 0.52 * crack + grain * 0.16 + band3 * 0.22 - streak * 0.12;
   });
 
-  // 4. Crest Layer: Highland Moss & Pale Weathered Limestone (Coast) / Wind-Scoured Snowpack (Alpine)
-  const crest = buildLayer('crest', isAlpine ? 2.2 : 3.6, (u, v, out) => {
+  // 4. Crest Layer: Crisp Wind-Scoured Peak Snowpack (both Alpine & Coastal high peaks)
+  const crest = buildLayer('crest', 2.2, (u, v, out) => {
     const macro = smoothNoise(u, v, 6, 6, 61);
-    const mid = smoothNoise(u, v, 16, 16, 107);
+    const mid = smoothNoise(u, v, 14, 14, 107);
     const fine = smoothNoise(u, v, 44, 44, 173);
+    const wind = smoothNoise(u * 1.4, v * 0.7, 12, 6, 211);
+    const drift = wind * 0.45 + macro * 0.30 + mid * 0.12 + fine * 0.13;
 
     if (isAlpine) {
-      const wind = smoothNoise(u * 1.4, v * 0.7, 12, 6, 211);
-      const drift = wind * 0.5 + macro * 0.3 + fine * 0.2;
-      out[0] = mix(196, 244, drift);
-      out[1] = mix(212, 248, drift);
-      out[2] = mix(228, 254, drift);
+      out[0] = mix(204, 246, drift);
+      out[1] = mix(218, 250, drift);
+      out[2] = mix(234, 255, drift);
       return drift * 0.75 + fine * 0.25;
     }
 
-    // Pale weathered limestone/granite rock + mossy summit pockets + sunlit lichen
-    const mossPatch = smoothstep(0.42, 0.68, macro * 0.6 + mid * 0.4);
-    const lichenSpot = smoothstep(0.68, 0.90, smoothNoise(u, v, 24, 24, 257));
-    const pit = smoothNoise(u, v, 36, 36, 283);
-
-    let r = mix(118, 166, mid * 0.65 + pit * 0.35);
-    let g = mix(114, 160, mid * 0.65 + pit * 0.35);
-    let b = mix(102, 144, mid * 0.65 + pit * 0.35);
-
-    // Rich highland moss cushions
-    const mR = mix(64, 96, fine);
-    const mG = mix(94, 128, fine);
-    const mB = mix(42, 62, fine);
-    r = mix(r, mR, mossPatch * 0.82);
-    g = mix(g, mG, mossPatch * 0.82);
-    b = mix(b, mB, mossPatch * 0.82);
-
-    // Golden-olive rock lichen flecks
-    r = mix(r, 152, lichenSpot * 0.38);
-    g = mix(g, 142, lichenSpot * 0.38);
-    b = mix(b, 92, lichenSpot * 0.38);
-
-    out[0] = r + (fine - 0.5) * 14;
-    out[1] = g + (fine - 0.5) * 14;
-    out[2] = b + (fine - 0.5) * 12;
-    return (1 - mossPatch) * (mid * 0.38 + pit * 0.24) + mossPatch * (0.48 + fine * 0.32);
+    // Natural sunlit high-altitude snowpack with crisp cool-blue shadow drifts
+    out[0] = mix(210, 248, drift);
+    out[1] = mix(220, 250, drift);
+    out[2] = mix(232, 254, drift);
+    return drift * 0.72 + fine * 0.28;
   });
 
   return {

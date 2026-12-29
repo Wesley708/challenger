@@ -1250,6 +1250,8 @@ interface SkySceneLinks {
   state: DayNightState | null;
   cloudMats: StandardMaterial[];
   sunMat: PBRMaterial | null;
+  sunCoronaMat: ShaderMaterial | null;
+  moonCoronaMat: ShaderMaterial | null;
 }
 
 const skySceneLinks = new WeakMap<Scene, SkySceneLinks>();
@@ -1257,7 +1259,14 @@ const skySceneLinks = new WeakMap<Scene, SkySceneLinks>();
 function getSkySceneLinks(scene: Scene): SkySceneLinks {
   let links = skySceneLinks.get(scene);
   if (!links) {
-    links = { skyMat: null, state: null, cloudMats: [], sunMat: null };
+    links = {
+      skyMat: null,
+      state: null,
+      cloudMats: [],
+      sunMat: null,
+      sunCoronaMat: null,
+      moonCoronaMat: null,
+    };
     skySceneLinks.set(scene, links);
   }
   return links;
@@ -1324,13 +1333,13 @@ function registerDayNightSkyDomeShaders() {
       vec3 linMid = pow(max(uSkyMid, 0.0), vec3(2.2));
       vec3 linHor = pow(max(uSkyHorizon, 0.0), vec3(2.2));
 
-      // Sun-side atmospheric scattering: soft horizon glow + gentle corona
+      // Sun-side atmospheric scattering: rich golden Mie haze + luminous corona
       float sunDot = max(dot(d, uSunDir), 0.0);
       float sunVis = smoothstep(-0.12, 0.04, uSunDir.y);
-      vec3 scatterTint = mix(linMid, linHor, 0.6);
-      float horizonWeight = 1.0 - smoothstep(0.04, 0.55, e);
-      lin += scatterTint * pow(sunDot, 3.5) * (0.04 + 0.16 * horizonWeight) * (0.3 + 0.7 * sunVis);
-      lin += mix(vec3(1.0, 0.94, 0.84), linHor, 0.45) * pow(sunDot, 30.0) * 0.24 * min(uSunGlow, 1.35) * sunVis;
+      vec3 scatterTint = mix(linMid, linHor, 0.65);
+      float horizonWeight = 1.0 - smoothstep(0.04, 0.58, e);
+      lin += scatterTint * pow(sunDot, 3.2) * (0.07 + 0.24 * horizonWeight) * (0.3 + 0.7 * sunVis);
+      lin += mix(vec3(1.0, 0.94, 0.84), linHor, 0.42) * pow(sunDot, 22.0) * 0.38 * min(uSunGlow, 1.45) * sunVis;
 
       // Subtle anti-solar twilight band (Belt of Venus) without magenta cast
       vec2 flatDir = normalize(d.xz + vec2(1e-4));
@@ -1444,6 +1453,18 @@ export function criarCeuPorDoSol(scene: Scene): {
       const t = lowT * lowT * (3 - 2 * lowT);
       links.sunMat.emissiveColor.copyFromFloats(1.0, 0.96 - t * 0.24, 0.90 - t * 0.45);
       links.sunMat.albedoColor.copyFrom(links.sunMat.emissiveColor);
+      if (links.sunCoronaMat) {
+        const sunFade = smoothstep01((st.sunDir.y + 0.12) / 0.14);
+        links.sunCoronaMat.setColor3(
+          'uColor',
+          new Color3(1.0, 0.93 - t * 0.28, 0.78 - t * 0.44),
+        );
+        links.sunCoronaMat.setFloat('uIntensity', (0.72 + t * 0.36) * sunFade);
+      }
+    }
+    if (links.moonCoronaMat) {
+      const moonFade = smoothstep01((st.moonDir.y + 0.12) / 0.14);
+      links.moonCoronaMat.setFloat('uIntensity', 0.64 * moonFade * (0.45 + 0.55 * st.nightFactor));
     }
   });
 
@@ -1664,9 +1685,9 @@ export function criarSolELua(scene: Scene): {
 
   const moonMat = new PBRMaterial('celestialMoonMat', scene);
   moonMat.unlit = true;
-  moonMat.albedoColor = Color3.FromHexString('#dbe8f8');
-  moonMat.emissiveColor = Color3.FromHexString('#dbe8f8');
-  moonMat.emissiveIntensity = 1.05;
+  moonMat.albedoColor = Color3.FromHexString('#e4efff');
+  moonMat.emissiveColor = Color3.FromHexString('#dbeaff');
+  moonMat.emissiveIntensity = 1.32;
   moonMat.fogEnabled = false;
   moonMat.backFaceCulling = true;
   getSkySceneLinks(scene).sunMat = sunMat;
@@ -1685,6 +1706,107 @@ export function criarSolELua(scene: Scene): {
   moonMesh.applyFog = false;
   moonMesh.isPickable = false;
   moonMesh.receiveShadows = false;
+
+  if (!Effect.ShadersStore['celestialCoronaVertexShader']) {
+    Effect.ShadersStore['celestialCoronaVertexShader'] = `
+      precision mediump float;
+      attribute vec3 position;
+      attribute vec2 uv;
+      uniform mat4 worldViewProjection;
+      varying vec2 vUv;
+      void main(void) {
+        vUv = uv;
+        gl_Position = worldViewProjection * vec4(position, 1.0);
+      }
+    `;
+    Effect.ShadersStore['celestialCoronaFragmentShader'] = `
+      precision mediump float;
+      varying vec2 vUv;
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      uniform float uRayStrength;
+      void main(void) {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r >= 1.0 || uIntensity <= 0.002) discard;
+
+        float angle = atan(p.y, p.x);
+        float raysA = pow(max(0.0, cos(angle * 8.0 + 0.35)), 6.0);
+        float raysB = pow(max(0.0, sin(angle * 13.0 - 0.8)), 8.0);
+        float rays = (raysA * 0.62 + raysB * 0.38) * exp(-r * 3.1) * uRayStrength;
+
+        float core = exp(-r * r * 28.0) * 0.72;
+        float mid = exp(-r * 4.4) * 0.42;
+        float outer = exp(-r * 2.2) * 0.22;
+        float edgeFade = 1.0 - smoothstep(0.62, 1.0, r);
+
+        float alpha = (core + mid + outer + rays) * edgeFade * uIntensity;
+        if (alpha < 0.002) discard;
+        vec3 col = mix(uColor, vec3(1.0, 0.98, 0.92), clamp(core * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `;
+  }
+
+  const sunCoronaMat = new ShaderMaterial(
+    'celestialSunCoronaMat',
+    scene,
+    { vertex: 'celestialCorona', fragment: 'celestialCorona' },
+    {
+      attributes: ['position', 'uv'],
+      uniforms: ['worldViewProjection', 'uColor', 'uIntensity', 'uRayStrength'],
+      needAlphaBlending: true,
+    },
+  );
+  sunCoronaMat.alphaMode = Engine.ALPHA_ADD;
+  sunCoronaMat.disableDepthWrite = true;
+  sunCoronaMat.backFaceCulling = false;
+  sunCoronaMat.fogEnabled = false;
+  sunCoronaMat.setColor3('uColor', new Color3(1.0, 0.84, 0.54));
+  sunCoronaMat.setFloat('uIntensity', 0.85);
+  sunCoronaMat.setFloat('uRayStrength', 0.42);
+
+  const sunCoronaMesh = MeshBuilder.CreatePlane('celestialSunCorona', { size: 780 }, scene);
+  sunCoronaMesh.parent = sunMesh;
+  sunCoronaMesh.position.set(0, 0, 0);
+  sunCoronaMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+  sunCoronaMesh.material = sunCoronaMat;
+  sunCoronaMesh.applyFog = false;
+  sunCoronaMesh.isPickable = false;
+  sunCoronaMesh.receiveShadows = false;
+  sunCoronaMesh.alwaysSelectAsActiveMesh = true;
+
+  const moonCoronaMat = new ShaderMaterial(
+    'celestialMoonCoronaMat',
+    scene,
+    { vertex: 'celestialCorona', fragment: 'celestialCorona' },
+    {
+      attributes: ['position', 'uv'],
+      uniforms: ['worldViewProjection', 'uColor', 'uIntensity', 'uRayStrength'],
+      needAlphaBlending: true,
+    },
+  );
+  moonCoronaMat.alphaMode = Engine.ALPHA_ADD;
+  moonCoronaMat.disableDepthWrite = true;
+  moonCoronaMat.backFaceCulling = false;
+  moonCoronaMat.fogEnabled = false;
+  moonCoronaMat.setColor3('uColor', new Color3(0.62, 0.80, 1.0));
+  moonCoronaMat.setFloat('uIntensity', 0.0);
+  moonCoronaMat.setFloat('uRayStrength', 0.28);
+
+  const moonCoronaMesh = MeshBuilder.CreatePlane('celestialMoonCorona', { size: 520 }, scene);
+  moonCoronaMesh.parent = moonMesh;
+  moonCoronaMesh.position.set(0, 0, 0);
+  moonCoronaMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+  moonCoronaMesh.material = moonCoronaMat;
+  moonCoronaMesh.applyFog = false;
+  moonCoronaMesh.isPickable = false;
+  moonCoronaMesh.receiveShadows = false;
+  moonCoronaMesh.alwaysSelectAsActiveMesh = true;
+
+  const links = getSkySceneLinks(scene);
+  links.sunCoronaMat = sunCoronaMat;
+  links.moonCoronaMat = moonCoronaMat;
 
   return { sunMesh, sunMat, moonMesh, moonMat };
 }
@@ -2148,7 +2270,8 @@ function registerValleyHazeShaders() {
 
       float camHorizDist = length(vWorldPos.xz - uCamPos.xz);
       float nearFade = smoothstep(220.0, 460.0, camHorizDist);
-      float alpha = clamp(heightProfile * softBand * nearFade * uLayerAlpha * uAlphaScale, 0.0, 0.42);
+      float pitchFade = 1.0 - smoothstep(0.18, 0.45, abs(viewDir.y));
+      float alpha = clamp(heightProfile * softBand * nearFade * pitchFade * uLayerAlpha * uAlphaScale, 0.0, 0.42);
       if (alpha < 0.004) discard;
       gl_FragColor = vec4(mistCol, alpha);
     }

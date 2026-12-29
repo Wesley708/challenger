@@ -273,6 +273,7 @@ export class VolumetricExhaustSmokeSystem {
   private colors: Float32Array;
   private params: Float32Array;
 
+  private readonly scene: Scene;
   private flameMesh: Mesh;
   private flameMaterial: ShaderMaterial;
   private flamePool: FlameParticle[] = [];
@@ -285,6 +286,7 @@ export class VolumetricExhaustSmokeSystem {
   private hasCamPose = false;
 
   constructor(scene: Scene, _maxAniso: number, isMobile: boolean, isSoftwareGl: boolean) {
+    this.scene = scene;
     this.maxPuffs = isMobile || isSoftwareGl ? MAX_PUFFS_LOW : MAX_PUFFS_DESKTOP;
     this.matrices = new Float32Array(this.maxPuffs * 16);
     this.colors = new Float32Array(this.maxPuffs * 4);
@@ -531,6 +533,8 @@ export class VolumetricExhaustSmokeSystem {
     this.lastCamFwd.copyFrom(_camFwd);
     this.hasCamPose = true;
     this.material.setVector3('uCameraPos', camPos);
+    this.material.setColor3('uFogColor', this.scene.fogColor);
+    this.material.setFloat('uFogDensity', this.scene.fogDensity);
 
     // 1. Emitir partículas macias nos pneus em derrapagem/largada
     for (let v = 0; v < vehicles.length; v++) {

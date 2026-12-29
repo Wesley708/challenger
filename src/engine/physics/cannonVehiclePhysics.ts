@@ -145,8 +145,13 @@ export class CannonVehiclePhysics {
   private readonly floorBody: CANNON.Body;
   private readonly carBody: CANNON.Body;
   private readonly vehicle: CANNON.RaycastVehicle;
+  private readonly asphaltMat: CANNON.Material;
+  private readonly offroadMat: CANNON.Material;
+  private readonly asphaltContact: CANNON.ContactMaterial;
+  private readonly offroadContact: CANNON.ContactMaterial;
   private readonly tmpForce = new CANNON.Vec3();
   private readonly tmpTorque = new CANNON.Vec3();
+  private readonly tmpRelPt = new CANNON.Vec3();
 
   private readonly wheelRestLen: number;
   private readonly wheelEqLen: number;
@@ -159,9 +164,12 @@ export class CannonVehiclePhysics {
   private readonly peakEngineForce: number;
   private readonly baseBrakeFront: number;
   private readonly baseBrakeRear: number;
+  private readonly baseBrakeTotal: number;
   private readonly baseHandbrake: number;
+  private readonly baseMaxSuspForce: number;
   private readonly wheelRadii: [number, number, number, number];
   private readonly baseMaxTravel: number;
+  private lastLongAccel = 0;
 
   private lastSpeed = 0;
   private lastLatVel = 0;
@@ -212,11 +220,28 @@ export class CannonVehiclePhysics {
     this.world.defaultContactMaterial.friction = 0.2;
     this.world.defaultContactMaterial.restitution = 0.0;
 
+    // Dedicated ContactMaterials for asphalt vs off-road surface interactions
+    const chassisMat = new CANNON.Material('cannonChassis');
+    this.asphaltMat = new CANNON.Material('cannonAsphalt');
+    this.offroadMat = new CANNON.Material('cannonOffroad');
+    this.asphaltContact = new CANNON.ContactMaterial(chassisMat, this.asphaltMat, {
+      friction: 0.25,
+      restitution: 0.0,
+    });
+    this.offroadContact = new CANNON.ContactMaterial(chassisMat, this.offroadMat, {
+      friction: 0.42,
+      restitution: 0.0,
+    });
+    this.world.addContactMaterial(this.asphaltContact);
+    this.world.addContactMaterial(this.offroadContact);
+    if (this.world.solver instanceof CANNON.GSSolver) {
+      this.world.solver.iterations = 10;
+    }
+
     // Single wide oriented static road slab (zero seams, rock-solid raycast hits)
-    const groundMat = new CANNON.Material('cannonGround');
     this.floorBody = new CANNON.Body({
       mass: 0,
-      material: groundMat,
+      material: this.asphaltMat,
       shape: new CANNON.Box(new CANNON.Vec3(ROAD_SLAB_HALF_W, ROAD_SLAB_HALF_H, ROAD_SLAB_HALF_L)),
       position: new CANNON.Vec3(0, -ROAD_SLAB_HALF_H, 0),
     });
@@ -247,11 +272,14 @@ export class CannonVehiclePhysics {
     this.peakEngineForce = spec.mass * rawAccel * accelMult;
     this.baseBrakeFront = spec.mass * 0.22;
     this.baseBrakeRear = spec.mass * 0.08;
+    this.baseBrakeTotal = this.baseBrakeFront + this.baseBrakeRear;
     this.baseHandbrake = spec.mass * 0.3;
+    this.baseMaxSuspForce = spec.mass * 32;
 
     const startY = this.wheelRadiusAvg + this.wheelEqLen - this.wheelAttachY;
     this.carBody = new CANNON.Body({
       mass: spec.mass,
+      material: chassisMat,
       linearDamping: 0.02,
       angularDamping: 0.22,
       allowSleep: false,
@@ -366,6 +394,7 @@ export class CannonVehiclePhysics {
     this.gear = 1;
     this.rpm = 840;
     this.shiftCooldown = 0;
+    this.lastLongAccel = 0;
     this.wheelOmegaOut.fill(0);
     this.wheelTravelOut.fill(0);
     this.wheelContactOut.fill(true);
@@ -434,10 +463,16 @@ export class CannonVehiclePhysics {
     this.floorBody.aabbNeedsUpdate = true;
     this.floorBody.updateAABB();
 
+    const native = params.nativeParams;
+    const restLenScale = native ? clamp(native.cannonRestLengthScale, 0.65, 1.5) : 1.0;
+    const suspStiffNow = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
+    const curRestLen = this.wheelRestLen * restLenScale;
+    const curEqLen = Math.max(0.12, curRestLen - (9.81 * 0.25) / suspStiffNow);
+
     // 2. Resync chassis only if external collision / teleport moved it significantly
     const xzDrift = Math.hypot(params.posX - this.carBody.position.x, params.posZ - this.carBody.position.z);
-    const minY = params.avgGroundY + this.wheelRadiusAvg - 0.1;
-    const maxY = params.avgGroundY + this.wheelRadiusAvg + this.wheelEqLen + 1.4;
+    const minY = params.avgGroundY + this.wheelRadiusAvg - 0.12;
+    const maxY = params.avgGroundY + this.wheelRadiusAvg + curEqLen + 1.55;
     if (xzDrift > 0.04 || this.carBody.position.y < minY || this.carBody.position.y > maxY) {
       this.carBody.position.set(params.posX, clamp(this.carBody.position.y, minY, maxY), params.posZ);
     }
@@ -479,25 +514,62 @@ export class CannonVehiclePhysics {
               (params.handbrake ? 0.08 * speedExtraFade : 0.0),
           )
         : this.baseFrontSteerRad;
+    const slipAngleRadNow = absSpd > 3.0 ? Math.atan2(curLatVel, Math.max(2.0, absSpd)) : 0;
+    const counterAssistRad =
+      absSpd > 6.5 && curFwdSpd > 2.0 && Math.abs(slipAngleRadNow) > 0.07
+        ? clamp(
+            -slipAngleRadNow * 0.28 * clamp(tune.counterSteerAssist, 0, 1.5),
+            -0.28,
+            0.28,
+          )
+        : 0;
     const steerAngle = clamp(
-      this.steerState * lockCap * tune.steerAngleScale,
+      this.steerState * lockCap * tune.steerAngleScale + counterAssistRad,
       -this.baseFrontSteerRad,
       this.baseFrontSteerRad,
     );
     this.vehicle.setSteeringValue(steerAngle, 0);
     this.vehicle.setSteeringValue(steerAngle, 1);
 
-    // 4. Per-wheel suspension, damping, friction, roll influence & max travel (off-road + mode + drift + native Cannon params)
-    const native = params.nativeParams;
+    // 4. Live Cannon-es solver, ContactMaterials, chassis damping & per-wheel native config
     const compScale = native ? clamp(native.compressionDampingScale, 0.5, 1.8) : 1.0;
     const relaxScale = native ? clamp(native.relaxationDampingScale, 0.5, 1.8) : 1.0;
     const slipScale = native ? clamp(native.frictionSlipScale, 0.6, 1.5) : 1.0;
     const rollInfScale = native ? clamp(native.rollInfluenceScale, 0.2, 2.0) : 1.0;
     const travelScale = native ? clamp(native.maxTravelScale, 0.6, 1.6) : 1.0;
+    const maxSuspForceScale = native ? clamp(native.cannonMaxSuspForceScale, 0.5, 2.0) : 1.0;
+    const slidingSpeedScale = native ? clamp(native.cannonSlidingSpeedScale, 0.2, 2.0) : 1.0;
+    const linDampScale = native ? clamp(native.cannonLinearDampingScale, 0.0, 4.0) : 1.0;
+    const angDampScale = native ? clamp(native.cannonAngularDampingScale, 0.2, 2.5) : 1.0;
+    const solverIters = native ? Math.round(clamp(native.cannonSolverIterations, 4, 24)) : 10;
+    const asphaltFricScale = native ? clamp(native.cannonAsphaltFrictionScale, 0.3, 2.0) : 1.0;
+    const offroadFricScale = native ? clamp(native.cannonOffroadFrictionScale, 0.3, 2.0) : 1.0;
+    const driveBiasOff = native ? clamp(native.cannonDriveBiasOffset, -0.35, 0.35) : 0.0;
+    const brakeBiasFront = native ? clamp(native.cannonBrakeBiasFront, 0.35, 0.9) : 0.73;
+    const aeroDragScale = native ? clamp(native.cannonAeroDragScale, 0.5, 1.8) : 1.0;
+    const downforceScale = native ? clamp(native.cannonDownforceScale, 0.4, 2.0) : 1.0;
+    const frontGripScale = native ? clamp(native.cannonFrontGripScale, 0.7, 1.3) : 1.0;
+    const rearGripScale = native ? clamp(native.cannonRearGripScale, 0.7, 1.3) : 1.0;
+    const arbFrontScale = native ? clamp(native.cannonAntiRollFrontScale, 0.0, 2.0) : 1.0;
+    const arbRearScale = native ? clamp(native.cannonAntiRollRearScale, 0.0, 2.0) : 1.0;
 
-    const suspStiff = this.baseSuspStiffness * clamp(tune.suspensionStiffnessScale, 0.65, 1.45);
-    const compDamp = 2 * Math.sqrt(suspStiff) * 0.34 * compScale;
-    const relaxDamp = 2 * Math.sqrt(suspStiff) * 0.44 * relaxScale;
+    if (this.world.solver instanceof CANNON.GSSolver && this.world.solver.iterations !== solverIters) {
+      this.world.solver.iterations = solverIters;
+    }
+    this.carBody.linearDamping = 0.02 * linDampScale;
+    this.carBody.angularDamping = 0.22 * angDampScale;
+    this.asphaltContact.friction = 0.25 * asphaltFricScale;
+    this.offroadContact.friction = 0.42 * offroadFricScale;
+
+    let offSum = 0;
+    for (let i = 0; i < 4; i++) offSum += clamp(params.wheels[i].offRoadBlend, 0, 1);
+    const targetFloorMat = offSum * 0.25 > 0.35 ? this.offroadMat : this.asphaltMat;
+    if (this.floorBody.material !== targetFloorMat) {
+      this.floorBody.material = targetFloorMat;
+    }
+
+    const compDamp = 2 * Math.sqrt(suspStiffNow) * 0.34 * compScale;
+    const relaxDamp = 2 * Math.sqrt(suspStiffNow) * 0.44 * relaxScale;
     const modeGrip = isDrift ? 0.96 : isSport ? 1.1 : 1.0;
     const baseSlip =
       (this.isOffroad ? 2.2 : 2.5) *
@@ -505,24 +577,48 @@ export class CannonVehiclePhysics {
       modeGrip *
       slipScale;
 
+    // Longitudinal weight transfer & trail-braking turn-in modulation
+    const wtShift = clamp((this.lastLongAccel / 14.0) * 0.14 * clamp(tune.weightTransferScale, 0.4, 1.6), -0.18, 0.18);
+    const trailBrakeBoost =
+      params.brake > 0.12 && Math.abs(this.steerState) > 0.1 && curFwdSpd > 6.0 && !params.handbrake
+        ? clamp(params.brake * Math.abs(this.steerState) * 0.16 * clamp(tune.trailBrakeTurnIn, 0, 1.8), 0, 0.22)
+        : 0;
+    const launchSpinDrop =
+      params.throttle > 0.45 && Math.abs(this.gear) <= 2 && absSpd < 16.0
+        ? clamp(0.18 * params.throttle * clamp(tune.launchWheelspinScale, 0, 1.6), 0, 0.36)
+        : 0;
+    const activeFrontSplit = clamp(this.frontSplit + driveBiasOff, 0.0, 1.0);
+
     for (let i = 0; i < 4; i++) {
+      const isFront = i < 2;
       const off = clamp(params.wheels[i].offRoadBlend, 0, 1);
       const offMult = 1.0 - off * (1.0 - clamp(this.spec.offRoadRetention * tune.offRoadGripScale, 0.52, 0.98));
       const rearDriftMult =
-        isDrift && i >= 2 ? clamp(0.68 / Math.max(0.65, tune.driftSlideScale), 0.54, 0.82) : 1.0;
+        isDrift && !isFront ? clamp(0.68 / Math.max(0.65, tune.driftSlideScale), 0.54, 0.82) : 1.0;
+      const axleGrip = isFront ? frontGripScale : rearGripScale;
+      const weightMult = isFront ? 1.0 - wtShift + trailBrakeBoost : 1.0 + wtShift - trailBrakeBoost * 0.45;
+      const drivenShare = isFront ? activeFrontSplit : 1.0 - activeFrontSplit;
+      const spinMult = 1.0 - launchSpinDrop * drivenShare;
+
       const wi = this.vehicle.wheelInfos[i];
-      wi.suspensionStiffness = suspStiff;
+      wi.suspensionRestLength = curRestLen;
+      wi.suspensionStiffness = suspStiffNow;
       wi.dampingCompression = compDamp;
       wi.dampingRelaxation = relaxDamp;
-      wi.frictionSlip = baseSlip * offMult * rearDriftMult;
+      wi.frictionSlip = baseSlip * axleGrip * offMult * rearDriftMult * clamp(weightMult, 0.72, 1.32) * spinMult;
       wi.rollInfluence = this.baseRollInfluence * (isDrift ? 1.1 : 1.0) * rollInfScale;
       wi.maxSuspensionTravel = this.baseMaxTravel * travelScale;
+      wi.maxSuspensionForce = this.baseMaxSuspForce * maxSuspForceScale;
+      wi.customSlidingRotationalSpeed = -30 * slidingSpeedScale;
     }
 
-    // 5. Independent Gearbox, Engine Force, Brake & Reverse
+    // 5. Independent Gearbox, Engine Force, Brake Bias & Reverse
     const numGears = this.spec.gearRatios.length;
     const gearMaxSpeeds = this.spec.gearMaxSpeeds;
+    const topSpeedScale = clamp(tune.topSpeedScale, 0.7, 1.4);
     const topSpeedLimit = params.speedLimitMps;
+    const brakeFrontBase = this.baseBrakeTotal * brakeBiasFront;
+    const brakeRearBase = this.baseBrakeTotal * (1.0 - brakeBiasFront);
     let engineForce = 0;
     let brakeFront = 0;
     let brakeRear = 0;
@@ -534,14 +630,14 @@ export class CannonVehiclePhysics {
         const revRatio = clamp(-curFwdSpd / Math.max(1, params.maxReverseSpeedMps), 0, 1);
         engineForce = -this.peakEngineForce * 0.65 * (1.0 - 0.72 * revRatio) * params.brake;
       } else if (params.throttle > 0.04 && curFwdSpd < -0.6) {
-        brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.throttle;
-        brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.throttle;
+        brakeFront = brakeFrontBase * tune.brakeForceScale * params.throttle;
+        brakeRear = brakeRearBase * tune.brakeForceScale * params.throttle;
       } else if (params.brake > 0.04 && curFwdSpd > 0.6 && !params.handbrake) {
-        brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.brake;
-        brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.brake;
+        brakeFront = brakeFrontBase * tune.brakeForceScale * params.brake;
+        brakeRear = brakeRearBase * tune.brakeForceScale * params.brake;
         if (this.gear > 1 && this.shiftCooldown <= 0) {
           for (let g = 1; g <= numGears; g++) {
-            if (curFwdSpd < gearMaxSpeeds[g - 1] * 0.74) {
+            if (curFwdSpd < gearMaxSpeeds[g - 1] * topSpeedScale * 0.74) {
               this.gear = g;
               this.shiftCooldown = 0.22;
               break;
@@ -551,10 +647,10 @@ export class CannonVehiclePhysics {
       } else {
         if (this.gear < 1) this.gear = 1;
         if (this.shiftCooldown <= 0) {
-          if (this.gear < numGears && curFwdSpd > gearMaxSpeeds[this.gear - 1] * (isSport ? 0.96 : 0.9)) {
+          if (this.gear < numGears && curFwdSpd > gearMaxSpeeds[this.gear - 1] * topSpeedScale * (isSport ? 0.96 : 0.9)) {
             this.gear += 1;
             this.shiftCooldown = 0.22;
-          } else if (this.gear > 1 && curFwdSpd < gearMaxSpeeds[this.gear - 2] * 0.72) {
+          } else if (this.gear > 1 && curFwdSpd < gearMaxSpeeds[this.gear - 2] * topSpeedScale * 0.72) {
             this.gear -= 1;
             this.shiftCooldown = 0.22;
           }
@@ -573,13 +669,13 @@ export class CannonVehiclePhysics {
     } else {
       this.gear = clamp(params.requestedGear, -1, numGears);
       if (params.brake > 0.04 && !params.handbrake) {
-        brakeFront = this.baseBrakeFront * tune.brakeForceScale * params.brake;
-        brakeRear = this.baseBrakeRear * tune.brakeForceScale * params.brake;
+        brakeFront = brakeFrontBase * tune.brakeForceScale * params.brake;
+        brakeRear = brakeRearBase * tune.brakeForceScale * params.brake;
       } else if (this.gear === -1) {
         const revRatio = clamp(-curFwdSpd / Math.max(1, params.maxReverseSpeedMps), 0, 1);
         engineForce = -this.peakEngineForce * 0.65 * (1.0 - 0.72 * revRatio) * params.throttle;
       } else if (this.gear >= 1) {
-        const gMax = gearMaxSpeeds[this.gear - 1] ?? topSpeedLimit;
+        const gMax = (gearMaxSpeeds[this.gear - 1] ?? topSpeedLimit) * topSpeedScale;
         const gRatio = clamp(Math.max(0, curFwdSpd) / Math.max(1, gMax), 0, 1.05);
         const limiter = gRatio > 0.94 ? clamp((1.0 - gRatio) / 0.06, 0, 1) : 1.0;
         const gearScale = 1.0 - ((this.gear - 1) / Math.max(1, numGears)) * 0.34;
@@ -597,52 +693,72 @@ export class CannonVehiclePhysics {
     }
 
     // Cornering Brake Control (EBD/ABS)
-    const absSlipDegNow = Math.abs((Math.atan2(curLatVel, Math.max(2.0, absSpd)) * 180) / Math.PI);
+    const absSlipDegNow = Math.abs((slipAngleRadNow * 180) / Math.PI);
     const cbcScale =
       !params.handbrake && absSpd > 6.0 && absSlipDegNow > 2.5
         ? clamp(1.0 - (absSlipDegNow - 2.5) / 14.0, 0.35, 1.0)
         : 1.0;
 
     // Cannon-es RaycastVehicle with axleLocal (-1,0,0) & indexForwardAxis=2 uses negative engineForce for forward
-    this.vehicle.applyEngineForce(-engineForce * this.frontSplit * 0.5, 0);
-    this.vehicle.applyEngineForce(-engineForce * this.frontSplit * 0.5, 1);
-    this.vehicle.applyEngineForce(-engineForce * (1 - this.frontSplit) * 0.5, 2);
-    this.vehicle.applyEngineForce(-engineForce * (1 - this.frontSplit) * 0.5, 3);
+    this.vehicle.applyEngineForce(-engineForce * activeFrontSplit * 0.5, 0);
+    this.vehicle.applyEngineForce(-engineForce * activeFrontSplit * 0.5, 1);
+    this.vehicle.applyEngineForce(-engineForce * (1 - activeFrontSplit) * 0.5, 2);
+    this.vehicle.applyEngineForce(-engineForce * (1 - activeFrontSplit) * 0.5, 3);
 
     this.vehicle.setBrake(brakeFront * 0.5, 0);
     this.vehicle.setBrake(brakeFront * 0.5, 1);
     this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale) * 0.5, 2);
     this.vehicle.setBrake((params.handbrake ? brakeRear : brakeRear * cbcScale) * 0.5, 3);
 
-    // 6. Aero drag, downforce & body-frame ESC restoring torque
+    // 6. Aero drag, downforce, physical Anti-Roll Bars (ARB) & body-frame ESC restoring torque
     this.carBody.force.setZero();
     this.carBody.torque.setZero();
     if (vSq > 1.0) {
-      const dragScale = 1.0 - clamp(params.draftFactor, 0, 0.6) * 0.35;
+      const dragScale = (1.0 - clamp(params.draftFactor, 0, 0.6) * 0.35) * aeroDragScale;
       const aeroDrag = 0.38 * vSq * dragScale;
-      const downforce = (this.isOffroad ? 0.9 : 1.85) * vSq;
+      const downforce = (this.isOffroad ? 0.9 : 1.85) * vSq * downforceScale;
       const dirSign = curFwdSpd >= 0 ? -1 : 1;
       this.tmpForce.set(bodySinY * aeroDrag * dirSign, -downforce, bodyCosY * aeroDrag * dirSign);
       this.carBody.applyForce(this.tmpForce);
     }
+
+    // Physical front & rear Anti-Roll Bars applying equal-and-opposite vertical forces at wheel mounts
+    const applyArb = (idxL: number, idxR: number, scale: number) => {
+      if (scale <= 0.01) return;
+      const wL = this.vehicle.wheelInfos[idxL];
+      const wR = this.vehicle.wheelInfos[idxR];
+      if (!wL.isInContact || !wR.isInContact) return;
+      const diff = wL.suspensionLength - wR.suspensionLength;
+      if (Math.abs(diff) < 0.002) return;
+      const arbF = clamp(diff * this.spec.mass * 14.0 * scale, -this.spec.mass * 8.0, this.spec.mass * 8.0);
+      this.tmpForce.set(0, arbF, 0);
+      this.carBody.quaternion.vmult(wL.chassisConnectionPointLocal, this.tmpRelPt);
+      this.carBody.applyForce(this.tmpForce, this.tmpRelPt);
+      this.tmpForce.set(0, -arbF, 0);
+      this.carBody.quaternion.vmult(wR.chassisConnectionPointLocal, this.tmpRelPt);
+      this.carBody.applyForce(this.tmpForce, this.tmpRelPt);
+    };
+    applyArb(0, 1, arbFrontScale);
+    applyArb(2, 3, arbRearScale);
+
     if (!params.handbrake && absSpd > 6.5) {
       const brakingBoost = params.brake > 0.25 ? 1.35 : 1.0;
       const escGain =
         (isDrift ? 0.72 : isSport ? 1.0 : 1.08) *
         brakingBoost *
-        clamp(tune.stabilityControl, 0.15, 1.5);
+        clamp(tune.stabilityControl, 0.0, 1.5);
       const desiredYaw = clamp((curFwdSpd * Math.tan(steerAngle)) / this.spec.wheelbase, -1.55, 1.55);
       const excessYaw = curAv.y - desiredYaw;
       let torqY = 0;
       if (Math.abs(excessYaw) > 0.08) {
         torqY -= excessYaw * this.spec.mass * 6.5 * escGain;
       }
-      const slipRad = Math.atan2(curLatVel, Math.max(2.0, absSpd));
-      const slipDeg = Math.abs((slipRad * 180) / Math.PI);
-      const slipStartDeg = isDrift ? 13.0 : 4.5;
+      const slipDeg = Math.abs((slipAngleRadNow * 180) / Math.PI);
+      const maxDriftScale = clamp(tune.maxDriftAngleScale, 0.6, 1.8);
+      const slipStartDeg = (isDrift ? 13.0 : 4.5) * maxDriftScale;
       if (slipDeg > slipStartDeg) {
         torqY +=
-          Math.sign(slipRad) *
+          Math.sign(slipAngleRadNow) *
           clamp((slipDeg - slipStartDeg) / 9.0, 0, 1.8) *
           this.spec.mass *
           (isDrift ? 9.5 : 10.5) *
@@ -686,9 +802,10 @@ export class CannonVehiclePhysics {
     const latAccel = (latVel - this.lastLatVel) / dt;
     this.lastSpeed = speed;
     this.lastLatVel = latVel;
+    this.lastLongAccel = clamp(longAccel, -35, 35);
 
     const gIdx = clamp(Math.abs(this.gear) - 1, 0, numGears - 1);
-    const gMax = this.gear === -1 ? Math.max(10, params.maxReverseSpeedMps) : gearMaxSpeeds[gIdx] ?? topSpeedLimit;
+    const gMax = this.gear === -1 ? Math.max(10, params.maxReverseSpeedMps) : (gearMaxSpeeds[gIdx] ?? topSpeedLimit) * topSpeedScale;
     const rpmRatio =
       this.gear === 0 || params.revBlip
         ? params.revBlip ? 0.85 : clamp(params.throttle * 0.78, 0, 0.9)
@@ -703,8 +820,8 @@ export class CannonVehiclePhysics {
       this.vehicle.updateWheelTransform(i);
       const wi = this.vehicle.wheelInfos[i];
       const hasContact = wi.isInContact || wi.suspensionForce > 0.01;
-      const sLen = hasContact ? wi.suspensionLength : this.wheelRestLen;
-      const travel = clamp(this.wheelEqLen - sLen, -0.18, 0.22);
+      const sLen = hasContact ? wi.suspensionLength : curRestLen;
+      const travel = clamp(curEqLen - sLen, -0.22, 0.26);
       const omega = speed / Math.max(0.18, this.wheelRadii[i]);
       const skidInfo = hasContact ? clamp(1 - wi.skidInfo, 0, 1) : 0;
 
@@ -716,8 +833,8 @@ export class CannonVehiclePhysics {
       if (params.brake > 0.45 && Math.abs(speed) > 4.0) brakeLockSum += 0.22;
     }
 
-    const expectedBodyY = params.avgGroundY + this.wheelRadiusAvg + this.wheelEqLen - this.wheelAttachY;
-    const heaveOffset = clamp(postPos.y - expectedBodyY, -0.16, 0.18);
+    const expectedBodyY = params.avgGroundY + this.wheelRadiusAvg + curEqLen - this.wheelAttachY;
+    const heaveOffset = clamp(postPos.y - expectedBodyY, -0.22, 0.26);
     const relPitch = Math.asin(clamp(-bfY, -0.35, 0.35)) - Math.asin(clamp(-fy, -0.35, 0.35));
     const relRoll = Math.asin(clamp(blY, -0.35, 0.35)) - Math.asin(clamp(ly, -0.35, 0.35));
     const slipRadAbs = Math.abs(Math.atan2(latVel, Math.max(1.5, Math.abs(speed))));
@@ -727,14 +844,20 @@ export class CannonVehiclePhysics {
     res.speed = speed;
     res.latVel = latVel;
     res.yawRate = yawRate;
-    res.longAccel = clamp(longAccel, -35, 35);
+    res.longAccel = this.lastLongAccel;
     res.latAccel = clamp(latAccel, -35, 35);
     res.rpm = this.rpm;
     res.gear = this.gear;
-    res.pitchRad = clamp(relPitch, -0.12, 0.12);
-    res.rollRad = clamp(relRoll, -0.14, 0.14);
-    res.heaveOffset = heaveOffset + travelSum * 0.02;
-    res.wheelspinSlip = clamp(params.throttle > 0.3 && Math.abs(speed) < 12 ? 0.28 * params.throttle : 0, 0, 1);
+    res.pitchRad = clamp(relPitch, -0.14, 0.14);
+    res.rollRad = clamp(relRoll, -0.16, 0.16);
+    res.heaveOffset = heaveOffset + travelSum * 0.02 + (curRestLen - this.wheelRestLen) * 0.85;
+    res.wheelspinSlip = clamp(
+      params.throttle > 0.3 && Math.abs(speed) < 14
+        ? 0.28 * params.throttle * clamp(tune.launchWheelspinScale, 0, 1.6)
+        : 0,
+      0,
+      1,
+    );
     res.slipRatio = clamp(Math.max(res.wheelspinSlip, maxSkidDrop), 0, 1);
     res.slipAngleFront = clamp(normSlip * 0.6, 0, 1);
     res.slipAngleRear = clamp(normSlip * (isDrift ? 1.1 : 0.85), 0, 1);

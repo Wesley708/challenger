@@ -349,7 +349,8 @@ export function HandlingTuningPanel({
       for (const s of nativeSliders) {
         const val = nativeParams[s.key];
         const isDef = Math.abs(val - DEFAULT_ENGINE_NATIVE_PARAMS[s.key]) <= 0.001;
-        lines.push(`- ${s.label} (${s.key}): ${pct(val)}${isDef ? ' [padrão]' : ''}`);
+        const formatted = s.format ? s.format(val) : pct(val);
+        lines.push(`- ${s.label} (${s.key}): ${formatted}${isDef ? ' [padrão]' : ''}`);
       }
     }
 
@@ -662,7 +663,7 @@ export function HandlingTuningPanel({
                           className="font-display text-[11px] font-bold tabular-nums whitespace-nowrap"
                           style={{ color: changed ? physicsMeta.accentHex : '#ffffff' }}
                         >
-                          {pct(value)}
+                          {item.format ? item.format(value) : pct(value)}
                         </span>
                       </div>
                     </div>
