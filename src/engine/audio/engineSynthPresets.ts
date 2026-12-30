@@ -3,7 +3,6 @@ export type VehicleAudioProfile =
   | 'i30'
   | 'baja_buggy'
   | 'porsche_911'
-  | 'urus'
   | 'carro_rally';
 
 export const SYNTH_STEMS = [
@@ -143,29 +142,6 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.exhaust': 2.0,
       'mix.mechanical': -5.8,
       'mix.turbo': -4.2,
-    },
-  },
-  urus: {
-    // 4.0 twin-turbo V8: deep rumble, rounded rasp, audible spool and turbo mix.
-    rpmScale: 0.6069,
-    rpmOffset: 42,
-    outputTrim: 1.06,
-    cabinBoomDb: 4.6,
-    cabinModes: [68, 120, 194],
-    params: {
-      'engine.cylinders': 8,
-      'engine.limiter': 4168,
-      'engine.lope': 0.26,
-      'exhaust.rumble': 0.9,
-      'exhaust.rasp': 0.46,
-      'intake.growl': 0.78,
-      'turbo.enabled': true,
-      'turbo.spoolGain': 0.62,
-      'mix.intake': -2.8,
-      'mix.engine': 0.9,
-      'mix.exhaust': 2.2,
-      'mix.mechanical': -6.8,
-      'mix.turbo': -5.0,
     },
   },
   carro_rally: {

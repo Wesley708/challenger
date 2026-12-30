@@ -43,9 +43,9 @@ function clamp(v: number, lo: number, hi: number): number {
 }
 
 /**
- * The Blender Urus export ships per-face (flat) normals, which turns the clearcoat into faceted
- * origami. Rebuild angle-limited smooth normals at runtime (57° crease threshold) so curved body
- * panels shade continuously while hard edges stay crisp. Runs on any GLB revision.
+ * Shared by the i30 and rally models: the Blender export ships per-face (flat) normals, which turns
+ * the clearcoat into faceted origami. Rebuild angle-limited smooth normals at runtime (57° crease
+ * threshold) so curved body panels shade continuously while hard edges stay crisp. Runs on any GLB revision.
  */
 function smoothUrusNormals(rootNode: TransformNode): void {
   for (const mesh of rootNode.getChildMeshes(false)) {
@@ -55,7 +55,7 @@ function smoothUrusNormals(rootNode: TransformNode): void {
     const normals = mesh.getVerticesData(VertexBuffer.NormalKind);
     if (!positions || !indices || !normals || indices.length < 3) continue;
     if (normals.length !== positions.length) continue;
-    // Newer Urus GLBs already ship split smooth normals (hard edges baked at export); only
+    // Newer GLBs already ship split smooth normals (hard edges baked at export); only
     // recompute when the mesh is really flat-shaded (~3 unique verts per triangle).
     if (normals.length / 3 <= (indices.length / 3) * 2.2) continue;
 
@@ -139,265 +139,6 @@ function smoothUrusNormals(rootNode: TransformNode): void {
       }
     }
     mesh.setVerticesData(VertexBuffer.NormalKind, out, false, 3);
-  }
-}
-
-/**
- * Recomputes the 4 quad-exhaust mouth centres from the loaded Urus GLB (BodyShell-local) so smoke
- * and flames spawn at the real bores even when the model mesh names/dimensions are rebuilt.
- * Bores mesh is preferred (flat mouth discs); falls back to the tips mesh.
- */
-function syncUrusExhaustTips(rootNode: TransformNode, bodyShell: TransformNode | null): void {
-  const meshes = rootNode.getChildMeshes(false);
-  const exhaustMesh =
-    meshes.find((m) => /exhaust/i.test(m.name || '') && /bore/i.test(m.name || '')) ??
-    meshes.find((m) => /exhaust/i.test(m.name || '') && /tip/i.test(m.name || ''));
-  if (!exhaustMesh) return;
-  const raw = exhaustMesh.getVerticesData(VertexBuffer.PositionKind);
-  if (!raw || raw.length < 36) return;
-
-  const world = exhaustMesh.computeWorldMatrix(true);
-  let local = world;
-  if (bodyShell) {
-    bodyShell.computeWorldMatrix(true);
-    local = world.multiply(Matrix.Invert(bodyShell.getWorldMatrix()));
-  }
-  const pts: Vector3[] = [];
-  const tmp = new Vector3();
-  for (let i = 0; i + 2 < raw.length; i += 3) {
-    Vector3.TransformCoordinatesFromFloatsToRef(raw[i], raw[i + 1], raw[i + 2], local, tmp);
-    pts.push(tmp.clone());
-  }
-
-  const xVals = Array.from(new Set(pts.map((p) => Math.round(p.x * 1000) / 1000))).sort((a, b) => a - b);
-  if (xVals.length < 4) return;
-  const clusters: number[][] = [];
-  let current: number[] = [xVals[0]];
-  for (let i = 1; i < xVals.length; i++) {
-    if (xVals[i] - current[current.length - 1] > 0.02) {
-      clusters.push(current);
-      current = [xVals[i]];
-    } else {
-      current.push(xVals[i]);
-    }
-  }
-  clusters.push(current);
-  if (clusters.length !== 4) return;
-
-  const tips: Array<readonly [number, number, number]> = clusters.map((c) => {
-    const lo = c[0];
-    const hi = c[c.length - 1];
-    const cx = (lo + hi) / 2;
-    const tol = (hi - lo) / 2 + 0.002;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let minZ = Infinity;
-    for (const p of pts) {
-      if (p.x < cx - tol || p.x > cx + tol) continue;
-      if (p.y < minY) minY = p.y;
-      if (p.y > maxY) maxY = p.y;
-      if (p.z < minZ) minZ = p.z;
-    }
-    const round3 = (v: number) => Math.round(v * 1000) / 1000;
-    return [round3(cx), round3((minY + maxY) / 2), round3(minZ + 0.02)] as const;
-  });
-  tips.sort((a, b) => a[0] - b[0]);
-  (CAR_SPECS.urus as { exhaustTips: ReadonlyArray<readonly [number, number, number]> }).exhaustTips = tips;
-}
-
-/**
- * Urus luxury look: deep jet-black mirror clearcoat paint, smoked glass, piano-black trim,
- * bright machined wheels/chrome, matte tires and saturated red calipers.
- * Idempotent: safe to call both during rig extraction and again after the low-poly car material pass.
- */
-export function applyUrusStudioLook(rootNode: TransformNode): void {
-  const seen = new Set<Material>();
-  for (const mesh of rootNode.getChildMeshes(false)) {
-    const mat = mesh.material;
-    if (!(mat instanceof PBRMaterial) || seen.has(mat)) continue;
-    seen.add(mat);
-    const matName = (mat.name || '').toLowerCase();
-    const meshName = (mesh.name || '').toLowerCase();
-
-    mat.enableSpecularAntiAliasing = true;
-
-    if (matName.includes('carpaint_urusnero')) {
-      // Deep jet-black metallic obsidian base + mirror clearcoat.
-      mat.albedoColor = Color3.FromHexString('#141820').toLinearSpace();
-      mat.metallic = 0.50;
-      mat.roughness = 0.11;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.03;
-      mat.clearCoat.indexOfRefraction = 1.52;
-      mat.environmentIntensity = 1.55;
-      mat.specularIntensity = 1.42;
-      mat.directIntensity = 1.32;
-      mat.backFaceCulling = true;
-      mat.alpha = 1;
-      mat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
-    } else if (matName.includes('cabin_glass') || matName.includes('glass')) {
-      // Smoked privacy glass: nearly black, very low roughness, clearcoat sheen.
-      mat.albedoColor = Color3.FromHexString('#0d121a').toLinearSpace();
-      mat.metallic = 0.12;
-      mat.roughness = 0.045;
-      mat.alpha = 0.88;
-      mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-      mat.backFaceCulling = false;
-      mat.needDepthPrePass = false;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.025;
-      mat.environmentIntensity = 1.65;
-      mat.specularIntensity = 1.45;
-      mat.directIntensity = 1.28;
-    } else if (matName.includes('chrome_mirror')) {
-      mat.albedoColor = Color3.FromHexString('#d2d7de').toLinearSpace();
-      mat.metallic = 1.0;
-      mat.roughness = 0.06;
-      mat.environmentIntensity = 1.75;
-      mat.specularIntensity = 1.40;
-      mat.directIntensity = 1.32;
-    } else if (matName.includes('wheel_machinedlip')) {
-      mat.albedoColor = Color3.FromHexString('#ccd1d8').toLinearSpace();
-      mat.metallic = 1.0;
-      mat.roughness = 0.07;
-      mat.environmentIntensity = 1.75;
-      mat.specularIntensity = 1.40;
-      mat.directIntensity = 1.32;
-    } else if (matName.includes('wheel_darkpocket')) {
-      mat.albedoColor = Color3.FromHexString('#181c24').toLinearSpace();
-      mat.metallic = 0.65;
-      mat.roughness = 0.16;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.70;
-      mat.clearCoat.roughness = 0.07;
-      mat.environmentIntensity = 1.35;
-      mat.specularIntensity = 1.32;
-      mat.directIntensity = 1.26;
-    } else if (matName.includes('exhaust_heatsteel')) {
-      mat.albedoColor = Color3.FromHexString('#7a808a').toLinearSpace();
-      mat.metallic = 0.96;
-      mat.roughness = 0.14;
-      mat.environmentIntensity = 1.55;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.30;
-    } else if (matName.includes('trim_glossblack')) {
-      // Anodized piano black metallic trim (window surrounds, grille slats, spoiler, mirrors).
-      mat.albedoColor = Color3.FromHexString('#191c22').toLinearSpace();
-      mat.metallic = 0.36;
-      mat.roughness = 0.13;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.85;
-      mat.clearCoat.roughness = 0.06;
-      mat.environmentIntensity = 1.28;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.26;
-      mat.backFaceCulling = false;
-    } else if (matName.includes('trim_darkanodized')) {
-      mat.metallic = 0.70;
-      mat.roughness = 0.28;
-      mat.environmentIntensity = 1.15;
-      mat.directIntensity = 1.24;
-    } else if (matName.includes('tire_rubber') || matName.includes('rubber')) {
-      mat.albedoColor = new Color3(0.034, 0.037, 0.043);
-      mat.metallic = 0;
-      mat.roughness = 0.84;
-      mat.environmentIntensity = 0.26;
-      mat.specularIntensity = 0.26;
-      mat.directIntensity = 0.96;
-      mat.clearCoat.isEnabled = false;
-    } else if (matName.includes('brake_caliperred') || matName.includes('caliper')) {
-      mat.albedoColor = Color3.FromHexString('#c20f0a').toLinearSpace();
-      mat.metallic = 0.48;
-      mat.roughness = 0.20;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.80;
-      mat.clearCoat.roughness = 0.07;
-      mat.environmentIntensity = 1.25;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.30;
-    } else if (matName.includes('brake_rotorsteel') || matName.includes('rotor')) {
-      mat.albedoColor = Color3.FromHexString('#8b9099').toLinearSpace();
-      mat.metallic = 0.92;
-      mat.roughness = 0.25;
-      mat.environmentIntensity = 1.35;
-      mat.specularIntensity = 1.32;
-      mat.directIntensity = 1.28;
-    } else if (matName.includes('accent_sportred') || matName.includes('accent')) {
-      mat.albedoColor = Color3.FromHexString('#dc2626').toLinearSpace();
-      mat.metallic = 0.46;
-      mat.roughness = 0.19;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.85;
-      mat.clearCoat.roughness = 0.065;
-      mat.environmentIntensity = 1.20;
-      mat.specularIntensity = 1.30;
-      mat.directIntensity = 1.28;
-    } else if (
-      matName.includes('lamp_headlight') ||
-      meshName.includes('headlightlamps')
-    ) {
-      mat.albedoColor = Color3.FromHexString('#eef5ff').toLinearSpace();
-      mat.metallic = 0.05;
-      mat.roughness = 0.05;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.02;
-      mat.environmentIntensity = 1.4;
-      mat.specularIntensity = 1.30;
-      mat.directIntensity = 1.22;
-      if (mat.emissiveColor.r === 0 && mat.emissiveColor.g === 0 && mat.emissiveColor.b === 0) {
-        mat.emissiveColor = Color3.FromHexString('#eaf4ff').toLinearSpace();
-      }
-    } else if (
-      matName.includes('lamp_taillight') ||
-      matName.includes('taillight') ||
-      meshName.includes('taillightlamps')
-    ) {
-      // Emissive colour/intensity are animated per-frame by the controller (normal vs brake).
-      mat.albedoColor = Color3.FromHexString('#3a0200').toLinearSpace();
-      mat.metallic = 0.1;
-      mat.roughness = 0.09;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 1.0;
-      mat.clearCoat.roughness = 0.02;
-      mat.environmentIntensity = 1.45;
-      mat.specularIntensity = 1.35;
-      mat.directIntensity = 1.22;
-    } else if (matName.includes('lamp_whitereverse')) {
-      mat.albedoColor = Color3.FromHexString('#cfd2d4').toLinearSpace();
-      mat.metallic = 0;
-      mat.roughness = 0.25;
-      mat.clearCoat.isEnabled = true;
-      mat.clearCoat.intensity = 0.5;
-      mat.clearCoat.roughness = 0.08;
-      mat.environmentIntensity = 1.1;
-      mat.directIntensity = 1.12;
-    } else if (matName.includes('plate_white')) {
-      mat.albedoColor = Color3.FromHexString('#d6d8d6').toLinearSpace();
-      mat.metallic = 0;
-      mat.roughness = 0.45;
-      mat.environmentIntensity = 0.72;
-      mat.directIntensity = 1.12;
-    } else if (matName.includes('tailpanel_matteblack') || matName.includes('matteblack')) {
-      mat.albedoColor = Color3.FromHexString('#1e2126').toLinearSpace();
-      mat.metallic = 0;
-      mat.roughness = 0.78;
-      mat.environmentIntensity = 0.32;
-      mat.specularIntensity = 0.32;
-      mat.directIntensity = 0.98;
-      mat.clearCoat.isEnabled = false;
-    } else if (matName.includes('interior_vinyl') || matName.includes('interior')) {
-      mat.roughness = 0.85;
-      mat.metallic = 0;
-      mat.environmentIntensity = 0.4;
-      mat.directIntensity = 1.15;
-      mat.clearCoat.isEnabled = false;
-    } else if (matName.includes('suspension_spring') || matName.includes('chassis_steel')) {
-      mat.environmentIntensity = 0.85;
-      mat.directIntensity = 1.22;
-    }
   }
 }
 
@@ -485,18 +226,12 @@ export function extractCarRig(
     nodeMap.has('Porsche_930_Turbo_Root') ||
     nodeMap.has('Porsche_911_Root');
 
-  const isUrus =
-    prefix.toLowerCase().includes('urus') ||
-    (rootNode.name || '').toLowerCase().includes('urus') ||
-    nodeMap.has('Lamborghini_Urus_Root') ||
-    nodeMap.has('Urus_Root');
-
   const isRally =
     prefix.toLowerCase().includes('carro_rally') ||
     (rootNode.name || '').toLowerCase().includes('carro_rally') ||
     nodeMap.has('Carro_Rally_Root');
 
-  if (isUrus || isI30 || isRally) {
+  if (isI30 || isRally) {
     // Protect luxury/performance models from the generic low-poly car pass that runs right after extractCarRig
     // (in studioScene.mountPlayerCarRoot): keep authored smooth normals instead of faceting every mesh,
     // and keep real detail meshes (e.g. Hood_CreaseLines) that the pass would otherwise dispose of.
@@ -832,9 +567,6 @@ export function extractCarRig(
       prefix,
     );
 
-    if (isUrus) {
-      applyUrusStudioLook(rootNode);
-    }
 
     for (const mesh of meshMap.values()) {
       mesh.receiveShadows = false;
@@ -902,27 +634,6 @@ export function extractCarRig(
     }
     headlightMat = getEmissiveMat('HeadlightLamps', '#fff2d4');
     taillightMat = getEmissiveMat('TaillightLamps', '#b80a00');
-    if (isUrus) {
-      // New Urus GLB revisions may rename lamp meshes (e.g. Front_Headlights); fall back to materials.
-      const findUrusMaterial = (needle: string): PBRMaterial | null => {
-        for (const m of rootNode.getChildMeshes(false)) {
-          if (m.material instanceof PBRMaterial && (m.material.name || '').toLowerCase().includes(needle)) {
-            return m.material;
-          }
-        }
-        return null;
-      };
-      if (!headlightMat) headlightMat = findUrusMaterial('lamp_headlight');
-      if (!taillightMat) taillightMat = findUrusMaterial('lamp_taillight');
-    }
-    if (isUrus && headlightMat) {
-      // Urus matrix-LED units: crisp cool-white DRL/projectors.
-      headlightMat.albedoColor = Color3.FromHexString('#eef5ff').toLinearSpace();
-      headlightMat.emissiveColor = Color3.FromHexString('#eaf4ff').toLinearSpace();
-      headlightMat.roughness = 0.06;
-      headlightMat.metallic = 0.05;
-      headlightMat.environmentIntensity = 1.35;
-    }
     if (taillightMat) {
       if (prefix.startsWith('player_') && !taillightMat.name.startsWith(prefix)) {
         const clonedTailMat = taillightMat.clone(`${prefix}TaillightMat`);
@@ -946,7 +657,7 @@ export function extractCarRig(
       }
     }
   }
-  const hasCustomLights = isPorsche || isUrus || isRally;
+  const hasCustomLights = isPorsche || isRally;
   const markerMat = hasCustomLights
     ? null
     : (() => {
@@ -967,24 +678,6 @@ export function extractCarRig(
         }
         return m.material;
       })();
-
-  if (isUrus) {
-    // Re-assert the full Urus material look after emissive/taillight setup and generic passes.
-    applyUrusStudioLook(rootNode);
-    syncUrusExhaustTips(rootNode, bodyShell);
-    // studioScene runs aplicarEstiloLowPoly() after extractCarRig returns, which overwrites generic
-    // PBR fields; re-apply the Urus studio look right before the first frame is drawn.
-    const scene = rootNode.getScene();
-    if (scene) {
-      scene.onBeforeRenderObservable.addOnce(() => {
-        try {
-          applyUrusStudioLook(rootNode);
-        } catch {
-          // Rig may have been disposed if the player switched cars before the first frame.
-        }
-      });
-    }
-  }
 
   return {
     root: rootNode,
@@ -1052,19 +745,6 @@ export function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile 
         { x: 0.662, y: 0.570, z: 1.942, flareW: 0.64, flareH: 0.34, flareWeight: 0.94 },
         { x: -0.500, y: 0.234, z: 2.022, flareW: 0.42, flareH: 0.22, flareWeight: 0.62 },
         { x: 0.500, y: 0.234, z: 2.022, flareW: 0.42, flareH: 0.22, flareWeight: 0.62 },
-      ],
-    };
-  }
-  if (carId === 'urus') {
-    // Urus Y-shaped DRL pods + wrap-around fender strips (BodyShell-local).
-    return {
-      spotHex: '#eef6ff',
-      coneRgb: [0.91, 0.95, 1.0],
-      pods: [
-        { x: -0.665, y: 0.866, z: 2.535, flareW: 0.68, flareH: 0.32, flareWeight: 1.0 },
-        { x: 0.665, y: 0.866, z: 2.535, flareW: 0.68, flareH: 0.32, flareWeight: 1.0 },
-        { x: -0.815, y: 0.892, z: 2.475, flareW: 0.48, flareH: 0.22, flareWeight: 0.78 },
-        { x: 0.815, y: 0.892, z: 2.475, flareW: 0.48, flareH: 0.22, flareWeight: 0.78 },
       ],
     };
   }

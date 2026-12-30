@@ -54,7 +54,6 @@ const SHORT_CAR_LABELS: Record<CarModelId, string> = {
   i30: 'i30 N',
   baja_buggy: 'Baja',
   porsche_911: '911',
-  urus: 'Urus',
   carro_rally: 'Rally',
 };
 

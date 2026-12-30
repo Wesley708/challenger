@@ -1,6 +1,7 @@
 import React from 'react';
 import { CircleHelp, Flag, Gauge, Map as MapIcon, Sparkles, Trophy, Users } from 'lucide-react';
 import { MAPS, MAP_IDS } from '../../engine/world/mapDefs';
+import { CAR_LIST } from '../../engine/vehicles/vehicleSpecs';
 import { ControlsTable } from './ui';
 
 const CIRCUIT_NAMES = MAP_IDS.map((id) => MAPS[id]?.name).filter(Boolean);
@@ -18,7 +19,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
             Como <em>jogar</em>
           </h2>
           <p className="ch-panel-desc">
-            Corrida arcade de 3 voltas contra 4 rivais de IA, com ciclo dia/noite e 6 carros.
+            Corrida arcade de 3 voltas contra 4 rivais de IA, com ciclo dia/noite e {CAR_LIST.length} carros.
           </p>
         </div>
         <span className="ch-chip is-gold">
@@ -99,7 +100,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
                 <Trophy size={11} />
               </span>
               <span>
-                <b>Garagem & ajustes:</b> 6 carros, qualidade gráfica, câmeras, hora do dia e áudio.
+                <b>Garagem & ajustes:</b> {CAR_LIST.length} carros, qualidade gráfica, câmeras, hora do dia e áudio.
               </span>
             </li>
           </ul>

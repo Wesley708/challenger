@@ -34,17 +34,6 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 315,
     cutWot: 3018,
   },
-  urus: {
-    file: 'audio/engines/urus.wav',
-    idleRpm: 750,
-    redlineRpm: 6800,
-    rateIdle: 0.3332,
-    rateRedline: 1.3983,
-    rateExp: 0.95,
-    gain: 1.75,
-    cutIdle: 293,
-    cutWot: 2763,
-  },
   i30: {
     file: 'audio/engines/i30.wav',
     idleRpm: 850,

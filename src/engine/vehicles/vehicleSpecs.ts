@@ -231,7 +231,6 @@ export type CarModelId =
   | 'i30'
   | 'baja_buggy'
   | 'porsche_911'
-  | 'urus'
   | 'carro_rally';
 
 export type EngineTorqueProfile =
@@ -486,61 +485,6 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     ],
     cameraBaseDistOffset: -0.22,
   },
-  urus: {
-    id: 'urus',
-    name: 'Lamborghini Urus',
-    shortName: 'Urus',
-    subtitle: '4.0 V8 Bi-Turbo · 700 cv',
-    standingsName: 'Você (Urus)',
-    swatchHex: '#1e2530',
-    standingsColor: '#facc15',
-    glbPath: getAssetUrl('models/lamborghini_urus.glb'),
-    // GLB chassis: wheels at x=±0.845, z=±1.50, radius 0.39; body x=±1.00, z=-2.60..2.56.
-    rideHeight: 0.18,
-    wheelbase: 3.0,
-    trackWidth: 1.69,
-    frontHalfTrack: 0.845,
-    rearHalfTrack: 0.845,
-    frontTireZ: 1.5,
-    rearTireZ: -1.5,
-    wheelRadius: 0.39,
-    frontRadius: 0.39,
-    rearRadius: 0.39,
-    frontHalfTireW: 0.15,
-    rearHalfTireW: 0.165,
-    maxSteerDeg: 41.5,
-    gearRatios: [3.79, 2.36, 1.69, 1.30, 1.06, 0.90],
-    gearMaxSpeeds: [16.5, 26.5, 37.0, 48.0, 59.0, 69.5],
-    gearTorque: [16.4, 13.4, 10.9, 8.9, 7.4, 6.2],
-    finalDrive: 3.60,
-    peakLatAccel: { normal: 22.0, sport: 24.1, drift: 19.6 },
-    steerRespBoost: 1.12,
-    physBoxSize: [2.06, 1.46, 5.10],
-    mass: 2200,
-    yawInertia: 4800,
-    centerOfMassOffset: [0, 0.56, 0.04],
-    offRoadRetention: 0.18,
-    suspTravelScale: 1.05,
-    // Twin-turbo V8: broad mid-range plateau (reuses the existing flat6_sport curve shape, strong from 50% to redline).
-    torqueProfile: 'flat6_sport',
-    contactShadowSize: [2.90, 5.55],
-    headlightPos: [0.66, 0.88, 2.42],
-    taillightZ: -2.58,
-    taillightY: 1.02,
-    // Quad exhaust mouths (BodyShell-local). Synced at runtime from the GLB exhaust bore mesh in
-    // carRig.extractCarRig, so these are only the fallback for the current model revision (y≈0.51).
-    exhaustTips: [
-      [-0.535, 0.51, -2.586],
-      [-0.395, 0.51, -2.586],
-      [0.395, 0.51, -2.586],
-      [0.535, 0.51, -2.586],
-    ],
-    rearTireSmokeOffsets: [
-      [-0.845, 0.06, -1.5],
-      [0.845, 0.06, -1.5],
-    ],
-    cameraBaseDistOffset: 0.22,
-  },
   carro_rally: {
     id: 'carro_rally',
     name: 'Rally Prata 4x4',
@@ -595,7 +539,6 @@ export const CAR_LIST: readonly VehicleSpec[] = [
   CAR_SPECS.i30,
   CAR_SPECS.baja_buggy,
   CAR_SPECS.porsche_911,
-  CAR_SPECS.urus,
   CAR_SPECS.carro_rally,
 ];
 

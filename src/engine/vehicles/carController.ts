@@ -150,23 +150,6 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.05,
         rearDownforceCoeff: 0.12,
       };
-    case 'urus':
-      return {
-        drivetrain: 'awd',
-        frontWeight: 0.54,
-        centerHeight: 0.54,
-        suspensionRestLength: 0.45,
-        suspensionForce: 46000,
-        suspensionDamping: 0.21,
-        frontAntiRollForce: 14500,
-        rearAntiRollForce: 12500,
-        frontSideGrip: 1.06,
-        rearSideGrip: 1.04,
-        frontArea: 2.62,
-        dragCoefficient: 0.34,
-        frontDownforceCoeff: 0.05,
-        rearDownforceCoeff: 0.12,
-      };
     case 'carro_rally':
       return {
         drivetrain: 'awd',
@@ -478,7 +461,7 @@ export class ChallengerMechanicsController {
     this.drivetrain =
       spec.id === 'i30'
         ? 'fwd'
-        : spec.id === 'baja_buggy' || spec.id === 'urus' || spec.id === 'carro_rally'
+        : spec.id === 'baja_buggy' || spec.id === 'carro_rally'
           ? 'awd'
           : 'rwd';
     this.arcadeVehicle = createArcadeRaycastVehicle(spec, this.isNpcController);
@@ -927,9 +910,7 @@ export class ChallengerMechanicsController {
             ? 0.004
             : this.spec.id === 'porsche_911'
               ? -0.006
-              : this.spec.id === 'urus'
-                ? -0.004
-                : -0.008;
+              : -0.008;
       const staticBodyLiftY =
         this.spec.id === 'challenger'
           ? 0.021
@@ -937,9 +918,7 @@ export class ChallengerMechanicsController {
             ? 0.0
             : this.spec.id === 'porsche_911'
               ? 0.008
-              : this.spec.id === 'urus'
-                ? 0.010
-                : 0.011;
+              : 0.011;
       this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
       this.rig.bodyShell.rotation.x = staticPitchRad;
     }
@@ -2789,9 +2768,7 @@ export class ChallengerMechanicsController {
             ? 0.004
             : this.spec.id === 'porsche_911'
               ? -0.006
-              : this.spec.id === 'urus'
-                ? -0.004
-                : -0.008;
+              : -0.008;
       const staticBodyLiftY =
         this.spec.id === 'challenger'
           ? 0.021
@@ -2799,9 +2776,7 @@ export class ChallengerMechanicsController {
             ? 0.0
             : this.spec.id === 'porsche_911'
               ? 0.008
-              : this.spec.id === 'urus'
-                ? 0.010
-                : 0.011;
+              : 0.011;
       const bodyHeave =
         clamp(this.heaveOffset * 0.45, -0.014, 0.016) -
         clamp(Math.abs(this.pitchRad) * 0.05 + Math.abs(this.rollRad) * 0.07, 0, 0.013);

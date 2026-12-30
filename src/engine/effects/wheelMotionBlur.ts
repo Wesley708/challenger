@@ -168,11 +168,9 @@ export class WheelMotionBlurSystem {
             ? 0.785
             : ctrl.spec.id === 'porsche_911'
               ? 0.732
-              : ctrl.spec.id === 'urus'
-                ? 0.775
-                : ctrl.spec.id === 'carro_rally'
-                  ? 0.73
-                  : 0.755;
+              : ctrl.spec.id === 'carro_rally'
+                ? 0.73
+                : 0.755;
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 

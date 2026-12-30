@@ -218,22 +218,8 @@ export function aplicarEstiloLowPoly(
             nome.includes('plate_');
 
           const CAR_METALLIC_SCALE = 0.8;
-          const isUrusBlackPaint = nome.includes('carpaint_urusnero');
 
-          if (isUrusBlackPaint) {
-            // Black Urus: deep jet-black metallic obsidian base + mirror clearcoat.
-            mat.albedoColor = Color3.FromHexString('#141820').toLinearSpace();
-            mat.metallic = 0.50 * CAR_METALLIC_SCALE;
-            mat.roughness = 0.11;
-            mat.environmentIntensity = 1.55;
-            mat.directIntensity = 1.32;
-            mat.specularIntensity = 1.42;
-            mat.backFaceCulling = true;
-            mat.clearCoat.isEnabled = true;
-            mat.clearCoat.intensity = 1.0;
-            mat.clearCoat.roughness = 0.03;
-            mat.clearCoat.indexOfRefraction = 1.52;
-          } else if (isGlass) {
+          if (isGlass) {
             if (nome.includes('cabin_glass_smoked')) {
               mat.albedoColor = Color3.FromHexString('#141922').toLinearSpace();
               mat.roughness = 0.10;

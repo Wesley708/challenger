@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { DriveMode, TransmissionMode } from '../../engine/vehicles/carMechanics';
 
@@ -186,6 +186,126 @@ interface PedalsProps {
   compact?: boolean;
 }
 
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+/**
+ * Analog touch pedal:
+ * - pointer Y position maps to 0..1 (bottom = soft, top = full)
+ * - on touch down the value snaps immediately (so a quick tap still works)
+ * - while dragging, the target follows the finger and the emitted value is
+ *   lerped frame-by-frame (requestAnimationFrame) to avoid jumps
+ * - releasing smoothly ramps back to 0
+ */
+function useAnalogPedal(onChange: (value: number) => void) {
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const targetRef = useRef(0);
+  const currentRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const lastTickRef = useRef(0);
+  const pressedRef = useRef(false);
+
+  const [pressure, setPressure] = useState(0);
+  const [holding, setHolding] = useState(false);
+
+  const step = useCallback((time: number) => {
+    const elapsed = lastTickRef.current > 0 ? (time - lastTickRef.current) / 1000 : 1 / 60;
+    lastTickRef.current = time;
+    const dt = Math.min(0.05, Math.max(0, elapsed));
+
+    const target = targetRef.current;
+    const current = currentRef.current;
+    // Fast attack / fast release, time-based exponential lerp (framerate independent).
+    const rate = target >= current ? 18 : 26;
+    const factor = dt > 0 ? 1 - Math.exp(-rate * dt) : 1;
+    let next = current + (target - current) * factor;
+    if (Math.abs(target - next) < 0.002) next = target;
+
+    currentRef.current = next;
+    onChangeRef.current(next);
+    setPressure(next);
+
+    if (next !== target) {
+      rafRef.current = requestAnimationFrame(step);
+    } else {
+      rafRef.current = null;
+    }
+  }, []);
+
+  const schedule = useCallback(() => {
+    if (rafRef.current != null) return;
+    lastTickRef.current = performance.now();
+    rafRef.current = requestAnimationFrame(step);
+  }, [step]);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    },
+    [],
+  );
+
+  const valueFromPointer = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.height <= 0) return 0;
+    // Bottom of pedal = soft (0), top of pedal = full (1).
+    return clamp01((rect.bottom - e.clientY) / rect.height);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pressedRef.current = true;
+    setHolding(true);
+
+    const value = valueFromPointer(e);
+    targetRef.current = value;
+    // Immediate response on touch so a quick tap behaves like before.
+    currentRef.current = value;
+    onChangeRef.current(value);
+    setPressure(value);
+
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!pressedRef.current) return;
+    e.preventDefault();
+    targetRef.current = valueFromPointer(e);
+    schedule();
+  };
+
+  const release = () => {
+    if (!pressedRef.current) return;
+    pressedRef.current = false;
+    setHolding(false);
+    targetRef.current = 0;
+    schedule();
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    release();
+  };
+
+  const handlers = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel: release,
+    onLostPointerCapture: release,
+  };
+
+  return { pressure, holding, handlers };
+}
+
 export const PedalsControl = React.memo(function PedalsControl({
   throttleActive,
   brakeActive,
@@ -196,45 +316,14 @@ export const PedalsControl = React.memo(function PedalsControl({
   compact = false,
 }: PedalsProps) {
   const [holdingDrift, setHoldingDrift] = useState(false);
-  const [holdingBrake, setHoldingBrake] = useState(false);
-  const [holdingGas, setHoldingGas] = useState(false);
+  const throttlePedal = useAnalogPedal(onThrottleChange);
+  const brakePedal = useAnalogPedal(onBrakeChange);
 
   const isDrifting = handbrakeActive || holdingDrift;
-  const isBraking = brakeActive > 0.05 || holdingBrake;
-  const isGassing = throttleActive > 0.05 || holdingGas;
-
-  const bindHold = (
-    setHeld: (held: boolean) => void,
-    onChange: (v: number) => void,
-    onExtraDown?: () => void,
-    onExtraUp?: () => void,
-  ) => ({
-    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setHeld(true);
-      onChange(1);
-      onExtraDown?.();
-    },
-    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-      setHeld(false);
-      onChange(0);
-      onExtraUp?.();
-    },
-    onPointerCancel: () => {
-      setHeld(false);
-      onChange(0);
-      onExtraUp?.();
-    },
-    onLostPointerCapture: () => {
-      setHeld(false);
-      onChange(0);
-      onExtraUp?.();
-    },
-  });
+  const brakeLevel = Math.max(brakePedal.pressure, clamp01(brakeActive));
+  const throttleLevel = Math.max(throttlePedal.pressure, clamp01(throttleActive));
+  const isBraking = brakeLevel > 0.05 || brakePedal.holding;
+  const isGassing = throttleLevel > 0.05 || throttlePedal.holding;
 
   return (
     <div className={`select-none touch-none flex items-end ${compact ? 'gap-2' : 'gap-2.5 sm:gap-3.5'}`}>
@@ -320,8 +409,8 @@ export const PedalsControl = React.memo(function PedalsControl({
         type="button"
         aria-label="Pedal do Freio"
         title="Freio (S ou ↓)"
-        {...bindHold(setHoldingBrake, onBrakeChange)}
-        className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer ${
+        {...brakePedal.handlers}
+        className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer overflow-hidden ${
           compact ? 'w-[58px] h-[78px] p-2' : 'w-[68px] h-[90px] sm:w-[76px] sm:h-[100px] p-2.5'
         } ${
           isBraking
@@ -329,8 +418,18 @@ export const PedalsControl = React.memo(function PedalsControl({
             : 'bg-[#0f172a]/55 border-white/45 hover:bg-[#1e293b]/70 shadow-[0_8px_22px_rgba(0,0,0,0.36),inset_0_1px_1px_rgba(255,255,255,0.42)]'
         }`}
       >
+        {/* Analog pressure fill */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-red-400/80 via-red-400/45 to-red-200/10"
+          style={{
+            height: `${Math.round(brakeLevel * 100)}%`,
+            opacity: brakeLevel > 0.01 ? 0.35 + brakeLevel * 0.5 : 0,
+          }}
+        />
+
         {/* Translucent Horizontal Pedal Grip Bars */}
-        <div className={`w-full flex flex-col ${compact ? 'gap-1.5 pt-0.5' : 'gap-1.5 sm:gap-2 pt-0.5'}`}>
+        <div className={`relative z-10 w-full flex flex-col ${compact ? 'gap-1.5 pt-0.5' : 'gap-1.5 sm:gap-2 pt-0.5'}`}>
           {[0, 1, 2, 3].map((idx) => (
             <div
               key={idx}
@@ -344,7 +443,7 @@ export const PedalsControl = React.memo(function PedalsControl({
         </div>
 
         <span
-          className={`${
+          className={`relative z-10 ${
             compact ? 'text-[8.5px]' : 'text-[9.5px] sm:text-[10.5px]'
           } font-display font-bold tracking-[0.12em] uppercase text-white/95 leading-none`}
         >
@@ -357,7 +456,7 @@ export const PedalsControl = React.memo(function PedalsControl({
         type="button"
         aria-label="Pedal do Acelerador"
         title="Acelerador (W / ↑)"
-        {...bindHold(setHoldingGas, onThrottleChange)}
+        {...throttlePedal.handlers}
         className={`relative flex flex-col items-center justify-between rounded-2xl border transition-all duration-75 cursor-pointer overflow-hidden ${
           compact ? 'w-[56px] h-[112px] p-2' : 'w-[66px] h-[134px] sm:w-[74px] sm:h-[148px] p-2.5'
         } ${
@@ -370,6 +469,16 @@ export const PedalsControl = React.memo(function PedalsControl({
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.2)_0%,transparent_45%,rgba(255,255,255,0.12)_100%)]"
+        />
+
+        {/* Analog pressure fill */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-0 bg-gradient-to-t from-cyan-300/85 via-cyan-300/45 to-cyan-100/10"
+          style={{
+            height: `${Math.round(throttleLevel * 100)}%`,
+            opacity: throttleLevel > 0.01 ? 0.3 + throttleLevel * 0.5 : 0,
+          }}
         />
 
         {/* Metallic Horizontal Rib Texture (Frisos de Metal) */}

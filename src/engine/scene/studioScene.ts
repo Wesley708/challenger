@@ -1935,30 +1935,6 @@ export class ChallengerStudioScene {
       });
     }
 
-    if (carId === 'urus') {
-      // Final guarantee for the black Urus: deep jet-black metallic obsidian paint with mirror clearcoat.
-      const tuned = new Set<PBRMaterial>();
-      for (const mesh of playerRoot.getChildMeshes(false)) {
-        const mat = mesh.material;
-        if (!(mat instanceof PBRMaterial) || tuned.has(mat)) continue;
-        tuned.add(mat);
-        const nome = (mat.name || '').toLowerCase();
-        if (nome.includes('carpaint_urusnero')) {
-          mat.albedoColor = Color3.FromHexString('#0a0d12').toLinearSpace();
-          mat.metallic = 0.50 * 0.8;
-          mat.roughness = 0.11;
-          mat.environmentIntensity = 1.65;
-          mat.directIntensity = 1.36;
-          mat.specularIntensity = 1.48;
-          mat.backFaceCulling = true;
-          mat.clearCoat.isEnabled = true;
-          mat.clearCoat.intensity = 1.0;
-          mat.clearCoat.roughness = 0.03;
-          mat.clearCoat.indexOfRefraction = 1.52;
-        }
-      }
-    }
-
     if (carId === 'baja_buggy') {
       const BAJA_BRIGHTNESS_BOOST = 1.15;
       const seenMats = new Set<PBRMaterial>();
