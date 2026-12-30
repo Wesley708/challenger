@@ -18,7 +18,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
             Como <em>jogar</em>
           </h2>
           <p className="ch-panel-desc">
-            Corrida arcade de 3 voltas contra 4 rivais de IA, com ciclo dia/noite e 5 carros.
+            Corrida arcade de 3 voltas contra 4 rivais de IA, com ciclo dia/noite e 6 carros.
           </p>
         </div>
         <span className="ch-chip is-gold">
@@ -99,7 +99,7 @@ export function HowToPanel({ onPlay }: { onPlay: () => void }) {
                 <Trophy size={11} />
               </span>
               <span>
-                <b>Garagem & ajustes:</b> 5 carros, qualidade gráfica, câmeras, hora do dia e áudio.
+                <b>Garagem & ajustes:</b> 6 carros, qualidade gráfica, câmeras, hora do dia e áudio.
               </span>
             </li>
           </ul>

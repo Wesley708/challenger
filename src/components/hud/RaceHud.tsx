@@ -12,11 +12,8 @@ export function formatRaceTime(ms: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
 }
 
-function getOrdinalSuffix(position: number): string {
-  if (position === 1) return 'ST';
-  if (position === 2) return 'ND';
-  if (position === 3) return 'RD';
-  return 'TH';
+function getOrdinalSuffix(_position: number): string {
+  return 'º';
 }
 
 interface RaceHudStripProps {
@@ -38,7 +35,7 @@ export const RaceHudStrip = React.memo(function RaceHudStrip({
 }: RaceHudStripProps) {
   return (
     <div className="pointer-events-none select-none flex flex-col items-start">
-      {/* Position Block: 3RD + POSIÇÃO /5 */}
+      {/* Position Block: 3º + POSIÇÃO /5 */}
       <div className="flex items-end gap-1.5 [text-shadow:0_2px_8px_rgba(0,0,0,0.9)]">
         <div className="flex items-start font-display font-bold italic leading-none tracking-tight text-white">
           <span className={compact ? 'text-[34px]' : 'text-[42px] sm:text-[48px]'}>

@@ -65,8 +65,7 @@ function formatGearOrdinal(gear: number, gearLabel: string): { main: string; suf
   if (gear < 0 || gearLabel === 'R') return { main: 'R', suffix: '' };
   if (gear === 0 || gearLabel === 'N') return { main: 'N', suffix: '' };
   const clampedGear = Math.max(1, Math.min(9, Math.round(gear)));
-  const suffix =
-    clampedGear === 1 ? 'ST' : clampedGear === 2 ? 'ND' : clampedGear === 3 ? 'RD' : 'TH';
+  const suffix = 'º';
   return { main: String(clampedGear), suffix };
 }
 
@@ -231,7 +230,7 @@ export const ArcTachometerHud = React.memo(function ArcTachometerHud({
 
         {/* Centered Gear Indicator + Large Italic Speedometer inside the Arc */}
         <div className="absolute inset-x-0 bottom-[6%] flex flex-col items-center justify-end leading-none">
-          {/* Gear Indicator (1ST, 2ND, 3RD, ..., R, N) */}
+          {/* Gear Indicator (1º, 2º, 3º, ..., R, N) */}
           <div
             className={`flex items-start font-display font-bold italic tracking-tight transition-colors duration-100 ${
               isRevLimiter

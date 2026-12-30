@@ -40,7 +40,7 @@ export interface SettingsBindings {
   onOpenHandlingPanel: () => void;
 }
 
-/** Rivaís / presets de IA / painel de tuning de NPC. */
+/** Rivais / presets de IA / painel de tuning de NPC. */
 export interface NpcBindings {
   tuning: NpcTuningConfig;
   onApplyPreset: (patch: Partial<NpcTuningConfig>) => void;

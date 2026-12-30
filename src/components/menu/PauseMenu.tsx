@@ -159,7 +159,7 @@ export function PauseMenu({
                   </span>
                 </button>
                 <button type="button" className="ch-btn is-danger" onClick={onExitToMenu}>
-                  <Home /> Sair pro menu principal
+                  <Home /> Sair para o menu principal
                 </button>
               </div>
 
