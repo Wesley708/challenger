@@ -50,13 +50,8 @@ import {
   isGraphicsQualityId,
 } from './engine/scene/graphicsQuality';
 import {
-  CAR_PHYSICS_ENGINES,
-  type CarPhysicsEngineId,
-  DEFAULT_CAR_PHYSICS_ENGINE,
   DEFAULT_ENGINE_NATIVE_PARAMS,
   type EngineNativeParams,
-  getNextCarPhysicsEngineId,
-  isCarPhysicsEngineId,
   normalizeEngineNativeParams,
 } from './engine/physics/vehiclePhysicsEngine';
 
@@ -68,7 +63,6 @@ const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
 const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
 const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
 const GRAPHICS_QUALITY_STORAGE_KEY = 'challenger_graphics_quality_v1';
-const PHYSICS_ENGINE_STORAGE_KEY = 'challenger_physics_engine_v1';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension', 'overview'];
 const GRAPHICS_CYCLE_ORDER: GraphicsQualityId[] = ['auto', 'performance', 'balanced', 'high', 'ultra'];
@@ -270,21 +264,6 @@ export default function App() {
   const initialGraphicsQualityRef = useRef<GraphicsQualityId>(graphicsQuality);
   const [resolvedGraphicsQuality, setResolvedGraphicsQuality] =
     useState<ResolvedGraphicsQuality | null>(null);
-  const [physicsEngine, setPhysicsEngine] = useState<CarPhysicsEngineId>(() => {
-    try {
-      const saved =
-        typeof window !== 'undefined'
-          ? window.localStorage.getItem(PHYSICS_ENGINE_STORAGE_KEY)
-          : null;
-      if (isCarPhysicsEngineId(saved)) return saved;
-    } catch {
-      // Ignore storage restrictions
-    }
-    return DEFAULT_CAR_PHYSICS_ENGINE;
-  });
-  const initialPhysicsEngineRef = useRef<CarPhysicsEngineId>(physicsEngine);
-  const [physicsHudVisible, setPhysicsHudVisible] = useState(false);
-  const physicsHudTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -294,76 +273,52 @@ export default function App() {
     }, 250);
     return () => window.clearInterval(timer);
   }, []);
-  const [handlingTuningByEngine, setHandlingTuningByEngine] = useState<
-    Record<CarPhysicsEngineId, CarHandlingTuning>
-  >(() => {
-    const base = {} as Record<CarPhysicsEngineId, CarHandlingTuning>;
-    for (const meta of CAR_PHYSICS_ENGINES) {
-      base[meta.id] = { ...DEFAULT_HANDLING_TUNING };
-    }
+  const [handlingTuning, setHandlingTuning] = useState<CarHandlingTuning>(() => {
     try {
       if (typeof window !== 'undefined') {
+        // Migrate from the old per-engine map (arcade entry) if present
         const savedMap = window.localStorage.getItem(HANDLING_BY_ENGINE_STORAGE_KEY);
         if (savedMap) {
           const parsed = JSON.parse(savedMap) as Partial<
-            Record<CarPhysicsEngineId, Partial<CarHandlingTuning>>
+            Record<string, Partial<CarHandlingTuning>>
           >;
-          for (const meta of CAR_PHYSICS_ENGINES) {
-            const entry = parsed[meta.id];
-            if (entry && typeof entry === 'object') {
-              base[meta.id] = normalizeHandlingTuning(entry);
-            }
+          const entry = parsed.arcade;
+          if (entry && typeof entry === 'object') {
+            return normalizeHandlingTuning(entry);
           }
-          return base;
         }
-        // Migrate legacy single-engine config into arcade mode
         const legacy = window.localStorage.getItem(HANDLING_STORAGE_KEY);
         if (legacy) {
-          base.arcade = normalizeHandlingTuning(JSON.parse(legacy) as Partial<CarHandlingTuning>);
+          return normalizeHandlingTuning(JSON.parse(legacy) as Partial<CarHandlingTuning>);
         }
       }
     } catch {
       // Ignore storage or parse errors
     }
-    return base;
+    return { ...DEFAULT_HANDLING_TUNING };
   });
-  const handlingTuning = handlingTuningByEngine[physicsEngine];
-  const handlingTuningByEngineRef = useRef(handlingTuningByEngine);
-  handlingTuningByEngineRef.current = handlingTuningByEngine;
-  const physicsEngineRef = useRef(physicsEngine);
-  physicsEngineRef.current = physicsEngine;
   const initialTuningRef = useRef(handlingTuning);
 
-  const [nativeParamsByEngine, setNativeParamsByEngine] = useState<
-    Record<CarPhysicsEngineId, EngineNativeParams>
-  >(() => {
-    const base = {} as Record<CarPhysicsEngineId, EngineNativeParams>;
-    for (const meta of CAR_PHYSICS_ENGINES) {
-      base[meta.id] = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
-    }
+  const [nativeParams, setNativeParams] = useState<EngineNativeParams>(() => {
     try {
       if (typeof window !== 'undefined') {
+        // Migrate from the old per-engine map (arcade entry) if present
         const savedMap = window.localStorage.getItem(ENGINE_NATIVE_STORAGE_KEY);
         if (savedMap) {
           const parsed = JSON.parse(savedMap) as Partial<
-            Record<CarPhysicsEngineId, Partial<EngineNativeParams>>
+            Record<string, Partial<EngineNativeParams>>
           >;
-          for (const meta of CAR_PHYSICS_ENGINES) {
-            const entry = parsed[meta.id];
-            if (entry && typeof entry === 'object') {
-              base[meta.id] = normalizeEngineNativeParams(entry);
-            }
+          const entry = parsed.arcade ?? parsed;
+          if (entry && typeof entry === 'object') {
+            return normalizeEngineNativeParams(entry as Partial<EngineNativeParams>);
           }
         }
       }
     } catch {
       // Ignore storage or parse errors
     }
-    return base;
+    return { ...DEFAULT_ENGINE_NATIVE_PARAMS };
   });
-  const nativeParams = nativeParamsByEngine[physicsEngine];
-  const nativeParamsByEngineRef = useRef(nativeParamsByEngine);
-  nativeParamsByEngineRef.current = nativeParamsByEngine;
   const initialNativeParamsRef = useRef(nativeParams);
 
   const [npcTuning, setNpcTuning] = useState<NpcTuningConfig>(() => {
@@ -438,63 +393,51 @@ export default function App() {
   }, []);
 
   const updateHandlingTuning = useCallback((patch: Partial<CarHandlingTuning>) => {
-    const engineId = physicsEngineRef.current;
-    setHandlingTuningByEngine((prev) => {
-      const nextEngineTuning = normalizeHandlingTuning({ ...prev[engineId], ...patch });
-      const nextMap = { ...prev, [engineId]: nextEngineTuning };
-      sceneRef.current?.setHandlingTuning(nextEngineTuning);
+    setHandlingTuning((prev) => {
+      const next = normalizeHandlingTuning({ ...prev, ...patch });
+      sceneRef.current?.setHandlingTuning(next);
       try {
-        window.localStorage.setItem(HANDLING_BY_ENGINE_STORAGE_KEY, JSON.stringify(nextMap));
+        window.localStorage.setItem(HANDLING_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // Ignore storage restrictions
       }
-      return nextMap;
+      return next;
     });
   }, []);
 
   const resetHandlingTuning = useCallback(() => {
-    const engineId = physicsEngineRef.current;
-    const nextEngineTuning = { ...DEFAULT_HANDLING_TUNING };
-    setHandlingTuningByEngine((prev) => {
-      const nextMap = { ...prev, [engineId]: nextEngineTuning };
-      try {
-        window.localStorage.setItem(HANDLING_BY_ENGINE_STORAGE_KEY, JSON.stringify(nextMap));
-      } catch {
-        // Ignore storage restrictions
-      }
-      return nextMap;
-    });
-    sceneRef.current?.setHandlingTuning(nextEngineTuning);
+    const next = { ...DEFAULT_HANDLING_TUNING };
+    setHandlingTuning(next);
+    sceneRef.current?.setHandlingTuning(next);
+    try {
+      window.localStorage.setItem(HANDLING_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage restrictions
+    }
   }, []);
 
   const updateNativeParams = useCallback((patch: Partial<EngineNativeParams>) => {
-    const engineId = physicsEngineRef.current;
-    setNativeParamsByEngine((prev) => {
-      const nextEngineParams = normalizeEngineNativeParams({ ...prev[engineId], ...patch });
-      const nextMap = { ...prev, [engineId]: nextEngineParams };
-      sceneRef.current?.setEngineNativeParams(nextEngineParams);
+    setNativeParams((prev) => {
+      const next = normalizeEngineNativeParams({ ...prev, ...patch });
+      sceneRef.current?.setEngineNativeParams(next);
       try {
-        window.localStorage.setItem(ENGINE_NATIVE_STORAGE_KEY, JSON.stringify(nextMap));
+        window.localStorage.setItem(ENGINE_NATIVE_STORAGE_KEY, JSON.stringify(next));
       } catch {
         // Ignore storage restrictions
       }
-      return nextMap;
+      return next;
     });
   }, []);
 
   const resetNativeParams = useCallback(() => {
-    const engineId = physicsEngineRef.current;
-    const nextEngineParams = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
-    setNativeParamsByEngine((prev) => {
-      const nextMap = { ...prev, [engineId]: nextEngineParams };
-      try {
-        window.localStorage.setItem(ENGINE_NATIVE_STORAGE_KEY, JSON.stringify(nextMap));
-      } catch {
-        // Ignore storage restrictions
-      }
-      return nextMap;
-    });
-    sceneRef.current?.setEngineNativeParams(nextEngineParams);
+    const next = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
+    setNativeParams(next);
+    sceneRef.current?.setEngineNativeParams(next);
+    try {
+      window.localStorage.setItem(ENGINE_NATIVE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage restrictions
+    }
   }, []);
 
   const updateNpcTuning = useCallback((patch: Partial<NpcTuningConfig>) => {
@@ -899,7 +842,6 @@ export default function App() {
     studio.setFlags(initialFlagsRef.current);
     studio.setHandlingTuning(initialTuningRef.current);
     studio.setEngineNativeParams(initialNativeParamsRef.current);
-    studio.setPhysicsEngine(initialPhysicsEngineRef.current);
     studio.setNpcTuning(initialNpcTuningRef.current);
     studio.setAudioVolume(initialVolumeRef.current);
     if (initialVolumeRef.current === 0) {
@@ -911,9 +853,6 @@ export default function App() {
     return () => {
       if (volumeHudTimerRef.current !== null) {
         window.clearTimeout(volumeHudTimerRef.current);
-      }
-      if (physicsHudTimerRef.current !== null) {
-        window.clearTimeout(physicsHudTimerRef.current);
       }
       if (carHudTimerRef.current !== null) {
         window.clearTimeout(carHudTimerRef.current);
@@ -1149,32 +1088,6 @@ export default function App() {
     updateFlags,
   ]);
 
-  const handleCyclePhysicsEngine = useCallback(() => {
-    const next = getNextCarPhysicsEngineId(physicsEngineRef.current);
-    physicsEngineRef.current = next;
-    setPhysicsEngine(next);
-    sceneRef.current?.setPhysicsEngine(next);
-    sceneRef.current?.setHandlingTuning(handlingTuningByEngineRef.current[next]);
-    sceneRef.current?.setEngineNativeParams(nativeParamsByEngineRef.current[next]);
-    try {
-      window.localStorage.setItem(PHYSICS_ENGINE_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage errors
-    }
-    setPhysicsHudVisible(true);
-    if (physicsHudTimerRef.current !== null) {
-      window.clearTimeout(physicsHudTimerRef.current);
-    }
-    physicsHudTimerRef.current = window.setTimeout(() => {
-      setPhysicsHudVisible(false);
-      physicsHudTimerRef.current = null;
-    }, 2200);
-  }, []);
-
-  const handleOpenPhysicsTuning = useCallback(() => {
-    setTuningOpen(true);
-  }, []);
-
   const activeNpcPresetLabel =
     OFFICIAL_NPC_PRESETS.find((preset) => isNpcPresetActive(preset, npcTuning))?.name.split(' (')[0] ??
     'Personalizado';
@@ -1279,10 +1192,6 @@ export default function App() {
           graphicsQuality={graphicsQuality}
           resolvedGraphicsQuality={resolvedGraphicsQuality}
           onChangeGraphicsQuality={handleChangeGraphicsQuality}
-          physicsEngine={physicsEngine}
-          physicsHudVisible={physicsHudVisible}
-          onCyclePhysicsEngine={handleCyclePhysicsEngine}
-          onOpenPhysicsTuning={handleOpenPhysicsTuning}
           selectedCarId={selectedCarId}
           switchingCar={switchingCar}
           carHudVisible={carHudVisible}
@@ -1415,7 +1324,6 @@ export default function App() {
         <HandlingTuningPanel
           tuning={handlingTuning}
           nativeParams={nativeParams}
-          physicsEngine={physicsEngine}
           driveMode={flags.driveMode}
           transmissionMode={flags.transmissionMode}
           steeringMode={steeringMode}

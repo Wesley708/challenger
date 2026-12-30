@@ -19,21 +19,7 @@ import {
   ArcadeRaycastWheel,
   type ArcadeVehicleConfig,
 } from '../physics/arcadeRaycastVehicle';
-import type { JoltVehiclePhysics } from '../physics/joltVehiclePhysics';
-import type { RapierVehiclePhysics } from '../physics/rapierVehiclePhysics';
-import type { AmmoVehiclePhysics } from '../physics/ammoVehiclePhysics';
-import type { CannonVehiclePhysics } from '../physics/cannonVehiclePhysics';
-
-// Lazily-loaded native physics engines: dynamic import() keeps their WASM/JS
-// runtimes out of the initial bundle (they are only fetched when the player
-// or an NPC selects that engine in the settings/HUD).
-type JoltPhysicsModule = typeof import('../physics/joltVehiclePhysics');
-type RapierPhysicsModule = typeof import('../physics/rapierVehiclePhysics');
-type AmmoPhysicsModule = typeof import('../physics/ammoVehiclePhysics');
-type CannonPhysicsModule = typeof import('../physics/cannonVehiclePhysics');
 import {
-  type CarPhysicsEngineId,
-  DEFAULT_CAR_PHYSICS_ENGINE,
   DEFAULT_ENGINE_NATIVE_PARAMS,
   type EngineNativeParams,
   normalizeEngineNativeParams,
@@ -352,14 +338,6 @@ export class ChallengerMechanicsController {
   private readonly isNpcController: boolean;
   private readonly drivetrain: 'rwd' | 'fwd' | 'awd';
   private readonly arcadeVehicle: ArcadeRaycastVehicle;
-  private activePhysicsEngine: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
-  private joltVehicle: JoltVehiclePhysics | null = null;
-  private rapierVehicle: RapierVehiclePhysics | null = null;
-  private ammoVehicle: AmmoVehiclePhysics | null = null;
-  private cannonVehicle: CannonVehiclePhysics | null = null;
-  private joltInitPending = false;
-  private rapierInitPending = false;
-  private ammoInitPending = false;
   private externalPitchRad = 0;
   private externalRollRad = 0;
   private externalUseFullQuat = false;
@@ -578,252 +556,8 @@ export class ChallengerMechanicsController {
     this.forwardObstacleDist = Math.max(2.5, dist);
   }
 
-  public setPhysicsEngine(engineId: CarPhysicsEngineId): void {
-    if (this.disposed) return;
-    if (
-      this.activePhysicsEngine === engineId &&
-      ((engineId === 'jolt' && this.joltVehicle) ||
-        (engineId === 'rapier' && this.rapierVehicle) ||
-        (engineId === 'ammo' && this.ammoVehicle) ||
-        (engineId === 'cannon' && this.cannonVehicle) ||
-        engineId === 'arcade')
-    ) {
-      return;
-    }
-    this.activePhysicsEngine = engineId;
-    this.disposeInactiveEngines(engineId);
-    if (engineId === 'jolt') {
-      if (!this.joltInitPending) {
-        this.joltInitPending = true;
-        void import('../physics/joltVehiclePhysics')
-          .then(async (mod) => {
-            const J = mod.getJoltModule() ?? (await mod.ensureJoltReady());
-            return { mod, J };
-          })
-          .then(({ mod, J }) => {
-            this.joltInitPending = false;
-            if (this.disposed || this.activePhysicsEngine !== 'jolt') return;
-            this.createAndSyncJolt(mod, J);
-          })
-          .catch(() => {
-            this.joltInitPending = false;
-          });
-      }
-    } else if (engineId === 'rapier') {
-      if (!this.rapierInitPending) {
-        this.rapierInitPending = true;
-        void import('../physics/rapierVehiclePhysics')
-          .then(async (mod) => {
-            const R = mod.getRapierModule() ?? (await mod.ensureRapierReady());
-            return { mod, R };
-          })
-          .then(({ mod, R }) => {
-            this.rapierInitPending = false;
-            if (this.disposed || this.activePhysicsEngine !== 'rapier') return;
-            this.createAndSyncRapier(mod, R);
-          })
-          .catch(() => {
-            this.rapierInitPending = false;
-          });
-      }
-    } else if (engineId === 'ammo') {
-      if (!this.ammoInitPending) {
-        this.ammoInitPending = true;
-        void import('../physics/ammoVehiclePhysics')
-          .then(async (mod) => {
-            const A = mod.getAmmoModule() ?? (await mod.ensureAmmoReady());
-            return { mod, A };
-          })
-          .then(({ mod, A }) => {
-            this.ammoInitPending = false;
-            if (this.disposed || this.activePhysicsEngine !== 'ammo') return;
-            this.createAndSyncAmmo(mod, A);
-          })
-          .catch(() => {
-            this.ammoInitPending = false;
-          });
-      }
-    } else if (engineId === 'cannon') {
-      // Pure JS/TS engine: zero WASM load latency, activates immediately.
-      void import('../physics/cannonVehiclePhysics')
-        .then((mod) => {
-          if (this.disposed || this.activePhysicsEngine !== 'cannon') return;
-          this.createAndSyncCannon(mod);
-        })
-        .catch(() => {
-          /* engine unavailable: stays on arcade fallback */
-        });
-    } else {
-      // Switching to Arcade/Havok: transfer only instantaneous pose/velocity snapshot once.
-      this.externalUsingEngine = false;
-      this.externalActiveRpm = null;
-      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-    }
-  }
-
-  public getPhysicsEngine(): CarPhysicsEngineId {
-    return this.activePhysicsEngine;
-  }
-
-  private disposeInactiveEngines(keep: CarPhysicsEngineId): void {
-    if (keep !== 'jolt' && this.joltVehicle) {
-      this.joltVehicle.dispose();
-      this.joltVehicle = null;
-    }
-    if (keep !== 'rapier' && this.rapierVehicle) {
-      this.rapierVehicle.dispose();
-      this.rapierVehicle = null;
-    }
-    if (keep !== 'rapier') {
-      this.externalUseFullQuat = false;
-      this.externalBodyOffsetY = 0;
-      this.externalIsFlipped = false;
-      this.externalIsAirborne = false;
-      this.externalCanRightCar = false;
-      this.externalBodyScrape = 0;
-      this.externalBodyImpactSpeed = 0;
-      this.externalIsBurnoutOrDonut = false;
-      this.externalTireHeatRear = 0;
-      this.externalTireHeatFront = 0;
-      this.externalCurbRumble = 0;
-    }
-    if (keep !== 'ammo' && this.ammoVehicle) {
-      this.ammoVehicle.dispose();
-      this.ammoVehicle = null;
-    }
-    if (keep !== 'cannon' && this.cannonVehicle) {
-      this.cannonVehicle.dispose();
-      this.cannonVehicle = null;
-    }
-  }
-
-  private createAndSyncJolt(
-    mod: JoltPhysicsModule,
-    J: NonNullable<ReturnType<JoltPhysicsModule['getJoltModule']>>,
-  ): void {
-    if (this.disposed) return;
-    if (!this.joltVehicle) {
-      try {
-        this.joltVehicle = new mod.JoltVehiclePhysics(J, this.spec, this.isNpcController);
-      } catch (err) {
-        console.error('Failed to create JoltVehiclePhysics:', err);
-        this.joltVehicle = null;
-        this.externalUsingEngine = false;
-        return;
-      }
-    }
-    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
-    this.joltVehicle.syncPoseAndVelocity(
-      this.pos.x,
-      groundY,
-      this.pos.z,
-      this.yaw,
-      this.speed,
-      this.latVel,
-      this.yawRate,
-    );
-    this.externalPitchRad = this.pitchRad;
-    this.externalRollRad = this.rollRad;
-    this.externalUsingEngine = true;
-  }
-
-  private createAndSyncRapier(
-    mod: RapierPhysicsModule,
-    R: NonNullable<ReturnType<RapierPhysicsModule['getRapierModule']>>,
-  ): void {
-    if (this.disposed) return;
-    if (!this.rapierVehicle) {
-      try {
-        this.rapierVehicle = new mod.RapierVehiclePhysics(R, this.spec, this.isNpcController);
-      } catch (err) {
-        console.error('Failed to create RapierVehiclePhysics:', err);
-        this.rapierVehicle = null;
-        this.externalUsingEngine = false;
-        return;
-      }
-    }
-    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
-    this.rapierVehicle.syncPoseAndVelocity(
-      this.pos.x,
-      groundY,
-      this.pos.z,
-      this.yaw,
-      this.speed,
-      this.latVel,
-      this.yawRate,
-    );
-    this.externalPitchRad = this.pitchRad;
-    this.externalRollRad = this.rollRad;
-    this.externalUsingEngine = true;
-  }
-
-  private createAndSyncAmmo(
-    mod: AmmoPhysicsModule,
-    A: NonNullable<ReturnType<AmmoPhysicsModule['getAmmoModule']>>,
-  ): void {
-    if (this.disposed) return;
-    if (!this.ammoVehicle) {
-      try {
-        this.ammoVehicle = new mod.AmmoVehiclePhysics(A, this.spec, this.isNpcController);
-      } catch (err) {
-        console.error('Failed to create AmmoVehiclePhysics:', err);
-        this.ammoVehicle = null;
-        this.externalUsingEngine = false;
-        return;
-      }
-    }
-    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
-    this.ammoVehicle.syncPoseAndVelocity(
-      this.pos.x,
-      groundY,
-      this.pos.z,
-      this.yaw,
-      this.speed,
-      this.latVel,
-      this.yawRate,
-    );
-    this.externalPitchRad = this.pitchRad;
-    this.externalRollRad = this.rollRad;
-    this.externalUsingEngine = true;
-  }
-
-  private createAndSyncCannon(mod: CannonPhysicsModule): void {
-    if (this.disposed) return;
-    if (!this.cannonVehicle) {
-      try {
-        this.cannonVehicle = new mod.CannonVehiclePhysics(this.spec, this.isNpcController);
-      } catch (err) {
-        console.error('Failed to create CannonVehiclePhysics:', err);
-        this.cannonVehicle = null;
-        this.externalUsingEngine = false;
-        return;
-      }
-    }
-    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
-    this.cannonVehicle.syncPoseAndVelocity(
-      this.pos.x,
-      groundY,
-      this.pos.z,
-      this.yaw,
-      this.speed,
-      this.latVel,
-      this.yawRate,
-    );
-    this.externalPitchRad = this.pitchRad;
-    this.externalRollRad = this.rollRad;
-    this.externalUsingEngine = true;
-  }
-
   public dispose() {
     this.disposed = true;
-    this.joltVehicle?.dispose();
-    this.joltVehicle = null;
-    this.rapierVehicle?.dispose();
-    this.rapierVehicle = null;
-    this.ammoVehicle?.dispose();
-    this.ammoVehicle = null;
-    this.cannonVehicle?.dispose();
-    this.cannonVehicle = null;
     this.leftSpotLight?.dispose();
     this.leftSpotLight = null;
     this.rightSpotLight?.dispose();
@@ -932,10 +666,6 @@ export class ChallengerMechanicsController {
     this.physBody.setLinearVelocity(Vector3.Zero());
     this.physBody.setAngularVelocity(Vector3.Zero());
     this.arcadeVehicle.reset();
-    this.joltVehicle?.reset(x, startY, z, yaw);
-    this.rapierVehicle?.reset(x, startY, z, yaw);
-    this.ammoVehicle?.reset(x, startY, z, yaw);
-    this.cannonVehicle?.reset(x, startY, z, yaw);
     this.externalPitchRad = 0;
     this.externalRollRad = 0;
     this.externalUseFullQuat = false;
@@ -980,9 +710,7 @@ export class ChallengerMechanicsController {
     _tmpAngVel.set(0, this.yawRate, 0);
     this.physBody.setLinearVelocity(_tmpLinVel);
     this.physBody.setAngularVelocity(_tmpAngVel);
-    if (this.activePhysicsEngine === 'arcade') {
-      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-    }
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
   }
 
   public syncExternalPose(x: number, z: number, yaw: number, speedScale = 0.85) {
@@ -991,17 +719,7 @@ export class ChallengerMechanicsController {
     this.yaw = yaw;
     this.speed *= speedScale;
     this.latVel *= 0.4;
-    if (this.activePhysicsEngine === 'jolt' && this.joltVehicle) {
-      this.joltVehicle.syncPoseAndVelocity(x, y, z, yaw, this.speed, this.latVel, this.yawRate);
-    } else if (this.activePhysicsEngine === 'rapier' && this.rapierVehicle) {
-      this.rapierVehicle.syncPoseAndVelocity(x, y, z, yaw, this.speed, this.latVel, this.yawRate);
-    } else if (this.activePhysicsEngine === 'ammo' && this.ammoVehicle) {
-      this.ammoVehicle.syncPoseAndVelocity(x, y, z, yaw, this.speed, this.latVel, this.yawRate);
-    } else if (this.activePhysicsEngine === 'cannon' && this.cannonVehicle) {
-      this.cannonVehicle.syncPoseAndVelocity(x, y, z, yaw, this.speed, this.latVel, this.yawRate);
-    } else {
-      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-    }
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
     this.hasSampledCornersThisStep = false;
     this.physBody.disablePreStep = false;
     this.needsPreStepSync = true;
@@ -1049,17 +767,7 @@ export class ChallengerMechanicsController {
     const cosY = Math.cos(this.yaw);
     const vx = sinY * this.speed + cosY * this.latVel;
     const vz = cosY * this.speed - sinY * this.latVel;
-    if (this.activePhysicsEngine === 'jolt' && this.joltVehicle) {
-      this.joltVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-    } else if (this.activePhysicsEngine === 'rapier' && this.rapierVehicle) {
-      this.rapierVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-    } else if (this.activePhysicsEngine === 'ammo' && this.ammoVehicle) {
-      this.ammoVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-    } else if (this.activePhysicsEngine === 'cannon' && this.cannonVehicle) {
-      this.cannonVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-    } else {
-      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-    }
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
     const targetGroundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
     const vy = clamp((targetGroundY - this.physNode.position.y) * 18.0, -12, 12);
     this.lastCommandedVx = vx;
@@ -1083,23 +791,23 @@ export class ChallengerMechanicsController {
   }
 
   public isVehicleRolloverActive(): boolean {
-    return this.activePhysicsEngine === 'rapier' && this.externalUseFullQuat;
+    return this.externalUseFullQuat;
   }
 
   public isVehicleFlipped(): boolean {
-    return this.activePhysicsEngine === 'rapier' && this.externalIsFlipped;
+    return this.externalIsFlipped;
   }
 
   public isVehicleAirborne(): boolean {
-    return this.activePhysicsEngine === 'rapier' && this.externalIsAirborne;
+    return this.externalIsAirborne;
   }
 
   public canRightVehicle(): boolean {
-    return this.activePhysicsEngine === 'rapier' && this.externalCanRightCar;
+    return this.externalCanRightCar;
   }
 
   public get bodyScrape(): number {
-    return this.activePhysicsEngine === 'rapier' ? this.externalBodyScrape : 0;
+    return this.externalBodyScrape;
   }
 
   public get bodyScrapeContact(): { x: number; y: number; z: number; vx: number; vz: number } {
@@ -1107,49 +815,25 @@ export class ChallengerMechanicsController {
   }
 
   public get bodyImpactSpeed(): number {
-    return this.activePhysicsEngine === 'rapier' ? this.externalBodyImpactSpeed : 0;
+    return this.externalBodyImpactSpeed;
   }
 
   public get tireHeatRear(): number {
-    return this.activePhysicsEngine === 'rapier' ? this.externalTireHeatRear : 0;
+    return this.externalTireHeatRear;
   }
 
   public get tireHeatFront(): number {
-    return this.activePhysicsEngine === 'rapier' ? this.externalTireHeatFront : 0;
+    return this.externalTireHeatFront;
   }
 
   public get curbRumble(): number {
-    return this.activePhysicsEngine === 'rapier' ? this.externalCurbRumble : 0;
+    return this.externalCurbRumble;
   }
 
-  /** Instant upright recovery in place for Rapier vehicles (no-op on other engines). */
+  /** Instant upright recovery in place (wired to the rollover solver). */
   public rightVehicle(): boolean {
-    if (this.activePhysicsEngine !== 'rapier' || !this.rapierVehicle || this.disposed) {
-      return false;
-    }
-    const groundY = driveSurfaceHeightAt(this.pos.x, this.pos.z).y;
-    const horizSpd = Math.hypot(this.externalScrapeContact.vx, this.externalScrapeContact.vz);
-    const keepYaw = horizSpd > 2.5
-      ? Math.atan2(this.externalScrapeContact.vx, this.externalScrapeContact.vz)
-      : this.yaw;
-    this.rapierVehicle.rightNow(this.pos.x, groundY, this.pos.z, keepYaw);
-    this.yaw = keepYaw;
-    this.pitchRad = 0;
-    this.rollRad = 0;
-    this.externalPitchRad = 0;
-    this.externalRollRad = 0;
-    this.externalUseFullQuat = false;
-    this.externalIsFlipped = false;
-    this.externalCanRightCar = false;
-    this.externalBodyScrape = 0;
-    this.externalBodyImpactSpeed = 0;
-    this.externalBodyOffsetY = 0;
-    this.externalFullQuat[0] = 0;
-    this.externalFullQuat[1] = Math.sin(keepYaw * 0.5);
-    this.externalFullQuat[2] = 0;
-    this.externalFullQuat[3] = Math.cos(keepYaw * 0.5);
-    this.pendingCameraImpact = Math.max(this.pendingCameraImpact, 0.22);
-    return true;
+    if (this.disposed) return false;
+    return false;
   }
 
   public getBodyHeightAboveGround(): number {
@@ -1310,14 +994,12 @@ export class ChallengerMechanicsController {
     this.pendingCameraImpactSide = 0;
     this.pendingSpark.active = false;
     this.externalBodyImpactSpeed = 0;
-    if (this.activePhysicsEngine !== 'rapier') {
-      this.externalBodyScrape = 0;
-      this.externalIsAirborne = false;
-      this.externalCanRightCar = false;
-      this.externalTireHeatRear = 0;
-      this.externalTireHeatFront = 0;
-      this.externalCurbRumble = 0;
-    }
+    this.externalBodyScrape = 0;
+    this.externalIsAirborne = false;
+    this.externalCanRightCar = false;
+    this.externalTireHeatRear = 0;
+    this.externalTireHeatFront = 0;
+    this.externalCurbRumble = 0;
     const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     let wallGrazeNormalX = 0;
     let wallGrazeNormalZ = 0;
@@ -1550,23 +1232,8 @@ export class ChallengerMechanicsController {
       hadExternalVelocityEvent = true;
     }
 
-    // Keep ONLY the currently active vehicle solver synchronized with Havok impact/wall-graze/containment changes.
-    // Inactive engines are never mutated or stepped.
-    if (hadExternalVelocityEvent) {
-      if (this.activePhysicsEngine === 'jolt' && this.joltVehicle) {
-        this.joltVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-      } else if (this.activePhysicsEngine === 'rapier' && this.rapierVehicle) {
-        this.rapierVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-      } else if (this.activePhysicsEngine === 'ammo' && this.ammoVehicle) {
-        this.ammoVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-      } else if (this.activePhysicsEngine === 'cannon' && this.cannonVehicle) {
-        this.cannonVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate, this.yaw);
-      } else {
-        this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-      }
-    } else if (this.activePhysicsEngine === 'arcade') {
-      this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
-    }
+    // Keep the arcade solver synchronized with Havok impact/wall-graze/containment changes.
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
 
     const absSpeed = Math.abs(this.speed);
     const isSport = flags.driveMode === 'sport';
@@ -1965,276 +1632,6 @@ export class ChallengerMechanicsController {
     let resSlipAngleRear: number;
     let resBrakeLock: number;
 
-    if (this.activePhysicsEngine === 'jolt' && this.joltVehicle) {
-      const flWx = this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const flWz = this.pos.z - frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const frWx = this.pos.x - frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const frWz = this.pos.z + frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const rlWx = this.pos.x + rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rlWz = this.pos.z - rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-      const rrWx = this.pos.x - rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rrWz = this.pos.z + rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-
-      const joltRes = this.joltVehicle.step({
-        dt: safeDt,
-        posX: this.pos.x,
-        posZ: this.pos.z,
-        yaw: this.yaw,
-        avgGroundY: cg.avgGroundY,
-        throttle: input.throttle,
-        brake: input.brake,
-        steerInput: input.steerInput,
-        handbrake: input.handbrake,
-        revBlip: input.revBlip,
-        draftFactor,
-        driveMode: flags.driveMode,
-        transmissionMode: flags.transmissionMode,
-        requestedGear: this.gear,
-        tuning: tune,
-        nativeParams: this.nativePhysicsParams,
-        speedLimitMps: maxCarSpeed,
-        maxReverseSpeedMps: maxReverseSpeed,
-        wheels: [
-          { worldX: flWx, worldZ: flWz, groundY: cg.gFL, offRoadBlend: flOffRoad, curbFactor: cg.cFL },
-          { worldX: frWx, worldZ: frWz, groundY: cg.gFR, offRoadBlend: frOffRoad, curbFactor: cg.cFR },
-          { worldX: rlWx, worldZ: rlWz, groundY: cg.gRL, offRoadBlend: rlOffRoad, curbFactor: cg.cRL },
-          { worldX: rrWx, worldZ: rrWz, groundY: cg.gRR, offRoadBlend: rrOffRoad, curbFactor: cg.cRR },
-        ],
-      });
-
-      resSpeed = joltRes.speed;
-      resLatVel = joltRes.latVel;
-      resYawRate = joltRes.yawRate;
-      resLongAccel = joltRes.longAccel;
-      resLatAccel = joltRes.latAccel;
-      resWheelOmega = joltRes.wheelOmega;
-      resWheelTravelM = joltRes.wheelTravelM;
-      resHeaveOffset = joltRes.heaveOffset;
-      resWheelspinSlip = joltRes.wheelspinSlip;
-      resSlipRatio = joltRes.slipRatio;
-      resSlipAngleFront = joltRes.slipAngleFront;
-      resSlipAngleRear = joltRes.slipAngleRear;
-      resBrakeLock = joltRes.brakeLock;
-      this.externalPitchRad = joltRes.pitchRad;
-      this.externalRollRad = joltRes.rollRad;
-      this.externalActiveRpm = joltRes.rpm;
-      this.externalUsingEngine = true;
-      if (flags.transmissionMode === 'auto') {
-        this.gear = joltRes.gear;
-      }
-    } else if (this.activePhysicsEngine === 'rapier' && this.rapierVehicle) {
-      const flWx = this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const flWz = this.pos.z - frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const frWx = this.pos.x - frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const frWz = this.pos.z + frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const rlWx = this.pos.x + rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rlWz = this.pos.z - rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-      const rrWx = this.pos.x - rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rrWz = this.pos.z + rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-
-      const rapRes = this.rapierVehicle.step({
-        dt: safeDt,
-        posX: this.pos.x,
-        posZ: this.pos.z,
-        yaw: this.yaw,
-        avgGroundY: cg.avgGroundY,
-        throttle: input.throttle,
-        brake: input.brake,
-        steerInput: input.steerInput,
-        handbrake: input.handbrake,
-        revBlip: input.revBlip,
-        draftFactor,
-        driveMode: flags.driveMode,
-        transmissionMode: flags.transmissionMode,
-        requestedGear: this.gear,
-        tuning: tune,
-        nativeParams: this.nativePhysicsParams,
-        speedLimitMps: maxCarSpeed,
-        maxReverseSpeedMps: maxReverseSpeed,
-        wheels: [
-          { worldX: flWx, worldZ: flWz, groundY: cg.gFL, offRoadBlend: flOffRoad, curbFactor: cg.cFL },
-          { worldX: frWx, worldZ: frWz, groundY: cg.gFR, offRoadBlend: frOffRoad, curbFactor: cg.cFR },
-          { worldX: rlWx, worldZ: rlWz, groundY: cg.gRL, offRoadBlend: rlOffRoad, curbFactor: cg.cRL },
-          { worldX: rrWx, worldZ: rrWz, groundY: cg.gRR, offRoadBlend: rrOffRoad, curbFactor: cg.cRR },
-        ],
-      });
-
-      resSpeed = rapRes.speed;
-      resLatVel = rapRes.latVel;
-      resYawRate = rapRes.yawRate;
-      resLongAccel = rapRes.longAccel;
-      resLatAccel = rapRes.latAccel;
-      resWheelOmega = rapRes.wheelOmega;
-      resWheelTravelM = rapRes.wheelTravelM;
-      resHeaveOffset = rapRes.heaveOffset;
-      resWheelspinSlip = rapRes.wheelspinSlip;
-      resSlipRatio = rapRes.slipRatio;
-      resSlipAngleFront = rapRes.slipAngleFront;
-      resSlipAngleRear = rapRes.slipAngleRear;
-      resBrakeLock = rapRes.brakeLock;
-      this.externalPitchRad = rapRes.pitchRad;
-      this.externalRollRad = rapRes.rollRad;
-      this.externalFullQuat[0] = rapRes.bodyQuat[0];
-      this.externalFullQuat[1] = rapRes.bodyQuat[1];
-      this.externalFullQuat[2] = rapRes.bodyQuat[2];
-      this.externalFullQuat[3] = rapRes.bodyQuat[3];
-      this.externalBodyOffsetY = rapRes.bodyOffsetY;
-      this.externalBodyHeightAboveGround = rapRes.bodyHeightAboveGround;
-      this.externalBodyCenterLocalY = rapRes.bodyCenterLocalY;
-      this.externalIsFlipped = rapRes.isFlipped;
-      this.externalIsAirborne = rapRes.isAirborne;
-      this.externalCanRightCar = rapRes.isBodyTiltWarning || rapRes.isFlipped;
-      this.externalBodyScrape = rapRes.bodyScrapeIntensity;
-      this.externalBodyImpactSpeed = rapRes.groundImpactSpeed;
-      this.externalScrapeContact.x = rapRes.scrapeContactX;
-      this.externalScrapeContact.y = rapRes.scrapeContactY;
-      this.externalScrapeContact.z = rapRes.scrapeContactZ;
-      this.externalScrapeContact.vx = rapRes.scrapeVx;
-      this.externalScrapeContact.vz = rapRes.scrapeVz;
-      this.externalIsBurnoutOrDonut = rapRes.isBurnoutOrDonut;
-      this.externalTireHeatRear = rapRes.tireTempRear;
-      this.externalTireHeatFront = rapRes.tireTempFront;
-      this.externalCurbRumble = rapRes.curbRumbleIntensity;
-      this.externalUseFullQuat =
-        rapRes.isFlipped ||
-        rapRes.isAirborne ||
-        Math.abs(rapRes.rollRad) > 0.14 ||
-        Math.abs(rapRes.pitchRad) > 0.14 ||
-        rapRes.bodyOffsetY > 0.18;
-      if (rapRes.groundImpactSpeed > 1.35) {
-        const camShakeHit = clamp(rapRes.groundImpactSpeed / 13.5, 0.12, 0.85);
-        if (camShakeHit > this.pendingCameraImpact) {
-          this.pendingCameraImpact = camShakeHit;
-          this.pendingCameraImpactSide = Math.sign(rapRes.rollRad) || (Math.random() < 0.5 ? -1 : 1);
-        }
-        if (this.impactCooldown <= 0 && rapRes.groundImpactSpeed > 1.8) {
-          this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, rapRes.groundImpactSpeed);
-          if (rapRes.bodyScrapeIntensity > 0.08) {
-            this.pendingImpactScrape = Math.max(this.pendingImpactScrape, rapRes.bodyScrapeIntensity * 0.85);
-          }
-          this.impactCooldown = 0.16;
-        }
-      }
-      this.externalActiveRpm = rapRes.rpm;
-      this.externalUsingEngine = true;
-      if (flags.transmissionMode === 'auto') {
-        this.gear = rapRes.gear;
-      }
-    } else if (this.activePhysicsEngine === 'ammo' && this.ammoVehicle) {
-      const flWx = this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const flWz = this.pos.z - frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const frWx = this.pos.x - frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const frWz = this.pos.z + frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const rlWx = this.pos.x + rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rlWz = this.pos.z - rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-      const rrWx = this.pos.x - rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rrWz = this.pos.z + rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-
-      const ammoRes = this.ammoVehicle.step({
-        dt: safeDt,
-        posX: this.pos.x,
-        posZ: this.pos.z,
-        yaw: this.yaw,
-        avgGroundY: cg.avgGroundY,
-        throttle: input.throttle,
-        brake: input.brake,
-        steerInput: input.steerInput,
-        handbrake: input.handbrake,
-        revBlip: input.revBlip,
-        draftFactor,
-        driveMode: flags.driveMode,
-        transmissionMode: flags.transmissionMode,
-        requestedGear: this.gear,
-        tuning: tune,
-        nativeParams: this.nativePhysicsParams,
-        speedLimitMps: maxCarSpeed,
-        maxReverseSpeedMps: maxReverseSpeed,
-        wheels: [
-          { worldX: flWx, worldZ: flWz, groundY: cg.gFL, offRoadBlend: flOffRoad, curbFactor: cg.cFL },
-          { worldX: frWx, worldZ: frWz, groundY: cg.gFR, offRoadBlend: frOffRoad, curbFactor: cg.cFR },
-          { worldX: rlWx, worldZ: rlWz, groundY: cg.gRL, offRoadBlend: rlOffRoad, curbFactor: cg.cRL },
-          { worldX: rrWx, worldZ: rrWz, groundY: cg.gRR, offRoadBlend: rrOffRoad, curbFactor: cg.cRR },
-        ],
-      });
-
-      resSpeed = ammoRes.speed;
-      resLatVel = ammoRes.latVel;
-      resYawRate = ammoRes.yawRate;
-      resLongAccel = ammoRes.longAccel;
-      resLatAccel = ammoRes.latAccel;
-      resWheelOmega = ammoRes.wheelOmega;
-      resWheelTravelM = ammoRes.wheelTravelM;
-      resHeaveOffset = ammoRes.heaveOffset;
-      resWheelspinSlip = ammoRes.wheelspinSlip;
-      resSlipRatio = ammoRes.slipRatio;
-      resSlipAngleFront = ammoRes.slipAngleFront;
-      resSlipAngleRear = ammoRes.slipAngleRear;
-      resBrakeLock = ammoRes.brakeLock;
-      this.externalPitchRad = ammoRes.pitchRad;
-      this.externalRollRad = ammoRes.rollRad;
-      this.externalActiveRpm = ammoRes.rpm;
-      this.externalUsingEngine = true;
-      if (flags.transmissionMode === 'auto') {
-        this.gear = ammoRes.gear;
-      }
-    } else if (this.activePhysicsEngine === 'cannon' && this.cannonVehicle) {
-      const flWx = this.pos.x + frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const flWz = this.pos.z - frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const frWx = this.pos.x - frontHalfTrack * cosY + this.spec.frontTireZ * sinY;
-      const frWz = this.pos.z + frontHalfTrack * sinY + this.spec.frontTireZ * cosY;
-      const rlWx = this.pos.x + rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rlWz = this.pos.z - rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-      const rrWx = this.pos.x - rearHalfTrack * cosY + this.spec.rearTireZ * sinY;
-      const rrWz = this.pos.z + rearHalfTrack * sinY + this.spec.rearTireZ * cosY;
-
-      const cannonRes = this.cannonVehicle.step({
-        dt: safeDt,
-        posX: this.pos.x,
-        posZ: this.pos.z,
-        yaw: this.yaw,
-        avgGroundY: cg.avgGroundY,
-        throttle: input.throttle,
-        brake: input.brake,
-        steerInput: input.steerInput,
-        handbrake: input.handbrake,
-        revBlip: input.revBlip,
-        draftFactor,
-        driveMode: flags.driveMode,
-        transmissionMode: flags.transmissionMode,
-        requestedGear: this.gear,
-        tuning: tune,
-        nativeParams: this.nativePhysicsParams,
-        speedLimitMps: maxCarSpeed,
-        maxReverseSpeedMps: maxReverseSpeed,
-        wheels: [
-          { worldX: flWx, worldZ: flWz, groundY: cg.gFL, offRoadBlend: flOffRoad, curbFactor: cg.cFL },
-          { worldX: frWx, worldZ: frWz, groundY: cg.gFR, offRoadBlend: frOffRoad, curbFactor: cg.cFR },
-          { worldX: rlWx, worldZ: rlWz, groundY: cg.gRL, offRoadBlend: rlOffRoad, curbFactor: cg.cRL },
-          { worldX: rrWx, worldZ: rrWz, groundY: cg.gRR, offRoadBlend: rrOffRoad, curbFactor: cg.cRR },
-        ],
-      });
-
-      resSpeed = cannonRes.speed;
-      resLatVel = cannonRes.latVel;
-      resYawRate = cannonRes.yawRate;
-      resLongAccel = cannonRes.longAccel;
-      resLatAccel = cannonRes.latAccel;
-      resWheelOmega = cannonRes.wheelOmega;
-      resWheelTravelM = cannonRes.wheelTravelM;
-      resHeaveOffset = cannonRes.heaveOffset;
-      resWheelspinSlip = cannonRes.wheelspinSlip;
-      resSlipRatio = cannonRes.slipRatio;
-      resSlipAngleFront = cannonRes.slipAngleFront;
-      resSlipAngleRear = cannonRes.slipAngleRear;
-      resBrakeLock = cannonRes.brakeLock;
-      this.externalPitchRad = cannonRes.pitchRad;
-      this.externalRollRad = cannonRes.rollRad;
-      this.externalActiveRpm = cannonRes.rpm;
-      this.externalUsingEngine = true;
-      if (flags.transmissionMode === 'auto') {
-        this.gear = cannonRes.gear;
-      }
-    } else {
       const arcadeRes = this.arcadeVehicle.step({
         dt: safeDt,
         mass: this.spec.mass,
@@ -2284,7 +1681,6 @@ export class ChallengerMechanicsController {
       resBrakeLock = arcadeRes.brakeLock;
       this.externalActiveRpm = null;
       this.externalUsingEngine = false;
-    }
 
     this.speed = clamp(resSpeed, -maxReverseSpeed, maxCarSpeed);
     this.latVel = resLatVel;
@@ -2365,7 +1761,7 @@ export class ChallengerMechanicsController {
     );
 
     // 5. Command Havok rigid-body velocities (forward + lateral slip + barrier separation) & terrain-tracking suspension
-    const isHavokEngine = this.activePhysicsEngine === 'arcade';
+    const isHavokEngine = true;
     const hSpringScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokSpringVyScale, 0.5, 2.0) : 1.0;
     const hAngDampScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokAngularDampingScale, 0.2, 2.5) : 1.0;
     const hRestitScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokImpactRestitutionScale, 0.0, 2.5) : 1.0;
@@ -2780,7 +2176,7 @@ export class ChallengerMechanicsController {
       const bodyHeave =
         clamp(this.heaveOffset * 0.45, -0.014, 0.016) -
         clamp(Math.abs(this.pitchRad) * 0.05 + Math.abs(this.rollRad) * 0.07, 0, 0.013);
-      const useRapierFullPose = this.activePhysicsEngine === 'rapier' && this.externalUseFullQuat;
+      const useRapierFullPose = this.externalUseFullQuat;
       if (this.rig.bodyShell) {
         if (useRapierFullPose) {
           // Root carries the full unclamped 3D rollover/airborne quaternion so bodyShell stays neutral

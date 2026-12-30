@@ -55,11 +55,6 @@ import {
   NpcRacerManager,
   type NpcTuningConfig,
 } from '../race/npcRacers';
-import {
-  consumeRapierRivalImpulses,
-  resetRapierRivals,
-  syncRapierRivals,
-} from '../physics/rapierRivalBridge';
 import { createProceduralBajaBuggyRoot } from '../vehicles/bajaBuggyProcedural';
 import {
   CAR_SPECS,
@@ -116,8 +111,6 @@ import {
   syncGlowLayerMeshes,
 } from './glowFilters';
 import {
-  type CarPhysicsEngineId,
-  DEFAULT_CAR_PHYSICS_ENGINE,
   DEFAULT_ENGINE_NATIVE_PARAMS,
   type EngineNativeParams,
   normalizeEngineNativeParams,
@@ -316,7 +309,6 @@ export class ChallengerStudioScene {
   private manualHeadlightsOn = true;
   private handlingTuning: CarHandlingTuning = { ...DEFAULT_HANDLING_TUNING };
   private engineNativeParams: EngineNativeParams = { ...DEFAULT_ENGINE_NATIVE_PARAMS };
-  private physicsEngineId: CarPhysicsEngineId = DEFAULT_CAR_PHYSICS_ENGINE;
   private npcTuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
   private keys = new Set<string>();
   private virtualInput: Partial<CarInputState> = {};
@@ -1484,7 +1476,7 @@ export class ChallengerStudioScene {
         this.smokeSystem.emitBodyScrapeSmoke(sc.x, sc.y, sc.z, sc.vx, sc.vz, bodyScrapeVal);
         this.bodyScrapeSmokeCooldown = 0.042;
       }
-      if (this.physicsEngineId === 'rapier' && this.npcManager) {
+      if (this.npcManager) {
         const rivalSmoke = this.npcManager.getRapierScrapeSmoke();
         for (let i = 0; i < rivalSmoke.length; i++) {
           const rs = rivalSmoke[i];
@@ -1920,7 +1912,6 @@ export class ChallengerStudioScene {
     this.streetLampLights?.registerCarMeshes('player', playerChildMeshes);
     ctrl.setHandlingTuning(this.handlingTuning);
     ctrl.setEngineNativeParams(this.engineNativeParams);
-    ctrl.setPhysicsEngine(this.physicsEngineId);
     this.controller = ctrl;
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
@@ -2161,19 +2152,6 @@ export class ChallengerStudioScene {
 
   public getEngineNativeParams(): EngineNativeParams {
     return { ...this.engineNativeParams };
-  }
-
-  public setPhysicsEngine(engineId: CarPhysicsEngineId) {
-    if (this.physicsEngineId === 'rapier' && engineId !== 'rapier') {
-      resetRapierRivals();
-      this.npcManager?.clearRapier3DStates();
-    }
-    this.physicsEngineId = engineId;
-    this.controller?.setPhysicsEngine(engineId);
-  }
-
-  public getPhysicsEngine(): CarPhysicsEngineId {
-    return this.physicsEngineId;
   }
 
   public setNpcTuning(next: Partial<NpcTuningConfig>) {
@@ -4030,13 +4008,7 @@ export class ChallengerStudioScene {
           : this.playerPrevProgress;
       const playerTotalProg = this.playerCompletedLaps + signedPlayerU;
 
-      if (this.physicsEngineId === 'rapier' && this.npcManager) {
-        syncRapierRivals(this.npcManager.getRapierRivals());
-      }
       this.controller.prePhysicsStep(dt, effectiveInput, effectiveFlags);
-      if (this.physicsEngineId === 'rapier' && this.npcManager) {
-        this.npcManager.applyRapierImpulses(consumeRapierRivalImpulses(dt), dt);
-      }
       this.npcPlayerCtxBuf.x = this.controller.pos.x;
       this.npcPlayerCtxBuf.z = this.controller.pos.z;
       this.npcPlayerCtxBuf.speed = this.controller.speed;

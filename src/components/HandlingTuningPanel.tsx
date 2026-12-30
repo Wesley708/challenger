@@ -14,14 +14,18 @@ import {
   type RealGameEnginePreset,
 } from '../engine/physics/handlingPresets';
 import {
-  type CarPhysicsEngineId,
-  DEFAULT_CAR_PHYSICS_ENGINE,
   DEFAULT_ENGINE_NATIVE_PARAMS,
   ENGINE_NATIVE_SLIDERS,
   type EngineNativeParams,
-  getCarPhysicsEngineMeta,
   PHYSICS_ENGINE_TUNING_KEYS,
 } from '../engine/physics/vehiclePhysicsEngine';
+
+const ENGINE_META = {
+  label: 'Havok Physics',
+  shortLabel: 'HAVOK',
+  description: 'Havok WASM nas colisões + modelo raycast arcade calibrado, capotamento e batidas físicas.',
+  accentHex: '#38bdf8',
+} as const;
 
 interface SliderDef {
   key: keyof CarHandlingTuning;
@@ -233,7 +237,6 @@ const HANDLING_SECTIONS: SectionDef[] = [
 interface HandlingTuningPanelProps {
   tuning: CarHandlingTuning;
   nativeParams?: EngineNativeParams;
-  physicsEngine?: CarPhysicsEngineId;
   driveMode: DriveMode;
   transmissionMode: TransmissionMode;
   steeringMode: SteeringControlMode;
@@ -250,7 +253,6 @@ interface HandlingTuningPanelProps {
 export function HandlingTuningPanel({
   tuning,
   nativeParams = DEFAULT_ENGINE_NATIVE_PARAMS,
-  physicsEngine = DEFAULT_CAR_PHYSICS_ENGINE,
   driveMode,
   transmissionMode,
   steeringMode,
@@ -278,10 +280,10 @@ export function HandlingTuningPanel({
   const dragStartRef = useRef({ x: 0, y: 0, posX: 0, posY: 0 });
   const resizeStartRef = useRef({ x: 0, y: 0, w: initialW, h: initialH });
 
-  const physicsMeta = getCarPhysicsEngineMeta(physicsEngine);
-  const engineKeys = PHYSICS_ENGINE_TUNING_KEYS[physicsEngine];
+  const physicsMeta = ENGINE_META;
+  const engineKeys = PHYSICS_ENGINE_TUNING_KEYS.arcade;
   const engineKeySet = new Set<keyof CarHandlingTuning>(engineKeys);
-  const nativeSliders = ENGINE_NATIVE_SLIDERS[physicsEngine];
+  const nativeSliders = ENGINE_NATIVE_SLIDERS.arcade;
   const visibleSections = HANDLING_SECTIONS.map((section) => ({
     ...section,
     items: section.items.filter((item) => engineKeySet.has(item.key)),
@@ -292,7 +294,7 @@ export function HandlingTuningPanel({
     nativeSliders.some(
       (s) => Math.abs(nativeParams[s.key] - DEFAULT_ENGINE_NATIVE_PARAMS[s.key]) > 0.001,
     );
-  const realGamePresets = ENGINE_REAL_GAME_PRESETS[physicsEngine] ?? [];
+  const realGamePresets = ENGINE_REAL_GAME_PRESETS.arcade ?? [];
   const activeRealPreset =
     realGamePresets.find((preset) => {
       const mergedNative = { ...DEFAULT_ENGINE_NATIVE_PARAMS, ...preset.nativeParams };
@@ -336,7 +338,6 @@ export function HandlingTuningPanel({
             : 'Giro';
 
     const lines: string[] = [
-      `Motor de Física: ${physicsMeta.label} (${physicsEngine})`,
       `Modo Base: ${driveModeLabel} | Câmbio: ${txLabel} | Controle: ${steerLabel}`,
     ];
     if (activeRealPreset) {
@@ -643,7 +644,7 @@ export function HandlingTuningPanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label
-                        htmlFor={`native-${physicsEngine}-${item.key}`}
+                        htmlFor={`native-${item.key}`}
                         className="text-[11px] font-semibold text-white leading-tight"
                       >
                         {item.label}
@@ -669,7 +670,7 @@ export function HandlingTuningPanel({
                     </div>
 
                     <input
-                      id={`native-${physicsEngine}-${item.key}`}
+                      id={`native-${item.key}`}
                       type="range"
                       min={item.min}
                       max={item.max}
