@@ -76,6 +76,7 @@ function resolveDrivetrain(spec: VehicleSpec): 'rwd' | 'fwd' | 'awd' {
       return 'fwd';
     case 'baja_buggy':
     case 'urus':
+    case 'carro_rally':
       return 'awd';
     case 'challenger':
     case 'porsche_911':

@@ -491,7 +491,12 @@ export function extractCarRig(
     nodeMap.has('Lamborghini_Urus_Root') ||
     nodeMap.has('Urus_Root');
 
-  if (isUrus || isI30) {
+  const isRally =
+    prefix.toLowerCase().includes('carro_rally') ||
+    (rootNode.name || '').toLowerCase().includes('carro_rally') ||
+    nodeMap.has('Carro_Rally_Root');
+
+  if (isUrus || isI30 || isRally) {
     // Protect luxury/performance models from the generic low-poly car pass that runs right after extractCarRig
     // (in studioScene.mountPlayerCarRoot): keep authored smooth normals instead of faceting every mesh,
     // and keep real detail meshes (e.g. Hood_CreaseLines) that the pass would otherwise dispose of.
@@ -505,10 +510,10 @@ export function extractCarRig(
         (mesh as unknown as { convertToFlatShadedMesh: () => Mesh }).convertToFlatShadedMesh = () => mesh;
       }
     }
-    smoothUrusNormals(rootNode);
+    if (!isRally) smoothUrusNormals(rootNode);
   }
 
-  if (bodyShell && !isBaja && !isPorsche && !meshByName('Underbody_Floorpan')) {
+  if (bodyShell && !isBaja && !isPorsche && !isRally && !meshByName('Underbody_Floorpan')) {
     const floorpan = buildCarUnderbodyFloorpan(
       bodyShell,
       rootNode.getScene(),
@@ -665,6 +670,160 @@ export function extractCarRig(
     if (!rootNode.rotationQuaternion) {
       rootNode.rotationQuaternion = Quaternion.Identity();
     }
+  } else if (isRally) {
+    // Blender-made silver rally car: glossy metallic paint, smoked glass, chrome/silver trim,
+    // dark 10-spoke rally wheels and independent headlight / taillight emissive materials.
+    const visitedRallyMats = new Set<Material>();
+    for (const mesh of rootNode.getChildMeshes(false)) {
+      mesh.receiveShadows = false;
+      if (typeof mesh.disableEdgesRendering === 'function') {
+        mesh.disableEdgesRendering();
+      }
+      const mat = mesh.material;
+      if (!mat) continue;
+      if ('wireframe' in mat) {
+        (mat as { wireframe: boolean }).wireframe = false;
+      }
+      if ('pointsCloud' in mat) {
+        (mat as { pointsCloud: boolean }).pointsCloud = false;
+      }
+      if (!(mat instanceof PBRMaterial) || visitedRallyMats.has(mat)) continue;
+      visitedRallyMats.add(mat);
+      mat.enableSpecularAntiAliasing = true;
+      mat.backFaceCulling = false;
+      const matName = (mat.name || '').toLowerCase();
+      const meshName = (mesh.name || '').toLowerCase();
+
+      if (matName.includes('pintura_prata')) {
+        mat.albedoColor = Color3.FromHexString('#d2d6dd').toLinearSpace();
+        mat.metallic = 0.5;
+        mat.roughness = 0.24;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.88;
+        mat.clearCoat.roughness = 0.055;
+        mat.clearCoat.indexOfRefraction = 1.5;
+        mat.environmentIntensity = 1.38;
+        mat.specularIntensity = 1.34;
+        mat.directIntensity = 1.3;
+      } else if (matName.includes('vidro')) {
+        mat.albedoColor = Color3.FromHexString('#10161f').toLinearSpace();
+        mat.metallic = 0.08;
+        mat.roughness = 0.16;
+        mat.alpha = 0.92;
+        mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        mat.backFaceCulling = false;
+        mat.needDepthPrePass = false;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.6;
+        mat.clearCoat.roughness = 0.09;
+        mat.environmentIntensity = 1.36;
+        mat.specularIntensity = 1.24;
+        mat.directIntensity = 1.22;
+      } else if (matName.includes('placa_branca')) {
+        mat.albedoColor = Color3.FromHexString('#c4c5be').toLinearSpace();
+        mat.metallic = 0;
+        mat.roughness = 0.52;
+        mat.environmentIntensity = 0.78;
+        mat.specularIntensity = 0.72;
+        mat.directIntensity = 1.1;
+        mat.clearCoat.isEnabled = false;
+      } else if (matName.includes('roda_raios')) {
+        mat.albedoColor = Color3.FromHexString('#666d78').toLinearSpace();
+        mat.metallic = 0.86;
+        mat.roughness = 0.24;
+        mat.environmentIntensity = 1.45;
+        mat.specularIntensity = 1.38;
+        mat.directIntensity = 1.3;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.25;
+        mat.clearCoat.roughness = 0.08;
+      } else if (matName.includes('preto_fosco') || matName.includes('grade_escura') || matName.includes('intercooler')) {
+        mat.metallic = matName.includes('intercooler') ? 0.68 : 0.12;
+        mat.roughness = matName.includes('intercooler') ? 0.4 : 0.62;
+        mat.environmentIntensity = 0.45;
+        mat.specularIntensity = 0.55;
+        mat.directIntensity = 1.0;
+        mat.clearCoat.isEnabled = false;
+      } else if (matName.includes('aletas_grade') || matName.includes('metal_escapamento')) {
+        mat.metallic = 0.86;
+        mat.roughness = 0.3;
+        mat.environmentIntensity = 1.32;
+        mat.specularIntensity = 1.32;
+        mat.directIntensity = 1.26;
+      } else if (matName.includes('aro_brilhante')) {
+        mat.albedoColor = Color3.FromHexString('#d3d7de').toLinearSpace();
+        mat.metallic = 0.96;
+        mat.roughness = 0.12;
+        mat.environmentIntensity = 1.58;
+        mat.specularIntensity = 1.42;
+        mat.directIntensity = 1.32;
+      } else if (matName.includes('roda_escura')) {
+        mat.albedoColor = Color3.FromHexString('#1b1e24').toLinearSpace();
+        mat.metallic = 0.78;
+        mat.roughness = 0.28;
+        mat.environmentIntensity = 1.3;
+        mat.specularIntensity = 1.3;
+        mat.directIntensity = 1.24;
+      } else if (matName.includes('pneu')) {
+        mat.albedoColor = new Color3(0.03, 0.033, 0.038);
+        mat.metallic = 0;
+        mat.roughness = 0.84;
+        mat.environmentIntensity = 0.26;
+        mat.specularIntensity = 0.26;
+        mat.directIntensity = 0.96;
+        mat.clearCoat.isEnabled = false;
+      } else if (matName.includes('laranja')) {
+        mat.albedoColor = Color3.FromHexString('#f97316').toLinearSpace();
+        mat.metallic = 0.12;
+        mat.roughness = 0.26;
+        mat.emissiveColor = Color3.FromHexString('#ff6a00').toLinearSpace();
+        mat.emissiveIntensity = 0.55;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 0.5;
+        mat.clearCoat.roughness = 0.08;
+        mat.environmentIntensity = 1.15;
+      } else if (
+        mat.name === 'Lamp_Headlight_Rally' ||
+        matName.includes('farol') ||
+        meshName.includes('headlight')
+      ) {
+        mat.albedoColor = Color3.FromHexString('#fff6e5').toLinearSpace();
+        mat.metallic = 0.12;
+        mat.roughness = 0.06;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 1.0;
+        mat.clearCoat.roughness = 0.02;
+        mat.emissiveColor = Color3.FromHexString('#ffefd1').toLinearSpace();
+        mat.emissiveIntensity = 1.0;
+        mat.environmentIntensity = 1.45;
+        mat.specularIntensity = 1.35;
+        mat.directIntensity = 1.25;
+        headlightMat = mat;
+      } else if (
+        mat.name === 'Lamp_Taillight_Rally' ||
+        matName.includes('vermelho') ||
+        meshName.includes('taillight')
+      ) {
+        mat.albedoColor = Color3.FromHexString('#3a0200').toLinearSpace();
+        mat.metallic = 0.1;
+        mat.roughness = 0.1;
+        mat.clearCoat.isEnabled = true;
+        mat.clearCoat.intensity = 1.0;
+        mat.clearCoat.roughness = 0.02;
+        mat.emissiveColor.copyFrom(TAILLIGHT_NORMAL_EMISSIVE);
+        mat.emissiveIntensity = 1.15;
+        mat.environmentIntensity = 1.45;
+        mat.specularIntensity = 1.35;
+        mat.directIntensity = 1.22;
+        taillightMat = mat;
+      } else {
+        mat.environmentIntensity = 1.15;
+        mat.directIntensity = 1.28;
+      }
+    }
+    if (!rootNode.rotationQuaternion) {
+      rootNode.rotationQuaternion = Quaternion.Identity();
+    }
   } else {
     upgradeChallengerPaintAndGlass(rootNode);
     upgradeChallengerGeometryAndOutlines(
@@ -787,7 +946,7 @@ export function extractCarRig(
       }
     }
   }
-  const hasCustomLights = isPorsche || isUrus;
+  const hasCustomLights = isPorsche || isUrus || isRally;
   const markerMat = hasCustomLights
     ? null
     : (() => {
@@ -906,6 +1065,18 @@ export function getHeadlightProfile(carId: CarModelId): VehicleHeadlightProfile 
         { x: 0.665, y: 0.866, z: 2.535, flareW: 0.68, flareH: 0.32, flareWeight: 1.0 },
         { x: -0.815, y: 0.892, z: 2.475, flareW: 0.48, flareH: 0.22, flareWeight: 0.78 },
         { x: 0.815, y: 0.892, z: 2.475, flareW: 0.48, flareH: 0.22, flareWeight: 0.78 },
+      ],
+    };
+  }
+  if (carId === 'carro_rally') {
+    return {
+      spotHex: '#fff0cf',
+      coneRgb: [1.0, 0.92, 0.76],
+      pods: [
+        { x: -0.615, y: 0.625, z: 2.105, flareW: 0.40, flareH: 0.20, flareWeight: 0.90 },
+        { x: -0.415, y: 0.625, z: 2.105, flareW: 0.40, flareH: 0.20, flareWeight: 0.90 },
+        { x: 0.415, y: 0.625, z: 2.105, flareW: 0.40, flareH: 0.20, flareWeight: 0.90 },
+        { x: 0.615, y: 0.625, z: 2.105, flareW: 0.40, flareH: 0.20, flareWeight: 0.90 },
       ],
     };
   }

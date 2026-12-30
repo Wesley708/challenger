@@ -78,6 +78,17 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 408,
     cutWot: 3868,
   },
+  carro_rally: {
+    file: 'audio/engines/i30.wav',
+    idleRpm: 900,
+    redlineRpm: 7000,
+    rateIdle: 0.36,
+    rateRedline: 1.62,
+    rateExp: 0.92,
+    gain: 1.72,
+    cutIdle: 410,
+    cutWot: 3800,
+  },
 };
 
 export class SampleEngineVoice {

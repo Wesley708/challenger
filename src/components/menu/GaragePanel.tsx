@@ -7,6 +7,7 @@ const PROFILE_LABELS: Record<string, string> = {
   turbo_hatch: 'Turbo Hatch',
   baja_offroad: 'Off-road V8',
   flat6_sport: 'Esportivo',
+  rally_turbo: 'Turbo Rally',
 };
 
 const DOT_LABELS: Record<CarModelId, string> = {
@@ -15,6 +16,7 @@ const DOT_LABELS: Record<CarModelId, string> = {
   baja_buggy: 'Baja',
   porsche_911: 'Porsche',
   urus: 'Urus',
+  carro_rally: 'Rally',
 };
 
 export function getCarDerivedSpecs(carId: CarModelId) {

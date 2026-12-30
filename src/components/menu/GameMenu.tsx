@@ -55,6 +55,7 @@ const SHORT_CAR_LABELS: Record<CarModelId, string> = {
   baja_buggy: 'Baja',
   porsche_911: '911',
   urus: 'Urus',
+  carro_rally: 'Rally',
 };
 
 export function GameMenu({

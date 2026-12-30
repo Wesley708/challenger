@@ -3,7 +3,8 @@ export type VehicleAudioProfile =
   | 'i30'
   | 'baja_buggy'
   | 'porsche_911'
-  | 'urus';
+  | 'urus'
+  | 'carro_rally';
 
 export const SYNTH_STEMS = [
   'intake',
@@ -165,6 +166,29 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.exhaust': 2.2,
       'mix.mechanical': -6.8,
       'mix.turbo': -5.0,
+    },
+  },
+  carro_rally: {
+    // 2.0 turbo rally four: quick spool, raspy exhaust and aggressive overrun.
+    rpmScale: 0.64,
+    rpmOffset: 55,
+    outputTrim: 1.04,
+    cabinBoomDb: 4.4,
+    cabinModes: [74, 128, 210],
+    params: {
+      'engine.cylinders': 4,
+      'engine.limiter': 4380,
+      'engine.lope': 0.22,
+      'exhaust.rumble': 0.68,
+      'exhaust.rasp': 0.74,
+      'intake.growl': 0.86,
+      'turbo.enabled': true,
+      'turbo.spoolGain': 0.68,
+      'mix.intake': -2.2,
+      'mix.engine': 0.6,
+      'mix.exhaust': 1.9,
+      'mix.mechanical': -7.2,
+      'mix.turbo': -4.6,
     },
   },
 };

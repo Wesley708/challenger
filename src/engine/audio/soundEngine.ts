@@ -1978,7 +1978,9 @@ export class V8SoundEngine {
               ? 0.96
               : this.vehicleProfile === 'urus'
                 ? 0.94
-                : 0.9) * 0.7;
+                : this.vehicleProfile === 'carro_rally'
+                  ? 1.0
+                  : 0.9) * 0.7;
       for (let i = 0; i < V8_RPM_BANDS.length; i++) {
         const bandRpm = V8_RPM_BANDS[i];
         const rate = Math.max(0.32, Math.min(1.4, (clampedRpm / bandRpm) * pitchScale));
@@ -2033,7 +2035,9 @@ export class V8SoundEngine {
             ? 3650
             : this.vehicleProfile === 'urus'
               ? 3500
-              : 3400;
+              : this.vehicleProfile === 'carro_rally'
+                ? 3700
+                : 3400;
       const cutoff = 460 + Math.pow(thrLoad, 0.85) * (maxCutoff - 460);
       this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
       this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);

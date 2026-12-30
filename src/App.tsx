@@ -149,7 +149,7 @@ export default function App() {
     }
     return 100;
   });
-  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('challenger');
+  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('carro_rally');
   const [switchingCar, setSwitchingCar] = useState(false);
   const [carHudVisible, setCarHudVisible] = useState(false);
   const carHudTimerRef = useRef<number | null>(null);

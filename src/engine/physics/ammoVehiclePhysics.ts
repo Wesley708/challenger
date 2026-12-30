@@ -126,6 +126,7 @@ function resolveDrivetrain(spec: VehicleSpec): 'rwd' | 'fwd' | 'awd' {
       return 'fwd';
     case 'baja_buggy':
     case 'urus':
+    case 'carro_rally':
       return 'awd';
     case 'challenger':
     case 'porsche_911':
@@ -149,6 +150,12 @@ function evaluateEngineTorqueCurve(profile: EngineTorqueProfile, rpmNorm: number
       if (x < 0.32) return 0.62 + (x / 0.32) * 0.34;
       if (x < 0.78) return 0.96 + Math.sin(((x - 0.32) / 0.46) * Math.PI) * 0.08;
       return 0.96 - ((x - 0.78) / 0.22) * 0.16;
+    }
+    case 'rally_turbo': {
+      // Turbo rally four: quick spool, broad mid-range surge, strong top-end pull
+      if (x < 0.28) return 0.72 + (x / 0.28) * 0.22;
+      if (x < 0.82) return 0.94 + Math.sin(((x - 0.28) / 0.54) * Math.PI) * 0.12;
+      return 1.06 - ((x - 0.82) / 0.18) * 0.14;
     }
     case 'baja_offroad': {
       // Broad tractable off-road torque band peaking early

@@ -125,6 +125,7 @@ function resolveDrivetrain(spec: VehicleSpec): 'rwd' | 'fwd' | 'awd' {
       return 'fwd';
     case 'baja_buggy':
     case 'urus':
+    case 'carro_rally':
       return 'awd';
     case 'challenger':
     case 'porsche_911':
@@ -166,6 +167,23 @@ function getEngineParams(spec: VehicleSpec): {
           [0.55, 1.0],
           [0.8, 0.96],
           [1.0, 0.86],
+        ],
+      };
+    case 'rally_turbo':
+      return {
+        minRpm: 900,
+        maxRpm: 7200,
+        shiftUpRpm: 6800,
+        shiftDownRpm: 3700,
+        maxTorqueNm: clamp(computedTorque * massBoost, 500, 1450),
+        inertia: 0.3,
+        angularDamping: 0.2,
+        torquePoints: [
+          [0.0, 0.8],
+          [0.25, 0.95],
+          [0.55, 1.0],
+          [0.8, 0.97],
+          [1.0, 0.88],
         ],
       };
     case 'baja_offroad':
@@ -462,7 +480,15 @@ export class JoltVehiclePhysics {
     const isOffroad = spec.id === 'baja_buggy';
     const isSuv = spec.id === 'urus';
     const frontWeight =
-      spec.id === 'porsche_911' ? 0.39 : spec.id === 'baja_buggy' ? 0.42 : spec.id === 'i30' ? 0.60 : 0.52;
+      spec.id === 'porsche_911'
+        ? 0.39
+        : spec.id === 'baja_buggy'
+          ? 0.42
+          : spec.id === 'i30'
+            ? 0.60
+            : spec.id === 'carro_rally'
+              ? 0.53
+              : 0.52;
     const comZ = (frontWeight - 0.5) * spec.wheelbase;
     const comY = isOffroad ? -0.22 : isSuv ? -0.28 : -0.34;
 

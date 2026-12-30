@@ -171,6 +171,23 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.05,
         rearDownforceCoeff: 0.12,
       };
+    case 'carro_rally':
+      return {
+        drivetrain: 'awd',
+        frontWeight: 0.53,
+        centerHeight: 0.48,
+        suspensionRestLength: 0.43,
+        suspensionForce: 38000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 11200,
+        rearAntiRollForce: 10200,
+        frontSideGrip: 1.04,
+        rearSideGrip: 1.03,
+        frontArea: 2.08,
+        dragCoefficient: 0.33,
+        frontDownforceCoeff: 0.12,
+        rearDownforceCoeff: 0.28,
+      };
     case 'challenger':
     default:
       return {
@@ -465,7 +482,7 @@ export class ChallengerMechanicsController {
     this.drivetrain =
       spec.id === 'i30'
         ? 'fwd'
-        : spec.id === 'baja_buggy' || spec.id === 'urus'
+        : spec.id === 'baja_buggy' || spec.id === 'urus' || spec.id === 'carro_rally'
           ? 'awd'
           : 'rwd';
     this.arcadeVehicle = createArcadeRaycastVehicle(spec, this.isNpcController);
@@ -1707,6 +1724,18 @@ export class ChallengerMechanicsController {
         }
         const t = (r - 0.74) / 0.26;
         return 1.12 - 0.20 * (t * t);
+      }
+      if (this.spec.torqueProfile === 'rally_turbo') {
+        if (r < 0.38) {
+          const t = (r - 0.15) / 0.23;
+          return 0.82 + 0.22 * Math.sin(t * Math.PI * 0.5);
+        }
+        if (r <= 0.84) {
+          const mid = 1.0 - Math.abs((r - 0.68) / 0.16);
+          return 1.06 + 0.09 * Math.max(0, mid);
+        }
+        const t = (r - 0.84) / 0.16;
+        return 1.06 - 0.13 * (t * t);
       }
       if (this.spec.torqueProfile === 'flat6_sport') {
         if (r < 0.50) {

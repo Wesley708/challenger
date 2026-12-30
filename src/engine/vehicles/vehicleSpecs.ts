@@ -226,13 +226,20 @@ export interface CarTelemetry {
   canRightCar?: boolean;
 }
 
-export type CarModelId = 'challenger' | 'i30' | 'baja_buggy' | 'porsche_911' | 'urus';
+export type CarModelId =
+  | 'challenger'
+  | 'i30'
+  | 'baja_buggy'
+  | 'porsche_911'
+  | 'urus'
+  | 'carro_rally';
 
 export type EngineTorqueProfile =
   | 'v8_muscle'
   | 'turbo_hatch'
   | 'baja_offroad'
-  | 'flat6_sport';
+  | 'flat6_sport'
+  | 'rally_turbo';
 
 export interface VehicleSpec {
   id: CarModelId;
@@ -534,6 +541,53 @@ export const CAR_SPECS: Record<CarModelId, VehicleSpec> = {
     ],
     cameraBaseDistOffset: 0.22,
   },
+  carro_rally: {
+    id: 'carro_rally',
+    name: 'Rally Prata 4x4',
+    shortName: 'Rally Prata',
+    subtitle: '2.0 Turbo · Rally AWD',
+    standingsName: 'Você (Rally)',
+    swatchHex: '#c9ced6',
+    standingsColor: '#e2e8f0',
+    glbPath: getAssetUrl('models/carro_rally.glb'),
+    // Blender-made rig: wheels at x=±0.792, z=+1.34 / -1.32, radius 0.34; body x=±1.01, z=±2.255.
+    rideHeight: 0.15,
+    wheelbase: 2.66,
+    trackWidth: 1.584,
+    frontHalfTrack: 0.792,
+    rearHalfTrack: 0.792,
+    frontTireZ: 1.34,
+    rearTireZ: -1.32,
+    wheelRadius: 0.34,
+    frontRadius: 0.34,
+    rearRadius: 0.34,
+    frontHalfTireW: 0.1125,
+    rearHalfTireW: 0.1125,
+    maxSteerDeg: 45.0,
+    gearRatios: [3.42, 2.36, 1.74, 1.36, 1.11, 0.92],
+    gearMaxSpeeds: [15.5, 24.0, 33.0, 43.0, 53.0, 62.0],
+    gearTorque: [17.8, 14.5, 11.8, 9.6, 8.0, 6.7],
+    finalDrive: 4.05,
+    peakLatAccel: { normal: 23.4, sport: 25.6, drift: 21.6 },
+    steerRespBoost: 1.30,
+    physBoxSize: [1.96, 1.18, 4.44],
+    mass: 1150,
+    yawInertia: 2350,
+    centerOfMassOffset: [0, 0.48, 0.02],
+    offRoadRetention: 0.42,
+    suspTravelScale: 1.28,
+    torqueProfile: 'rally_turbo',
+    contactShadowSize: [2.88, 5.15],
+    headlightPos: [0.515, 0.625, 2.10],
+    taillightZ: -2.16,
+    taillightY: 0.665,
+    exhaustTips: [[0.53, 0.252, -2.285]],
+    rearTireSmokeOffsets: [
+      [-0.792, 0.06, -1.32],
+      [0.792, 0.06, -1.32],
+    ],
+    cameraBaseDistOffset: -0.18,
+  },
 };
 
 export const CAR_LIST: readonly VehicleSpec[] = [
@@ -542,5 +596,6 @@ export const CAR_LIST: readonly VehicleSpec[] = [
   CAR_SPECS.baja_buggy,
   CAR_SPECS.porsche_911,
   CAR_SPECS.urus,
+  CAR_SPECS.carro_rally,
 ];
 

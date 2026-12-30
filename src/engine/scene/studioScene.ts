@@ -267,8 +267,8 @@ export class ChallengerStudioScene {
   private playerHeatBurst = 0;
 
   private controller: ChallengerMechanicsController | null = null;
-  private selectedCarId: CarModelId = 'challenger';
-  private pendingCarId: CarModelId = 'challenger';
+  private selectedCarId: CarModelId = 'carro_rally';
+  private pendingCarId: CarModelId = 'carro_rally';
   private carContainers = new Map<CarModelId, AssetContainer>();
   private playerCastMeshes: AbstractMesh[] = [];
   private playerGlowExcludedMeshes: Mesh[] = [];
@@ -914,7 +914,7 @@ export class ChallengerStudioScene {
         }
       }
 
-      // 7. Load 1970 Dodge Challenger R/T GLB
+      // 7. Load 1970 Dodge Challenger R/T GLB (used by rival AI) + default player car
       const challengerGlb = CAR_SPECS.challenger.glbPath;
       if (!challengerGlb) {
         throw new Error('Challenger GLB path missing');
@@ -925,7 +925,20 @@ export class ChallengerStudioScene {
         return;
       }
       this.carContainers.set('challenger', container);
-      this.mountPlayerCar('challenger', container);
+
+      const startCarId: CarModelId = 'carro_rally' as CarModelId;
+      const startGlb = CAR_SPECS[startCarId].glbPath;
+      let playerContainer = container;
+      if (startGlb) {
+        playerContainer = await loadGlbAssetContainer(startGlb, this.scene);
+        if (this.disposed) {
+          playerContainer.dispose();
+          container.dispose();
+          return;
+        }
+        this.carContainers.set(startCarId, playerContainer);
+      }
+      this.mountPlayerCar(startCarId, playerContainer);
       this.npcManager = new NpcRacerManager(
         this.scene,
         container,
@@ -1912,13 +1925,15 @@ export class ChallengerStudioScene {
     this.selectedCarId = carId;
     this.soundEngine.setVehicleProfile(carId);
 
-    aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
-      isCarro: true,
-      gerarSombra: false,
-      receberSombra: false,
-      shadowGenerator: null,
-      preserveEmissive: true,
-    });
+    if (carId !== 'carro_rally') {
+      aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
+        isCarro: true,
+        gerarSombra: false,
+        receberSombra: false,
+        shadowGenerator: null,
+        preserveEmissive: true,
+      });
+    }
 
     if (carId === 'urus') {
       // Final guarantee for the black Urus: deep jet-black metallic obsidian paint with mirror clearcoat.
@@ -2012,7 +2027,9 @@ export class ChallengerStudioScene {
           ? 0.065
           : carId === 'porsche_911'
             ? -0.09
-            : 0;
+            : carId === 'carro_rally'
+              ? 0.0
+              : 0;
       // Keep contact shadow in world space so it always stays flat on the asphalt even when the car flips upside down
       this.contactShadow.parent = null;
       this.contactShadow.position.set(
