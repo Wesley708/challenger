@@ -98,6 +98,7 @@ import {
   type SkyAtmosphereController,
   type StartGantryLightsController,
 } from '../world/worldMap';
+import { createGroundHeightfieldBody } from '../physics/groundHeightfield';
 import {
   GRAPHICS_QUALITY_PRESETS,
   type GraphicsQualityId,
@@ -672,6 +673,10 @@ export class ChallengerStudioScene {
         this.shadowGenerator,
       );
       this.destructibleWorld = world.destructibleWorld;
+      // 4. Static collision floor (heightfield) for rollover/crash physics:
+      //    road, curbs, bridge, terrain and seabed sampled from the analytic
+      //    drive surface — the chassis tumbles on exactly what the wheels see.
+      createGroundHeightfieldBody(this.scene);
       this.startGantryLights = world.startGantryLights;
       this.worldProximityCull = world.updateProximityCulling;
       this.worldSetShadowZoneScale = world.setShadowZoneScale;

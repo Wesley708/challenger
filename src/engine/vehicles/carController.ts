@@ -1,6 +1,7 @@
 import {
   Color3,
   Light,
+  Matrix,
   Mesh,
   MeshBuilder,
   PhysicsBody,
@@ -14,6 +15,13 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import type { CollisionSparkEvent } from '../effects/collisionSparks';
+import {
+  type CarContactInfo,
+  attachChassisContactRouter,
+  registerChassisBody,
+  unregisterChassisBody,
+  updateChassisInfo,
+} from '../physics/havokContacts';
 import {
   ArcadeRaycastVehicle,
   ArcadeRaycastWheel,
@@ -357,6 +365,30 @@ export class ChallengerMechanicsController {
   private externalCurbRumble = 0;
   private externalActiveRpm: number | null = null;
   private externalUsingEngine = false;
+
+  // ---- Dynamic (rollover / hard-crash) free 3D chassis mode ----
+  // While active, the planar arcade solver idles and Havok integrates the
+  // chassis as a real 6-DOF rigid body (finite inertia, gravity, floor
+  // heightfield) so the car tumbles, bounces, slides on its roof and
+  // settles — then hands control smoothly back to the simcade model.
+  private chassisDynamic = false;
+  private dynamicTimer = 0;
+  private settledTimer = 0;
+  private flippedTimer = 0;
+  private upsideDownTimer = 0;
+  private rightingTimer = 0;
+  private contactKickCooldown = 0;
+  private prevDynamicVy = 0;
+  private prevDynamicAirborne = false;
+  private dynamicReentryCooldown = 0;
+  private uprightStillTimer = 0;
+  private tireTempRear = 0;
+  private tireTempFront = 0;
+  private readonly realInertia: Vector3;
+  private readonly realComOffset: Vector3;
+  private readonly chassisCenterLocalY: number;
+  private readonly lockedInertia: Vector3;
+  private static readonly _axesMatrix = new Matrix();
   private disposed = false;
   private wheelOmega: [number, number, number, number] = [0, 0, 0, 0];
   private wheelTravelM: [number, number, number, number] = [0, 0, 0, 0];
@@ -477,6 +509,22 @@ export class ChallengerMechanicsController {
     this.physBody.setAngularDamping(2.0);
     this.physBody.disablePreStep = true;
 
+    // Real 3D rigid-body properties, applied only while the chassis is in
+    // dynamic (rollover/crash) mode. Locked mode keeps the infinite
+    // pitch/roll inertia above so normal driving never flips the car.
+    this.realComOffset = new Vector3(cmX, cmY, cmZ);
+    this.realInertia = new Vector3(spec.mass * 1.45, spec.yawInertia, spec.mass * 0.68);
+    this.lockedInertia = new Vector3(1e9, spec.yawInertia, 1e9);
+    this.chassisCenterLocalY = 0.56 + spec.rideHeight;
+
+    // Chassis-vs-chassis contact routing (mass-aware crash kicks + rollovers)
+    attachChassisContactRouter(scene);
+    registerChassisBody(
+      this.physBody,
+      this,
+      { body: this.physBody, vx: 0, vy: 0, vz: 0, mass: spec.mass },
+    );
+
     this.isPlayerHeadlights = enableHeadlightSpots;
     this.headlightProfile = getHeadlightProfile(spec.id);
 
@@ -558,6 +606,7 @@ export class ChallengerMechanicsController {
 
   public dispose() {
     this.disposed = true;
+    unregisterChassisBody(this.physBody);
     this.leftSpotLight?.dispose();
     this.leftSpotLight = null;
     this.rightSpotLight?.dispose();
@@ -830,10 +879,447 @@ export class ChallengerMechanicsController {
     return this.externalCurbRumble;
   }
 
-  /** Instant upright recovery in place (wired to the rollover solver). */
+  /** Instant upright recovery in place (dynamic rollover mode only). */
   public rightVehicle(): boolean {
-    if (this.disposed) return false;
-    return false;
+    if (this.disposed || !this.chassisDynamic) {
+      return false;
+    }
+    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const horizSpd = Math.hypot(_tmpVel.x, _tmpVel.z);
+    const keepYaw = horizSpd > 2.5
+      ? Math.atan2(_tmpVel.x, _tmpVel.z)
+      : this.yaw;
+    this.yaw = keepYaw;
+    this.exitDynamicMode(false);
+    this.physNode.position.y = groundY + 0.14;
+    _tmpVel.set(_tmpVel.x * 0.35, 1.5, _tmpVel.z * 0.35);
+    this.physBody.setLinearVelocity(_tmpVel);
+    this.pendingCameraImpact = Math.max(this.pendingCameraImpact, 0.22);
+    return true;
+  }
+
+  // =================================================================================
+  // Dynamic (rollover / hard-crash) free 3D chassis mode
+  // =================================================================================
+
+  /** Contact callback: another registered chassis touched this one. */
+  public onChassisContact(
+    other: CarContactInfo,
+    pointX: number,
+    pointY: number,
+    pointZ: number,
+    _impulse: number,
+  ): void {
+    if (this.disposed) return;
+    const dvx = other.vx - this.lastCommandedVx;
+    const dvz = other.vz - this.lastCommandedVz;
+    const horizImpact = Math.hypot(dvx, dvz);
+    if (horizImpact < 0.8) return;
+
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const latImp = dvx * cosY - dvz * sinY;
+    const longImp = dvx * sinY + dvz * cosY;
+    const massRatio = clamp(other.mass / Math.max(1, this.spec.mass), 0.55, 2.4);
+
+    if (this.chassisDynamic) {
+      // Second hit while already tumbling: extra pop + spin (keeps the crash alive)
+      if (horizImpact > 2.6 && this.dynamicTimer > 0.25) {
+        this.physBody.getLinearVelocityToRef(_tmpVel);
+        _tmpVel.y = clamp(_tmpVel.y + clamp((horizImpact - 2.2) * 0.34, 0, 5.0), -12, 9.5);
+        this.physBody.setLinearVelocity(_tmpVel);
+        this.physBody.getAngularVelocityToRef(_tmpAngVel);
+        const extraRoll = -Math.sign(latImp || 1) * clamp(Math.abs(latImp) * 0.24, 0, 4.0) * massRatio;
+        _tmpAngVel.x += cosY * extraRoll;
+        _tmpAngVel.z += -sinY * extraRoll;
+        this.physBody.setAngularVelocity(_tmpAngVel);
+        this.settledTimer = 0;
+      }
+      return;
+    }
+
+    if (horizImpact > 3.2 && this.contactKickCooldown <= 0) {
+      // Hard T-bone / pile-up: hand the chassis to Havok as a free 3D body.
+      const kickStrength = clamp(horizImpact / 12.0, 0, 1.4);
+      const rollRate =
+        -Math.sign(latImp || 1) *
+        clamp(Math.abs(latImp) * 0.32, 0, 5.2) *
+        (0.65 + 0.55 * kickStrength) *
+        massRatio;
+      const pitchRate =
+        Math.sign(longImp || 0) * clamp(Math.abs(longImp) * 0.14, 0, 2.8) * massRatio;
+      const vyPop = clamp((horizImpact - 2.4) * 0.42, 0, 8.2) * massRatio;
+      this.enterDynamicMode(rollRate, pitchRate, clamp(latImp * 0.08, -1.2, 1.2), vyPop);
+      this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, horizImpact);
+      this.pendingCameraImpact = Math.max(this.pendingCameraImpact, clamp(horizImpact / 13.5, 0.12, 0.85));
+      const impMag = Math.max(0.001, Math.hypot(dvx, dvz));
+      this.pendingSpark.active = true;
+      this.pendingSpark.worldX = pointX;
+      this.pendingSpark.worldY = pointY;
+      this.pendingSpark.worldZ = pointZ;
+      this.pendingSpark.normalX = -dvx / impMag;
+      this.pendingSpark.normalZ = -dvz / impMag;
+      this.pendingSpark.carVx = this.lastCommandedVx;
+      this.pendingSpark.carVz = this.lastCommandedVz;
+      this.pendingSpark.deltaV = Math.max(2.6, horizImpact);
+      this.pendingSpark.scrapeFactor = clamp(horizImpact / 10, 0.35, 1.0);
+      this.contactKickCooldown = 0.5;
+      return;
+    }
+
+    if (this.contactKickCooldown <= 0) {
+      // Light shove: mass-aware planar kick back into the arcade solver.
+      const share = (other.mass / (other.mass + this.spec.mass)) * 2.2;
+      this.applyExternalImpulse(
+        clamp(dvx * share, -26, 26),
+        clamp(dvz * share, -26, 26),
+        clamp(latImp * 0.06, -1.5, 1.5),
+      );
+      this.contactKickCooldown = 0.24;
+    }
+  }
+
+  /** Switch the chassis to a free 6-DOF Havok rigid body with an initial spin. */
+  private enterDynamicMode(rollRate: number, pitchRate: number, yawRate: number, vyPop: number): void {
+    if (this.chassisDynamic || this.disposed) return;
+    this.chassisDynamic = true;
+    this.dynamicTimer = 0;
+    this.settledTimer = 0;
+    this.flippedTimer = 0;
+    this.uprightStillTimer = 0;
+    this.upsideDownTimer = 0;
+    this.rightingTimer = 0;
+    this.prevDynamicVy = 0;
+    this.prevDynamicAirborne = false;
+    this.externalUsingEngine = false;
+
+    this.physBody.setMassProperties({
+      mass: this.spec.mass,
+      centerOfMass: this.realComOffset,
+      inertia: this.realInertia,
+    });
+    this.physBody.setGravityFactor(1);
+    this.physBody.setLinearDamping(0.02);
+    this.physBody.setAngularDamping(0.16);
+    if (this.physBody.shape) {
+      this.physBody.shape.material = { restitution: 0.24, friction: 0.42 };
+    }
+
+    // Initial angular velocity: car-frame (roll, pitch, yaw) rotated to world.
+    const q = this.physNode.rotationQuaternion ?? Quaternion.Identity();
+    q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
+    const m = ChallengerMechanicsController._axesMatrix;
+    // columns of the rotation matrix = world direction of local x/y/z axes
+    const fwdX = m.m[8], fwdY = m.m[9], fwdZ = m.m[10];
+    const upX = m.m[4], upY = m.m[5], upZ = m.m[6];
+    const leftX = m.m[0], leftY = m.m[1], leftZ = m.m[2];
+    this.physBody.getAngularVelocityToRef(_tmpAngVel);
+    _tmpAngVel.x += fwdX * rollRate + leftX * pitchRate + upX * yawRate;
+    _tmpAngVel.y += fwdY * rollRate + leftY * pitchRate + upY * yawRate;
+    _tmpAngVel.z += fwdZ * rollRate + leftZ * pitchRate + upZ * yawRate;
+    this.physBody.setAngularVelocity(_tmpAngVel);
+
+    if (vyPop > 0) {
+      this.physBody.getLinearVelocityToRef(_tmpVel);
+      _tmpVel.y = clamp(_tmpVel.y + vyPop, 0, 9.5);
+      this.physBody.setLinearVelocity(_tmpVel);
+    }
+  }
+
+  /** Hand the chassis back to the arcade planar solver, upright on the road. */
+  private exitDynamicMode(recovered: boolean): void {
+    if (!this.chassisDynamic) return;
+    this.chassisDynamic = false;
+    this.dynamicReentryCooldown = 1.2;
+
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const fwdSpeed = _tmpVel.x * sinY + _tmpVel.z * cosY;
+    const latSpeed = _tmpVel.x * cosY - _tmpVel.z * sinY;
+    this.physBody.getAngularVelocityToRef(_tmpAngVel);
+    const scale = recovered ? 0.72 : 1.0;
+    this.speed = clamp(fwdSpeed * scale, -24, 95);
+    this.latVel = clamp(latSpeed * (recovered ? 0.4 : 0.8), -36, 36);
+    this.yawRate = clamp(_tmpAngVel.y * 0.5, -6.5, 6.5);
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
+
+    // Restore the locked (never-flip) chassis configuration.
+    this.physBody.setMassProperties({
+      mass: this.spec.mass,
+      centerOfMass: this.realComOffset,
+      inertia: this.lockedInertia,
+    });
+    this.physBody.setGravityFactor(0);
+    this.physBody.setLinearDamping(0);
+    this.physBody.setAngularDamping(2.0);
+    if (this.physBody.shape) {
+      this.physBody.shape.material = { restitution: 0.12, friction: 0.03 };
+    }
+
+    // Snap upright at the correct ride height and push the pose into the body.
+    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
+    this.physNode.position.set(this.pos.x, groundY, this.pos.z);
+    if (this.physNode.rotationQuaternion) {
+      Quaternion.RotationYawPitchRollToRef(this.yaw, 0, 0, this.physNode.rotationQuaternion);
+    }
+    this.physBody.disablePreStep = false;
+    this.needsPreStepSync = true;
+    const vx = sinY * this.speed + cosY * this.latVel;
+    const vz = cosY * this.speed - sinY * this.latVel;
+    _tmpVel.set(vx, 0, vz);
+    this.physBody.setLinearVelocity(_tmpVel);
+    _tmpAngVel.set(0, this.yawRate, 0);
+    this.physBody.setAngularVelocity(_tmpAngVel);
+    this.lastCommandedVx = vx;
+    this.lastCommandedVz = vz;
+    this.lastCommandedYaw = this.yaw;
+    this.hasPrevCommand = true;
+
+    this.externalUseFullQuat = false;
+    this.externalIsFlipped = false;
+    this.externalIsAirborne = false;
+    this.externalCanRightCar = false;
+    this.externalBodyScrape = 0;
+    this.externalBodyImpactSpeed = 0;
+    this.externalBodyOffsetY = 0;
+    if (this.rig.root.rotationQuaternion) {
+      Quaternion.RotationYawPitchRollToRef(
+        this.yaw,
+        this.slopePitchRad,
+        this.slopeRollRad,
+        this.rig.root.rotationQuaternion,
+      );
+    }
+    this.pendingCameraImpact = Math.max(this.pendingCameraImpact, 0.22);
+  }
+
+  /** prePhysicsStep path while the chassis tumbles freely (planar solver idle). */
+  private stepDynamicPre(dt: number): void {
+    const safeDt = Math.min(dt, 0.05);
+    this.dynamicTimer += safeDt;
+    if (this.impactCooldown > 0) this.impactCooldown = Math.max(0, this.impactCooldown - safeDt);
+    if (this.sparkCooldown > 0) this.sparkCooldown = Math.max(0, this.sparkCooldown - safeDt);
+    if (this.contactKickCooldown > 0) {
+      this.contactKickCooldown = Math.max(0, this.contactKickCooldown - safeDt);
+    }
+    this.pendingImpactSpeed = 0;
+    this.pendingImpactScrape = 0;
+    this.pendingCameraImpact = 0;
+    this.pendingCameraImpactSide = 0;
+    this.pendingSpark.active = false;
+
+    // Mirror the body velocity into the planar state + contact router.
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const worldVx = _tmpVel.x;
+    const worldVz = _tmpVel.z;
+    updateChassisInfo(this.physBody, worldVx, _tmpVel.y, worldVz);
+    this.lastCommandedVx = worldVx;
+    this.lastCommandedVz = worldVz;
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    this.speed = worldVx * sinY + worldVz * cosY;
+    this.latVel = worldVx * cosY - worldVz * sinY;
+
+    const q = this.physNode.rotationQuaternion;
+    const buY = q ? 1 - 2 * (q.x * q.x + q.z * q.z) : 1;
+    const horizSpd = Math.hypot(worldVx, worldVz);
+
+    // Auto-right: upside down and slow for 3.2 s -> one-shot righting kick.
+    if (buY < 0.35) {
+      this.upsideDownTimer += safeDt;
+      if (this.upsideDownTimer > 3.2 && horizSpd < 4.5 && this.rightingTimer <= 0) {
+        this.rightingTimer = 0.6;
+        this.upsideDownTimer = 0;
+        // Pop up + a single decisive roll toward upright (axis = up_car x world_up).
+        this.physBody.getLinearVelocityToRef(_tmpVel);
+        _tmpVel.x *= 0.7;
+        _tmpVel.z *= 0.7;
+        _tmpVel.y = 3.4;
+        this.physBody.setLinearVelocity(_tmpVel);
+        if (q) {
+          q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
+          const m = ChallengerMechanicsController._axesMatrix;
+          const upX = m.m[4], upZ = m.m[6];
+          let axX = -upZ, axZ = upX;
+          const axMag = Math.hypot(axX, axZ);
+          if (axMag < 1e-3) {
+            axX = m.m[8];
+            axZ = m.m[10];
+          } else {
+            axX /= axMag;
+            axZ /= axMag;
+          }
+          this.physBody.getAngularVelocityToRef(_tmpAngVel);
+          _tmpAngVel.x = axX * 6.5;
+          _tmpAngVel.y = 0;
+          _tmpAngVel.z = axZ * 6.5;
+          this.physBody.setAngularVelocity(_tmpAngVel);
+        }
+      }
+    } else {
+      this.upsideDownTimer = 0;
+    }
+    if (this.rightingTimer > 0) {
+      this.rightingTimer = Math.max(0, this.rightingTimer - safeDt);
+    }
+
+    // Upright stabilization: once mostly upright and nearly stopped, kill the
+    // residual tilt spin so the car settles on its floor instead of rocking
+    // back over on slopes (same idea as the rival proxy's auto-stabilize).
+    if (buY > 0.8 && this.dynamicTimer > 0.4 && horizSpd < 6.0) {
+      this.physBody.getAngularVelocityToRef(_tmpAngVel);
+      const dampUpright = Math.exp(-4.5 * safeDt);
+      _tmpAngVel.x *= dampUpright;
+      _tmpAngVel.z *= dampUpright;
+      this.physBody.setAngularVelocity(_tmpAngVel);
+    }
+  }
+
+  /** postPhysicsSync path while the chassis tumbles freely. */
+  private postPhysicsSyncDynamic(dt: number, input: CarInputState, flags: CarControlFlags): CarTelemetry {
+    const safeDt = Math.min(dt, 0.05);
+    const q = this.physNode.rotationQuaternion ?? Quaternion.Identity();
+    this.pos.x = this.physNode.position.x;
+    this.pos.z = this.physNode.position.z;
+    this.yaw = extractYawFromQuat(q);
+
+    const buY = 1 - 2 * (q.x * q.x + q.z * q.z);
+    const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
+
+    // Chassis-box center in world space (shape offset rotated by the quat).
+    const c = this.chassisCenterLocalY;
+    const offX = 2 * (q.x * q.y - q.w * q.z) * c;
+    const offY = (1 - 2 * (q.x * q.x + q.z * q.z)) * c;
+    const offZ = 2 * (q.y * q.z + q.w * q.x) * c;
+    const centerX = this.pos.x + offX;
+    const centerY = this.physNode.position.y + offY;
+    const centerZ = this.pos.z + offZ;
+    this.pos.x = centerX;
+    this.pos.z = centerZ;
+
+    // Box support height: vertical extent of the tilted box (axes' Y components).
+    q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
+    const axes = ChallengerMechanicsController._axesMatrix;
+    const halfW = this.spec.physBoxSize[0] * 0.5;
+    const halfH = this.spec.physBoxSize[1] * 0.5;
+    const halfL = this.spec.physBoxSize[2] * 0.5;
+    const supportY =
+      Math.abs(axes.m[1]) * halfW +
+      Math.abs(axes.m[5]) * halfH +
+      Math.abs(axes.m[9]) * halfL;
+    const centerAboveGround = centerY - groundY;
+    const contactHeight = centerAboveGround - supportY;
+    const nowAirborne = contactHeight > 0.25;
+
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const horizSpd = Math.hypot(_tmpVel.x, _tmpVel.z);
+
+    // Full-pose readback for the render path (same contract the old Rapier
+    // path used): root pivots around the real chassis center.
+    this.externalFullQuat[0] = q.x;
+    this.externalFullQuat[1] = q.y;
+    this.externalFullQuat[2] = q.z;
+    this.externalFullQuat[3] = q.w;
+    this.externalUseFullQuat = true;
+    this.externalBodyCenterLocalY = this.chassisCenterLocalY;
+    this.heaveY = groundY;
+    this.externalBodyHeightAboveGround = centerY - groundY;
+    this.externalBodyOffsetY = clamp(centerY - (groundY + this.chassisCenterLocalY), -0.45, 5.0);
+    this.externalIsFlipped = buY < 0.35;
+    this.externalCanRightCar = buY < 0.58;
+    this.externalIsAirborne = nowAirborne;
+
+    // Landing impact: was airborne, now near the floor with real downward speed.
+    if (this.prevDynamicAirborne && !nowAirborne && this.prevDynamicVy < -2.2) {
+      this.externalBodyImpactSpeed = Math.abs(this.prevDynamicVy);
+      this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, this.externalBodyImpactSpeed);
+      this.pendingCameraImpact = Math.max(
+        this.pendingCameraImpact,
+        clamp(this.externalBodyImpactSpeed / 13.5, 0.12, 0.85),
+      );
+      this.pendingCameraImpactSide = Math.sign(this.externalFullQuat[1]) || (Math.random() > 0.5 ? 1 : -1);
+    }
+    this.prevDynamicVy = _tmpVel.y;
+    this.prevDynamicAirborne = nowAirborne;
+
+    // Body scrape while sliding near the ground on a tilted face.
+    if (contactHeight < 0.14 && buY < 0.82 && horizSpd > 0.9) {
+      const tiltFactor = clamp((0.82 - buY) / 0.55, 0.25, 1.0);
+      const spdFactor = clamp(horizSpd / 18.0, 0, 1.0);
+      this.externalBodyScrape = clamp(spdFactor * tiltFactor, 0, 1);
+      if (horizSpd > 0.5) {
+        this.externalScrapeContact.x = centerX - (_tmpVel.x / horizSpd) * 1.4;
+        this.externalScrapeContact.y = groundY + 0.05;
+        this.externalScrapeContact.z = centerZ - (_tmpVel.z / horizSpd) * 1.4;
+      }
+      this.externalScrapeContact.vx = _tmpVel.x;
+      this.externalScrapeContact.vz = _tmpVel.z;
+    } else {
+      this.externalBodyScrape = 0;
+    }
+
+    // Engine & wheel visuals idle while tumbling.
+    this.rpm = damp(this.rpm, 840, 6.0, safeDt);
+    this.externalIsBurnoutOrDonut = false;
+    for (let i = 0; i < 4; i++) {
+      this.wheelOmega[i] *= Math.exp(-6.0 * safeDt);
+      this.suspOffsets[i] = 0;
+    }
+    if (this.rig.steerFL) this.rig.steerFL.rotation.y *= Math.exp(-8.0 * safeDt);
+    if (this.rig.steerFR) this.rig.steerFR.rotation.y *= Math.exp(-8.0 * safeDt);
+
+    // Recovery bookkeeping (mirrors the rival proxy timers).
+    this.physBody.getAngularVelocityToRef(_tmpAngVel);
+    const angMag = Math.hypot(_tmpAngVel.x, _tmpAngVel.y, _tmpAngVel.z);
+    if (buY < 0.55) {
+      this.flippedTimer += safeDt;
+      this.settledTimer = 0;
+      this.uprightStillTimer = 0;
+    } else {
+      this.flippedTimer = Math.max(0, this.flippedTimer - safeDt * 0.5);
+      if (!nowAirborne && buY > 0.86 && angMag < 0.85) {
+        this.settledTimer += safeDt;
+      } else {
+        this.settledTimer = 0;
+      }
+      // Forgiving fallback path: upright, calm and nearly stopped settles even
+      // if the analytic ground and the heightfield disagree slightly.
+      if (buY > 0.72 && angMag < 1.2 && horizSpd < 2.5) {
+        this.uprightStillTimer += safeDt;
+      } else {
+        this.uprightStillTimer = 0;
+      }
+    }
+    const shouldRecover =
+      (this.dynamicTimer > 1.35 && this.settledTimer > 0.85) ||
+      this.uprightStillTimer > 0.9 ||
+      (this.flippedTimer > 3.6 && horizSpd < 4.5) ||
+      this.dynamicTimer > 8.5;
+    if (shouldRecover) {
+      this.exitDynamicMode(true);
+    }
+
+    const buf = this.telemetryBuf;
+    buf.speedKmh = Math.round(Math.abs(this.speed) * 3.6);
+    buf.rpm = Math.round(this.rpm);
+    buf.gear = 0;
+    buf.gearLabel = 'N';
+    buf.steerDeg = 0;
+    buf.pitchDeg = 0;
+    buf.rollDeg = 0;
+    buf.isBraking = false;
+    buf.throttle = 0;
+    buf.brake = input.brake;
+    buf.posX = this.pos.x;
+    buf.posZ = this.pos.z;
+    buf.yawRad = this.yaw;
+    buf.impactSpeed = this.pendingImpactSpeed;
+    buf.impactLateralScrape = this.pendingImpactScrape;
+    buf.isFlipped = this.externalIsFlipped;
+    buf.canRightCar = this.externalCanRightCar;
+    return buf;
   }
 
   public getBodyHeightAboveGround(): number {
@@ -964,11 +1450,22 @@ export class ChallengerMechanicsController {
    * suspension/anti-roll/skid dynamics, and feeds linear & angular velocity into Havok.
    */
   public prePhysicsStep(dt: number, input: CarInputState, flags: CarControlFlags) {
+    if (this.chassisDynamic) {
+      // Chassis tumbling freely under Havok: planar solver idles this step.
+      this.stepDynamicPre(dt);
+      return;
+    }
     const safeDt = Math.min(dt, 0.05);
     this.elapsed += safeDt;
     if (this.impactCooldown > 0) this.impactCooldown = Math.max(0, this.impactCooldown - safeDt);
     if (this.sparkCooldown > 0) this.sparkCooldown = Math.max(0, this.sparkCooldown - safeDt);
     if (this.wallGrazeCooldown > 0) this.wallGrazeCooldown = Math.max(0, this.wallGrazeCooldown - safeDt);
+    if (this.contactKickCooldown > 0) {
+      this.contactKickCooldown = Math.max(0, this.contactKickCooldown - safeDt);
+    }
+    if (this.dynamicReentryCooldown > 0) {
+      this.dynamicReentryCooldown = Math.max(0, this.dynamicReentryCooldown - safeDt);
+    }
     if (this.wallScrapeIntensity > 0) {
       this.wallScrapeIntensity = Math.max(0, this.wallScrapeIntensity - safeDt * 7.5);
     }
@@ -1210,6 +1707,21 @@ export class ChallengerMechanicsController {
             const heavyStrength = clamp((deltaV - 1.5) / 16.0, 0.28, 1.0);
             this.pendingCameraImpact = Math.max(this.pendingCameraImpact, heavyStrength);
             this.pendingCameraImpactSide = Math.sign(dvx * cosPre - dvz * sinPre);
+            // Oblique wall slam at high closing speed: the car can tumble.
+            if (
+              deltaV > 5.5 &&
+              Math.abs(postLatVel) > 3.0 &&
+              this.dynamicReentryCooldown <= 0
+            ) {
+              const tripDir = -Math.sign(postLatVel);
+              this.enterDynamicMode(
+                tripDir * clamp(Math.abs(postLatVel) * 0.42, 0, 4.6),
+                Math.sign(postLongSpeed) * clamp(Math.abs(postLongSpeed) * 0.10, 0, 2.2),
+                tripDir * 0.6,
+                clamp((deltaV - 4.0) * 0.30, 0.2, 3.2),
+              );
+              return;
+            }
           }
         }
       }
@@ -1760,6 +2272,88 @@ export class ChallengerMechanicsController {
       safeDt,
     );
 
+    // ---- Crash & curb physicality (game-feel layer on the planar solver) ----
+    const absSpdNow = Math.abs(this.speed);
+
+    // 1. Curb rumble feedback (camera shake / surface intensity).
+    const maxCurb = Math.max(cg.cFL, cg.cFR, cg.cRL, cg.cRR);
+    if (maxCurb > 0.08 && absSpdNow > 2.2) {
+      const curbSpdScale = clamp(absSpdNow / 16, 0.25, 1.15);
+      this.externalCurbRumble =
+        clamp((maxCurb - 0.08) / 0.65, 0, 1) * clamp(curbSpdScale, 0.25, 1);
+    }
+
+    // 2. Tire heat & burnout/donut detection (player only).
+    if (!this.isNpcController) {
+      const isStandingBurnout =
+        input.throttle > 0.22 && (input.brake > 0.14 || input.handbrake) && absSpdNow < 5.5;
+      const isDonutIntent =
+        input.throttle > 0.25 && Math.abs(input.steerInput) > 0.35 && absSpdNow < 15.5;
+      this.externalIsBurnoutOrDonut = isStandingBurnout || isDonutIntent;
+      const slipDeg = Math.abs(
+        Math.atan2(this.latVel, Math.max(2.0, absSpdNow)) * (180 / Math.PI),
+      );
+      const slipHeatRear = clamp((slipDeg - 5.5) / 22.0, 0, 1) * clamp(absSpdNow / 10.0, 0, 1);
+      const burnoutHeat = isStandingBurnout
+        ? 1.15 * input.throttle
+        : isDonutIntent
+          ? 0.95 * input.throttle
+          : 0;
+      const hbHeat =
+        input.handbrake && absSpdNow > 2.5
+          ? 0.78 * clamp(absSpdNow / 15.0, 0.25, 1.0)
+          : 0;
+      const rearHeatRate = Math.max(slipHeatRear * 0.56, burnoutHeat * 0.68, hbHeat * 0.46);
+      if (rearHeatRate > 0.04) {
+        this.tireTempRear = clamp(
+          this.tireTempRear + rearHeatRate * safeDt * (1 - this.tireTempRear * 0.22),
+          0,
+          1,
+        );
+      } else {
+        this.tireTempRear = Math.max(
+          0,
+          this.tireTempRear - (0.075 + clamp(absSpdNow / 55.0, 0, 0.085)) * safeDt,
+        );
+      }
+      const frontHeatRate =
+        clamp((slipDeg - 10.0) / 24.0, 0, 1) * 0.3 +
+        (input.brake > 0.5 && absSpdNow > 8.0 ? 0.28 : 0);
+      if (frontHeatRate > 0.04) {
+        this.tireTempFront = clamp(this.tireTempFront + frontHeatRate * safeDt, 0, 1);
+      } else {
+        this.tireTempFront = Math.max(0, this.tireTempFront - 0.11 * safeDt);
+      }
+      this.externalTireHeatRear = this.tireTempRear;
+      this.externalTireHeatFront = this.tireTempFront;
+    } else {
+      this.tireTempRear = Math.max(0, this.tireTempRear - 0.16 * safeDt);
+      this.tireTempFront = Math.max(0, this.tireTempFront - 0.16 * safeDt);
+    }
+
+    // 3. Curb / lateral rollover trip: violent sideways load over a curb at
+    //    speed lifts the car and hands it to the free 3D solver.
+    const sideTripping =
+      Math.abs(this.latVel) > 6.5 ||
+      (maxCurb > 0.35 && absSpdNow > 14 && Math.abs(input.steerInput) > 0.45);
+    if (sideTripping && this.dynamicReentryCooldown <= 0) {
+      const curbTrip = maxCurb > 0.35 ? maxCurb * 1.45 : 0.45;
+      const latFactor = clamp((Math.abs(this.latVel) - 4.5) / 10.0, 0, 1.4);
+      const stabilityResist = clamp(tune.stabilityControl, 0.15, 1.5);
+      const tripDir = -Math.sign(this.latVel || input.steerInput || 1);
+      const rollRate =
+        (tripDir * (latFactor * 1.9 + curbTrip * (absSpdNow / 28.0) * 2.1)) /
+        Math.max(0.55, stabilityResist);
+      const vyPop = clamp((absSpdNow - 12) * 0.12 + curbTrip * 0.5, 0.2, 2.4);
+      this.enterDynamicMode(
+        rollRate,
+        0,
+        clamp(this.latVel * 0.05, -1.0, 1.0),
+        vyPop,
+      );
+      return;
+    }
+
     // 5. Command Havok rigid-body velocities (forward + lateral slip + barrier separation) & terrain-tracking suspension
     const isHavokEngine = true;
     const hSpringScale = isHavokEngine ? clamp(this.nativePhysicsParams.havokSpringVyScale, 0.5, 2.0) : 1.0;
@@ -1796,6 +2390,7 @@ export class ChallengerMechanicsController {
     this.lastCommandedVz = vz;
     this.lastCommandedYaw = this.yaw;
     this.hasPrevCommand = true;
+    updateChassisInfo(this.physBody, vx, vy, vz);
 
     _tmpLinVel.set(vx, vy, vz);
     _tmpAngVel.set(0, this.yawRate, 0);
@@ -1816,6 +2411,11 @@ export class ChallengerMechanicsController {
     reuseBuffer = false,
   ): CarTelemetry {
     const safeDt = Math.min(dt, 0.05);
+
+    if (this.chassisDynamic) {
+      // Chassis tumbling freely under Havok: render the real 3D pose.
+      return this.postPhysicsSyncDynamic(dt, input, flags);
+    }
 
     // Read Havok-resolved XZ position and yaw right after physics step
     this.pos.x = this.physNode.position.x;
