@@ -33,7 +33,7 @@ import {
   type RapierRivalImpulse,
   type RapierRivalSyncInput,
   resetRapierRivals,
-} from '../physics/rapierVehiclePhysics';
+} from '../physics/rapierRivalBridge';
 import {
   driveSurfaceHeightAt,
   driveSurfaceHeightAtToRef,

@@ -19,22 +19,18 @@ import {
   ArcadeRaycastWheel,
   type ArcadeVehicleConfig,
 } from '../physics/arcadeRaycastVehicle';
-import {
-  ensureJoltReady,
-  getJoltModule,
-  JoltVehiclePhysics,
-} from '../physics/joltVehiclePhysics';
-import {
-  ensureRapierReady,
-  getRapierModule,
-  RapierVehiclePhysics,
-} from '../physics/rapierVehiclePhysics';
-import {
-  AmmoVehiclePhysics,
-  ensureAmmoReady,
-  getAmmoModule,
-} from '../physics/ammoVehiclePhysics';
-import { CannonVehiclePhysics } from '../physics/cannonVehiclePhysics';
+import type { JoltVehiclePhysics } from '../physics/joltVehiclePhysics';
+import type { RapierVehiclePhysics } from '../physics/rapierVehiclePhysics';
+import type { AmmoVehiclePhysics } from '../physics/ammoVehiclePhysics';
+import type { CannonVehiclePhysics } from '../physics/cannonVehiclePhysics';
+
+// Lazily-loaded native physics engines: dynamic import() keeps their WASM/JS
+// runtimes out of the initial bundle (they are only fetched when the player
+// or an NPC selects that engine in the settings/HUD).
+type JoltPhysicsModule = typeof import('../physics/joltVehiclePhysics');
+type RapierPhysicsModule = typeof import('../physics/rapierVehiclePhysics');
+type AmmoPhysicsModule = typeof import('../physics/ammoVehiclePhysics');
+type CannonPhysicsModule = typeof import('../physics/cannonVehiclePhysics');
 import {
   type CarPhysicsEngineId,
   DEFAULT_CAR_PHYSICS_ENGINE,
@@ -614,48 +610,51 @@ export class ChallengerMechanicsController {
     this.activePhysicsEngine = engineId;
     this.disposeInactiveEngines(engineId);
     if (engineId === 'jolt') {
-      const J = getJoltModule();
-      if (J) {
-        this.createAndSyncJolt(J);
-      } else if (!this.joltInitPending) {
+      if (!this.joltInitPending) {
         this.joltInitPending = true;
-        ensureJoltReady()
-          .then((loaded) => {
+        void import('../physics/joltVehiclePhysics')
+          .then(async (mod) => {
+            const J = mod.getJoltModule() ?? (await mod.ensureJoltReady());
+            return { mod, J };
+          })
+          .then(({ mod, J }) => {
             this.joltInitPending = false;
             if (this.disposed || this.activePhysicsEngine !== 'jolt') return;
-            this.createAndSyncJolt(loaded);
+            this.createAndSyncJolt(mod, J);
           })
           .catch(() => {
             this.joltInitPending = false;
           });
       }
     } else if (engineId === 'rapier') {
-      const R = getRapierModule();
-      if (R) {
-        this.createAndSyncRapier(R);
-      } else if (!this.rapierInitPending) {
+      if (!this.rapierInitPending) {
         this.rapierInitPending = true;
-        ensureRapierReady()
-          .then((loaded) => {
+        void import('../physics/rapierVehiclePhysics')
+          .then(async (mod) => {
+            const R = mod.getRapierModule() ?? (await mod.ensureRapierReady());
+            return { mod, R };
+          })
+          .then(({ mod, R }) => {
             this.rapierInitPending = false;
             if (this.disposed || this.activePhysicsEngine !== 'rapier') return;
-            this.createAndSyncRapier(loaded);
+            this.createAndSyncRapier(mod, R);
           })
           .catch(() => {
             this.rapierInitPending = false;
           });
       }
     } else if (engineId === 'ammo') {
-      const A = getAmmoModule();
-      if (A) {
-        this.createAndSyncAmmo(A);
-      } else if (!this.ammoInitPending) {
+      if (!this.ammoInitPending) {
         this.ammoInitPending = true;
-        ensureAmmoReady()
-          .then((loaded) => {
+        void import('../physics/ammoVehiclePhysics')
+          .then(async (mod) => {
+            const A = mod.getAmmoModule() ?? (await mod.ensureAmmoReady());
+            return { mod, A };
+          })
+          .then(({ mod, A }) => {
             this.ammoInitPending = false;
             if (this.disposed || this.activePhysicsEngine !== 'ammo') return;
-            this.createAndSyncAmmo(loaded);
+            this.createAndSyncAmmo(mod, A);
           })
           .catch(() => {
             this.ammoInitPending = false;
@@ -663,7 +662,14 @@ export class ChallengerMechanicsController {
       }
     } else if (engineId === 'cannon') {
       // Pure JS/TS engine: zero WASM load latency, activates immediately.
-      this.createAndSyncCannon();
+      void import('../physics/cannonVehiclePhysics')
+        .then((mod) => {
+          if (this.disposed || this.activePhysicsEngine !== 'cannon') return;
+          this.createAndSyncCannon(mod);
+        })
+        .catch(() => {
+          /* engine unavailable: stays on arcade fallback */
+        });
     } else {
       // Switching to Arcade/Havok: transfer only instantaneous pose/velocity snapshot once.
       this.externalUsingEngine = false;
@@ -708,11 +714,14 @@ export class ChallengerMechanicsController {
     }
   }
 
-  private createAndSyncJolt(J: NonNullable<ReturnType<typeof getJoltModule>>): void {
+  private createAndSyncJolt(
+    mod: JoltPhysicsModule,
+    J: NonNullable<ReturnType<JoltPhysicsModule['getJoltModule']>>,
+  ): void {
     if (this.disposed) return;
     if (!this.joltVehicle) {
       try {
-        this.joltVehicle = new JoltVehiclePhysics(J, this.spec, this.isNpcController);
+        this.joltVehicle = new mod.JoltVehiclePhysics(J, this.spec, this.isNpcController);
       } catch (err) {
         console.error('Failed to create JoltVehiclePhysics:', err);
         this.joltVehicle = null;
@@ -735,11 +744,14 @@ export class ChallengerMechanicsController {
     this.externalUsingEngine = true;
   }
 
-  private createAndSyncRapier(R: NonNullable<ReturnType<typeof getRapierModule>>): void {
+  private createAndSyncRapier(
+    mod: RapierPhysicsModule,
+    R: NonNullable<ReturnType<RapierPhysicsModule['getRapierModule']>>,
+  ): void {
     if (this.disposed) return;
     if (!this.rapierVehicle) {
       try {
-        this.rapierVehicle = new RapierVehiclePhysics(R, this.spec, this.isNpcController);
+        this.rapierVehicle = new mod.RapierVehiclePhysics(R, this.spec, this.isNpcController);
       } catch (err) {
         console.error('Failed to create RapierVehiclePhysics:', err);
         this.rapierVehicle = null;
@@ -762,11 +774,14 @@ export class ChallengerMechanicsController {
     this.externalUsingEngine = true;
   }
 
-  private createAndSyncAmmo(A: NonNullable<ReturnType<typeof getAmmoModule>>): void {
+  private createAndSyncAmmo(
+    mod: AmmoPhysicsModule,
+    A: NonNullable<ReturnType<AmmoPhysicsModule['getAmmoModule']>>,
+  ): void {
     if (this.disposed) return;
     if (!this.ammoVehicle) {
       try {
-        this.ammoVehicle = new AmmoVehiclePhysics(A, this.spec, this.isNpcController);
+        this.ammoVehicle = new mod.AmmoVehiclePhysics(A, this.spec, this.isNpcController);
       } catch (err) {
         console.error('Failed to create AmmoVehiclePhysics:', err);
         this.ammoVehicle = null;
@@ -789,11 +804,11 @@ export class ChallengerMechanicsController {
     this.externalUsingEngine = true;
   }
 
-  private createAndSyncCannon(): void {
+  private createAndSyncCannon(mod: CannonPhysicsModule): void {
     if (this.disposed) return;
     if (!this.cannonVehicle) {
       try {
-        this.cannonVehicle = new CannonVehiclePhysics(this.spec, this.isNpcController);
+        this.cannonVehicle = new mod.CannonVehiclePhysics(this.spec, this.isNpcController);
       } catch (err) {
         console.error('Failed to create CannonVehiclePhysics:', err);
         this.cannonVehicle = null;

@@ -59,7 +59,7 @@ import {
   consumeRapierRivalImpulses,
   resetRapierRivals,
   syncRapierRivals,
-} from '../physics/rapierVehiclePhysics';
+} from '../physics/rapierRivalBridge';
 import { createProceduralBajaBuggyRoot } from '../vehicles/bajaBuggyProcedural';
 import {
   CAR_SPECS,

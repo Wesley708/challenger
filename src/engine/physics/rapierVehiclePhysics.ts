@@ -1,5 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type {
+  RapierRivalImpulse,
+  RapierRivalSyncInput,
+} from './rapierRivalBridge';
+import { setRapierRivalWorld } from './rapierRivalBridge';
+import type {
   CarHandlingTuning,
   DriveMode,
   TransmissionMode,
@@ -59,52 +64,10 @@ export interface RapierWheelInput {
   curbFactor: number;
 }
 
-export interface RapierRivalSyncInput {
-  id: number;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  vx: number;
-  vz: number;
-  yawRate: number;
-  mass: number;
-  halfW: number;
-  halfH: number;
-  halfL: number;
-}
-
-export interface RapierRivalImpulse {
-  id: number;
-  dvx: number;
-  dvz: number;
-  dYawRate: number;
-  contactX: number;
-  contactY: number;
-  contactZ: number;
-  impactSpeed: number;
-  /** True while this rival is reacting as a full 3D rigid body in Rapier (sliding, spinning, tipping, flipping). */
-  isDynamic3D: boolean;
-  /** True on the single frame the rival settles and smoothly returns to AI control. */
-  recovered: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  yaw: number;
-  yawRate: number;
-  quat: [number, number, number, number];
-  centerLocalY: number;
-  isFlipped: boolean;
-  isAirborne: boolean;
-  scrapeIntensity: number;
-  scrapeX: number;
-  scrapeY: number;
-  scrapeZ: number;
-  groundImpactSpeed: number;
-}
+export type {
+  RapierRivalSyncInput,
+  RapierRivalImpulse,
+} from './rapierRivalBridge';
 
 export interface RapierStepParams {
   dt: number;
@@ -729,9 +692,11 @@ let sharedRapierWorld: SharedRapierWorld | null = null;
 
 function acquireSharedWorld(R: typeof RAPIER): SharedRapierWorld {
   if (!sharedRapierWorld || sharedRapierWorld.R !== R) {
+    sharedRapierWorld?.dispose();
     sharedRapierWorld = new SharedRapierWorld(R);
   }
   sharedRapierWorld.refCount += 1;
+  setRapierRivalWorld(sharedRapierWorld);
   return sharedRapierWorld;
 }
 
@@ -741,35 +706,9 @@ function releaseSharedWorld(): void {
   if (sharedRapierWorld.refCount === 0) {
     const w = sharedRapierWorld;
     sharedRapierWorld = null;
+    setRapierRivalWorld(null);
     w.dispose();
   }
-}
-
-/** Sync active rival vehicles into the shared Rapier 3D world before stepping. */
-export function syncRapierRivals(rivals: readonly RapierRivalSyncInput[]): void {
-  sharedRapierWorld?.syncRivals(rivals);
-}
-
-/** Retrieve rigid-body velocity impulses and 3D dynamic rollover states for rival cars. */
-export function consumeRapierRivalImpulses(dt = 1 / 60): RapierRivalImpulse[] {
-  if (!sharedRapierWorld) return [];
-  return sharedRapierWorld.collectRivalImpulses(dt);
-}
-
-/** Reset all rival proxy bodies back to upright flat driving mode. */
-export function resetRapierRivals(): void {
-  sharedRapierWorld?.resetRivals();
-}
-
-/** Bounce a dynamic 3D rival body off a track guardrail barrier. */
-export function bounceRapierRival(
-  id: number,
-  nx: number,
-  nz: number,
-  clampX: number,
-  clampZ: number,
-): number {
-  return sharedRapierWorld?.bounceRival(id, nx, nz, clampX, clampZ) ?? 0;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
