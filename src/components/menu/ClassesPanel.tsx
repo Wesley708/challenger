@@ -17,7 +17,6 @@ import { CAR_SPECS, type CarModelId } from '../../engine/vehicles/carMechanics';
 import {
   CAR_CLASSES,
   CAR_CLASS_ORDER,
-  CAR_RANKING,
   CARS_BY_CLASS,
   getCarClass,
   getCarRankingEntry,
@@ -37,6 +36,26 @@ import {
 import { MAPS } from '../../engine/world/mapDefs';
 import { GameButton, GameModal, GamePanel, GameTabs, type GameTab } from '../ui';
 import './championship.css';
+
+const CLASS_SHORT_NAMES: Record<CarClassId, string> = {
+  A: 'Supercarros',
+  B: 'Esportivos',
+  C: 'Populares',
+};
+
+// Complemento do nome completo que não repete o nome curto exibido no título.
+const CLASS_DESCRIPTORS: Record<CarClassId, string> = {
+  A: 'Esportivos',
+  B: 'Médios & Clássicos',
+  C: 'Clássicos de entrada',
+};
+
+// Classe A usa amarelo mais claro para separar do laranja de ação (--ui-accent).
+const CLASS_TONES: Record<CarClassId, { color: string; softColor: string }> = {
+  A: { color: '#fde047', softColor: 'rgba(253, 224, 71, 0.15)' },
+  B: { color: CAR_CLASSES.B.color, softColor: CAR_CLASSES.B.softColor },
+  C: { color: CAR_CLASSES.C.color, softColor: CAR_CLASSES.C.softColor },
+};
 
 export interface ClassesPanelProps {
   selectedCarId: CarModelId;
@@ -86,7 +105,6 @@ export function ClassesPanel({
   onBack,
 }: ClassesPanelProps) {
   const selectedClass = getCarClass(selectedCarId);
-  const selectedEntry = getCarRankingEntry(selectedCarId);
 
   const initialClass: CarClassId =
     initialClassId ?? championship?.classId ?? getCarClass(selectedCarId);
@@ -102,9 +120,12 @@ export function ClassesPanel({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const initialFocusClassRef = useRef<CarClassId>(initialClass);
   const prevInitialClassRef = useRef<CarClassId | null>(initialClassId ?? null);
+  const carGridRef = useRef<HTMLDivElement>(null);
+  const [carListState, setCarListState] = useState({ visible: 0, total: 0, scrollable: false });
 
   const activeCars = CARS_BY_CLASS[activeClassId];
   const activeMeta = CAR_CLASSES[activeClassId];
+  const activeTone = CLASS_TONES[activeClassId];
   const pendingCar: CarModelId = activeCars.includes(pendingCarId)
     ? pendingCarId
     : (activeCars[0] ?? selectedCarId);
@@ -189,6 +210,54 @@ export function ClassesPanel({
   useEffect(() => {
     if (!applyingChampionship) setLaunchInfo(null);
   }, [applyingChampionship]);
+
+  // Contador "X de Y" e fade inferior da lista de carros conforme o scroll.
+  useEffect(() => {
+    if (viewKind !== 'setup') return;
+    const el = carGridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const listRect = el.getBoundingClientRect();
+      const options = Array.from(
+        el.querySelectorAll<HTMLElement>('[data-champ-car-option]'),
+      );
+      let visible = 0;
+      for (const option of options) {
+        const rect = option.getBoundingClientRect();
+        const overlap = Math.min(rect.bottom, listRect.bottom) - Math.max(rect.top, listRect.top);
+        if (overlap >= Math.min(rect.height * 0.6, 24)) visible += 1;
+      }
+      const next = {
+        visible: visible || options.length,
+        total: options.length,
+        scrollable: el.scrollHeight > el.clientHeight + 2,
+      };
+      setCarListState((prev) =>
+        prev.visible === next.visible &&
+        prev.total === next.total &&
+        prev.scrollable === next.scrollable
+          ? prev
+          : next,
+      );
+    };
+    const raf = window.requestAnimationFrame(measure);
+    el.addEventListener('scroll', measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', measure);
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [viewKind, activeClassId, activeCars.length]);
+
+  useEffect(() => {
+    if (viewKind !== 'setup') return;
+    const el = carGridRef.current;
+    if (el) el.scrollTop = 0;
+  }, [viewKind, activeClassId]);
 
   useEffect(() => {
     if (!championship && confirm) setConfirm(null);
@@ -313,7 +382,9 @@ export function ClassesPanel({
           </span>
           <span className="champ-tab-copy">
             <span className="champ-tab-name">Classe {classId}</span>
-            <span className="champ-tab-meta">{count} carros</span>
+            <span className="champ-tab-meta">
+              {CLASS_SHORT_NAMES[classId]} · {count} carros
+            </span>
           </span>
         </span>
       ),
@@ -509,7 +580,7 @@ export function ClassesPanel({
             ? `${res.position}º · +${res.totalPoints} pts`
             : 'Concluída'
           : isCurrent
-            ? 'Próxima'
+            ? 'Em andamento'
             : 'A disputar';
         return (
           <li
@@ -531,6 +602,19 @@ export function ClassesPanel({
     </ol>
   );
 
+  const renderRules = () => (
+    <div
+      className="champ-rules"
+      title={`4 rivais sorteados da mesma classe · Pontuação ${CHAMPIONSHIP_POINTS.slice(0, 6).join(' · ')} + ${FASTEST_LAP_BONUS} pela volta mais rápida`}
+    >
+      <span className="ui-label">REGRAS</span>
+      <span className="champ-rules-text">
+        Pontos {CHAMPIONSHIP_POINTS.slice(0, 6).join('·')} · +{FASTEST_LAP_BONUS} volta rápida · 4
+        rivais sorteados da mesma classe
+      </span>
+    </div>
+  );
+
   /* ----------------------------- render ----------------------------- */
 
   return (
@@ -542,8 +626,8 @@ export function ClassesPanel({
       data-champ-status={championshipHere ? championshipHere.status : 'none'}
       style={
         {
-          '--champ-class-color': activeMeta.color,
-          '--champ-class-soft': activeMeta.softColor,
+          '--champ-class-color': activeTone.color,
+          '--champ-class-soft': activeTone.softColor,
         } as CSSProperties
       }
       aria-busy={applyingChampionship || undefined}
@@ -564,17 +648,13 @@ export function ClassesPanel({
                 VOLTAR
               </button>
               <div className="champ-heading">
-                <span className="ui-kicker">CORRIDA POR CLASSES</span>
                 <h1 className="ui-title champ-title">CAMPEONATO</h1>
               </div>
             </div>
             <div className="champ-topbar-right">
-              <span className="champ-meta-chip" data-testid="ranking-count">
-                {CAR_RANKING.length} carros · 3 classes
-              </span>
               <span
                 className="champ-meta-chip champ-meta-chip--car"
-                title={`Seu carro atual: ${CAR_SPECS[selectedCarId].name} · #${selectedEntry.position} no ranking`}
+                title={`Seu carro atual: ${CAR_SPECS[selectedCarId].name} · Classe ${selectedClass}`}
               >
                 <span className="champ-chip-dot" aria-hidden="true" />
                 {CAR_SPECS[selectedCarId].shortName}
@@ -605,7 +685,7 @@ export function ClassesPanel({
               data-champ-status={ribbonChampionship.status}
               style={
                 {
-                  '--ribbon-color': CAR_CLASSES[ribbonChampionship.classId].color,
+                  '--ribbon-color': CLASS_TONES[ribbonChampionship.classId].color,
                 } as CSSProperties
               }
             >
@@ -676,66 +756,85 @@ export function ClassesPanel({
                           className="champ-class-name"
                           title={`Classe ${activeClassId} · ${activeMeta.name}`}
                         >
-                          Classe {activeClassId} · {activeMeta.name}
+                          Classe {activeClassId} · {CLASS_SHORT_NAMES[activeClassId]}
                         </h2>
                         <p className="champ-class-meta">
-                          {activeCars.length} carros · {CHAMPIONSHIP_ROUND_COUNT} rodadas ·{' '}
-                          {CHAMPIONSHIP_NPC_COUNT} rivais · 3 voltas
+                          {activeCars.length} carros · {CLASS_DESCRIPTORS[activeClassId]} ·{' '}
+                          {CHAMPIONSHIP_ROUND_COUNT} rodadas · {CHAMPIONSHIP_NPC_COUNT} rivais · 3
+                          voltas
                         </p>
                       </div>
                     </div>
 
                     <div className="champ-section-head">
                       <span className="ui-label">CARRO DA CLASSE</span>
-                      <span className="champ-section-note" title={CAR_SPECS[pendingCar].name}>
-                        {switchingCar ? 'Carregando…' : CAR_SPECS[pendingCar].name}
+                      <span className="champ-section-head-right">
+                        <span className="champ-section-note" title={CAR_SPECS[pendingCar].name}>
+                          {switchingCar ? 'Carregando…' : CAR_SPECS[pendingCar].name}
+                        </span>
+                        <span
+                          className="champ-car-count"
+                          data-testid="champ-car-count"
+                          title="Carros visíveis na lista"
+                        >
+                          {Math.min(carListState.visible || activeCars.length, activeCars.length)}{' '}
+                          de {activeCars.length}
+                        </span>
                       </span>
                     </div>
 
                     <div
-                      className="champ-car-grid"
-                      role="group"
-                      aria-label={`Escolher carro da Classe ${activeClassId}`}
+                      className={`champ-car-grid-wrap${
+                        carListState.total === activeCars.length && carListState.scrollable
+                          ? ' is-scrollable'
+                          : ''
+                      }`}
                     >
-                      {activeCars.map((carId) => {
-                        const spec = CAR_SPECS[carId];
-                        const entry = getCarRankingEntry(carId);
-                        const selected = pendingCar === carId;
-                        return (
-                          <button
-                            key={carId}
-                            type="button"
-                            className={`champ-car-option${selected ? ' is-selected' : ''}`}
-                            aria-pressed={selected}
-                            aria-label={`${entry.position}º no ranking — ${spec.name}, Classe ${activeClassId}, índice ${entry.index.toFixed(1)}`}
-                            onClick={() => pickCar(carId)}
-                            disabled={applyingChampionship || (switchingCar && !selected)}
-                            data-champ-car-option={carId}
-                            data-car-id={carId}
-                            data-class={activeClassId}
-                            data-rank-position={entry.position}
-                            data-rank-index={entry.index}
-                            title={`${spec.name} — ${spec.subtitle}`}
-                          >
-                            <span
-                              className="champ-swatch"
-                              style={{ backgroundColor: spec.swatchHex }}
-                              aria-hidden="true"
-                            />
-                            <span className="champ-car-copy">
-                              <span className="champ-car-name">{spec.shortName}</span>
-                              <span className="champ-car-sub">
-                                #{entry.position} · {entry.index.toFixed(1)}
+                      <div
+                        ref={carGridRef}
+                        className="champ-car-grid"
+                        role="group"
+                        aria-label={`Escolher carro da Classe ${activeClassId}`}
+                      >
+                        {activeCars.map((carId) => {
+                          const spec = CAR_SPECS[carId];
+                          const entry = getCarRankingEntry(carId);
+                          const selected = pendingCar === carId;
+                          return (
+                            <button
+                              key={carId}
+                              type="button"
+                              className={`champ-car-option${selected ? ' is-selected' : ''}`}
+                              aria-pressed={selected}
+                              aria-label={`${spec.name}, Classe ${activeClassId}`}
+                              onClick={() => pickCar(carId)}
+                              disabled={applyingChampionship || (switchingCar && !selected)}
+                              data-champ-car-option={carId}
+                              data-car-id={carId}
+                              data-class={activeClassId}
+                              data-rank-position={entry.position}
+                              data-rank-index={entry.index}
+                              title={`${spec.name} — ${spec.subtitle}`}
+                            >
+                              <span
+                                className="champ-swatch"
+                                style={{ backgroundColor: spec.swatchHex }}
+                                aria-hidden="true"
+                              />
+                              <span className="champ-car-copy">
+                                <span className="champ-car-name">{spec.shortName}</span>
+                                <span className="champ-car-sub">{spec.subtitle}</span>
                               </span>
-                            </span>
-                            {selected && (
-                              <span className="champ-car-check" aria-hidden="true">
-                                <Check size={12} strokeWidth={3} />
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                              {selected && (
+                                <span className="champ-car-check" aria-hidden="true">
+                                  <Check size={12} strokeWidth={3} />
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="champ-car-grid-fade" aria-hidden="true" />
                     </div>
                   </GamePanel>
 
@@ -788,18 +887,10 @@ export function ClassesPanel({
                       </ol>
                     </GamePanel>
 
-                    <div
-                      className="champ-rules"
-                      title={`4 rivais sorteados da mesma classe · Pontuação ${CHAMPIONSHIP_POINTS.slice(0, 6).join(' · ')} + ${FASTEST_LAP_BONUS} pela volta mais rápida`}
-                    >
-                      <span className="ui-label">REGRAS</span>
-                      <span className="champ-rules-text">
-                        Pontos {CHAMPIONSHIP_POINTS.slice(0, 6).join('·')} · +{FASTEST_LAP_BONUS}{' '}
-                        volta rápida
-                      </span>
-                    </div>
                   </div>
                 </div>
+
+                {renderRules()}
 
                 <div className="champ-action-bar">
                   <div className="champ-action-note">
@@ -810,14 +901,6 @@ export function ClassesPanel({
                     )}
                   </div>
                   <div className="champ-action-buttons">
-                    <GameButton
-                      variant="ghost"
-                      size="md"
-                      onClick={handleBack}
-                      disabled={applyingChampionship}
-                    >
-                      VOLTAR
-                    </GameButton>
                     <GameButton
                       variant="primary"
                       size="lg"
@@ -922,6 +1005,7 @@ export function ClassesPanel({
                     </ol>
                   </GamePanel>
                 </div>
+                {renderRules()}
               </div>
             )}
 
@@ -1031,6 +1115,7 @@ export function ClassesPanel({
                     </div>
                   </GamePanel>
                 </div>
+                {renderRules()}
               </div>
             )}
           </main>

@@ -12,28 +12,28 @@ import { ChampionshipFinishCard } from './ChampionshipOverlay';
 /*                              Formatação pt-BR                              */
 /* -------------------------------------------------------------------------- */
 
+/** Deltas sempre com sinal, 3 casas, ponto decimal e unidade explícita: `+0.000 s` / `-2.161 s`. */
 function formatFinishGap(ms: number): string {
   const abs = Math.max(0, Math.abs(ms));
   const sign = ms < 0 ? '-' : '+';
-  if (abs < 999.5) return `${sign}${(abs / 1000).toFixed(3).replace('.', ',')} s`;
-  if (abs < 9999.5) return `${sign}${(abs / 1000).toFixed(1).replace('.', ',')} s`;
-  return `${sign}${Math.round(abs / 1000)} s`;
+  return `${sign}${(abs / 1000).toFixed(3)} s`;
 }
 
+/** Melhor volta no formato `m:ss.t` (ex.: `1:26.4`). */
 function formatLapClock(ms: number): string {
   const safe = Math.max(0, ms);
   const mins = Math.floor(safe / 60000);
   const secs = (safe % 60000) / 1000;
-  const secsStr = secs.toFixed(1).padStart(4, '0');
-  return `${mins}:${secsStr.replace('.', ',')}`;
+  return `${mins}:${secs.toFixed(1).padStart(4, '0')}`;
 }
 
+/** Tempo total no formato `m:ss.mmm` (ex.: `4:05.000`). */
 function formatTotalClock(ms: number): string {
   const safe = Math.max(0, ms);
   const mins = Math.floor(safe / 60000);
   const secs = Math.floor((safe % 60000) / 1000);
   const millis = Math.floor(safe % 1000);
-  return `${mins}:${String(secs).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
+  return `${mins}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -204,7 +204,7 @@ export function RaceResultScreen({
               <div className="cr-result-col-head">
                 <span className="cr-result-col-title">CLASSIFICAÇÃO</span>
                 <span className="cr-result-col-meta">
-                  {Math.max(carsFinished, 0)}/{totalRacers} ok
+                  {Math.max(carsFinished, 0)} de {totalRacers} concluíram
                 </span>
               </div>
               {sorted.length > 0 ? (
@@ -252,7 +252,7 @@ export function RaceResultScreen({
                 <div className="cr-result-metric">
                   <span className="cr-result-metric-label">MELHOR VOLTA</span>
                   <span className="cr-result-metric-value is-best">
-                    {bestLapMs !== null ? formatLapClock(bestLapMs) : '--:--,-'}
+                    {bestLapMs !== null ? formatLapClock(bestLapMs) : '--:--.-'}
                     {fastestLapOfRace && bestLapMs !== null && (
                       <span className="cr-result-fastest">
                         <Star size={9} fill="currentColor" aria-hidden="true" /> RÁPIDA
@@ -306,6 +306,7 @@ export function RaceResultScreen({
               type="button"
               variant="ghost"
               size="md"
+              className="cr-result-exit"
               icon={<Home size={16} aria-hidden="true" />}
               onClick={onExit}
               disabled={isApplying}

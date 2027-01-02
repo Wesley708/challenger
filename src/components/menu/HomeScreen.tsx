@@ -31,6 +31,13 @@ const CLASS_SHORT_NAMES: Record<CarClassId, string> = {
   C: 'Populares',
 };
 
+// Classe A usa um amarelo mais claro para não se confundir com o laranja de ação (--ui-accent).
+const CLASS_TONES: Record<CarClassId, { color: string; softColor: string }> = {
+  A: { color: '#fde047', softColor: 'rgba(253, 224, 71, 0.15)' },
+  B: { color: CAR_CLASSES.B.color, softColor: CAR_CLASSES.B.softColor },
+  C: { color: CAR_CLASSES.C.color, softColor: CAR_CLASSES.C.softColor },
+};
+
 type CardStatus = 'idle' | 'active' | 'completed';
 
 interface ClassCardModel {
@@ -73,7 +80,7 @@ function buildCardModel(
         count,
         status: 'active',
         cta: 'CONTINUAR',
-        suffix: ' · EM ANDAMENTO',
+        suffix: 'EM ANDAMENTO',
         line1,
         line2,
         ariaLabel: `Classe ${id}, ${shortName}, ${count} carros. Campeonato em andamento, rodada ${roundNumber} de 3${circuitName ? `, ${circuitName}` : ''}. Você em ${position}º com ${points} pontos. Continuar campeonato`,
@@ -89,7 +96,7 @@ function buildCardModel(
       count,
       status: 'completed',
       cta: 'VER RESULTADO',
-      suffix: ' · CONCLUÍDO',
+      suffix: 'CONCLUÍDO',
       line1,
       line2,
       ariaLabel: `Classe ${id}, ${shortName}, ${count} carros. Campeonato concluído, campeão ${champion}. Você em ${position}º com ${points} pontos. Ver resultado`,
@@ -103,7 +110,7 @@ function buildCardModel(
     cta: 'INICIAR',
     suffix: '',
     line1: `${count} carros`,
-    line2: '3 rodadas',
+    line2: '',
     ariaLabel: `Classe ${id}, ${shortName}, ${count} carros, 3 rodadas. Iniciar campeonato`,
   };
 }
@@ -218,10 +225,10 @@ export function HomeScreen({
 
           <div className="cr-champ-grid" role="group" aria-label="Campeonato por classe">
             {cards.map((card) => {
-              const meta = CAR_CLASSES[card.id];
+              const tone = CLASS_TONES[card.id];
               const style = {
-                '--cr-class': meta.color,
-                '--cr-class-soft': meta.softColor,
+                '--cr-class': tone.color,
+                '--cr-class-soft': tone.softColor,
               } as CSSProperties;
               return (
                 <button
@@ -243,7 +250,7 @@ export function HomeScreen({
                   </span>
                   <span className="cr-class-card__top">
                     <span className="cr-class-card__kicker">
-                      CLASSE {card.id}
+                      <span>CLASSE {card.id}</span>
                       {card.suffix ? (
                         <span className="cr-class-card__suffix">{card.suffix}</span>
                       ) : null}
@@ -251,10 +258,15 @@ export function HomeScreen({
                     <span className="cr-class-card__name">{CLASS_SHORT_NAMES[card.id]}</span>
                   </span>
                   <span className="cr-class-card__meta">
-                    <span className="cr-class-card__line cr-class-card__line--primary">
+                    <span
+                      className="cr-class-card__line cr-class-card__line--primary"
+                      title={card.line1}
+                    >
                       {card.line1}
                     </span>
-                    <span className="cr-class-card__line">{card.line2}</span>
+                    {card.line2 ? (
+                      <span className="cr-class-card__line">{card.line2}</span>
+                    ) : null}
                   </span>
                   <span className="cr-class-card__cta">
                     <span className="cr-class-card__cta-label">{card.cta}</span>

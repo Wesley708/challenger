@@ -307,6 +307,10 @@ export function GaragePanel({
                 const cls = getCarClass(id);
                 const entry = getCarRankingEntry(id);
                 const active = id === selectedCarId;
+                // A tinta aplicada só é conhecida para o carro selecionado (paintHex por carro no App);
+                // nos demais, mantém o swatch de fábrica.
+                const dotColor =
+                  active && paintSupported && paintHex ? paintHex : car.swatchHex;
                 return (
                   <button
                     key={id}
@@ -322,7 +326,7 @@ export function GaragePanel({
                   >
                     <span
                       className="gr-car-swatch"
-                      style={{ backgroundColor: car.swatchHex }}
+                      style={{ backgroundColor: dotColor }}
                       aria-hidden="true"
                     />
                     <span className="gr-car-name">{car.shortName}</span>
@@ -365,12 +369,14 @@ export function GaragePanel({
             >
               <span className="gr-play-text">
                 <span className="gr-play-label">JOGAR</span>
-                <span className="gr-play-sub">Corrida rápida · {activeMapName}</span>
+                <span className="gr-play-sub">
+                  {switchingCar ? 'CARREGANDO…' : `Corrida rápida · ${activeMapName}`}
+                </span>
               </span>
             </GameButton>
           }
         >
-          <div className="gr-right-body">
+          <div className={`gr-right-body${switchingCar ? ' is-loading' : ''}`}>
             <header className="gr-hero">
               <span
                 className="gr-hero-swatch"

@@ -487,6 +487,21 @@
   color: var(--ui-muted, #9ba8b9);
 }
 
+/* Palco central do countdown: mesmo slot do VAI! (o número começa em ~32vh). */
+.cr-countdown-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-top: calc(32vh - 42px);
+  pointer-events: none;
+  user-select: none;
+}
+
 .cr-countdown-pill {
   pointer-events: none;
   display: inline-flex;
@@ -496,7 +511,7 @@
   padding: 0 15px;
   border: 1px solid var(--ui-line-strong, rgba(226, 232, 240, 0.18));
   border-radius: 999px;
-  background: rgba(11, 14, 19, 0.68);
+  background: rgba(11, 14, 19, 0.78);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
@@ -515,6 +530,55 @@
   border-radius: 999px;
   background: var(--ui-danger, #ff5c5c);
   box-shadow: 0 0 10px rgba(255, 92, 92, 0.85);
+  animation: cr-countdown-dot-pulse 0.82s ease-in-out infinite alternate;
+}
+
+.cr-countdown-num {
+  font-family: var(--ui-font-display, 'Barlow Condensed', 'Arial Narrow', sans-serif);
+  font-size: clamp(96px, 14vw, 160px);
+  font-weight: 800;
+  font-style: italic;
+  line-height: 0.88;
+  letter-spacing: 0.01em;
+  color: #fff8ea;
+  -webkit-text-stroke: 2px rgba(8, 10, 14, 0.55);
+  paint-order: stroke fill;
+  text-shadow:
+    0 0 2px rgba(5, 7, 12, 0.95),
+    0 4px 0 rgba(5, 7, 12, 0.78),
+    0 8px 26px rgba(0, 0, 0, 0.85),
+    0 0 42px rgba(255, 138, 31, 0.45);
+  animation: cr-countdown-pop 1.28s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes cr-countdown-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.28);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.82;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes cr-countdown-dot-pulse {
+  from {
+    opacity: 0.55;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.1);
+  }
 }
 
 .cr-go-wrap {
@@ -531,14 +595,20 @@
 
 .cr-go-flash {
   font-family: var(--ui-font-display, 'Barlow Condensed', 'Arial Narrow', sans-serif);
-  font-size: clamp(64px, 10vw, 112px);
+  font-size: clamp(96px, 14vw, 160px);
   font-weight: 800;
   font-style: italic;
-  line-height: 0.9;
+  line-height: 0.88;
   letter-spacing: 0.01em;
   text-transform: uppercase;
   color: #f4fff6;
-  text-shadow: 0 0 28px rgba(143, 227, 106, 0.6), 0 4px 18px rgba(0, 0, 0, 0.75);
+  -webkit-text-stroke: 2px rgba(5, 24, 12, 0.6);
+  paint-order: stroke fill;
+  text-shadow:
+    0 0 2px rgba(4, 20, 10, 0.95),
+    0 4px 0 rgba(5, 7, 12, 0.78),
+    0 8px 26px rgba(0, 0, 0, 0.85),
+    0 0 34px rgba(143, 227, 106, 0.7);
   animation: cr-go-pop 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
@@ -573,16 +643,16 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  height: 30px;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 14px;
   border: 1px solid var(--ui-line, rgba(226, 232, 240, 0.12));
   border-radius: 999px;
-  background: rgba(11, 14, 19, 0.68);
+  background: rgba(11, 14, 19, 0.86);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  color: var(--ui-muted, #9ba8b9);
+  color: var(--ui-text-soft, #cbd5e1);
   font-family: var(--ui-font-body, 'Plus Jakarta Sans', system-ui, sans-serif);
-  font-size: 10.5px;
+  font-size: 11.5px;
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
@@ -612,9 +682,35 @@
   }
 }
 
+/* HUD entra com fade suave no início da corrida (sem "pulo" de layout).
+   Apenas opacity para não conflitar com transform de centralização (ex.: chip). */
+@keyframes cr-hud-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cr-status,
+.cr-hud-topbar,
+.cr-speed,
+.cr-hud-chip,
+.ch-minimap-wrap {
+  animation: cr-hud-enter 0.26s var(--ui-ease-out, ease-out) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cr-go-flash,
-  .cr-hint {
+  .cr-countdown-num,
+  .cr-countdown-dot,
+  .cr-hint,
+  .cr-status,
+  .cr-hud-topbar,
+  .cr-speed,
+  .cr-hud-chip,
+  .ch-minimap-wrap {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
   }

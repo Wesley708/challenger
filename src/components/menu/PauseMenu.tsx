@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Home,
-  Maximize,
-  Minimize,
+  Maximize2,
+  Minimize2,
   Play,
   RotateCcw,
   Settings,
@@ -235,11 +235,12 @@ export function PauseMenu({
               variant="ghost"
               size="sm"
               iconOnly
+              className="cr-pause-fs"
               icon={
                 settings.isFullscreen ? (
-                  <Minimize size={17} aria-hidden="true" />
+                  <Minimize2 size={18} aria-hidden="true" />
                 ) : (
-                  <Maximize size={17} aria-hidden="true" />
+                  <Maximize2 size={18} aria-hidden="true" />
                 )
               }
               aria-label={fullscreenLabel}

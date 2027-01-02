@@ -117,6 +117,9 @@ export function useMenuNavigation(
       if (!container) return;
 
       if (event.key === 'Escape') {
+        // Painéis flutuantes de DEV (dirigibilidade/NPC) são donos do Esc primeiro:
+        // o App fecha o overlay e o menu não deve navegar para a Home.
+        if (document.querySelector('aside[aria-label^="Configurações"]')) return;
         if (onEscapeRef.current) {
           event.preventDefault();
           onEscapeRef.current();

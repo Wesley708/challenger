@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, type CSSProperties, type MouseEvent } from 'r
 import { createPortal } from 'react-dom';
 import { Flag } from 'lucide-react';
 import { CAR_SPECS, type CarModelId } from '../../engine/vehicles/carMechanics';
-import { CAR_CLASSES, getCarClass, getCarRankingEntry } from '../../engine/vehicles/carClasses';
+import { CAR_CLASSES, getCarClass } from '../../engine/vehicles/carClasses';
 import { MAPS, MAP_IDS, type MapId } from '../../engine/world/mapDefs';
 import { GameButton } from '../ui';
 import './quickRace.css';
@@ -54,7 +54,6 @@ export function QuickRaceSheet({
   const spec = CAR_SPECS[selectedCarId];
   const carClass = getCarClass(selectedCarId);
   const classMeta = CAR_CLASSES[carClass];
-  const ranking = getCarRankingEntry(selectedCarId);
 
   const titleId = useId();
   const descId = useId();
@@ -154,7 +153,6 @@ export function QuickRaceSheet({
       >
         <div className="ui-modal__head cr-quick-head">
           <div className="ui-modal__heading">
-            <span className="ui-label ui-label--accent ui-modal__eyebrow">Corrida rápida</span>
             <h2 id={titleId} className="ui-modal__title">
               CORRIDA RÁPIDA
             </h2>
@@ -170,9 +168,7 @@ export function QuickRaceSheet({
             />
             <div className="cr-quick-car-text">
               <span className="cr-quick-car-name">{spec.name}</span>
-              <span className="cr-quick-car-meta">
-                {spec.subtitle} · #{ranking.position} · índice {ranking.index.toFixed(1)}
-              </span>
+              <span className="cr-quick-car-meta">{spec.subtitle}</span>
             </div>
             <span className={`cr-quick-class is-${carClass}`}>
               <span className="cr-quick-class-letter" aria-hidden="true">

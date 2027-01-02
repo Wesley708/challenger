@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Flag } from 'lucide-react';
 import type { RacePhase } from '../../engine/vehicles/carMechanics';
 import './hud.css';
@@ -68,12 +68,43 @@ interface RaceStartBannerProps {
   compact?: boolean;
 }
 
+type CountdownDigit = 3 | 2 | 1;
+
+/** 3 · 2 · 1 em três janelas iguais (~1,31 s cada) dentro dos 3,93 s de largada. */
+function countdownDigitAt(elapsedMs: number): CountdownDigit {
+  if (elapsedMs >= 2620) return 1;
+  if (elapsedMs >= 1310) return 2;
+  return 3;
+}
+
+/** Os 5 pods do pórtico acendem a cada 0,82 s (studioScene) — âncora para retomar após pausa. */
+function estimateCountdownElapsedMs(lights: number): number {
+  const lit = Math.max(1, Math.min(5, lights));
+  return Math.min(3000, (lit - 1) * 820);
+}
+
 export const RaceStartBanner = React.memo(function RaceStartBanner({
   racePhase,
+  countdownLights = 0,
   totalRaceMs,
   onStartRace,
   compact = false,
 }: RaceStartBannerProps) {
+  const [countdownDigit, setCountdownDigit] = useState<CountdownDigit>(3);
+  const countdownLightsRef = useRef(countdownLights);
+  countdownLightsRef.current = countdownLights;
+
+  useEffect(() => {
+    if (racePhase !== 'countdown') return;
+    const startAt = performance.now() - estimateCountdownElapsedMs(countdownLightsRef.current);
+    const tick = () => {
+      setCountdownDigit(countdownDigitAt(performance.now() - startAt));
+    };
+    tick();
+    const timer = window.setInterval(tick, 80);
+    return () => window.clearInterval(timer);
+  }, [racePhase]);
+
   // GO flash curto (~0.95 s) — some sozinho.
   if (racePhase === 'racing' && totalRaceMs >= 950) {
     return null;
@@ -104,14 +135,23 @@ export const RaceStartBanner = React.memo(function RaceStartBanner({
     );
   }
 
-  // COUNTDOWN: pill mínimo no rodapé (os pods do pórtico contam na tela).
+  // COUNTDOWN: 3 · 2 · 1 grande no palco central, com PREPARE-SE como kicker acima.
+  // O testid permanece no contêiner (inclui o texto PREPARE-SE + o dígito atual).
   if (racePhase === 'countdown') {
     return (
-      <div className="cr-start-wrap">
-        <div data-testid="countdown-pill" className="cr-countdown-pill">
+      <div
+        className="cr-countdown-wrap"
+        data-testid="countdown-pill"
+        role="status"
+        aria-live="assertive"
+      >
+        <div className="cr-countdown-pill">
           <span className="cr-countdown-dot" aria-hidden="true" />
           <span>PREPARE-SE</span>
         </div>
+        <span key={countdownDigit} className="cr-countdown-num">
+          {countdownDigit}
+        </span>
       </div>
     );
   }

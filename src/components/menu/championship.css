@@ -12,12 +12,20 @@
   font-family: var(--ui-font-body);
 }
 
-/* Scrim próprio: mais fechado no centro (painéis largos) sem apagar o carro 3D. */
+/* Scrim direcional: escurece só a coluna de UI e libera o carro 3D à direita. */
 .champ-screen .champ-scrim {
   background:
-    linear-gradient(90deg, rgba(4, 6, 11, 0.94) 0%, rgba(5, 7, 12, 0.84) 46%, rgba(5, 7, 12, 0.58) 100%),
-    radial-gradient(62% 74% at 88% 6%, var(--champ-class-soft), transparent 64%),
-    linear-gradient(0deg, rgba(4, 6, 11, 0.86) 0%, rgba(4, 6, 11, 0) 36%);
+    linear-gradient(
+      90deg,
+      rgba(4, 6, 11, 0.92) 0%,
+      rgba(5, 7, 12, 0.76) 34%,
+      rgba(5, 7, 12, 0.34) 56%,
+      rgba(5, 7, 12, 0.08) 78%,
+      rgba(5, 7, 12, 0) 100%
+    ),
+    radial-gradient(58% 72% at 88% 10%, var(--champ-class-soft), transparent 68%),
+    linear-gradient(0deg, rgba(4, 6, 11, 0.76) 0%, rgba(4, 6, 11, 0) 28%),
+    linear-gradient(180deg, rgba(4, 6, 11, 0.48) 0%, rgba(4, 6, 11, 0) 16%);
 }
 
 .champ-screen .champ-safe {
@@ -33,10 +41,11 @@
   flex-direction: column;
   gap: 8px;
   width: 100%;
-  max-width: 1320px;
+  /* Alinhado à esquerda: reserva ≥ 28% da largura para o carro 3D à direita. */
+  max-width: min(1120px, 71%);
   min-width: 0;
   min-height: 0;
-  margin: 0 auto;
+  margin: 0 auto 0 0;
 }
 
 /* --------------------------------------------------------------------------
@@ -148,10 +157,10 @@
 }
 
 #classes-tabs-tab-A {
-  --tab-c: #fbbf24;
-  --tab-line: rgba(251, 191, 36, 0.5);
-  --tab-soft: rgba(251, 191, 36, 0.14);
-  --tab-ink: #fde68a;
+  --tab-c: #fde047;
+  --tab-line: rgba(253, 224, 71, 0.5);
+  --tab-soft: rgba(253, 224, 71, 0.13);
+  --tab-ink: #fef08a;
 }
 
 #classes-tabs-tab-B {
@@ -324,11 +333,20 @@
 .champ-setup,
 .champ-overview {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--champ-panel-gap);
   min-width: 0;
   min-height: 0;
+  max-height: 100%;
+}
+
+.champ-overview {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(226, 232, 240, 0.22) transparent;
 }
 
 /* Painéis compactos (GamePanel) */
@@ -388,11 +406,17 @@
 
 .champ-setup-cols {
   display: grid;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  align-items: start;
   gap: var(--champ-panel-gap);
   min-width: 0;
   min-height: 0;
+}
+
+.champ-setup-left {
+  align-self: start;
+  max-height: calc(100dvh - 285px);
 }
 
 .champ-setup-left > .ui-panel__body {
@@ -443,30 +467,31 @@
 
 .champ-class-name {
   margin: 0;
-  overflow: hidden;
+  overflow: visible;
   color: var(--ui-text);
   font-family: var(--ui-font-display);
-  font-size: clamp(20px, 1.9vw, 28px);
+  font-size: clamp(20px, 1.8vw, 27px);
   font-style: italic;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.02em;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
 .champ-class-meta {
   margin: 0;
-  overflow: hidden;
+  overflow: visible;
   color: var(--ui-muted);
   font-family: var(--ui-font-mono);
   font-size: 10px;
   font-weight: 500;
-  letter-spacing: 0.05em;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  letter-spacing: 0.04em;
+  text-overflow: clip;
   text-transform: uppercase;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .champ-section-head {
@@ -483,6 +508,14 @@
   color: var(--champ-class-color);
 }
 
+.champ-section-head-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
 .champ-section-note {
   min-width: 0;
   overflow: hidden;
@@ -493,6 +526,29 @@
   white-space: nowrap;
 }
 
+.champ-car-count {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  background: rgba(5, 8, 12, 0.42);
+  color: var(--ui-text-soft);
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.champ-car-grid-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .champ-car-grid {
   display: grid;
   flex: 1 1 auto;
@@ -501,10 +557,29 @@
   gap: 6px;
   min-height: 0;
   padding-right: 2px;
+  padding-bottom: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 6px 20px;
   scrollbar-color: rgba(226, 232, 240, 0.22) transparent;
   scrollbar-width: thin;
+}
+
+.champ-car-grid-fade {
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 0;
+  height: 30px;
+  border-radius: 0 0 10px 10px;
+  background: linear-gradient(180deg, rgba(11, 14, 19, 0) 0%, rgba(11, 14, 19, 0.94) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.champ-car-grid-wrap.is-scrollable .champ-car-grid-fade {
+  opacity: 1;
 }
 
 .champ-car-grid::-webkit-scrollbar {
@@ -621,6 +696,7 @@
 /* Coluna direita do setup */
 .champ-setup-side {
   display: flex;
+  align-self: start;
   flex-direction: column;
   gap: var(--champ-panel-gap);
   min-width: 0;
@@ -632,8 +708,17 @@
 }
 
 .champ-setup-side .champ-grid-panel {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: none;
+}
+
+.champ-setup-side .champ-grid-panel > .ui-panel__body {
+  flex: none;
+  overflow: visible;
+}
+
+.champ-setup-side .champ-grid-list {
+  flex: none;
+  overflow: visible;
 }
 
 .champ-grid-panel > .ui-panel__body {
@@ -909,7 +994,7 @@
 
 .champ-banner-round {
   margin: 0;
-  overflow: hidden;
+  overflow: visible;
   color: var(--ui-text);
   font-family: var(--ui-font-display);
   font-size: clamp(24px, 2.3vw, 34px);
@@ -917,7 +1002,6 @@
   font-weight: 700;
   line-height: 0.95;
   letter-spacing: 0.015em;
-  text-overflow: ellipsis;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -1098,17 +1182,19 @@
   font-weight: 600;
 }
 
-/* Colunas inferiores */
+/* Colunas inferiores (altura pelo conteúdo, sem vão vazio) */
 .champ-two-col {
   display: grid;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  align-items: start;
   gap: var(--champ-panel-gap);
   min-width: 0;
   min-height: 0;
 }
 
 .champ-two-col > .ui-panel {
+  align-self: start;
   min-height: 0;
 }
 
@@ -1384,9 +1470,11 @@
 
 .champ-screen :where(button, [role='tab'], [tabindex]):focus-visible,
 .champ-modal :where(button, [tabindex]):focus-visible {
-  outline: 3px solid #fde68a;
+  outline: 3px solid #f8fafc;
   outline-offset: 3px;
-  box-shadow: 0 0 0 5px rgba(5, 7, 12, 0.85);
+  box-shadow:
+    0 0 0 5px rgba(5, 7, 12, 0.9),
+    0 0 0 7px rgba(125, 211, 252, 0.55);
 }
 
 /* --------------------------------------------------------------------------
@@ -1425,6 +1513,11 @@
 @media (max-width: 960px) {
   .champ-frame {
     max-width: none;
+    margin: 0;
+  }
+
+  .champ-setup-left {
+    max-height: none;
   }
 
   .champ-setup-cols,
