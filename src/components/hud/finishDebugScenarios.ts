@@ -15,7 +15,7 @@ export interface FinishDebugScenario {
   finishSummary: RaceFinishSummary;
 }
 
-const P = { name: 'Você (R/T)', colorHex: '#ef4444' };
+const P = { name: 'Você (Muscle)', colorHex: '#ef4444' };
 const N1 = { name: 'Vortex #17', colorHex: '#f97316' };
 const N2 = { name: 'Plum Fury #44', colorHex: '#a855f7' };
 const N3 = { name: 'Venom #08', colorHex: '#84cc16' };

@@ -16,8 +16,8 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
-import { getAssetUrl, importGlbMeshes } from '../../utils/assets';
-import { aplicarEstiloLowPoly } from './dayNightSky';
+import { getAssetUrl } from '../../utils/assets';
+import { queueVegGlb, type VegKind } from './vegChunks';
 
 export const ASSET_MODELS_DIR = getAssetUrl('assets/models/');
 
@@ -209,7 +209,26 @@ export function shouldFreezeStaticMaterial(mat: unknown): mat is PBRMaterial | S
   if (mat.isFrozen) return false;
   const lower = (mat.name || '').toLowerCase();
   if (
+    // Uniforms/textures updated at runtime (day-night cycle, street lamps, start lights, crowd,
+    // selectable quality alpha test, effects): freezing would cache a stale UBO/uniform state.
+    lower.includes('sky') ||
+    lower.includes('celestial') ||
     lower.includes('water') ||
+    lower.includes('mist') ||
+    lower.includes('bridgeamber') ||
+    lower.includes('streetbulb') ||
+    lower.includes('podmat') ||
+    lower.includes('crowd') ||
+    lower.includes('neon') ||
+    lower.includes('dustdevil') ||
+    lower.includes('palmcrown') ||
+    lower.includes('confetti') ||
+    lower.includes('headlight') ||
+    lower.includes('taillight') ||
+    lower.includes('lamp_head') ||
+    lower.includes('lamp_tail') ||
+    lower.includes('lamp_marker') ||
+    lower.includes('lamp_rearmarker') ||
     lower.includes('chrono') ||
     lower.includes('towersign') ||
     lower.includes('_signmat') ||
@@ -259,12 +278,7 @@ export function freezeStaticSubtree(
 
   const visitNode = (node: BabylonNode) => {
     const lower = (node.name || '').toLowerCase();
-    if (
-      lower.startsWith('distboard_') ||
-      lower.startsWith('dpst_') ||
-      lower.startsWith('dbrd_') ||
-      isDynamicSubtree(node)
-    ) {
+    if (isDynamicSubtree(node)) {
       return;
     }
     if (node instanceof TransformNode && !node.infiniteDistance) {
@@ -311,56 +325,18 @@ export function loadThinInstancedGlb(
     disableFog?: boolean;
     preserveEmissive?: boolean;
     alwaysActive?: boolean;
+    kind?: VegKind;
     transformMesh?: (mesh: Mesh) => void;
   },
 ) {
-  const receiveShadows = options?.receiveShadows ?? true;
-  const castShadows = options?.castShadows ?? true;
-  const alwaysActive = options?.alwaysActive ?? true;
-  importGlbMeshes(ASSET_MODELS_DIR, fileName, scene)
-    .then((result) => {
-      const templatePairs: Array<{
-        mesh: Mesh;
-        transforms: Array<{ pos: Vector3; yaw?: number; scale?: Vector3; color?: [number, number, number] }>;
-      }> = [];
-      for (const m of result.meshes) {
-        if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
-        const transforms = selectTransforms(m.name);
-        if (!transforms) continue;
-        m.computeWorldMatrix(true);
-        m.bakeTransformIntoVertices(m.computeWorldMatrix(true));
-        if (options?.transformMesh) {
-          options.transformMesh(m);
-        }
-        m.parent = parent;
-        m.position.set(0, 0, 0);
-        m.rotationQuaternion = null;
-        m.rotation.set(0, 0, 0);
-        m.scaling.set(1, 1, 1);
-        m.isPickable = false;
-        templatePairs.push({ mesh: m, transforms });
-      }
-      if (templatePairs.length > 0) {
-        const templateMeshes = templatePairs.map((p) => p.mesh);
-        aplicarEstiloLowPoly(templateMeshes, {
-          isCarro: false,
-          gerarSombra: castShadows,
-          receberSombra: receiveShadows,
-          shadowGenerator: options?.shadowGenerator ?? null,
-          preserveEmissive: options?.preserveEmissive ?? false,
-          disableFog: options?.disableFog ?? false,
-        });
-        for (const pair of templatePairs) {
-          applyThinInstances(pair.mesh, pair.transforms, alwaysActive);
-          freezeStaticSubtree(pair.mesh, { freezeMaterials: true, freezeBounds: false });
-        }
-      }
-    })
-    .catch((err) => {
-      if (!scene.isDisposed) {
-        console.error(`Failed to load ${fileName} from Blender:`, err);
-      }
-    });
+  // Vegetation / rocks: split into spatial chunks per LOD tier, merge baked geometry with vertex
+  // colours preserved, and frustum/distance cull each chunk instead of keeping every species
+  // always-selectable. (All current callers are natural scenery: trees, rocks, shrubs, deadwood.)
+  queueVegGlb(scene, parent, fileName, selectTransforms, {
+    kind: options?.kind,
+    transformMesh: options?.transformMesh,
+    shadowGenerator: options?.shadowGenerator ?? null,
+  });
 }
 
 export function createStaticBoxBody(

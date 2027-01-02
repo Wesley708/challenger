@@ -41,6 +41,7 @@ import { ExhaustFlamesSystem } from '../effects/exhaustFlames';
 import { StreetLampLights } from '../world/streetLampLights';
 import { GrandstandCrowd } from '../world/grandstandCrowd';
 import { type ExhaustVehicleSource, VolumetricExhaustSmokeSystem } from '../effects/exhaustSmoke';
+import { TireSmokeSystem, type TireSmokeVehicleSource } from '../effects/tireSmoke';
 import { SkidMarkSystem, type SkidVehicleSource } from '../effects/skidMarks';
 import { SpeedLinesSystem } from '../effects/speedLines';
 import { SpeedRushSystem } from '../effects/speedRush';
@@ -55,7 +56,7 @@ import {
   NpcRacerManager,
   type NpcTuningConfig,
 } from '../race/npcRacers';
-import { createProceduralBajaBuggyRoot } from '../vehicles/bajaBuggyProcedural';
+import { createProceduralBuggyRoot } from '../vehicles/buggyProcedural';
 import {
   CAR_SPECS,
   CarControlFlags,
@@ -63,8 +64,9 @@ import {
   CarInputState,
   type CarModelId,
   CarTelemetry,
-  ChallengerMechanicsController,
+  CarMechanicsController,
   DEFAULT_HANDLING_TUNING,
+  applyCarPaintColor,
   extractCarRig,
   isCarShadowCasterMesh,
   normalizeHandlingTuning,
@@ -72,20 +74,25 @@ import {
   type RaceFinishSummary,
   type RaceStandingEntry,
 } from '../vehicles/carMechanics';
-import { createProceduralPorsche911Root } from '../vehicles/porsche911Procedural';
+import { createProceduralFlat6Root } from '../vehicles/flat6Procedural';
 import {
   type DestructibleVehicleCollider,
   DestructibleWorldManager,
 } from '../world/destructibleProps';
 import {
+  distToRoadXZ,
+  driveSurfaceHeightAt,
   driveSurfaceHeightAtToRef,
   type DriveSurfaceSample,
   findNearestWaypointIdx,
   getCircuitLength,
+  getCurvePointAt,
+  getCurveTangentAt,
   getTrackProgressFromXZ,
   groundHeightAt,
   terrainBedHeightAt,
   TRACK_WAYPOINTS,
+  WATER_LEVEL,
 } from '../world/mapLayout';
 import {
   aplicarEstiloLowPoly,
@@ -112,6 +119,14 @@ import {
   syncGlowLayerMeshes,
 } from './glowFilters';
 import {
+  freezeCarMaterials,
+  freezeStaticWorld,
+  normalizeSceneMaterials,
+  precompileMeshes,
+  precompileSubtreeShaders,
+  prepareSceneShadersForRace,
+} from './shaderPrecompile';
+import {
   DEFAULT_ENGINE_NATIVE_PARAMS,
   type EngineNativeParams,
   normalizeEngineNativeParams,
@@ -129,6 +144,11 @@ export interface StudioSceneCallbacks {
 export interface StudioSceneOptions {
   /** Requested graphics quality ('auto' picks a preset from the device profile). */
   graphicsQuality?: GraphicsQualityId;
+  /**
+   * Carros dos NPCs no campeonato por classe (npcId → carId). Quando ausente/vazio,
+   * os 4 rivais usam o modelo Muscle e a spec legada de NPC (corrida rápida).
+   */
+  npcCarAssignments?: ReadonlyArray<{ npcId: number; carId: CarModelId }> | null;
 }
 
 export interface RenderStats {
@@ -191,7 +211,7 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-export class ChallengerStudioScene {
+export class ClassicRacingStudioScene {
   private container: HTMLElement;
   private callbacks: StudioSceneCallbacks;
   private isSoftwareGl: boolean;
@@ -215,6 +235,7 @@ export class ChallengerStudioScene {
   private pipeline: DefaultRenderingPipeline | null = null;
   private glowLayer: GlowLayer | null = null;
   private shadowGenerator: ShadowGenerator | null = null;
+  private shadowsRenderingActive = true;
   private hemiLight!: HemisphericLight;
   private keyLight!: DirectionalLight;
   private lightDir = INITIAL_SUN_DIR.clone();
@@ -241,6 +262,7 @@ export class ChallengerStudioScene {
   private elapsedSec = 0;
 
   private smokeSystem: VolumetricExhaustSmokeSystem | null = null;
+  private tireSmokeSystem: TireSmokeSystem | null = null;
   private collisionSparks: CollisionSparksSystem | null = null;
   private skidMarkSystem: SkidMarkSystem | null = null;
   private speedLinesSystem: SpeedLinesSystem | null = null;
@@ -260,10 +282,11 @@ export class ChallengerStudioScene {
   private playerBackfireQueue: Array<{ fireAtMs: number; intensity: number }> = [];
   private playerHeatBurst = 0;
 
-  private controller: ChallengerMechanicsController | null = null;
-  private selectedCarId: CarModelId = 'carro_rally';
-  private pendingCarId: CarModelId = 'carro_rally';
+  private controller: CarMechanicsController | null = null;
+  private selectedCarId: CarModelId = 'muscle';
+  private pendingCarId: CarModelId = 'muscle';
   private carContainers = new Map<CarModelId, AssetContainer>();
+  private readonly carPaintByCar = new Map<CarModelId, string>();
   private playerCastMeshes: AbstractMesh[] = [];
   private playerGlowExcludedMeshes: Mesh[] = [];
   private wheelMotionBlur: WheelMotionBlurSystem;
@@ -284,6 +307,7 @@ export class ChallengerStudioScene {
     return this.frontTireOffsetsBuf;
   }
   private npcManager: NpcRacerManager | null = null;
+  private readonly npcCarAssignmentsInput: ReadonlyArray<{ npcId: number; carId: CarModelId }>;
   private destructibleWorld: DestructibleWorldManager | null = null;
   private startGantryLights: StartGantryLightsController | null = null;
   private worldProximityCull: ((playerX: number, playerZ: number) => void) | null = null;
@@ -325,6 +349,8 @@ export class ChallengerStudioScene {
   private frameId = 0;
   private lastTickMs = 0;
   private disposed = false;
+  private lateShaderWarmTimer = 0;
+  private readonly lateShaderWarmMeshes = new Set<AbstractMesh>();
   private lastTelemetryEmit = 0;
   private lastEmittedPhase: RacePhase = 'ready';
   private lastEmittedLights = 0;
@@ -335,12 +361,17 @@ export class ChallengerStudioScene {
   private lastLivePosition = 1;
   private cachedStandings: RaceStandingEntry[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
+  private tireSourcesBuf: TireSmokeVehicleSource[] = [];
   private skidSourcesBuf: SkidVehicleSource[] = [];
   private destructibleVehiclesBuf: DestructibleVehicleCollider[] = [];
   private prevCarY = groundHeightAt(0, 0);
   private camFollowYaw = 0;
   private camStableYaw = 0;
   private camRolloverBlend = 0;
+  private autoOffTrackTimer = 0;
+  private autoBelowTrackTimer = 0;
+  private autoStuckOutTimer = 0;
+  private autoRecoverCooldown = 0;
   private cameraYawLag = 0;
   private camLatOffset = 0;
   private camAccelOffset = 0;
@@ -495,6 +526,7 @@ export class ChallengerStudioScene {
     // Narrow desktop windows are NOT phones: only treat as mobile when the device itself is touch-first.
     this.isMobile = uaMobile || (coarsePointer && Math.min(window.innerWidth, window.innerHeight) < 900);
     this.hardwareCores = Math.max(1, navigator.hardwareConcurrency || 4);
+    this.npcCarAssignmentsInput = options.npcCarAssignments ?? [];
     this.graphicsQualityId = options.graphicsQuality ?? 'auto';
     this.graphicsPreset = resolveGraphicsPreset(this.graphicsQualityId, {
       softwareGl: this.isSoftwareGl,
@@ -545,10 +577,10 @@ export class ChallengerStudioScene {
     this.scene.skipPointerMovePicking = true;
     this.scene.clearColor = new Color4(0.76, 0.62, 0.50, 1);
 
-    // --- ATMOSFERA & PERSPECTIVA AÉREA (névoa exponencial sincronizada ao ciclo dia/noite) ---
-    this.scene.fogMode = Scene.FOGMODE_EXP2;
+    // --- SEM NÉVOA/PERSPECTIVA AÉREA: céu e montanhas nítidos (pedido do usuário) ---
+    this.scene.fogMode = Scene.FOGMODE_NONE;
     this.scene.fogColor = Color3.FromHexString('#9fb2c8');
-    this.scene.fogDensity = 0.00095;
+    this.scene.fogDensity = 0;
 
     this.scene.environmentTexture = createSunsetEnvironmentCube(
       this.scene,
@@ -781,13 +813,41 @@ export class ChallengerStudioScene {
         }
       }
 
-      // 5. Volumetric GLSL exhaust & drift smoke system (player + all 4 rivals)
+      // 5. Volumetric GLSL exhaust/body-scrape smoke (player + rivals)
       this.smokeSystem = new VolumetricExhaustSmokeSystem(
         this.scene,
         maxAniso,
         this.isMobile,
         this.isSoftwareGl,
       );
+
+      // 5b. Fumaça/poeira de pneu ciente do solo e da física (pools + thin instances)
+      this.tireSmokeSystem = new TireSmokeSystem(this.scene, this.isMobile, this.isSoftwareGl);
+      if (import.meta.env.DEV) {
+        (window as unknown as { __tireSmokeFx?: unknown }).__tireSmokeFx = {
+          getStats: () => this.tireSmokeSystem?.getDebugStats() ?? null,
+          reset: () => this.tireSmokeSystem?.reset(),
+          getTelemetry: () => {
+            const c = this.controller;
+            if (!c) return null;
+            return {
+              speed: c.speed,
+              latVel: c.latVel,
+              frontLatSlip: c.tireFrontLatSlip,
+              rearLatSlip: c.tireRearLatSlip,
+              frontLongSlip: c.tireFrontLongSlip,
+              rearLongSlip: c.tireRearLongSlip,
+              frontGripUse: c.tireFrontGripUse,
+              rearGripUse: c.tireRearGripUse,
+              wheelspinRaw: c.tireWheelspinRaw,
+              brakeLock: c.tireBrakeLock,
+              handbrakeLock: c.tireHandbrakeLock,
+              offRoad: c.surfaceOffRoad,
+              curb: c.surfaceCurb,
+            };
+          },
+        };
+      }
 
       // 8. Emissive collision & barrier-scrape sparks with gravity
       this.collisionSparks = new CollisionSparksSystem(
@@ -911,19 +971,19 @@ export class ChallengerStudioScene {
         }
       }
 
-      // 7. Load 1970 Dodge Challenger R/T GLB (used by rival AI) + default player car
-      const challengerGlb = CAR_SPECS.challenger.glbPath;
-      if (!challengerGlb) {
-        throw new Error('Challenger GLB path missing');
+      // 7. Load Muscle 1970 GLB (used by rival AI) + default player car
+      const muscleGlb = CAR_SPECS.muscle.glbPath;
+      if (!muscleGlb) {
+        throw new Error('Muscle GLB path missing');
       }
-      const container = await loadGlbAssetContainer(challengerGlb, this.scene);
+      const container = await loadGlbAssetContainer(muscleGlb, this.scene);
       if (this.disposed) {
         container.dispose();
         return;
       }
-      this.carContainers.set('challenger', container);
+      this.carContainers.set('muscle', container);
 
-      const startCarId: CarModelId = 'carro_rally' as CarModelId;
+      const startCarId: CarModelId = 'muscle' as CarModelId;
       const startGlb = CAR_SPECS[startCarId].glbPath;
       let playerContainer = container;
       if (startGlb) {
@@ -936,12 +996,42 @@ export class ChallengerStudioScene {
         this.carContainers.set(startCarId, playerContainer);
       }
       this.mountPlayerCar(startCarId, playerContainer);
+
+      // Campeonato por classe: carrega os GLBs dos carros sorteados para os NPCs.
+      const resolvedNpcAssignments: Array<{
+        npcId: number;
+        carId: CarModelId;
+        container: AssetContainer;
+      }> = [];
+      if (this.npcCarAssignmentsInput.length > 0) {
+        const npcContainers = new Map<CarModelId, AssetContainer>();
+        npcContainers.set('muscle', container);
+        for (const assignment of this.npcCarAssignmentsInput) {
+          let npcContainer = npcContainers.get(assignment.carId);
+          if (!npcContainer) {
+            const glb = CAR_SPECS[assignment.carId]?.glbPath;
+            if (!glb) continue;
+            npcContainer = await loadGlbAssetContainer(glb, this.scene);
+            if (this.disposed) {
+              npcContainer.dispose();
+              return;
+            }
+            npcContainers.set(assignment.carId, npcContainer);
+          }
+          resolvedNpcAssignments.push({
+            npcId: assignment.npcId,
+            carId: assignment.carId,
+            container: npcContainer,
+          });
+        }
+      }
       this.npcManager = new NpcRacerManager(
         this.scene,
         container,
         this.shadowGenerator,
         this.isSoftwareGl,
         this.npcTuning,
+        resolvedNpcAssignments.length > 0 ? resolvedNpcAssignments : null,
       );
       syncGlowLayerMeshes(this.glowLayer, this.scene);
       this.applyAlphaQualitySettings();
@@ -964,12 +1054,80 @@ export class ChallengerStudioScene {
         this.toggleAudio(true);
       }
       this.applyGraphicsQuality();
+      // Warm every material/mesh variant (world, cars, pooled effects) while the loading overlay
+      // is still up, then freeze static world materials/transforms. This removes mid-race shader
+      // compiles and keeps lights/defines stable across day/night and car switches.
+      await prepareSceneShadersForRace(this.scene, { batchSize: 8 });
+      if (this.disposed) return;
+      this.startupShaderWarmStarted = true;
+      this.installLateShaderWarming();
       this.callbacks.onLoaded();
       this.startLoop();
     } catch (err) {
       if (!this.disposed) {
         console.error('Failed to initialize Babylon + Havok scene:', err);
         this.callbacks.onError('Falha ao inicializar o motor 3D e física Havok.');
+      }
+    }
+  }
+
+  /**
+   * Devolve o carro ao circuito automaticamente se ele cair fora da pista
+   * (ponte/buraco/barranco, mar, muito longe do corredor ou preso fora da pista).
+   */
+  private checkAutoRecoverToTrack(dt: number): void {
+    const ctrl = this.controller;
+    if (!ctrl) return;
+    if (this.racePhase !== 'racing' || this.raceFinished || this.paused) {
+      this.autoOffTrackTimer = 0;
+      this.autoBelowTrackTimer = 0;
+      this.autoStuckOutTimer = 0;
+      return;
+    }
+    if (this.autoRecoverCooldown > 0) {
+      this.autoRecoverCooldown = Math.max(0, this.autoRecoverCooldown - dt);
+      return;
+    }
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+    const pos = ctrl.pos;
+    const roadDist = distToRoadXZ(pos.x, pos.z);
+    const wpIdx = findNearestWaypointIdx(pos.x, pos.z);
+    const wp = TRACK_WAYPOINTS[wpIdx];
+    let fellBelowTrack = false;
+    if (wp) {
+      const trackY = driveSurfaceHeightAt(wp.x, wp.z).y;
+      const chassisY = ctrl.chassisBaseY;
+      fellBelowTrack =
+        chassisY < trackY - 2.2 ||
+        chassisY < WATER_LEVEL - 0.35 ||
+        Math.abs(pos.x - wp.x) > 80 ||
+        Math.abs(pos.z - wp.z) > 80;
+    }
+    // Perímetro de proteção atual fica a baseRunoffOff ≈ 17,75 m do centro da pista
+    // (ROAD_WIDTH/2 + 6.5 + BARRIER_BACK_SHIFT). O limite de auto-retorno precisa ficar
+    // além da face interna da cerca + largura do carro (~16,5 m), senão aproximar/encostar
+    // na cerca dispara teleporte indevido para o centro da pista.
+    const inPitZone = Math.abs(pos.x) < 35 && pos.z > -62 && pos.z < 68;
+    const outOfCorridorLimit = inPitZone ? 36.0 : 20.5;
+    const leftCorridor = roadDist > outOfCorridorLimit;
+    const stuckOffTrack =
+      roadDist > outOfCorridorLimit &&
+      Math.abs(ctrl.speed) < 2.2 &&
+      Math.abs(ctrl.latVel) < 2.2 &&
+      !ctrl.isVehicleAirborne();
+    this.autoBelowTrackTimer = fellBelowTrack ? this.autoBelowTrackTimer + safeDt : 0;
+    this.autoOffTrackTimer = leftCorridor ? this.autoOffTrackTimer + safeDt : 0;
+    this.autoStuckOutTimer = stuckOffTrack ? this.autoStuckOutTimer + safeDt : 0;
+    if (
+      this.autoBelowTrackTimer > 0.2 ||
+      this.autoOffTrackTimer > 0.9 ||
+      this.autoStuckOutTimer > 3.0
+    ) {
+      if (this.recoverToTrack()) {
+        this.autoOffTrackTimer = 0;
+        this.autoBelowTrackTimer = 0;
+        this.autoStuckOutTimer = 0;
+        this.autoRecoverCooldown = 1.2;
       }
     }
   }
@@ -983,6 +1141,7 @@ export class ChallengerStudioScene {
 
     const effectiveFlags = this.raceFinished ? this.autopilotFlagsBuf : this.flags;
     this.controller.setForwardObstacleDistance(132);
+    this.checkAutoRecoverToTrack(dt);
     const telemetry = this.controller.postPhysicsSync(dt, input, effectiveFlags, this.isSoftwareGl, false, true);
     const tailMat = this.controller.rig.taillightMat;
     if (tailMat) {
@@ -1332,59 +1491,63 @@ export class ChallengerStudioScene {
     }
 
     // Track gear shifts (upshift + downshift) & high-RPM throttle lifts (> 3600 RPM) synced with backfire pops
+    const exhaustTipsEmpty = this.controller.spec.exhaustTips.length === 0;
     this.playerBackfireCooldown = Math.max(0, this.playerBackfireCooldown - dt);
     const peakShiftRpm = Math.max(telemetry.rpm, this.prevPlayerRpm);
-    const gearUpshifted =
-      telemetry.gear > this.prevPlayerGear &&
-      telemetry.gear >= 2 &&
-      (input.throttle > 0.22 || peakShiftRpm > 2600);
-    const gearDownshifted =
-      telemetry.gear > 0 &&
-      this.prevPlayerGear > 0 &&
-      telemetry.gear < this.prevPlayerGear &&
-      peakShiftRpm > 2200;
-    const highRpmThrottleLift =
-      ((this.prevPlayerThrottle > 0.32 && input.throttle <= 0.14) ||
-        (this.prevPlayerRevBlip && !input.revBlip)) &&
-      peakShiftRpm > 3600 &&
-      this.playerBackfireCooldown <= 0;
 
     let immediateBackfireIntensity = 0;
-    if (gearUpshifted) {
-      this.playerHeatBurst = 1.0;
-      this.soundEngine.playUpshiftBark();
-      if (peakShiftRpm > 2600) {
+    if (!exhaustTipsEmpty) {
+      const gearUpshifted =
+        telemetry.gear > this.prevPlayerGear &&
+        telemetry.gear >= 2 &&
+        (input.throttle > 0.22 || peakShiftRpm > 2600);
+      const gearDownshifted =
+        telemetry.gear > 0 &&
+        this.prevPlayerGear > 0 &&
+        telemetry.gear < this.prevPlayerGear &&
+        peakShiftRpm > 2200;
+      const highRpmThrottleLift =
+        ((this.prevPlayerThrottle > 0.32 && input.throttle <= 0.14) ||
+          (this.prevPlayerRevBlip && !input.revBlip)) &&
+        peakShiftRpm > 3600 &&
+        this.playerBackfireCooldown <= 0;
+
+      if (gearUpshifted) {
+        this.playerHeatBurst = 1.0;
+        this.soundEngine.playUpshiftBark();
+        if (peakShiftRpm > 2600) {
+          this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
+          if (!this.audioDesired) {
+            immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.95);
+            this.playerBackfireQueue.push({ fireAtMs: now + 72, intensity: 0.78 });
+          }
+        }
+        this.playerBackfireCooldown = 0.18;
+      } else if (gearDownshifted) {
+        this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
         this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
         if (!this.audioDesired) {
-          immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.95);
-          this.playerBackfireQueue.push({ fireAtMs: now + 72, intensity: 0.78 });
+          immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.90);
+          this.playerBackfireQueue.push({ fireAtMs: now + 78, intensity: 0.82 });
         }
+        this.playerBackfireCooldown = 0.22;
+      } else if (highRpmThrottleLift) {
+        const rpmFactor = clamp((peakShiftRpm - 3600) / 2800, 0.55, 1.1);
+        this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
+        this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
+        if (!this.audioDesired) {
+          immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.88 * rpmFactor);
+          this.playerBackfireQueue.push({ fireAtMs: now + 74, intensity: 0.80 * rpmFactor });
+        }
+        this.playerBackfireCooldown = 0.22;
       }
-      this.playerBackfireCooldown = 0.18;
-    } else if (gearDownshifted) {
-      this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
-      this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
-      if (!this.audioDesired) {
-        immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.90);
-        this.playerBackfireQueue.push({ fireAtMs: now + 78, intensity: 0.82 });
-      }
-      this.playerBackfireCooldown = 0.22;
-    } else if (highRpmThrottleLift) {
-      const rpmFactor = clamp((peakShiftRpm - 3600) / 2800, 0.55, 1.1);
-      this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.95);
-      this.soundEngine.triggerUpshiftBackfire(peakShiftRpm);
-      if (!this.audioDesired) {
-        immediateBackfireIntensity = Math.max(immediateBackfireIntensity, 0.88 * rpmFactor);
-        this.playerBackfireQueue.push({ fireAtMs: now + 74, intensity: 0.80 * rpmFactor });
-      }
-      this.playerBackfireCooldown = 0.22;
     }
 
     this.prevPlayerGear = telemetry.gear;
     this.prevPlayerRpm = telemetry.rpm;
     this.prevPlayerThrottle = input.throttle;
     this.prevPlayerRevBlip = input.revBlip;
-    if (input.revBlip && telemetry.rpm > 3400) {
+    if (!exhaustTipsEmpty && input.revBlip && telemetry.rpm > 3400) {
       this.playerHeatBurst = Math.max(this.playerHeatBurst, 0.85);
     }
 
@@ -1417,9 +1580,6 @@ export class ChallengerStudioScene {
     if (this.smokeSystem) {
       const rpmNorm = clamp((telemetry.rpm - 750) / 5750, 0.05, 1.0);
       const throttleEff = Math.max(input.throttle, input.revBlip ? 0.92 : 0);
-      const frontTireOffsets = this.getFrontTireOffsetsBuf();
-      const frontTireSlip = this.controller.wheelSlipFront;
-      const rearTireSlip = this.controller.wheelSlipRear;
       let playerSrc = this.exhaustSourcesBuf[0];
       if (!playerSrc || playerSrc.id !== 'player') {
         playerSrc = {
@@ -1429,17 +1589,10 @@ export class ChallengerStudioScene {
           speed: this.controller.speed,
           rpmNorm,
           throttle: throttleEff,
-          driftFactor: driftSlipFactor,
-          slipRatio: playerSlipRatio,
-          wheelspinSlip: this.controller.wheelspinSlip,
-          frontSlip: frontTireSlip,
-          rearSlip: rearTireSlip,
-          frontTireOffsets,
           heatBurst: this.playerHeatBurst,
           isPlayer: true,
-          tireHeat: this.controller.tireHeatRear,
           exhaustTipOffsets: this.controller.spec.exhaustTips,
-          rearTireOffsets: this.controller.spec.rearTireSmokeOffsets,
+          exhaustPipeDiameter: this.controller.spec.exhaustPipeDiameter,
         };
         this.exhaustSourcesBuf[0] = playerSrc;
       } else {
@@ -1448,16 +1601,9 @@ export class ChallengerStudioScene {
         playerSrc.speed = this.controller.speed;
         playerSrc.rpmNorm = rpmNorm;
         playerSrc.throttle = throttleEff;
-        playerSrc.driftFactor = driftSlipFactor;
-        playerSrc.slipRatio = playerSlipRatio;
-        playerSrc.wheelspinSlip = this.controller.wheelspinSlip;
-        playerSrc.frontSlip = frontTireSlip;
-        playerSrc.rearSlip = rearTireSlip;
-        playerSrc.frontTireOffsets = frontTireOffsets;
         playerSrc.heatBurst = this.playerHeatBurst;
-        playerSrc.tireHeat = this.controller.tireHeatRear;
         playerSrc.exhaustTipOffsets = this.controller.spec.exhaustTips;
-        playerSrc.rearTireOffsets = this.controller.spec.rearTireSmokeOffsets;
+        playerSrc.exhaustPipeDiameter = this.controller.spec.exhaustPipeDiameter;
       }
 
       if (backfireFlash > 0) {
@@ -1489,7 +1635,7 @@ export class ChallengerStudioScene {
         }
       }
       this.exhaustSourcesBuf.length = count;
-      this.smokeSystem.update(dt, this.camera, this.exhaustSourcesBuf);
+      this.smokeSystem.update(dt, this.camera);
       this.exhaustFlames?.update(dt, this.exhaustSourcesBuf, this.dayNightState.nightFactor);
       const cheerFlash =
         this.victoryCheerTimer > 0 ? Math.max(this.greenFlashTimer, 2.4) : this.greenFlashTimer;
@@ -1502,6 +1648,73 @@ export class ChallengerStudioScene {
         cheerFlash,
       );
       this.victoryConfetti?.update(dt);
+    }
+
+    if (this.tireSmokeSystem) {
+      const ctrl = this.controller;
+      if (ctrl) {
+        const spec = ctrl.spec;
+        let playerTire = this.tireSourcesBuf[0];
+        if (!playerTire || playerTire.id !== 'player') {
+          playerTire = {
+            id: 'player',
+            root: ctrl.rig.root,
+            isPlayer: true,
+            speed: ctrl.speed,
+            latVel: ctrl.latVel,
+            throttle: input.throttle,
+            brake: input.brake,
+            handbrake: input.handbrake,
+            frontHalfTrack: spec.frontHalfTrack,
+            rearHalfTrack: spec.rearHalfTrack,
+            frontTireZ: spec.frontTireZ,
+            rearTireZ: spec.rearTireZ,
+            frontHalfTireW: spec.frontHalfTireW,
+            rearHalfTireW: spec.rearHalfTireW,
+            frontLatSlip: ctrl.tireFrontLatSlip,
+            rearLatSlip: ctrl.tireRearLatSlip,
+            frontLongSlip: ctrl.tireFrontLongSlip,
+            rearLongSlip: ctrl.tireRearLongSlip,
+            frontGripUse: ctrl.tireFrontGripUse,
+            rearGripUse: ctrl.tireRearGripUse,
+            tireHeatFront: ctrl.tireHeatFront,
+            tireHeatRear: ctrl.tireHeatRear,
+          };
+          this.tireSourcesBuf[0] = playerTire;
+        } else {
+          playerTire.root = ctrl.rig.root;
+          playerTire.speed = ctrl.speed;
+          playerTire.latVel = ctrl.latVel;
+          playerTire.throttle = input.throttle;
+          playerTire.brake = input.brake;
+          playerTire.handbrake = input.handbrake;
+          playerTire.frontHalfTrack = spec.frontHalfTrack;
+          playerTire.rearHalfTrack = spec.rearHalfTrack;
+          playerTire.frontTireZ = spec.frontTireZ;
+          playerTire.rearTireZ = spec.rearTireZ;
+          playerTire.frontHalfTireW = spec.frontHalfTireW;
+          playerTire.rearHalfTireW = spec.rearHalfTireW;
+          playerTire.frontLatSlip = ctrl.tireFrontLatSlip;
+          playerTire.rearLatSlip = ctrl.tireRearLatSlip;
+          playerTire.frontLongSlip = ctrl.tireFrontLongSlip;
+          playerTire.rearLongSlip = ctrl.tireRearLongSlip;
+          playerTire.frontGripUse = ctrl.tireFrontGripUse;
+          playerTire.rearGripUse = ctrl.tireRearGripUse;
+          playerTire.tireHeatFront = ctrl.tireHeatFront;
+          playerTire.tireHeatRear = ctrl.tireHeatRear;
+        }
+        let tireCount = 1;
+        if (this.npcManager) {
+          const npcTires = this.npcManager.getTireSmokeSources();
+          for (let i = 0; i < npcTires.length; i++) {
+            this.tireSourcesBuf[tireCount++] = npcTires[i];
+          }
+        }
+        this.tireSourcesBuf.length = tireCount;
+        this.tireSmokeSystem.update(dt, this.camera, this.tireSourcesBuf);
+      } else {
+        this.tireSmokeSystem.update(dt, this.camera, this.tireSourcesBuf);
+      }
     }
 
     if (this.streetLampLights) {
@@ -1568,6 +1781,7 @@ export class ChallengerStudioScene {
     }
     if (
       this.racePhase === 'racing' &&
+      this.controller?.spec.exhaustTips.length !== 0 &&
       telemetry.rpm >= 6280 &&
       Math.max(input.throttle, input.revBlip ? 1 : 0) > 0.72
     ) {
@@ -1886,7 +2100,7 @@ export class ChallengerStudioScene {
     this.releaseChaseOrbitPointer();
   };
 
-  private mountPlayerCar(carId: CarModelId, container: AssetContainer): ChallengerMechanicsController {
+  private mountPlayerCar(carId: CarModelId, container: AssetContainer): CarMechanicsController {
     const prefix = `player_${carId}_`;
     const playerEntries = container.instantiateModelsToScene(
       (name) => `${prefix}${name}`,
@@ -1902,10 +2116,10 @@ export class ChallengerStudioScene {
     carId: CarModelId,
     playerRoot: TransformNode,
     prefix: string,
-  ): ChallengerMechanicsController {
+  ): CarMechanicsController {
     const spec = CAR_SPECS[carId];
     const rig = extractCarRig(playerRoot, prefix);
-    const ctrl = new ChallengerMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
+    const ctrl = new CarMechanicsController(rig, this.scene, this.isSoftwareGl, spec);
     // Let the player car materials accept all active lights including the pooled street-lamp lights
     const playerChildMeshes = playerRoot.getChildMeshes(false);
     for (const mesh of playerChildMeshes) {
@@ -1919,9 +2133,87 @@ export class ChallengerStudioScene {
     ctrl.setEngineNativeParams(this.engineNativeParams);
     this.controller = ctrl;
     this.selectedCarId = carId;
-    this.soundEngine.setVehicleProfile(carId);
+    this.soundEngine.setVehicleProfile(
+      carId === 'phoenix' ||
+      carId === 'hotrod' ||
+      carId === 'hotrod33' ||
+      carId === 'palomino' ||
+      carId === 'palomino_ps2' ||
+      carId === 'duntov' ||
+      carId === 'shvantraveller' ||
+      carId === 'shvancustom' ||
+      carId === 'shvan92' ||
+      carId === 'conquer' ||
+      carId === 'fairheavensw80' ||
+      carId === 'fairheavensw84' ||
+      carId === 'fairheavenlt' ||
+      carId === 'doutrive' ||
+      carId === 'negotiator' ||
+      carId === 'apx' ||
+      carId === 'trinity' ||
+      carId === 'canyon'
+        ? 'muscle'
+        : carId === 'asti' || carId === 'thunderbolt'
+          ? 'rally'
+          : carId === 'jdm' ||
+              carId === 'stinger' ||
+              carId === 'goblin' ||
+              carId === 'goblin_ps2' ||
+              carId === 'libeccio' ||
+              carId === 'exterminator' ||
+              carId === 'carter'
+            ? 'flat6'
+            : carId === 'lasley' ||
+                carId === 'sanremo' ||
+                carId === 'sialia' ||
+                carId === 'kiri' ||
+                carId === 'lightbody' ||
+                carId === 'bokaroo' ||
+                carId === 'eugene'
+              ? 'compacto'
+              : carId === 'milano'
+                ? 'hatch'
+                : carId,
+    );
 
-    if (carId !== 'carro_rally') {
+    if (
+      carId !== 'rally' &&
+      carId !== 'phoenix' &&
+      carId !== 'asti' &&
+      carId !== 'jdm' &&
+      carId !== 'stinger' &&
+      carId !== 'lasley' &&
+      carId !== 'hotrod' &&
+      carId !== 'hotrod33' &&
+      carId !== 'thunderbolt' &&
+      carId !== 'sialia' &&
+      carId !== 'sanremo' &&
+      carId !== 'goblin' &&
+      carId !== 'goblin_ps2' &&
+      carId !== 'palomino' &&
+      carId !== 'palomino_ps2' &&
+      carId !== 'duntov' &&
+      carId !== 'milano' &&
+      carId !== 'kiri' &&
+      carId !== 'libeccio' &&
+      carId !== 'exterminator' &&
+      carId !== 'lightbody' &&
+      carId !== 'bokaroo' &&
+      carId !== 'shvantraveller' &&
+      carId !== 'eugene' &&
+      carId !== 'shvancustom' &&
+      carId !== 'shvan92' &&
+      carId !== 'conquer' &&
+      carId !== 'fairheavensw80' &&
+      carId !== 'fairheavensw84' &&
+      carId !== 'fairheavenlt' &&
+      carId !== 'doutrive' &&
+      carId !== 'negotiator' &&
+      carId !== 'apx' &&
+      carId !== 'trinity' &&
+      carId !== 'carter' &&
+      carId !== 'canyon'
+    ) {
       aplicarEstiloLowPoly(playerRoot.getChildMeshes(false), {
         isCarro: true,
         gerarSombra: false,
@@ -1931,8 +2223,8 @@ export class ChallengerStudioScene {
       });
     }
 
-    if (carId === 'baja_buggy') {
-      const BAJA_BRIGHTNESS_BOOST = 1.15;
+    if (carId === 'buggy') {
+      const BUGGY_BRIGHTNESS_BOOST = 1.15;
       const seenMats = new Set<PBRMaterial>();
       for (const mesh of playerRoot.getChildMeshes(false)) {
         const mat = mesh.material;
@@ -1940,11 +2232,15 @@ export class ChallengerStudioScene {
         seenMats.add(mat);
         const matName = (mat.name || '').toLowerCase();
         if (matName.includes('glass') || matName.includes('windshield')) continue;
-        mat.environmentIntensity *= BAJA_BRIGHTNESS_BOOST;
-        mat.directIntensity *= BAJA_BRIGHTNESS_BOOST;
-        mat.specularIntensity *= BAJA_BRIGHTNESS_BOOST;
+        mat.environmentIntensity *= BUGGY_BRIGHTNESS_BOOST;
+        mat.directIntensity *= BUGGY_BRIGHTNESS_BOOST;
+        mat.specularIntensity *= BUGGY_BRIGHTNESS_BOOST;
       }
     }
+
+    // Cor de pintura escolhida pelo jogador (persistida por carro); nunca afeta NPCs,
+    // pois os materiais do carro do jogador são clones próprios.
+    applyCarPaintColor(rig.root, this.carPaintByCar.get(carId) ?? null);
 
     for (const mesh of playerRoot.getChildMeshes(false)) {
       const mLower = mesh.name.toLowerCase();
@@ -1995,11 +2291,11 @@ export class ChallengerStudioScene {
     if (this.contactShadow) {
       const [cw, ch] = spec.contactShadowSize;
       this.contactShadowOffsetZ =
-        carId === 'i30'
+        carId === 'hatch'
           ? 0.065
-          : carId === 'porsche_911'
+          : carId === 'flat6'
             ? -0.09
-            : carId === 'carro_rally'
+            : carId === 'rally'
               ? 0.0
               : 0;
       // Keep contact shadow in world space so it always stays flat on the asphalt even when the car flips upside down
@@ -2036,6 +2332,32 @@ export class ChallengerStudioScene {
 
     this.wheelMotionBlur.attach(ctrl, prefix);
     return ctrl;
+  }
+
+  public setCarPaintColor(carId: CarModelId, hex: string | null): void {
+    const normalized =
+      typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? hex.toLowerCase() : null;
+    if (normalized) {
+      this.carPaintByCar.set(carId, normalized);
+    } else {
+      this.carPaintByCar.delete(carId);
+    }
+    if (this.disposed || this.selectedCarId !== carId) return;
+    const root = this.controller?.rig.root;
+    if (!root) return;
+    // Preserva o estado de freeze: materiais *_bodymat congelados voltam a ser congelados
+    // depois da troca de cor; materiais dinâmicos (nomes com 'paint') seguem descongelados.
+    const wasFrozen = new Map<PBRMaterial, boolean>();
+    for (const mesh of root.getChildMeshes(false)) {
+      const mat = mesh.material;
+      if (mat instanceof PBRMaterial && !wasFrozen.has(mat)) {
+        wasFrozen.set(mat, mat.isFrozen);
+      }
+    }
+    const touched = applyCarPaintColor(root, normalized);
+    for (const mat of touched) {
+      if (wasFrozen.get(mat)) mat.freeze();
+    }
   }
 
   public async setPlayerCar(carId: CarModelId): Promise<void> {
@@ -2094,15 +2416,22 @@ export class ChallengerStudioScene {
       ? this.mountPlayerCar(carId, container)
       : this.mountPlayerCarRoot(
           carId,
-          carId === 'porsche_911'
-            ? createProceduralPorsche911Root(this.scene, prefix)
-            : createProceduralBajaBuggyRoot(this.scene, prefix),
+          carId === 'flat6'
+            ? createProceduralFlat6Root(this.scene, prefix)
+            : createProceduralBuggyRoot(this.scene, prefix),
           prefix,
         );
     syncGlowLayerMeshes(this.glowLayer, this.scene);
     this.applyAlphaQualitySettings();
+    normalizeSceneMaterials(this.scene);
+    if (!this.disposed) {
+      await precompileSubtreeShaders(nextCtrl.rig.root);
+      freezeCarMaterials(this.scene);
+    }
+    if (this.disposed) return;
     nextCtrl.resetPosition();
     this.smokeSystem?.reset();
+    this.tireSmokeSystem?.reset();
     this.exhaustFlames?.reset();
     this.collisionSparks?.reset();
     this.skidMarkSystem?.reset();
@@ -2256,8 +2585,8 @@ export class ChallengerStudioScene {
       this.camera.upperBetaLimit = Math.PI * 0.46;
       this.camera.panningSensibility = 1.5;
       this.camera.wheelPrecision = 0.35;
-      this.scene.fogMode = Scene.FOGMODE_EXP2;
-      this.scene.fogDensity = this.getEffectiveFogDensity();
+      this.scene.fogMode = Scene.FOGMODE_NONE;
+      this.scene.fogDensity = 0;
       if (cloudsMesh) cloudsMesh.isVisible = false;
       const pose = this.computeOverviewPose();
       this.camera.fov = pose.fov;
@@ -2274,8 +2603,8 @@ export class ChallengerStudioScene {
       this.camera.upperBetaLimit = Math.PI * 0.58;
       this.camera.panningSensibility = 0;
       this.camera.wheelPrecision = 20;
-      this.scene.fogMode = Scene.FOGMODE_EXP2;
-      this.scene.fogDensity = this.getEffectiveFogDensity();
+      this.scene.fogMode = Scene.FOGMODE_NONE;
+      this.scene.fogDensity = 0;
       if (cloudsMesh) cloudsMesh.isVisible = true;
       this.cameraTransitionActive = true;
     }
@@ -2333,11 +2662,15 @@ export class ChallengerStudioScene {
       renderHeight: this.engine.getRenderHeight(),
       totalMeshes: this.scene.meshes.length,
       activeMeshes: this.scene.getActiveMeshes().length,
-      shadowsEnabled: Boolean(this.shadowGenerator && this.keyLight?.shadowEnabled),
+      shadowsEnabled: Boolean(
+        this.shadowGenerator && this.keyLight?.shadowEnabled && this.shadowsRenderingActive,
+      ),
       shadowRefreshRate: shadowMap ? Number(shadowMap.refreshRate) : 0,
       shadowMapSize: this.shadowMapSize,
       glowEnabled: Boolean(this.glowLayer?.isEnabled),
-      bloomEnabled: Boolean(this.pipeline?.bloomEnabled),
+      bloomEnabled: Boolean(
+        this.pipeline?.bloomEnabled && !this.drsBloomDisabled && this.pipeline.bloomWeight > 0,
+      ),
     };
   }
 
@@ -2368,9 +2701,14 @@ export class ChallengerStudioScene {
     this.prevPlayerZ = wp.z;
     this.collisionSparks?.reset();
     this.smokeSystem?.reset();
+    this.tireSmokeSystem?.reset();
     this.exhaustFlames?.reset();
     this.lastTelemetryEmit = 0;
     this.cameraTransitionActive = true;
+    this.autoOffTrackTimer = 0;
+    this.autoBelowTrackTimer = 0;
+    this.autoStuckOutTimer = 0;
+    this.autoRecoverCooldown = 1.2;
     return true;
   }
 
@@ -2460,26 +2798,16 @@ export class ChallengerStudioScene {
   }
 
   private getEffectiveFogDensity(): number {
-    const base = Math.max(0.00025, this.dayNightState.fogDensity);
-    return this.cameraPreset === 'overview' ? base * 0.16 : base * 1.18;
+    // Névoa desativada: sem perda de nitidez nas montanhas / horizonte.
+    return 0;
   }
 
   private syncAtmosphericEffects(): void {
-    const presetId = this.graphicsPreset?.id ?? 'high';
-    const allowAtmosBlur =
-      Boolean(this.depthRenderer) &&
-      !this.isSoftwareGl &&
-      this.cameraPreset !== 'overview' &&
-      presetId !== 'performance';
+    // Sem desfoque atmosférico por profundidade e sem véu de neblina: mantém as montanhas nítidas.
     if (this.depthRenderer) {
-      this.depthRenderer.enabled = allowAtmosBlur;
+      this.depthRenderer.enabled = false;
     }
-    const blurScale = presetId === 'ultra' ? 2.05 : presetId === 'high' ? 1.7 : 1.25;
-    this.volumetricLightSystem?.setDepthTexture(
-      allowAtmosBlur && this.depthRenderer ? this.depthRenderer.getDepthMap() : null,
-      allowAtmosBlur,
-      blurScale,
-    );
+    this.volumetricLightSystem?.setDepthTexture(null, false, 0);
   }
 
   private applyAlphaQualitySettings(): void {
@@ -2609,7 +2937,10 @@ export class ChallengerStudioScene {
     if (!this.shadowGenerator || !this.keyLight) return;
     const preset = this.graphicsPreset;
     const shadowsActive = preset.shadows && !this.drsShadowsDisabled;
-    const wantCsm = shadowsActive && this.shouldUseCsm(preset);
+    this.shadowsRenderingActive = shadowsActive;
+    // Only switch shadow generator type on an explicit quality change (DRS must not rebuild the
+    // generator/recompile every material when it sheds shadows under load).
+    const wantCsm = preset.shadows && this.shouldUseCsm(preset);
     const isCsm = this.shadowGenerator instanceof CascadedShadowGenerator;
 
     const shadowHalfSpan = preset.shadowHalfSpan;
@@ -2683,12 +3014,23 @@ export class ChallengerStudioScene {
       const rate = this.drsShadowThrottled
         ? Math.max(2, preset.shadowRefreshRate)
         : preset.shadowRefreshRate;
+      // Keep shadow defines compiled in every material at all times: enabling/disabling the light
+      // shadow flag or dropping the CSM would recompile all scene materials mid-race. To shed
+      // shadows we simply stop refreshing the map and make the shadow factor neutral (darkness=1).
       map.refreshRate = shadowsActive ? rate : Number.POSITIVE_INFINITY;
     }
-    if (this.keyLight.shadowEnabled !== shadowsActive) {
-      this.keyLight.shadowEnabled = shadowsActive;
-      this.scene.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
+    if (!this.keyLight.shadowEnabled) {
+      this.keyLight.shadowEnabled = true;
     }
+    this.applyShadowDarkness();
+  }
+
+  private applyShadowDarkness(): void {
+    if (!this.shadowGenerator) return;
+    const shadowDarkness = this.shadowsRenderingActive
+      ? 0.22 + this.dayNightState.nightFactor * 0.40
+      : 1.0;
+    this.shadowGenerator.setDarkness(shadowDarkness);
   }
 
   public setTimeOfDay(hour: number): void {
@@ -2716,9 +3058,9 @@ export class ChallengerStudioScene {
     this.scene.clearColor.g = state.clearColor.g;
     this.scene.clearColor.b = state.clearColor.b;
     this.scene.clearColor.a = 1;
-    this.scene.fogMode = Scene.FOGMODE_EXP2;
+    this.scene.fogMode = Scene.FOGMODE_NONE;
     this.scene.fogColor.copyFrom(state.fogColor);
-    this.scene.fogDensity = this.getEffectiveFogDensity();
+    this.scene.fogDensity = 0;
     this.scene.environmentIntensity = state.envIntensity;
 
     const nightFactor = state.nightFactor;
@@ -2749,10 +3091,7 @@ export class ChallengerStudioScene {
       this.keyLight.specular.copyFrom(state.keySpecular);
       this.keyLight.intensity = state.keyIntensity;
     }
-    if (this.shadowGenerator) {
-      const shadowDarkness = 0.22 + nightFactor * 0.40;
-      this.shadowGenerator.setDarkness(shadowDarkness);
-    }
+    this.applyShadowDarkness();
 
     this.skyAtmosphere?.update(state, this.camera.position, forceSkyRedraw);
     this.refreshEnvironmentCubeIfNeeded();
@@ -2956,6 +3295,146 @@ export class ChallengerStudioScene {
     }
   }
 
+  /** DEV/QA: inicia um capotamento (modo dinâmico) para validar o visual 3D. */
+  /** DEV/QA: dispara um estouro de escapamento (chamas) para inspeção visual. */
+  public debugTriggerBackfire(): boolean {
+    if (!this.controller) return false;
+    this.playerHeatBurst = 1.0;
+    return true;
+  }
+
+  public debugTriggerRollover(rollRate = 5.5): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    this.controller.debugEnterRollover(rollRate);
+    return true;
+  }
+
+  /** DEV/QA: lista colliders físicos (nós com PhysicsBody) próximos de um ponto XZ. */
+  public debugCollidersNear(x: number, z: number, radius = 10): Array<Record<string, number | string>> {
+    if (!import.meta.env.DEV) return [];
+    const out: Array<Record<string, number | string>> = [];
+    for (const n of this.scene.transformNodes) {
+      const body = (n as unknown as { physicsBody?: unknown }).physicsBody;
+      if (!body) continue;
+      const dx = n.position.x - x;
+      const dz = n.position.z - z;
+      if (dx * dx + dz * dz > radius * radius) continue;
+      const q = n.rotationQuaternion;
+      let yawDeg = 0;
+      if (q) {
+        // yaw from quaternion (y-axis rotation)
+        const siny = 2 * (q.w * q.y + q.x * q.z);
+        const cosy = 1 - 2 * (q.y * q.y + q.x * q.x);
+        yawDeg = (Math.atan2(siny, cosy) * 180) / Math.PI;
+      }
+      out.push({
+        name: n.name,
+        x: +n.position.x.toFixed(2),
+        y: +n.position.y.toFixed(2),
+        z: +n.position.z.toFixed(2),
+        yawDeg: +yawDeg.toFixed(1),
+        sx: +n.scaling.x.toFixed(2),
+        sy: +n.scaling.y.toFixed(2),
+        sz: +n.scaling.z.toFixed(2),
+      });
+    }
+    out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return out;
+  }
+
+  /** DEV/QA: define a velocidade do carro (m/s) para testes de alta velocidade. */
+  public debugSetSpeed(speed: number): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    this.controller.debugSetSpeed(speed);
+    return true;
+  }
+
+  /** DEV/QA: pula a largada e entra direto em modo corrida para testes locais. */
+  public debugForceRacing(): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    this.racePhase = 'racing';
+    this.raceStarted = true;
+    this.raceFinished = false;
+    this.litRedLights = 0;
+    const now = performance.now();
+    this.raceStartMs = now;
+    this.lapStartMs = now;
+    return true;
+  }
+
+  /** DEV/QA: teleporta o carro para um ponto do circuito (t 0..1) para testes locais. */
+  public debugTeleportTo(t: number, lateral = 0): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    const p = getCurvePointAt(t);
+    const tan = getCurveTangentAt(t);
+    const x = p.x - tan.z * lateral;
+    const z = p.z + tan.x * lateral;
+    const yaw = Math.atan2(tan.x, tan.z);
+    this.controller.resetPosition(x, z, yaw);
+    this.hasPrevCamCarPos = false;
+    this.camFollowYaw = yaw;
+    this.camStableYaw = yaw;
+    this.camRolloverBlend = 0;
+    this.autoOffTrackTimer = 0;
+    this.autoBelowTrackTimer = 0;
+    this.autoStuckOutTimer = 0;
+    this.autoRecoverCooldown = 1.2;
+    this.lastTelemetryEmit = 0;
+    return true;
+  }
+
+  /** DEV/QA: simula uma batida de outro carro no jogador. */
+  public debugSimulateCarHit(opts: {
+    closing: number;
+    side: 'left' | 'right' | 'rear' | 'front' | 'rear-left' | 'front-right';
+    otherMass?: number;
+    impulse?: number;
+  }): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    this.controller.debugSimulateCarHit(opts);
+    return true;
+  }
+
+  /** DEV/QA: posições atuais dos rivais (dots do radar). */
+  public debugGetNpcDots(): unknown {
+    return this.latestTelemetry?.npcDots ?? [];
+  }
+
+  /** DEV/QA: carros/pilotos atuais dos NPCs (para validar o sorteio do campeonato). */
+  public debugGetNpcLineup(): Array<{
+    npcId: number;
+    driverName: string;
+    carId: CarModelId;
+    vehicleName: string;
+    isCustomSpec: boolean;
+    topSpeedKmh: number;
+  }> {
+    return this.npcManager?.getNpcLineup() ?? [];
+  }
+
+  /** True quando os NPCs foram criados com carros do campeonato (não o grid legado). */
+  public hasCustomNpcLineup(): boolean {
+    return this.npcCarAssignmentsInput.length > 0;
+  }
+
+  /** DEV/QA: estado do capotamento para validar peso/auto-desvirar. */
+  public debugGetRolloverState(): unknown {
+    if (!this.controller) return null;
+    const st = this.controller.debugGetDynamicState();
+    return {
+      ...st,
+      racePhase: this.racePhase,
+      roadDist: distToRoadXZ(this.controller.pos.x, this.controller.pos.z),
+    };
+  }
+
+  /** DEV/QA: derruba o chassi abaixo da pista para testar o auto-retorno ao circuito. */
+  public debugDropBelowTrack(): boolean {
+    if (!import.meta.env.DEV || !this.controller) return false;
+    this.controller.debugDropBelowTrack(6);
+    return true;
+  }
+
   /** DEV/QA: dispara a celebração de vitória manualmente (para screenshot dos confetes). */
   public debugTriggerVictoryCelebration(): void {
     this.triggerVictoryCelebration();
@@ -3026,6 +3505,7 @@ export class ChallengerStudioScene {
     this.npcManager?.resetRace();
     this.destructibleWorld?.resetAll();
     this.smokeSystem?.reset();
+    this.tireSmokeSystem?.reset();
     this.exhaustFlames?.reset();
     this.collisionSparks?.reset();
     this.skidMarkSystem?.reset();
@@ -3279,7 +3759,7 @@ export class ChallengerStudioScene {
       }
       this.camShiftKick = damp(this.camShiftKick, 0, 6.5, dt);
 
-      const baseDist = 4.45 + this.controller.spec.cameraBaseDistOffset;
+      const baseDist = 4.75 + this.controller.spec.cameraBaseDistOffset; // +0,30 m mais distante do carro
       const portraitSideBoost = isPortrait ? 1.15 * lookBlend : 0;
       const dist = Math.max(
         2.8,
@@ -3290,7 +3770,7 @@ export class ChallengerStudioScene {
           rb * 0.95 -
           this.camShiftKick * 0.16,
       );
-      const baseVertAbovePivot = 1.50 - 0.66 + rb * 0.45;
+      const baseVertAbovePivot = 1.50 - 0.66 + 0.40 + rb * 0.45; // +0,40 m acima do original (2x +0,20 m)
       const basePitch = Math.atan2(baseVertAbovePivot, baseDist);
       const orbitPitch = clamp(basePitch + this.chaseOrbitPitchSmooth, 0.02, 1.12);
       const sphereRadius = Math.hypot(dist, baseVertAbovePivot);
@@ -3827,9 +4307,10 @@ export class ChallengerStudioScene {
         this.applyShadowState();
         this.drsCooldownSec = 3.2;
       } else if (this.pipeline && this.pipeline.bloomEnabled && !this.drsBloomDisabled) {
-        // Shed bloom without calling pipeline.prepare() repeatedly.
+        // Fade bloom to zero weight instead of toggling bloomEnabled (which rebuilds the whole
+        // pipeline, dirties every material's image processing and compiles new post effects).
         this.drsBloomDisabled = true;
-        this.pipeline.bloomEnabled = false;
+        this.pipeline.bloomWeight = 0;
         this.drsCooldownSec = 3.5;
       } else if (this.glowLayer && preset.glow && !this.drsGlowDisabled) {
         this.drsGlowDisabled = true;
@@ -3851,6 +4332,10 @@ export class ChallengerStudioScene {
       } else if (this.drsGlowDisabled) {
         this.drsGlowDisabled = false;
         if (this.glowLayer) this.glowLayer.isEnabled = preset.glow;
+        this.drsCooldownSec = 4.0;
+      } else if (this.drsBloomDisabled) {
+        this.drsBloomDisabled = false;
+        if (this.pipeline) this.pipeline.bloomWeight = preset.bloomWeight;
         this.drsCooldownSec = 4.0;
       } else if (this.drsShadowThrottled) {
         this.drsShadowThrottled = false;
@@ -4113,6 +4598,34 @@ export class ChallengerStudioScene {
     this.scene.render();
   }
 
+  private startupShaderWarmStarted = false;
+
+  private installLateShaderWarming(): void {
+    this.scene.onNewMeshAddedObservable.add((mesh) => {
+      if (this.disposed) return;
+      const lower = (mesh.name || '').toLowerCase();
+      // Player/NPC car meshes are warmed explicitly right after mounting (and during startup).
+      if (lower.startsWith('player_') || lower.startsWith('npc')) return;
+      if (!this.startupShaderWarmStarted) return;
+      this.lateShaderWarmMeshes.add(mesh);
+      if (this.lateShaderWarmTimer) return;
+      this.lateShaderWarmTimer = window.setTimeout(() => {
+        this.lateShaderWarmTimer = 0;
+        const list = Array.from(this.lateShaderWarmMeshes);
+        this.lateShaderWarmMeshes.clear();
+        void this.warmLateShaderMeshes(list);
+      }, 140);
+    });
+  }
+
+  private async warmLateShaderMeshes(meshes: AbstractMesh[]): Promise<void> {
+    if (this.disposed || meshes.length === 0) return;
+    normalizeSceneMaterials(this.scene);
+    await precompileMeshes(meshes, { batchSize: 8 });
+    if (this.disposed) return;
+    freezeStaticWorld(this.scene);
+  }
+
   private startLoop() {
     this.lastTickMs = performance.now();
     if (this.isSoftwareGl) {
@@ -4132,6 +4645,8 @@ export class ChallengerStudioScene {
   public dispose() {
     this.disposed = true;
     clearTimeout(this.frameId);
+    clearTimeout(this.lateShaderWarmTimer);
+    this.lateShaderWarmMeshes.clear();
     this.engine.stopRenderLoop();
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -4157,6 +4672,8 @@ export class ChallengerStudioScene {
     this.carContainers.clear();
     this.destructibleWorld?.dispose();
     this.smokeSystem?.dispose();
+    this.tireSmokeSystem?.dispose();
+    this.tireSmokeSystem = null;
     this.exhaustFlames?.dispose();
     this.exhaustFlames = null;
     this.streetLampLights?.dispose();

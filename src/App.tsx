@@ -1,29 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
-import { FinishActions } from './components/menu/FinishActions';
 import { GameMenu } from './components/menu/GameMenu';
 import { PauseMenu } from './components/menu/PauseMenu';
-import type { MenuPanel, NpcBindings, SettingsBindings } from './components/menu/types';
+import type {
+  DevTab,
+  HelpTab,
+  MenuPanel,
+  NpcBindings,
+  SettingsBindings,
+} from './components/menu/types';
 import { HudTopBar, RaceStatusCard, ShortcutHint } from './components/hud/HudShell';
 import {
   ArcTachometerHud,
   ArrowSteeringControl,
   getInitialGyroPermission,
   type GyroPermissionResult,
-  GyroSteeringControl,
   HurstShifterControl,
   MiniMapRadar,
   PedalsControl,
-  RaceFinishBanner,
-  RaceHudStrip,
   RaceStartBanner,
   requestGyroPermissionIfNeeded,
-  SliderSteeringControl,
-  SteeringWheelControl,
 } from './components/DrivingControls';
 import { HandlingTuningPanel } from './components/HandlingTuningPanel';
 import { getFinishDebugScenario } from './components/hud/finishDebugScenarios';
+import { ChampionshipHudChip } from './components/hud/ChampionshipOverlay';
+import { RaceResultScreen } from './components/hud/RaceResultScreen';
+import { MENU_PANEL_AFTER_RELOAD_KEY } from './components/menu/CircuitsPanel';
 import { NpcTuningPanel } from './components/NpcTuningPanel';
+import { getCarClass } from './engine/vehicles/carClasses';
+import { applyDevModeDocumentFlag, isDevRequested, persistDevMode } from './lib/devMode';
+import {
+  clearChampionship,
+  consumeRaceAutoStart,
+  createChampionship,
+  getCurrentRound,
+  loadChampionship,
+  peekRaceAutoStart,
+  recordChampionshipRound,
+  saveChampionship,
+  setRaceAutoStart,
+  type ChampionshipClassId,
+  type ChampionshipState,
+  type RaceAutoStartMode,
+} from './engine/race/championship';
+import { MAPS, getActiveMapId, setActiveMapId, type MapId } from './engine/world/mapDefs';
 import {
   CAR_LIST,
   CAR_SPECS,
@@ -33,6 +53,7 @@ import {
   type CarTelemetry,
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
+  isPaintRecolorSupported,
   normalizeHandlingTuning,
   type SteeringControlMode,
   type TransmissionMode,
@@ -43,7 +64,7 @@ import {
   type NpcTuningConfig,
 } from './engine/race/npcRacers';
 import { isNpcPresetActive, OFFICIAL_NPC_PRESETS } from './engine/race/npcPresets';
-import { ChallengerStudioScene, type CameraPreset } from './engine/scene/studioScene';
+import { ClassicRacingStudioScene, type CameraPreset } from './engine/scene/studioScene';
 import {
   type GraphicsQualityId,
   type ResolvedGraphicsQuality,
@@ -55,14 +76,34 @@ import {
   normalizeEngineNativeParams,
 } from './engine/physics/vehiclePhysicsEngine';
 
-const HANDLING_STORAGE_KEY = 'challenger_handling_tuning_v2';
-const HANDLING_BY_ENGINE_STORAGE_KEY = 'challenger_handling_tuning_by_engine_v1';
-const ENGINE_NATIVE_STORAGE_KEY = 'challenger_engine_native_params_v1';
-const NPC_STORAGE_KEY = 'challenger_npc_tuning_v7';
-const AUDIO_VOLUME_STORAGE_KEY = 'challenger_audio_volume';
-const STEERING_MODE_STORAGE_KEY = 'challenger_steering_mode_v1';
-const DRIVE_FLAGS_STORAGE_KEY = 'challenger_drive_flags_v1';
-const GRAPHICS_QUALITY_STORAGE_KEY = 'challenger_graphics_quality_v1';
+const HANDLING_STORAGE_KEY = 'classic_racing_handling_tuning_v2';
+const HANDLING_BY_ENGINE_STORAGE_KEY = 'classic_racing_handling_tuning_by_engine_v1';
+const ENGINE_NATIVE_STORAGE_KEY = 'classic_racing_engine_native_params_v1';
+const NPC_STORAGE_KEY = 'classic_racing_npc_tuning_v7';
+const AUDIO_VOLUME_STORAGE_KEY = 'classic_racing_audio_volume';
+const STEERING_MODE_STORAGE_KEY = 'classic_racing_steering_mode_v1';
+const DRIVE_FLAGS_STORAGE_KEY = 'classic_racing_drive_flags_v1';
+const CAR_PAINT_STORAGE_KEY = 'classic_racing_car_paint_v1';
+
+function loadStoredCarPaint(): Record<string, string> {
+  try {
+    const raw =
+      typeof window !== 'undefined' ? window.localStorage.getItem(CAR_PAINT_STORAGE_KEY) : null;
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [carId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) {
+        out[carId] = value.toLowerCase();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+const GRAPHICS_QUALITY_STORAGE_KEY = 'classic_racing_graphics_quality_v1';
 
 const CAMERA_ORDER: CameraPreset[] = ['chase', 'hood', 'studio', 'suspension', 'overview'];
 const GRAPHICS_CYCLE_ORDER: GraphicsQualityId[] = ['auto', 'performance', 'balanced', 'high', 'ultra'];
@@ -116,7 +157,9 @@ const INITIAL_TELEMETRY: CarTelemetry = {
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const sceneRef = useRef<ChallengerStudioScene | null>(null);
+  const sceneRef = useRef<ClassicRacingStudioScene | null>(null);
+  /** Mapa efetivamente carregado pela cena nesta sessão (para decidir reload da corrida rápida). */
+  const loadedMapIdRef = useRef<MapId>(getActiveMapId());
 
   const [loaded, setLoaded] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -143,7 +186,10 @@ export default function App() {
     }
     return 100;
   });
-  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('carro_rally');
+  const [selectedCarId, setSelectedCarId] = useState<CarModelId>('muscle');
+  const [paintByCar, setPaintByCar] = useState<Record<string, string>>(loadStoredCarPaint);
+  const paintByCarRef = useRef(paintByCar);
+  paintByCarRef.current = paintByCar;
   const [switchingCar, setSwitchingCar] = useState(false);
   const [carHudVisible, setCarHudVisible] = useState(false);
   const carHudTimerRef = useRef<number | null>(null);
@@ -162,35 +208,93 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   // Sistema de telas: menu principal (inicial) → corrida → pausa → chegada
   const [inMenu, setInMenu] = useState(true);
+  // Campeonato por classe (persistido em localStorage; sobrevive aos reloads de circuito).
+  const [championship, setChampionship] = useState<ChampionshipState | null>(() =>
+    loadChampionship(),
+  );
+  const championshipRef = useRef(championship);
+  championshipRef.current = championship;
+  const [raceMode, setRaceMode] = useState<'quick' | 'championship'>(() =>
+    peekRaceAutoStart() === 'championship' ? 'championship' : 'quick',
+  );
+  const raceModeRef = useRef(raceMode);
+  raceModeRef.current = raceMode;
+  const [applyingChampionship, setApplyingChampionship] = useState(false);
+  const initialAutoStartModeRef = useRef<RaceAutoStartMode | null>(peekRaceAutoStart());
+  const autoStartHandledRef = useRef(false);
+  /** true enquanto a corrida de campeonato atual ainda não teve o resultado gravado. */
+  const championshipRoundPendingRef = useRef(false);
+  const [championshipFocusClass, setChampionshipFocusClass] = useState<ChampionshipClassId | null>(
+    null,
+  );
+  const [quickMapId, setQuickMapId] = useState<MapId>(() => loadedMapIdRef.current);
+  const quickMapIdRef = useRef<MapId>(quickMapId);
+  quickMapIdRef.current = quickMapId;
+  const [helpTab, setHelpTab] = useState<HelpTab>('help');
+  const [devMode, setDevMode] = useState<boolean>(() => isDevRequested());
+  const [devTab, setDevTab] = useState<DevTab>('circuits');
+  useEffect(() => {
+    persistDevMode(devMode);
+    applyDevModeDocumentFlag(devMode);
+  }, [devMode]);
   const [menuPanel, setMenuPanel] = useState<MenuPanel>(() => {
     try {
-      // Após aplicar um circuito o menu recarrega e reabre no painel 'circuits'
-      return typeof window !== 'undefined' &&
-        window.sessionStorage.getItem('challenger_menu_panel_after_reload') === 'circuits'
-        ? 'circuits'
-        : 'home';
+      // Após aplicar um circuito/campeonato o menu recarrega e reabre no painel salvo.
+      const saved =
+        typeof window !== 'undefined'
+          ? window.sessionStorage.getItem('classic_racing_menu_panel_after_reload')
+          : null;
+      if (saved === 'classes' || saved === 'garage' || saved === 'settings' || saved === 'help') {
+        return saved;
+      }
+      if (saved === 'circuits' || saved === 'dev') {
+        return isDevRequested() ? 'dev' : 'home';
+      }
+      return 'home';
     } catch {
       return 'home';
     }
   });
   useEffect(() => {
     try {
-      if (window.sessionStorage.getItem('challenger_menu_panel_after_reload') === 'circuits') {
-        window.sessionStorage.removeItem('challenger_menu_panel_after_reload');
+      const saved = window.sessionStorage.getItem('classic_racing_menu_panel_after_reload');
+      if (
+        saved === 'circuits' ||
+        saved === 'classes' ||
+        saved === 'dev' ||
+        saved === 'garage' ||
+        saved === 'settings' ||
+        saved === 'help'
+      ) {
+        window.sessionStorage.removeItem('classic_racing_menu_panel_after_reload');
       }
     } catch {
       // ignore
     }
   }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // FPS começa desligado por padrão; liga apenas se o usuário salvou '1' (Ajustes/Dev).
   const [showFps, setShowFps] = useState(() => {
     try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('challenger_show_fps') === '1';
+      if (typeof window === 'undefined') return false;
+      return window.localStorage.getItem('classic_racing_show_fps') === '1';
     } catch {
       return false;
     }
   });
   const [fps, setFps] = useState(60);
+  const [touchUi] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return false;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('touch') === '1') return true;
+      return typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)').matches
+        : false;
+    } catch {
+      return false;
+    }
+  });
   const [handbrakeHeld, setHandbrakeHeld] = useState(false);
   const [compactHud, setCompactHud] = useState(() =>
     typeof window !== 'undefined'
@@ -619,7 +723,11 @@ export default function App() {
     setShowFps((prev) => {
       const next = !prev;
       try {
-        window.localStorage.setItem('challenger_show_fps', next ? '1' : '0');
+        if (next) {
+          window.localStorage.setItem('classic_racing_show_fps', '1');
+        } else {
+          window.localStorage.removeItem('classic_racing_show_fps');
+        }
       } catch {
         // Ignore storage restrictions
       }
@@ -736,27 +844,68 @@ export default function App() {
     sceneRef.current?.startRaceCountdown();
   }, []);
 
-  // NOVO (HUD/MENU): JOGAR no menu → grade de largada (fluxo atual de INICIAR LARGADA)
+  /** Entra na grade de largada no modo indicado (corrida rápida ou campeonato). */
+  const enterRaceInScene = useCallback(
+    (mode: 'quick' | 'championship') => {
+      raceModeRef.current = mode;
+      setRaceMode(mode);
+      championshipRoundPendingRef.current = mode === 'championship';
+      setMenuPanel('home');
+      setInMenu(false);
+      setPaused(false);
+      setApplyingChampionship(false);
+      setHandbrakeHeld(false);
+      sceneRef.current?.setVirtualInput({
+        throttle: 0,
+        brake: 0,
+        steerInput: 0,
+        handbrake: false,
+      });
+      sceneRef.current?.setPaused(false);
+      sceneRef.current?.resetCar();
+      sceneRef.current?.setCameraPreset(cameraPreset);
+    },
+    [cameraPreset],
+  );
+
+  const handleSelectQuickMap = useCallback((id: MapId) => {
+    quickMapIdRef.current = id;
+    setQuickMapId(id);
+    setActiveMapId(id);
+  }, []);
+
+  // LARGAR no menu → grade de largada (corrida rápida). Troca de circuito e/ou cena montada
+  // com os NPCs do campeonato exigem um reload para reconstruir mapa/grid legado.
   const handlePlayFromMenu = useCallback(() => {
-    setMenuPanel('home');
-    setInMenu(false);
-    setPaused(false);
-    setHandbrakeHeld(false);
-    sceneRef.current?.setVirtualInput({
-      throttle: 0,
-      brake: 0,
-      steerInput: 0,
-      handbrake: false,
-    });
-    sceneRef.current?.setPaused(false);
-    sceneRef.current?.resetCar();
-    sceneRef.current?.setCameraPreset(cameraPreset);
-  }, [cameraPreset]);
+    const needsMapReload = quickMapIdRef.current !== loadedMapIdRef.current;
+    const needsLegacyGridReload = Boolean(sceneRef.current?.hasCustomNpcLineup());
+    if (needsMapReload || needsLegacyGridReload) {
+      setRaceAutoStart('quick');
+      try {
+        window.sessionStorage.removeItem(MENU_PANEL_AFTER_RELOAD_KEY);
+      } catch {
+        // ignore
+      }
+      window.setTimeout(() => {
+        try {
+          window.location.reload();
+        } catch {
+          // ignore
+        }
+      }, 80);
+      return;
+    }
+    enterRaceInScene('quick');
+  }, [enterRaceInScene]);
 
   const handleExitToMenu = useCallback((panel: MenuPanel = 'home') => {
     setInMenu(true);
     setMenuPanel(panel);
+    raceModeRef.current = 'quick';
+    setRaceMode('quick');
+    championshipRoundPendingRef.current = false;
     setPaused(false);
+    setApplyingChampionship(false);
     setTuningOpen(false);
     setNpcOpen(false);
     setGraphicsOpen(false);
@@ -772,6 +921,87 @@ export default function App() {
     sceneRef.current?.resetCar();
     sceneRef.current?.setCameraPreset('studio');
   }, []);
+
+  /**
+   * Salva o campeonato, aponta o circuito da rodada atual, marca o auto-start e recarrega
+   * a página (a troca de circuito e o grid de NPCs por classe são reconstruídos no load).
+   */
+  const reloadToChampionshipRound = useCallback((state: ChampionshipState) => {
+    const round = getCurrentRound(state) ?? state.rounds[0];
+    saveChampionship(state);
+    championshipRef.current = state;
+    setChampionship(state);
+    setRaceAutoStart('championship');
+    try {
+      window.sessionStorage.setItem(MENU_PANEL_AFTER_RELOAD_KEY, 'classes');
+    } catch {
+      // ignore
+    }
+    setActiveMapId(round.mapId);
+    setApplyingChampionship(true);
+    window.setTimeout(() => {
+      try {
+        window.location.reload();
+      } catch {
+        setApplyingChampionship(false);
+      }
+    }, 350);
+  }, []);
+
+  const handleStartChampionship = useCallback(
+    (classId: ChampionshipClassId, carId: CarModelId, preview?: ChampionshipState) => {
+      const canUsePreview = Boolean(
+        preview &&
+          preview.classId === classId &&
+          preview.playerCarId === carId &&
+          getCarClass(preview.playerCarId) === classId &&
+          preview.rounds.length === 3,
+      );
+      const state = canUsePreview && preview ? preview : createChampionship(classId, carId);
+      setChampionshipFocusClass(classId);
+      reloadToChampionshipRound(state);
+    },
+    [reloadToChampionshipRound],
+  );
+
+  const handleContinueChampionship = useCallback(() => {
+    const state = championshipRef.current;
+    if (!state || state.status !== 'active') return;
+    reloadToChampionshipRound(state);
+  }, [reloadToChampionshipRound]);
+
+  const handleAbandonChampionship = useCallback(() => {
+    clearChampionship();
+    championshipRef.current = null;
+    setChampionship(null);
+  }, []);
+
+  const handleOpenChampionship = useCallback((classId: ChampionshipClassId) => {
+    setChampionshipFocusClass(classId);
+    setMenuPanel('classes');
+  }, []);
+
+  const handleOpenHelp = useCallback((tab: HelpTab = 'help') => {
+    setHelpTab(tab);
+    setMenuPanel('help');
+  }, []);
+
+  const handleCloseHelp = useCallback(() => {
+    setMenuPanel('home');
+  }, []);
+
+  const handleToggleDevMode = useCallback(() => {
+    const next = !devMode;
+    setDevMode(next);
+    persistDevMode(next);
+    if (next) {
+      setMenuPanel('dev');
+    } else {
+      setTuningOpen(false);
+      setNpcOpen(false);
+      setMenuPanel((prev) => (prev === 'dev' ? 'home' : prev));
+    }
+  }, [devMode]);
 
   const handleSelectCar = useCallback(
     async (carId: CarModelId) => {
@@ -800,6 +1030,39 @@ export default function App() {
     [switchingCar, telemetry.raceFinished, telemetry.racePhase],
   );
 
+  const persistPaintByCar = useCallback((next: Record<string, string>) => {
+    paintByCarRef.current = next;
+    setPaintByCar(next);
+    try {
+      window.localStorage.setItem(CAR_PAINT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const handlePickPaint = useCallback(
+    (hex: string) => {
+      const normalized = hex.trim().toLowerCase();
+      if (!/^#[0-9a-f]{6}$/.test(normalized)) return;
+      const carId = selectedCarIdRef.current;
+      if (!isPaintRecolorSupported(carId)) return;
+      const next = { ...paintByCarRef.current, [carId]: normalized };
+      persistPaintByCar(next);
+      sceneRef.current?.setCarPaintColor(carId, normalized);
+    },
+    [persistPaintByCar],
+  );
+
+  const handleResetPaint = useCallback(() => {
+    const carId = selectedCarIdRef.current;
+    const current = paintByCarRef.current;
+    if (!(carId in current)) return;
+    const next = { ...current };
+    delete next[carId];
+    persistPaintByCar(next);
+    sceneRef.current?.setCarPaintColor(carId, null);
+  }, [persistPaintByCar]);
+
   const handleSteerChange = useCallback((steerInput: number) => {
     sceneRef.current?.setVirtualInput({ steerInput });
   }, []);
@@ -821,12 +1084,103 @@ export default function App() {
   // (the racing HUD is unmounted there and the menu does not consume telemetry).
   const inMenuRef = useRef(inMenu);
   inMenuRef.current = inMenu;
+  const telemetryRef = useRef(telemetry);
+  telemetryRef.current = telemetry;
+
+  /** Grava o resultado da rodada atual (idempotente) quando a corrida de campeonato termina. */
+  const recordFinishedChampionshipRace = useCallback(
+    (state: ChampionshipState | null, t: CarTelemetry): ChampionshipState | null => {
+      if (!state || state.status !== 'active') return state;
+      if (!championshipRoundPendingRef.current) return state;
+      const round = state.rounds[state.currentRound];
+      if (!round || round.completed) return state;
+      if (!t.raceFinished || t.standings.length === 0) return state;
+      const next = recordChampionshipRound(
+        state,
+        t.standings,
+        Boolean(t.finishSummary?.fastestLapOfRace),
+      );
+      if (next === state) return state;
+      championshipRoundPendingRef.current = false;
+      saveChampionship(next);
+      championshipRef.current = next;
+      return next;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!loaded || finishDebug) return;
+    if (raceModeRef.current !== 'championship') return;
+    if (!telemetry.raceFinished) return;
+    const current = championshipRef.current;
+    if (!current) return;
+    const next = recordFinishedChampionshipRace(current, telemetry);
+    if (next && next !== current) {
+      setChampionship(next);
+    }
+  }, [loaded, finishDebug, telemetry, recordFinishedChampionshipRace]);
+
+  /**
+   * Ação principal da tela de chegada: no campeonato avança para a próxima rodada (ou
+   * mostra a classificação final); na corrida rápida mantém a Revanche.
+   */
+  const handleFinishPrimaryAction = useCallback(() => {
+    if (raceModeRef.current === 'championship' && championshipRef.current) {
+      const currentRoundState = championshipRef.current;
+      const recorded =
+        recordFinishedChampionshipRace(currentRoundState, telemetryRef.current) ??
+        currentRoundState;
+      if (recorded !== currentRoundState) {
+        setChampionship(recorded);
+      }
+      if (recorded.status === 'completed') {
+        setChampionshipFocusClass(recorded.classId);
+        handleExitToMenu('classes');
+        return;
+      }
+      const nextRound = getCurrentRound(recorded);
+      if (!nextRound) return;
+      saveChampionship(recorded);
+      setRaceAutoStart('championship');
+      try {
+        window.sessionStorage.setItem(MENU_PANEL_AFTER_RELOAD_KEY, 'classes');
+      } catch {
+        // ignore
+      }
+      setActiveMapId(nextRound.mapId);
+      setApplyingChampionship(true);
+      window.setTimeout(() => {
+        try {
+          window.location.reload();
+        } catch {
+          setApplyingChampionship(false);
+        }
+      }, 250);
+      return;
+    }
+    handleRestartRace();
+  }, [handleExitToMenu, handleRestartRace, recordFinishedChampionshipRace]);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
-    const studio = new ChallengerStudioScene(
+    // Campeonato: só monta NPCs da classe quando o reload veio de um auto-start de campeonato.
+    const initialChamp = championshipRef.current;
+    const initialAutoStart = initialAutoStartModeRef.current;
+    const initialNpcAssignments =
+      initialAutoStart === 'championship' &&
+      initialChamp &&
+      initialChamp.status === 'active' &&
+      getCurrentRound(initialChamp)
+        ? (getCurrentRound(initialChamp)?.npcLineup.map((npc) => ({
+            npcId: npc.npcId,
+            carId: npc.carId,
+          })) ?? null)
+        : null;
+
+    const studio = new ClassicRacingStudioScene(
       container,
       {
         onLoaded: () => setLoaded(true),
@@ -836,9 +1190,17 @@ export default function App() {
         },
         onContextLost: (lost) => setContextLost(lost),
       },
-      { graphicsQuality: initialGraphicsQualityRef.current },
+      {
+        graphicsQuality: initialGraphicsQualityRef.current,
+        npcCarAssignments: initialNpcAssignments,
+      },
     );
 
+    for (const [carId, hex] of Object.entries(paintByCarRef.current)) {
+      if (isPaintRecolorSupported(carId)) {
+        studio.setCarPaintColor(carId as CarModelId, hex);
+      }
+    }
     studio.setFlags(initialFlagsRef.current);
     studio.setHandlingTuning(initialTuningRef.current);
     studio.setEngineNativeParams(initialNativeParamsRef.current);
@@ -861,6 +1223,39 @@ export default function App() {
       sceneRef.current = null;
     };
   }, []);
+
+  // Auto-start após reload: inicia a rodada do campeonato (carro da classe + NPCs sorteados)
+  // ou entra direto na grade da corrida rápida.
+  useEffect(() => {
+    if (!loaded || autoStartHandledRef.current) return;
+    autoStartHandledRef.current = true;
+    const mode = consumeRaceAutoStart();
+    if (!mode) return;
+    if (mode === 'championship') {
+      const state = championshipRef.current;
+      const round = state ? getCurrentRound(state) : null;
+      if (!state || !round) return;
+      const studio = sceneRef.current;
+      let cancelled = false;
+      setApplyingChampionship(true);
+      void (async () => {
+        try {
+          if (studio) await studio.setPlayerCar(state.playerCarId);
+        } finally {
+          if (cancelled) return;
+          selectedCarIdRef.current = state.playerCarId;
+          setSelectedCarId(state.playerCarId);
+          enterRaceInScene('championship');
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (mode === 'quick') {
+      enterRaceInScene('quick');
+    }
+  }, [loaded, enterRaceInScene]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -936,7 +1331,7 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return;
     const w = window as unknown as {
-      __challenger?: {
+      __classicRacing?: {
         getStats: () => unknown;
         setGraphicsQuality: (id: GraphicsQualityId) => void;
         recoverToTrack: () => boolean;
@@ -947,9 +1342,29 @@ export default function App() {
         advanceVictoryConfetti?: (seconds: number) => void;
         forcePlayerFinish?: () => boolean;
         getFinishDebugState?: () => unknown;
+        triggerRollover?: (rollRate?: number) => boolean;
+        triggerBackfire?: () => boolean;
+        getRolloverState?: () => unknown;
+        dropBelowTrack?: () => boolean;
+        teleportTo?: (t: number, lateral?: number) => boolean;
+        forceRacing?: () => boolean;
+        setSpeed?: (speed: number) => boolean;
+        collidersNear?: (x: number, z: number, radius?: number) => Array<Record<string, number | string>>;
+        simulateCarHit?: (opts: {
+          closing: number;
+          side: 'left' | 'right' | 'rear' | 'front' | 'rear-left' | 'front-right';
+          otherMass?: number;
+          impulse?: number;
+        }) => boolean;
+        getNpcDots?: () => unknown;
+        getChampionshipState?: () => ChampionshipState | null;
+        getNpcLineup?: () => unknown;
+        getSelectedCarId?: () => CarModelId;
+        getRaceMode?: () => 'quick' | 'championship';
+        debugSkipCountdown?: () => boolean;
       };
     };
-    w.__challenger = {
+    w.__classicRacing = {
       getStats: () => sceneRef.current?.getRenderStats() ?? null,
       setGraphicsQuality: (id: GraphicsQualityId) => sceneRef.current?.setGraphicsQuality(id),
       recoverToTrack: () => sceneRef.current?.recoverToTrack() ?? false,
@@ -963,99 +1378,145 @@ export default function App() {
               sceneRef.current?.debugAdvanceVictoryConfetti(sec),
             forcePlayerFinish: () => sceneRef.current?.debugForcePlayerFinish() ?? false,
             getFinishDebugState: () => sceneRef.current?.getFinishDebugState() ?? null,
+            triggerRollover: (rollRate?: number) =>
+              sceneRef.current?.debugTriggerRollover(rollRate) ?? false,
+            triggerBackfire: () => sceneRef.current?.debugTriggerBackfire() ?? false,
+            getRolloverState: () => sceneRef.current?.debugGetRolloverState() ?? null,
+            dropBelowTrack: () => sceneRef.current?.debugDropBelowTrack() ?? false,
+            teleportTo: (t: number, lateral?: number) =>
+              sceneRef.current?.debugTeleportTo(t, lateral) ?? false,
+            forceRacing: () => sceneRef.current?.debugForceRacing() ?? false,
+            setSpeed: (speed: number) => sceneRef.current?.debugSetSpeed(speed) ?? false,
+            collidersNear: (x: number, z: number, radius?: number) =>
+              sceneRef.current?.debugCollidersNear(x, z, radius) ?? [],
+            simulateCarHit: (opts) => sceneRef.current?.debugSimulateCarHit(opts) ?? false,
+            getNpcDots: () => sceneRef.current?.debugGetNpcDots() ?? [],
+            getChampionshipState: () => championshipRef.current,
+            getNpcLineup: () => sceneRef.current?.debugGetNpcLineup() ?? [],
+            getSelectedCarId: () => selectedCarIdRef.current,
+            getRaceMode: () => raceModeRef.current,
           }
         : {}),
     };
     return () => {
-      delete w.__challenger;
+      delete w.__classicRacing;
     };
   }, [loaded]);
 
   useEffect(() => {
+    const isInteractiveFocus = () => {
+      const ae = document.activeElement;
+      return (
+        ae instanceof HTMLElement &&
+        (ae.tagName === 'BUTTON' ||
+          ae.tagName === 'A' ||
+          ae.tagName === 'INPUT' ||
+          ae.tagName === 'SELECT' ||
+          ae.tagName === 'TEXTAREA' ||
+          ae.getAttribute('role') === 'button' ||
+          ae.isContentEditable)
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const isTextInput =
         (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
-        e.target instanceof HTMLTextAreaElement;
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable);
       if (isTextInput) return;
 
+      // Atalhos globais de menu/pausa: F1 abre Ajuda; Ctrl+Shift+D alterna o modo DEV.
+      if (e.code === 'F1' && inMenu) {
+        e.preventDefault();
+        handleOpenHelp('help');
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && (e.code === 'KeyD' || e.key.toLowerCase() === 'd')) {
+        if (inMenu || paused) {
+          e.preventDefault();
+          handleToggleDevMode();
+          return;
+        }
+      }
+
       if (inMenu) {
-        if (e.code === 'Escape') {
-          if (tuningOpen || npcOpen) {
-            setTuningOpen(false);
-            setNpcOpen(false);
-          } else if (menuPanel !== 'home') {
-            setMenuPanel('home');
-          }
-          return;
-        }
-        if (e.code === 'Space') {
-          e.preventDefault();
-          return;
-        }
-        if (e.code === 'Enter') {
-          const ae = document.activeElement;
-          if (
-            ae instanceof HTMLElement &&
-            ['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)
-          ) {
-            return;
-          }
-          e.preventDefault();
-          handlePlayFromMenu();
+        // O menu (GameMenu + painéis/modais) é dono de Esc/setas/Enter/clique.
+        // Overlays de DEV abertos pelo painel fecham primeiro, sem navegar o menu.
+        if (e.code === 'Escape' && (tuningOpen || npcOpen)) {
+          e.stopImmediatePropagation();
+          setTuningOpen(false);
+          setNpcOpen(false);
         }
         return;
       }
 
-      if (e.code === 'KeyE' && loaded) {
-        e.preventDefault();
-        sceneRef.current?.adjustTimeOfDay(1);
-        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
-      } else if (e.code === 'KeyQ' && loaded) {
-        e.preventDefault();
-        sceneRef.current?.adjustTimeOfDay(-1);
-        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
-      } else if (e.code === 'Escape' && loaded) {
-        if (graphicsOpen || timePickerOpen) {
-          setGraphicsOpen(false);
-          setTimePickerOpen(false);
-        } else if (tuningOpen || npcOpen) {
-          setTuningOpen(false);
-          setNpcOpen(false);
+      if (!loaded) return;
+
+      // Overlays de desenvolvimento (dirigibilidade / NPCs) fecham antes de pausar.
+      if (e.code === 'Escape' && (tuningOpen || npcOpen)) {
+        setTuningOpen(false);
+        setNpcOpen(false);
+        return;
+      }
+
+      // Pausa: PauseMenu é dono do teclado (Esc, setas, Tab, Enter).
+      if (paused) return;
+
+      const finished = telemetry.raceFinished || Boolean(finishDebug);
+      if (e.code === 'Escape') {
+        if (finished) {
+          handleExitToMenu('home');
         } else {
           handleTogglePause();
         }
-      } else if (e.code === 'KeyG' && loaded) {
+        return;
+      }
+
+      if (finished) {
+        if (e.code === 'Enter' && !isInteractiveFocus()) {
+          e.preventDefault();
+          handleFinishPrimaryAction();
+        }
+        return;
+      }
+
+      if (e.code === 'KeyE' && devMode) {
+        e.preventDefault();
+        sceneRef.current?.adjustTimeOfDay(1);
+        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+      } else if (e.code === 'KeyQ' && devMode) {
+        e.preventDefault();
+        sceneRef.current?.adjustTimeOfDay(-1);
+        setCurrentTime(sceneRef.current?.getTimeOfDay() ?? 17.5);
+      } else if (e.code === 'KeyG' && devMode) {
         e.preventDefault();
         cycleGraphicsQuality();
-      } else if (e.code === 'KeyU' && loaded) {
+      } else if (e.code === 'KeyU') {
         e.preventDefault();
         handleRecoverToTrack();
       } else if (
         e.code === 'KeyX' &&
-        loaded &&
-        !paused &&
         telemetry.racePhase === 'racing' &&
         telemetry.canRightCar
       ) {
         e.preventDefault();
         handleRightCar();
-      } else if (e.code === 'Enter' && loaded && !paused) {
-        if (telemetry.raceFinished) {
-          handleRestartRace();
-        } else if (telemetry.racePhase === 'ready') {
+      } else if (e.code === 'Enter') {
+        if (telemetry.racePhase === 'ready' && !isInteractiveFocus()) {
+          e.preventDefault();
           handleStartRace();
         }
       } else if (e.code === 'KeyC') {
         cycleCamera();
-      } else if (e.code === 'KeyM' && loaded) {
+      } else if (e.code === 'KeyM') {
         cycleDriveMode();
       } else if (e.code === 'KeyL') {
         updateFlags({ headlightsOn: !flags.headlightsOn });
       } else if (e.code === 'KeyB') {
         handleHorn();
       } else if (e.code === 'Space') {
-        e.preventDefault();
+        if (!isInteractiveFocus()) e.preventDefault();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1066,18 +1527,19 @@ export default function App() {
     cycleCamera,
     cycleDriveMode,
     cycleGraphicsQuality,
+    devMode,
+    finishDebug,
     flags.headlightsOn,
-    graphicsOpen,
-    timePickerOpen,
+    handleExitToMenu,
+    handleFinishPrimaryAction,
     handleHorn,
+    handleOpenHelp,
     handleRecoverToTrack,
     handleRightCar,
-    handleRestartRace,
     handleStartRace,
+    handleToggleDevMode,
     handleTogglePause,
     inMenu,
-    menuPanel,
-    handlePlayFromMenu,
     loaded,
     npcOpen,
     paused,
@@ -1087,10 +1549,6 @@ export default function App() {
     tuningOpen,
     updateFlags,
   ]);
-
-  const activeNpcPresetLabel =
-    OFFICIAL_NPC_PRESETS.find((preset) => isNpcPresetActive(preset, npcTuning))?.name.split(' (')[0] ??
-    'Personalizado';
 
   const settingsBindings: SettingsBindings = {
     graphicsQuality,
@@ -1127,6 +1585,23 @@ export default function App() {
     onOpenPanel: () => setNpcOpen(true),
   };
 
+  const championshipInRace =
+    raceMode === 'championship' && championship && !finishDebug ? championship : null;
+  const championshipCurrentRound = championshipInRace
+    ? getCurrentRound(championshipInRace)
+    : null;
+  const activeMapDef = MAPS[getActiveMapId()] ?? MAPS.coast;
+  const pauseContextLabel =
+    championshipInRace && championshipCurrentRound
+      ? `Classe ${championshipInRace.classId} · Rodada ${
+          championshipCurrentRound.roundIndex + 1
+        }/3 · ${championshipCurrentRound.circuitName}`
+      : `Corrida rápida · ${activeMapDef.name}`;
+  const hudMounted = loaded && !inMenu && !(telemetry.raceFinished || finishDebug);
+  const showTouchControls = touchUi || compactHud;
+  const racingActive =
+    loaded && !inMenu && !paused && !telemetry.raceFinished && !finishDebug;
+
   return (
     <div className="relative w-full h-full bg-[#0d0f13] overflow-hidden select-none">
       {/* Dedicated 3D WebGL Mount Container */}
@@ -1135,192 +1610,181 @@ export default function App() {
       {/* Initial Loading Overlay */}
       {!loaded && !errorMsg && (
         <div className="ch-ui ch-loading">
-          <div className="ch-loading-title">CHALLENGER</div>
+          <div className="ch-loading-title">CLASSIC RACING</div>
           <div className="ch-loading-bar" aria-hidden="true">
             <span />
           </div>
-          <p className="ch-loading-text">Carregando circuito 3D, física V8 e rivais…</p>
+          <p className="ch-loading-text">CARREGANDO…</p>
         </div>
       )}
 
       {/* Model Load Error Fallback */}
       {errorMsg && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-[#10131d] px-6 text-center">
-          <div className="font-display text-lg font-bold text-red-400">Erro ao iniciar pista 3D</div>
+          <div className="font-display text-lg font-bold uppercase tracking-[0.12em] text-red-400">
+            ERRO AO INICIAR
+          </div>
           <p className="max-w-sm text-sm text-zinc-300">{errorMsg}</p>
+          <button
+            type="button"
+            className="mt-1 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold uppercase tracking-wider text-zinc-100 hover:bg-white/20"
+            onClick={() => {
+              try {
+                window.location.reload();
+              } catch {
+                // ignore
+              }
+            }}
+          >
+            Recarregar
+          </button>
         </div>
       )}
 
-      {/* Top-Left HUD: status da corrida + minimapa (design system ch-*) */}
-      {loaded && !inMenu && telemetry.racePhase === 'racing' && (
+      {/* HUD em corrida (enxuto): status, minimapa, pausa, velocímetro e avisos */}
+      {hudMounted && (
         <div
-          className={`pointer-events-none fixed top-0 left-0 z-10 flex flex-col items-start gap-2 ${
-            compactHud ? 'p-3' : 'p-4'
-          }`}
+          className="cr-hud-root"
+          data-testid="hud-root"
+          style={{ position: 'fixed', inset: 0, zIndex: 10, pointerEvents: 'none' }}
         >
-          <RaceStatusCard
-            position={telemetry.position}
-            totalRacers={telemetry.totalRacers}
-            lap={telemetry.lap}
-            totalLaps={telemetry.totalLaps}
-            lapTimeMs={telemetry.lapTimeMs}
-            bestLapMs={telemetry.bestLapMs}
-            difficultyLabel={activeNpcPresetLabel}
-            compact={compactHud}
-          />
-          <div className="ch-ui ch-minimap-wrap">
-            <MiniMapRadar
-              posX={telemetry.posX}
-              posZ={telemetry.posZ}
-              yawRad={telemetry.yawRad}
-              npcDots={telemetry.npcDots}
-              playerColor={CAR_SPECS[selectedCarId].standingsColor}
-              compact={compactHud}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Top-Right HUD: barra de ações limpa + chip MENU */}
-      {loaded && !inMenu && (
-        <HudTopBar
-          compactHud={compactHud}
-          currentTime={currentTime}
-          formatTimeOfDay={formatTimeOfDay}
-          onSetTime={handleSetTime}
-          onAdjustTime={handleAdjustTime}
-          graphicsQuality={graphicsQuality}
-          resolvedGraphicsQuality={resolvedGraphicsQuality}
-          onChangeGraphicsQuality={handleChangeGraphicsQuality}
-          selectedCarId={selectedCarId}
-          switchingCar={switchingCar}
-          carHudVisible={carHudVisible}
-          onCycleCar={handleCycleCarClick}
-          onCycleCamera={cycleCamera}
-          audioOn={audioOn}
-          volume={volume}
-          volumeHudVisible={volumeHudVisible}
-          onToggleAudio={handleToggleAudio}
-          muteBtnRef={muteBtnRef}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={handleToggleFullscreenClick}
-          showFps={showFps}
-          fps={fps}
-          onOpenPause={handleTogglePause}
-        />
-      )}
-
-      {/* Center Stylized Translucent Floating Start / Finish Banners */}
-      {loaded && !inMenu && !paused && !telemetry.raceFinished && !finishDebug && (
-        <RaceStartBanner
-          racePhase={telemetry.racePhase}
-          countdownLights={telemetry.countdownLights}
-          totalRaceMs={
-            telemetry.racePhase === 'racing' && telemetry.totalRaceMs >= 2100
-              ? 3000
-              : telemetry.totalRaceMs
-          }
-          onStartRace={handleStartRace}
-          compact={compactHud}
-        />
-      )}
-
-      {loaded && !inMenu && !paused && (telemetry.raceFinished || finishDebug) && (
-        <RaceFinishBanner
-          isVictory={finishDebug ? finishDebug.isVictory : telemetry.isVictory}
-          position={finishDebug ? finishDebug.position : telemetry.position}
-          totalRaceMs={finishDebug ? finishDebug.totalRaceMs : telemetry.totalRaceMs}
-          bestLapMs={finishDebug ? finishDebug.bestLapMs : telemetry.bestLapMs}
-          standings={finishDebug ? finishDebug.standings : telemetry.standings}
-          finishSummary={finishDebug ? finishDebug.finishSummary : telemetry.finishSummary ?? null}
-          onRestart={handleRestartRace}
-          compact={compactHud}
-          vehicleName={CAR_SPECS[selectedCarId].name}
-        />
-      )}
-
-      {/* Quick Right-Car Button (Rapier rollover / side-stuck recovery) */}
-      {loaded &&
-        !inMenu &&
-        !paused &&
-        !telemetry.raceFinished &&
-        telemetry.racePhase === 'racing' &&
-        telemetry.canRightCar && (
-          <div className="pointer-events-none fixed inset-x-0 bottom-20 z-30 flex justify-center sm:bottom-24">
-            <button
-              type="button"
-              onClick={handleRightCar}
-              className="pointer-events-auto flex items-center gap-2.5 border border-amber-400/80 bg-zinc-950/88 px-5 py-2.5 text-sm font-black tracking-[0.14em] text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.35)] backdrop-blur-md transition active:scale-95 hover:bg-amber-400 hover:text-zinc-950"
-              style={{
-                clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
-              }}
+          {/* Top-Left HUD: status da corrida + minimapa */}
+          {telemetry.racePhase === 'racing' && (
+            <div
+              className={`pointer-events-none fixed top-0 left-0 z-10 flex flex-col items-start gap-2 ${
+                compactHud ? 'p-3' : 'p-4'
+              }`}
             >
-              <RotateCw className="h-4 w-4 animate-spin" style={{ animationDuration: '2.4s' }} />
-              <span>DESVIRAR</span>
-              <span className="border border-current/45 bg-current/10 px-1.5 py-0.5 text-[10px] font-bold tracking-normal">
-                X
-              </span>
-            </button>
-          </div>
-        )}
-
-      {/* Bottom-Left AAA Translucent Chamfered Steering Arrows */}
-      {loaded && !inMenu && !paused && !telemetry.raceFinished && telemetry.racePhase === 'racing' && (
-        <div
-          className={`fixed bottom-0 left-0 z-20 ${
-            compactHud ? 'p-3' : 'p-4 sm:p-5'
-          }`}
-        >
-          <ArrowSteeringControl
-            steerDeg={telemetry.steerDeg > 2 ? 10 : telemetry.steerDeg < -2 ? -10 : 0}
-            onSteerChange={handleSteerChange}
-            compact={compactHud}
-          />
-        </div>
-      )}
-
-      {/* Bottom-Right AAA Telemetry Arc & Translucent Drift, Brake & Throttle Pedals */}
-      {loaded && !inMenu && !paused && !telemetry.raceFinished && !tuningOpen && !npcOpen && telemetry.racePhase === 'racing' && (
-        <div
-          className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
-            compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
-          }`}
-        >
-          <ArcTachometerHud
-            speedKmh={telemetry.speedKmh}
-            rpm={telemetry.rpm}
-            gear={telemetry.gear}
-            gearLabel={telemetry.gearLabel}
-            throttle={telemetry.throttle}
-            driveMode={flags.driveMode}
-            transmissionMode={flags.transmissionMode}
-            onCycleDriveMode={cycleDriveMode}
-            compact={compactHud}
-          />
-          <div className="pointer-events-auto flex items-end gap-2.5">
-            {flags.transmissionMode === 'manual' && (
-              <HurstShifterControl
-                gearLabel={telemetry.gearLabel}
-                onShiftUp={() => sceneRef.current?.shiftUp()}
-                onShiftDown={() => sceneRef.current?.shiftDown()}
+              <RaceStatusCard
+                position={telemetry.position}
+                totalRacers={telemetry.totalRacers}
+                lap={telemetry.lap}
+                totalLaps={telemetry.totalLaps}
+                lapTimeMs={telemetry.lapTimeMs}
+                bestLapMs={telemetry.bestLapMs}
                 compact={compactHud}
               />
-            )}
-            <PedalsControl
-              throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
-              brakeActive={telemetry.brake > 0.05 ? 1 : 0}
-              onThrottleChange={handleThrottleChange}
-              onBrakeChange={handleBrakeChange}
-              handbrakeActive={handbrakeHeld}
-              onHandbrakeChange={handleHandbrakeChange}
+              <div className="ch-ui ch-minimap-wrap" data-testid="hud-minimap">
+                <MiniMapRadar
+                  posX={telemetry.posX}
+                  posZ={telemetry.posZ}
+                  yawRad={telemetry.yawRad}
+                  npcDots={telemetry.npcDots}
+                  playerColor={CAR_SPECS[selectedCarId].standingsColor}
+                  compact={compactHud}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Top-Right HUD: PAUSA [Esc] + FPS opcional */}
+          <HudTopBar
+            compactHud={compactHud}
+            showFps={showFps}
+            fps={fps}
+            onOpenPause={handleTogglePause}
+          />
+
+          {/* Start / countdown / GO */}
+          {!paused && (
+            <RaceStartBanner
+              racePhase={telemetry.racePhase}
+              countdownLights={telemetry.countdownLights}
+              totalRaceMs={
+                telemetry.racePhase === 'racing' && telemetry.totalRaceMs >= 2100
+                  ? 3000
+                  : telemetry.totalRaceMs
+              }
+              onStartRace={handleStartRace}
               compact={compactHud}
             />
-          </div>
+          )}
+
+          {/* Chip de campeonato durante a rodada (classe · rodada · circuito) */}
+          {!paused && championshipInRace && championshipCurrentRound && (
+            <ChampionshipHudChip championship={championshipInRace} compact={compactHud} />
+          )}
+
+          {/* Quick Right-Car Button (rollover / side-stuck recovery) */}
+          {racingActive && telemetry.racePhase === 'racing' && telemetry.canRightCar && (
+            <div className="pointer-events-none fixed inset-x-0 bottom-20 z-30 flex justify-center sm:bottom-24">
+              <button
+                type="button"
+                onClick={handleRightCar}
+                className="pointer-events-auto flex items-center gap-2.5 border border-amber-400/80 bg-zinc-950/88 px-5 py-2.5 text-sm font-black tracking-[0.14em] text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.35)] backdrop-blur-md transition active:scale-95 hover:bg-amber-400 hover:text-zinc-950"
+                style={{
+                  clipPath: 'polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
+                }}
+              >
+                <RotateCw className="h-4 w-4 animate-spin" style={{ animationDuration: '2.4s' }} />
+                <span>DESVIRAR</span>
+                <span className="border border-current/45 bg-current/10 px-1.5 py-0.5 text-[10px] font-bold tracking-normal">
+                  X
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Controles de toque: apenas (pointer: coarse), compacto ou ?touch=1 */}
+          {showTouchControls && racingActive && telemetry.racePhase === 'racing' && (
+            <div
+              className={`cr-touch-controls fixed bottom-0 left-0 z-20 ${
+                compactHud ? 'p-3' : 'p-4 sm:p-5'
+              }`}
+              data-testid="hud-touch-controls"
+            >
+              <ArrowSteeringControl
+                steerDeg={telemetry.steerDeg > 2 ? 10 : telemetry.steerDeg < -2 ? -10 : 0}
+                onSteerChange={handleSteerChange}
+                compact={compactHud}
+              />
+            </div>
+          )}
+
+          {/* Rodapé-direita: velocímetro + marcha (+ pedais/shifter só em toque/compacto) */}
+          {racingActive &&
+            !tuningOpen &&
+            !npcOpen &&
+            telemetry.racePhase === 'racing' && (
+              <div
+                className={`pointer-events-none fixed bottom-0 right-0 z-20 flex flex-col items-end ${
+                  compactHud ? 'p-3 gap-2' : 'p-4 sm:p-5 gap-2.5'
+                }`}
+              >
+                <ArcTachometerHud
+                  speedKmh={telemetry.speedKmh}
+                  gear={telemetry.gear}
+                  gearLabel={telemetry.gearLabel}
+                  compact={compactHud}
+                />
+                {showTouchControls && (
+                  <div className="pointer-events-auto flex items-end gap-2.5">
+                    {flags.transmissionMode === 'manual' && (
+                      <HurstShifterControl
+                        gearLabel={telemetry.gearLabel}
+                        onShiftUp={() => sceneRef.current?.shiftUp()}
+                        onShiftDown={() => sceneRef.current?.shiftDown()}
+                        compact={compactHud}
+                      />
+                    )}
+                    <PedalsControl
+                      throttleActive={telemetry.throttle > 0.05 ? 1 : 0}
+                      brakeActive={telemetry.brake > 0.05 ? 1 : 0}
+                      onThrottleChange={handleThrottleChange}
+                      onBrakeChange={handleBrakeChange}
+                      handbrakeActive={handbrakeHeld}
+                      onHandbrakeChange={handleHandbrakeChange}
+                      compact={compactHud}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
         </div>
       )}
 
-      {/* Handling / Driving Tuning Panel (aberto pelo menu/pausa ou topo) */}
-      {loaded && tuningOpen && (
+      {/* Handling / Driving Tuning Panel (somente DEV) */}
+      {loaded && devMode && tuningOpen && (
         <HandlingTuningPanel
           tuning={handlingTuning}
           nativeParams={nativeParams}
@@ -1340,8 +1804,8 @@ export default function App() {
         />
       )}
 
-      {/* NPC Tuning Panel (aberto pelo menu/pausa ou topo) */}
-      {loaded && npcOpen && (
+      {/* NPC Tuning Panel (somente DEV) */}
+      {loaded && devMode && npcOpen && (
         <NpcTuningPanel
           tuning={npcTuning}
           initialOffsetLeft={tuningOpen}
@@ -1352,20 +1816,34 @@ export default function App() {
         />
       )}
 
-      {/* Menu de pausa (design system) — oculto quando um painel flutuante está aberto */}
+      {/* Menu de pausa — oculto quando um painel flutuante de DEV está aberto */}
       <PauseMenu
         visible={loaded && !inMenu && paused && !tuningOpen && !npcOpen}
         onResume={handleTogglePause}
         onRestart={handleRestartRace}
-        onOpenGarage={() => handleExitToMenu('garage')}
         onExitToMenu={() => handleExitToMenu('home')}
-        onRecoverToTrack={handleRecoverToTrack}
         settings={settingsBindings}
-        npc={npcBindings}
-        carName={CAR_SPECS[selectedCarId].name}
+        contextLabel={pauseContextLabel}
+        compact={compactHud}
       />
 
-      {/* Menu principal (tela inicial) — HUD de corrida fica oculto */}
+      {/* Medidor de FPS opcional no menu (padrão OFF; liga em Ajustes/Dev) */}
+      {loaded && !errorMsg && inMenu && showFps && (
+        <div
+          className="ch-ui pointer-events-none fixed bottom-12 right-4 z-[70]"
+          aria-label="Medidor de FPS no menu"
+        >
+          <div
+            className={`ch-fps ${fps >= 50 ? 'is-good' : fps >= 30 ? 'is-mid' : 'is-bad'}`}
+            aria-label={`${fps} quadros por segundo`}
+          >
+            <span className="ch-fps-num">{fps}</span>
+            <span className="ch-fps-unit">FPS</span>
+          </div>
+        </div>
+      )}
+
+      {/* Menu principal (shell enxuto: Home / Campeonato / Garagem / Ajustes / Ajuda / Dev) */}
       {loaded && !errorMsg && inMenu && (
         <GameMenu
           panel={menuPanel}
@@ -1375,31 +1853,65 @@ export default function App() {
           switchingCar={switchingCar}
           onCycleCar={handleCycleCarClick}
           onSelectCar={handleSelectCar}
+          paintHex={paintByCar[selectedCarId] ?? null}
+          paintSupported={isPaintRecolorSupported(selectedCarId)}
+          onPickPaint={handlePickPaint}
+          onResetPaint={handleResetPaint}
+          quickMapId={quickMapId}
+          onSelectQuickMap={handleSelectQuickMap}
+          championship={championship}
+          applyingChampionship={applyingChampionship}
+          initialClassId={championshipFocusClass}
+          onOpenChampionship={handleOpenChampionship}
+          onStartChampionship={handleStartChampionship}
+          onContinueChampionship={handleContinueChampionship}
+          onAbandonChampionship={handleAbandonChampionship}
           settings={settingsBindings}
           npc={npcBindings}
           compactHud={compactHud}
+          devMode={devMode}
+          onToggleDevMode={handleToggleDevMode}
+          helpTab={helpTab}
+          onOpenHelp={handleOpenHelp}
+          onCloseHelp={handleCloseHelp}
+          devTab={devTab}
+          onDevTabChange={setDevTab}
         />
       )}
 
-      {/* Ações do sistema na tela de chegada (RaceFinishBanner do VITÓRIA permanece intacto) */}
+      {/* Tela de resultado unificada (corrida rápida e campeonato) */}
       {loaded && !inMenu && !paused && (telemetry.raceFinished || finishDebug) && (
-        <FinishActions
-          onRestart={handleRestartRace}
-          onExitToMenu={() => handleExitToMenu('home')}
+        <RaceResultScreen
+          mode={championshipInRace ? 'championship' : 'quick'}
+          isVictory={finishDebug ? finishDebug.isVictory : telemetry.isVictory}
+          position={finishDebug ? finishDebug.position : telemetry.position}
+          totalRaceMs={finishDebug ? finishDebug.totalRaceMs : telemetry.totalRaceMs}
+          bestLapMs={finishDebug ? finishDebug.bestLapMs : telemetry.bestLapMs}
+          standings={finishDebug ? finishDebug.standings : telemetry.standings}
+          finishSummary={finishDebug ? finishDebug.finishSummary : telemetry.finishSummary ?? null}
+          compact={compactHud}
+          vehicleName={CAR_SPECS[selectedCarId].name}
+          championship={championshipInRace}
+          applyingChampionship={applyingChampionship}
+          onPrimary={handleFinishPrimaryAction}
           onOpenGarage={() => handleExitToMenu('garage')}
+          onExit={() => handleExitToMenu('home')}
         />
       )}
 
-      {/* Dica discreta de atalhos durante a corrida */}
-      {loaded && !inMenu && !paused && !telemetry.raceFinished && !compactHud && telemetry.racePhase === 'racing' && (
-        <ShortcutHint />
-      )}
+      {/* Dica contextual de atalhos durante a corrida (some em ~8 s) */}
+      {loaded &&
+        !inMenu &&
+        !paused &&
+        !telemetry.raceFinished &&
+        !finishDebug &&
+        telemetry.racePhase === 'racing' && <ShortcutHint compact={compactHud} />}
 
       {/* WebGL Context Lost Banner */}
       {contextLost && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 px-6 text-center">
           <div className="rounded-2xl border border-white/15 bg-[#141824] px-6 py-4 text-sm text-zinc-200">
-            Contexto gráfico WebGL pausado — restaurando renderização...
+            RESTAURANDO GRÁFICOS…
           </div>
         </div>
       )}

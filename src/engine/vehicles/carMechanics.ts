@@ -1,8 +1,14 @@
 export { driveSurfaceHeightAt, groundHeightAt } from '../world/mapLayout';
 export * from './vehicleSpecs';
-export * from './challengerUpgrades';
-export { extractCarRig } from './carRig';
+export * from './carUpgrades';
 export {
-  type ChallengerControllerOptions,
-  ChallengerMechanicsController,
+  extractCarRig,
+  isPaintMaterialName,
+  isPaintRecolorSupported,
+  applyCarPaintColor,
+  PAINT_RECOLOR_EXCLUDED,
+} from './carRig';
+export {
+  type CarControllerOptions,
+  CarMechanicsController,
 } from './carController';

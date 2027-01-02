@@ -24,6 +24,7 @@ import {
   type MountainFootprint,
   placeHorizonMountainInstance,
 } from './worldMeshUtils';
+import { queueVegTemplate } from './vegChunks';
 import { createMountainRockTextures } from './worldTextures';
 import { SUN_DIR } from './dayNightSky';
 import { FINISH_T, getCurvePointAt, getCurveTangentAt } from './mapLayout';
@@ -967,7 +968,7 @@ export function buildDesertFlora(ctx: DesertFloraContext): void {
   for (let v = 0; v < 3; v++) {
     const mesh = saguaroMeshes[v];
     mesh.receiveShadows = true;
-    applyThinInstances(mesh, saguaroInst[v], true);
+    queueVegTemplate(scene, worldRoot, mesh, saguaroInst[v], { kind: 'flora' });
   }
 
   // Agaves / succulents near the verges and rock patches
@@ -1020,7 +1021,7 @@ export function buildDesertFlora(ctx: DesertFloraContext): void {
     pushAgave(ax, az, floraHash(aAttempt, 97) * Math.PI * 2, 0.8 + floraHash(aAttempt, 101) * 0.7, 20000 + aAttempt);
     aPlaced++;
   }
-  applyThinInstances(agaveMesh, agaveInst, true);
+  queueVegTemplate(scene, worldRoot, agaveMesh, agaveInst, { kind: 'shrub' });
 }
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -1082,7 +1083,7 @@ export interface DesertLandscapeSlot {
  * `getDesertOffsetPose(progress, lateral)` to anchor landmarks beside each straight.
  */
 export const DESERT_LANDSCAPE_SLOTS: ReadonlyArray<DesertLandscapeSlot> = [
-  { id: 'pit-straight', name: 'Reta da Largada', progressStart: 0.985, progressEnd: 0.04, side: 'both', hint: 'Pit complex, arquibancadas, restaurante de estrada ROTA 426' },
+  { id: 'pit-straight', name: 'Reta da Largada', progressStart: 0.985, progressEnd: 0.04, side: 'both', hint: 'Pit complex, arquibancadas, restaurante de estrada ROTA DA SERRA' },
   { id: 'sweeper-dunes', name: 'Sweeper das Dunas', progressStart: 0.06, progressEnd: 0.21, side: 'left', hint: 'T1 dupla ápice — dunas e cordilheira de mesas ao fundo' },
   { id: 'north-chicane', name: 'Chicane do Miradouro', progressStart: 0.22, progressEnd: 0.31, side: 'left', hint: 'Chicane rápida — arco de pedra / miradouro' },
   { id: 'east-mesas', name: 'Reta das Mesas', progressStart: 0.32, progressEnd: 0.475, side: 'right', hint: 'Reta leste longa (~390 m) — mesas gigantes, parque eólico' },

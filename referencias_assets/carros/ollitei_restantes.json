@@ -1,0 +1,2187 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2027-01-02T01:46:20.841060+00:00",
+  "source": "Sketchfab Data API v3 (https://api.sketchfab.com/v3)",
+  "profile": {
+    "username": "ollitei",
+    "display_name": "ollitei",
+    "uid": "3663f24e6e6345d381b326fdf6db3f0b",
+    "profile_url": "https://sketchfab.com/ollitei",
+    "api_user_url": "https://api.sketchfab.com/v3/users/3663f24e6e6345d381b326fdf6db3f0b",
+    "account": "basic",
+    "biography": "I have had the pleasure of creating cars for games for over fifteen years."
+  },
+  "summary": {
+    "total_models": 31,
+    "downloadable_models": 1,
+    "downloadable_names": [
+      "Fictional supercar - V12 Goblin"
+    ],
+    "free_cc_downloadable": 1,
+    "already_in_game_goblin_excluded": 1,
+    "eligible_remaining": 0,
+    "eligible_remaining_names": [],
+    "terrestrial_vehicle_models": 29,
+    "non_vehicle_models": [
+      "Fullface Motorsports Racing Helmet",
+      "Women's black leather boots & gloves"
+    ],
+    "with_real_brand_or_reference": [
+      "GMC Sierra 2500HD",
+      "1963 Chevrolet C10",
+      "Equus Bass 770 air drop!",
+      "Hummer H1 monster truck",
+      "Mini All4Racing X-Raid",
+      "Porsche Macan",
+      "Chevrolet 3100 monster pickup",
+      "Citroën 12CV",
+      "BMW X6",
+      "\"2085 Restomod\" JetVette",
+      "Mini John Cooper Works",
+      "Mitsubishi Lancer Evo X",
+      "Mercedes-Benz C63 AMG Touring Car 2016",
+      "C7 Corvette rally car"
+    ],
+    "license_counts": {
+      "Nenhuma / sem licença informada": 23,
+      "Standard": 4,
+      "Editorial": 3,
+      "CC Attribution": 1
+    },
+    "paid_models": 7,
+    "paid_models_names": [
+      "Streamside AR8",
+      "Fullface Motorsports Racing Helmet",
+      "Citroën 12CV",
+      "\"2085 Restomod\" JetVette",
+      "Women's black leather boots & gloves",
+      "Scifi Motorcycle \"G20 Prototype\"",
+      "Borchia V8 VC"
+    ],
+    "project_counts": {
+      "Asphalt Xtreme (Gameloft)": 13,
+      "Detonation Racing (Electric Square)": 7,
+      "Projeto autoral (vendido na Sketchfab)": 7,
+      "Projeto autoral (cena com asset de terceiro)": 1,
+      "Projeto autoral / TrackMania 2 (Steam Workshop)": 1,
+      "Wreckfest (Bugbear Entertainment)": 1,
+      "Projeto autoral": 1
+    }
+  },
+  "criteria": {
+    "eligible": "Licença CC0 ou CC BY 4.0; isDownloadable=true; gratuito; veículo terrestre; sem marcas reais de terceiros; não ser o V12 Goblin nem variação direta já usada.",
+    "notes": "Preços exibidos como price bruto da API (inteiro). A Sketchfab normalmente trabalha com centavos de USD (ex.: 6900 -> US$ 69,00), mas confirme no checkout antes de qualquer compra. Nenhum GLB foi baixado. Thumbnails não foram baixadas porque não há elegíveis além do Goblin."
+  },
+  "api_checks": {
+    "user_lookup": "UID 3663f24e6e6345d381b326fdf6db3f0b obtido no campo user.uid de /v3/models?user=ollitei; GET https://api.sketchfab.com/v3/users/3663f24e6e6345d381b326fdf6db3f0b -> username=ollitei, modelCount=31",
+    "models_listing": "GET https://api.sketchfab.com/v3/models?user=ollitei&count=24 -> 2 páginas (24+7=31 UIDs únicos)",
+    "search_downloadable": "GET https://api.sketchfab.com/v3/search?type=models&user=ollitei&downloadable=true&count=24 -> 1 resultado (V12 Goblin, 0a20e49ad5774d778567cb5c3f345786)",
+    "detail_lookup": "GET https://api.sketchfab.com/v3/models/{uid} para todos os 31 UIDs"
+  },
+  "models": [
+    {
+      "rank": 1,
+      "uid": "51269ebb4fba46b88b3eca60b8b26219",
+      "name": "GMC Sierra 2500HD",
+      "viewer_url": "https://sketchfab.com/3d-models/gmc-sierra-2500hd-51269ebb4fba46b88b3eca60b8b26219",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/51269ebb4fba46b88b3eca60b8b26219/thumbnails/061b491eccb94a15b9af397f222247a9/3fe9f0f0b0e24cd683506f3d601ec46f.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-10-06T08:28:53.815039",
+      "face_count": 23558,
+      "vertex_count": 24634,
+      "material_count": 8,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "truck",
+        "videogames",
+        "pickup",
+        "madrid",
+        "xtreme",
+        "Sierra",
+        "gmc",
+        "gameloft",
+        "asphalt",
+        "car"
+      ],
+      "description": "A hefty GMC truck in a glorious dinosaur skin livery!\n\nCreated for Asphalt Xtreme's 6th update,",
+      "classification": {
+        "tipo": "Picape (GMC Sierra 2500HD)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "GMC (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Picape GMC Sierra 2500HD com pintura de dinossauro, criada para a 6ª atualização de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real GMC",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download: não há autorização de uso. Modelo de marca real (GMC) e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 2,
+      "uid": "b43fa48e9ec64fd2bbbf728fa57b385c",
+      "name": "1963 Chevrolet C10",
+      "viewer_url": "https://sketchfab.com/3d-models/1963-chevrolet-c10-b43fa48e9ec64fd2bbbf728fa57b385c",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/b43fa48e9ec64fd2bbbf728fa57b385c/thumbnails/a981f76fc14a48e0b1bc5f68d5e99433/cdbad5f04a2f439baff0d0de42183005.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2018-01-04T18:23:49.804861",
+      "face_count": 73743,
+      "vertex_count": 44877,
+      "material_count": 8,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "truck",
+        "videogame",
+        "chevrolet",
+        "pickup",
+        "c10",
+        "offroad",
+        "xtreme",
+        "asphalt",
+        "clearcoat",
+        "car"
+      ],
+      "description": "A cool vintage Chevy truck with offroad modifications, created for Asphalt Xtreme!\n\n\n\nThe amazing rock model & textures in this scene is by Yughues at deviantart http://fav.me/dbkgnmj",
+      "classification": {
+        "tipo": "Picape clássica off-road (Chevrolet C10 1963)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Chevrolet (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Chevrolet C10 1963 com modificações off-road, criada para Asphalt Xtreme; a cena inclui pedra/texturas de Yughues (terceiro).",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Chevrolet",
+        "IP de Asphalt Xtreme/Gameloft",
+        "Asset de terceiro na cena (Yughues)"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Chevrolet, criado para Asphalt Xtreme/Gameloft e contém asset de terceiro (pedra/texturas de Yughues) na cena.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 3,
+      "uid": "5e6aa6df1db848699f02206e199ad1bc",
+      "name": "\"PHANTOM\" fictional hypercar - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/phantom-fictional-hypercar-detonation-racing-5e6aa6df1db848699f02206e199ad1bc",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/5e6aa6df1db848699f02206e199ad1bc/thumbnails/9af253a33ad94b25a9eb50534e49ceca/6eb101f3635e489092eba113e920ef81.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-02-25T15:10:38.790627",
+      "face_count": 88749,
+      "vertex_count": 53510,
+      "material_count": 8,
+      "texture_count": 20,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "automotive",
+        "supercar",
+        "ev",
+        "hypercar",
+        "fictional",
+        "car"
+      ],
+      "description": "A fictional EV hypercar for an equally fictional car brand. High quality renders can be seen on my Artstation page at https://www.artstation.com/artwork/DANWX0\n\nCreated for the action racing game \"DETONATION RACING\" developed by Electric Square in Brighton, UK.",
+      "classification": {
+        "tipo": "Hipercarro elétrico fictício (\"PHANTOM\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia do jogo)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "Hipercarro elétrico fictício de uma marca fictícia, criado para o jogo de corrida Detonation Racing (Electric Square, Brighton, Reino Unido).",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Veículo criado para Detonation Racing (Electric Square): design e jogo são IP do estúdio/produtora; exigiria autorização expressa.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 4,
+      "uid": "c61e1f6b3869422c891388da609e04aa",
+      "name": "Equus Bass 770 air drop!",
+      "viewer_url": "https://sketchfab.com/3d-models/equus-bass-770-air-drop-c61e1f6b3869422c891388da609e04aa",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/c61e1f6b3869422c891388da609e04aa/thumbnails/b26c3eb86ef546c682cc71d8bfd0c5d0/beb72fb6970f42c996c777375c5d5afa.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-06-28T10:56:54.604446",
+      "face_count": 69977,
+      "vertex_count": 42039,
+      "material_count": 9,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "videogame",
+        "muscle",
+        "australia",
+        "bass",
+        "offroad",
+        "770",
+        "drop",
+        "parachute",
+        "Canberra",
+        "xtreme",
+        "asphalt",
+        "ollitei",
+        "equus",
+        "air",
+        "car"
+      ],
+      "description": "A car created for Asphalt Xtreme’s 5th update!\nThought I’d create a scene around this one, inspired by the easy word plays drawn from the car’s name. The background is a photo planet I shot in 2010 in Canberra, Australia and you can find it (among my other photo planets around the world) in my deviantart gallery: http://fav.me/d2u9671 and in the public photo album on facebook: https://www.facebook.com/olli.teittinen/media_set?set=a.10154166115669055.1073741833.702949054&type=3\n\nThe lod1 of the car asset itself is 26k uv vertices with 25 draw calls.",
+      "classification": {
+        "tipo": "Muscle car (Equus Bass 770)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Equus (marca real; Bass 770)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Equus Bass 770 em cena com paraquedas e fundo de Canberra; criado para a 5ª atualização de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Equus (Bass 770)",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Equus (Bass 770) e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 5,
+      "uid": "f179aa0e05614cf1916d9b21b2665f5e",
+      "name": "\"HOODLUM\" fictional SUV - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/hoodlum-fictional-suv-detonation-racing-f179aa0e05614cf1916d9b21b2665f5e",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/f179aa0e05614cf1916d9b21b2665f5e/thumbnails/738778051fdf4f59bc94e4efb7636154/e6e2fbd9c20744d2906faf272aec988e.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-03-02T10:21:09.098118",
+      "face_count": 150074,
+      "vertex_count": 85396,
+      "material_count": 9,
+      "texture_count": 21,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "games",
+        "suv",
+        "automotive",
+        "fictional",
+        "racing",
+        "car",
+        "detonationr"
+      ],
+      "description": "The \"HOODLUM\" is the large and heavy type of the fictional car brand \"NWE\". This top level livery is awarded to the player for destroying a certain number of opponents. High quality renders can be seen at https://www.artstation.com/artwork/6bRPk6\n\nCreated for the action racing game \"DETONATION RACING\", developed by Electric Square in Brighton, UK.",
+      "classification": {
+        "tipo": "SUV fictício (\"HOODLUM\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia NWE)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "SUV grande e pesado da marca fictícia NWE, com livery de recompensa, criado para Detonation Racing.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Veículo da marca fictícia NWE criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 6,
+      "uid": "f4c11979ccbb48619c08a692050029a2",
+      "name": "Streamside AR8",
+      "viewer_url": "https://sketchfab.com/3d-models/streamside-ar8-f4c11979ccbb48619c08a692050029a2",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/f4c11979ccbb48619c08a692050029a2/thumbnails/1efe06bc440e40f2b1369da9c8b9aabd/b0d674ac77ea4f6f8e78a53e0a9eccea.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2015-01-12T11:41:06",
+      "face_count": 95283,
+      "vertex_count": 68991,
+      "material_count": 3,
+      "texture_count": 8,
+      "is_downloadable": false,
+      "download_count_api": 11,
+      "price_raw_api": 6900,
+      "price_display": "Pago — price=6900 (API)",
+      "license": {
+        "label": "Standard",
+        "full_name": "Standard",
+        "requirements": "Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "st"
+      },
+      "license_label": "Standard",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "vintage",
+        "engine",
+        "radial",
+        "streamside",
+        "fictional",
+        "car",
+        "race"
+      ],
+      "description": "A radial-engined fictional automobile inspired by race cars of the 1930's. Now with new materials and textures all included in the uploaded package.\nFeatures a custom engine bay and interior.\n\nA collection of main inspiration photos can be found at:\nhttps://imgur.com/O3pf2x8",
+      "classification": {
+        "tipo": "Carro de corrida fictício vintage (\"Streamside AR8\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Automóvel fictício com motor radial, inspirado em carros de corrida dos anos 1930; tem exterior, motor e interior modelados.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "isDownloadable=false (download não habilitado; item pago)",
+        "Licença Standard (não é CC0 nem CC BY 4.0)",
+        "Pago (price=6900; não gratuito)"
+      ],
+      "legal_alert": "Licença Standard (não é CC0 nem CC BY 4.0) e item pago (price=6900 na API). A API retorna isDownloadable=false; obter o arquivo dependeria de compra/login e o uso seria regido pela licença Standard da Sketchfab, não pelos critérios CC0/CC BY 4.0.",
+      "login_requirement": "Não há download gratuito; se o item ainda estiver à venda, exigiria conta Sketchfab + compra."
+    },
+    {
+      "rank": 7,
+      "uid": "18873f1c250343afb2f15e3e6021c244",
+      "name": "\"KAOS\" fictional drift car - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/kaos-fictional-drift-car-detonation-racing-18873f1c250343afb2f15e3e6021c244",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/18873f1c250343afb2f15e3e6021c244/thumbnails/ec30b4a739c145e5a6c5af2c27e8216b/bca7b156f9c84e8aba9c1c98e3b06386.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-03-09T10:09:04.777226",
+      "face_count": 78761,
+      "vertex_count": 46923,
+      "material_count": 9,
+      "texture_count": 25,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "automotive",
+        "drift",
+        "fictional",
+        "livery",
+        "car"
+      ],
+      "description": "The sleek and angular drift car for an unnamed fictional car brand. This is my personal favourite livery for this car in the game!\n\nCreated for the action racing game DETONATION RACING, developed by Electric Square.\n\nTake a look at some neat renders at https://www.artstation.com/artwork/DA2xke",
+      "classification": {
+        "tipo": "Carro de drift fictício (\"KAOS\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia do jogo)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "Carro de drift anguloso para uma marca fictícia sem nome, com a livery pessoal favorita do autor no jogo Detonation Racing.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 8,
+      "uid": "54ec515cf2d345e999b5ac3c0ada7ff9",
+      "name": "Hummer H1 monster truck",
+      "viewer_url": "https://sketchfab.com/3d-models/hummer-h1-monster-truck-54ec515cf2d345e999b5ac3c0ada7ff9",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/54ec515cf2d345e999b5ac3c0ada7ff9/thumbnails/74820622245042518dab7afcb13a59f1/5fa30fd9bff24232a56bd86754a10527.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-12-14T08:55:52.104271",
+      "face_count": 48378,
+      "vertex_count": 32659,
+      "material_count": 6,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "truck",
+        "offroad",
+        "hummer",
+        "xtreme",
+        "h1",
+        "asphalt",
+        "military",
+        "car",
+        "monster"
+      ],
+      "description": "Heavy cavalry is here!\n\nThis was one of my favourite models to work on for Asphalt Xtreme. Lots of cool detail in there so it made this one a lot of fun to create.\n\nThe awesome (and free) rock model & textures in this scene is by Yughues at deviantart: http://fav.me/dbkgnmj",
+      "classification": {
+        "tipo": "Monster truck (Hummer H1)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Hummer (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Hummer H1 transformado em monster truck para Asphalt Xtreme; a cena inclui pedra/texturas de Yughues (terceiro).",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Hummer",
+        "IP de Asphalt Xtreme/Gameloft",
+        "Asset de terceiro na cena (Yughues)"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Hummer, criado para Asphalt Xtreme/Gameloft e contém asset de terceiro (pedra/texturas de Yughues) na cena.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 9,
+      "uid": "73f7b7722a08499b8522684f5eda7bab",
+      "name": "Fullface Motorsports Racing Helmet",
+      "viewer_url": "https://sketchfab.com/3d-models/fullface-motorsports-racing-helmet-73f7b7722a08499b8522684f5eda7bab",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/73f7b7722a08499b8522684f5eda7bab/thumbnails/c74d6f91339d490fa9e946bc30d9487e/02f495498df94306814fe03397292475.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2020-07-13T18:32:35.427283",
+      "face_count": 152038,
+      "vertex_count": 78855,
+      "material_count": 2,
+      "texture_count": 7,
+      "is_downloadable": false,
+      "download_count_api": 35,
+      "price_raw_api": 1600,
+      "price_display": "Pago — price=1600 (API)",
+      "license": {
+        "label": "Standard",
+        "full_name": "Standard",
+        "requirements": "Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "st"
+      },
+      "license_label": "Standard",
+      "categories": [
+        "Cars & Vehicles",
+        "Fashion & Style"
+      ],
+      "tags": [
+        "rally",
+        "motorcycle",
+        "rider",
+        "carbon",
+        "safety",
+        "motorsports",
+        "motorist",
+        "motogp",
+        "madewithsubstance",
+        "fullface",
+        "helmet",
+        "racing",
+        "race"
+      ],
+      "description": "Additional renders (iray) of this helmet can be found at https://imgur.com/a/VzcoBaM\n\nModelled in 3dsMax mostly in quads and tessellates nicely for higher quality reflections (the red one in the scene for an example of that). Shading does not completely rely on normal maps, looks good without. Normal maps are DirectX. Surface maps baked in Substance Painter. Textures are in 2048x2048.",
+      "classification": {
+        "tipo": "Capacete de corrida full-face (acessório; não é veículo)",
+        "is_terrestrial_vehicle": false,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Capacete automotivo full-face de carbono, com variantes de cor, voltado a motociclistas; não é veículo.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Não é veículo (acessório/capacete)",
+        "isDownloadable=false",
+        "Licença Standard (não é CC0 nem CC BY 4.0)",
+        "Pago (price=1600; não gratuito)"
+      ],
+      "legal_alert": "Não é veículo terrestre (é acessório). Licença Standard (não CC0/CC BY 4.0), pago (price=1600) e isDownloadable=false na API.",
+      "login_requirement": "Não há download gratuito; se o item ainda estiver à venda, exigiria conta Sketchfab + compra."
+    },
+    {
+      "rank": 10,
+      "uid": "1b9d91ca69ae46b880ccbedbeab6bc17",
+      "name": "Mini All4Racing X-Raid",
+      "viewer_url": "https://sketchfab.com/3d-models/mini-all4racing-x-raid-1b9d91ca69ae46b880ccbedbeab6bc17",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/1b9d91ca69ae46b880ccbedbeab6bc17/thumbnails/9f59352c2569448ba23dd2dcae8c1d1d/b777b45424274c7689b80425e5c1bdf6.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-10-30T10:36:04.617035",
+      "face_count": 40471,
+      "vertex_count": 26017,
+      "material_count": 11,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "mini",
+        "dune",
+        "videogame",
+        "rally",
+        "desert",
+        "morocco",
+        "sand",
+        "offroad",
+        "Dakar",
+        "sahara",
+        "all4racing",
+        "xraid",
+        "asphalt-xtreme",
+        "car"
+      ],
+      "description": "Another rally car created for Asphalt Xtreme! This car is from an earlier update but it took a while to create create the more special scene. I shot the background at Sahara desert camp at sunrise on June 24th.\nhttps://ollite20.deviantart.com/art/Sahara-sunrise-360-690442110\n\nThere are some issues with the transparent objects in there that I'm not fully happy with but it'll do for now.",
+      "classification": {
+        "tipo": "Carro de rally-raid (Mini All4Racing X-Raid)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Mini (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Mini All4Racing X-Raid em cena no deserto do Saara ao nascer do sol, criado para atualização anterior de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Mini",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Mini e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 11,
+      "uid": "a22cb931acf34510a7e88074532b6720",
+      "name": "Porsche Macan",
+      "viewer_url": "https://sketchfab.com/3d-models/porsche-macan-a22cb931acf34510a7e88074532b6720",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/a22cb931acf34510a7e88074532b6720/thumbnails/e738fffc63ac4822b1f6a12ecc40bfc7/464fbd06b5fc48afaae8f745ce38ba28.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-10-18T10:25:07.475666",
+      "face_count": 49580,
+      "vertex_count": 52174,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "porsche",
+        "suv",
+        "videogame",
+        "rally",
+        "offroad",
+        "android",
+        "ios",
+        "xtreme",
+        "gameloft",
+        "asphalt",
+        "macan",
+        "car"
+      ],
+      "description": "The beautiful Porsche Macan created for Asphalt Xtreme's 7th update. This time with two liveries in the same scene because I couldn't decide which one I like more!",
+      "classification": {
+        "tipo": "SUV esportivo (Porsche Macan)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Porsche (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Porsche Macan criado para a 7ª atualização de Asphalt Xtreme, exibido com duas liveries na mesma cena.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Porsche",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Porsche e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 12,
+      "uid": "e1e08c1bbb96457c9560a52a4f5ecf0a",
+      "name": "Chevrolet 3100 monster pickup",
+      "viewer_url": "https://sketchfab.com/3d-models/chevrolet-3100-monster-pickup-e1e08c1bbb96457c9560a52a4f5ecf0a",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/e1e08c1bbb96457c9560a52a4f5ecf0a/thumbnails/03f55161f5e34d95a7efbc71376176ef/66432a72b6fa439dbbfd5c58501288a9.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2016-11-15T14:21:31.179826",
+      "face_count": 44816,
+      "vertex_count": 25965,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "truck",
+        "chevrolet",
+        "pickup",
+        "chevy",
+        "xtreme",
+        "gameloft",
+        "asphalt",
+        "3100",
+        "game",
+        "monster"
+      ],
+      "description": "Created for Asphalt Xtreme by Gameloft.",
+      "classification": {
+        "tipo": "Picape monster (Chevrolet 3100)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Chevrolet (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Chevrolet 3100 transformada em picape monster, criada para Asphalt Xtreme por Gameloft.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Chevrolet",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Chevrolet e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 13,
+      "uid": "feb8fa43578045ff827c492f7c67f350",
+      "name": "Citroën 12CV",
+      "viewer_url": "https://sketchfab.com/3d-models/citroen-12cv-feb8fa43578045ff827c492f7c67f350",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/feb8fa43578045ff827c492f7c67f350/thumbnails/5a59bf0b83d14402b5016023ef15f288/b80ca54501ca44d68cecc2870a048874.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2016-07-23T09:47:57.488715",
+      "face_count": 132054,
+      "vertex_count": 85872,
+      "material_count": 5,
+      "texture_count": 20,
+      "is_downloadable": false,
+      "download_count_api": 1,
+      "price_raw_api": 6900,
+      "price_display": "Pago — price=6900 (API)",
+      "license": {
+        "label": "Editorial",
+        "full_name": "Editorial",
+        "requirements": "Use only in connection with events that are newsworthy or of public interest",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "ed"
+      },
+      "license_label": "Editorial",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "citroen",
+        "custom",
+        "rod",
+        "hot",
+        "2cv",
+        "v12",
+        "12cv",
+        "car"
+      ],
+      "description": "Personal project inspired on a drawing based on the Citroën 2CV by Gary Campesi. http://fav.me/d76eob9\n\nApril 3rd edit: Now flying a livery with wear and tear on it.\n\nInstead of only two cylinders, this custom hot rod features a full twelve cylinder engine block, full interior and high detail suspension. Skinned version to animate the suspension is also available on request (not physically realistic but plausible).\n\nAnd here is a t-shirt design I created based on this car:\nhttp://fav.me/dbrv3pr",
+      "classification": {
+        "tipo": "Hot rod / restomod (Citroën 12CV)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Citroën (marca real)",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Hot rod baseado no Citroën 2CV, com motor V12, interior completo e suspensão detalhada; inspirado em desenho de Gary Campesi.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença Editorial (restrita a contexto jornalístico/de interesse público)",
+        "isDownloadable=false",
+        "Pago (price=6900; não gratuito)",
+        "Marca real Citroën",
+        "Inspirado em desenho de terceiro (Gary Campesi)"
+      ],
+      "legal_alert": "Licença Editorial: permite uso apenas vinculado a eventos jornalísticos ou de interesse público — não serve para jogo comercial. Pago (price=6900), isDownloadable=false, marca real Citroën e inspirado em desenho de terceiro (Gary Campesi).",
+      "login_requirement": "API retorna isDownloadable=false; não há download gratuito. Compra/login não removem a restrição Editorial."
+    },
+    {
+      "rank": 14,
+      "uid": "3316ab5350cb41a68953ef4e6896b2fd",
+      "name": "BMW X6",
+      "viewer_url": "https://sketchfab.com/3d-models/bmw-x6-3316ab5350cb41a68953ef4e6896b2fd",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/3316ab5350cb41a68953ef4e6896b2fd/thumbnails/aca1e7d4ad2c4625976f61c17806e261/b528718a31d3427b9fbe4da4b3c07c8a.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-03-27T07:14:31.598416",
+      "face_count": 40657,
+      "vertex_count": 23324,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "bmw",
+        "windows",
+        "videogame",
+        "offroad",
+        "android",
+        "ios",
+        "X6",
+        "xtreme",
+        "gameloft",
+        "asphalt",
+        "vehicle",
+        "pbr",
+        "car"
+      ],
+      "description": "Another car created for Asphalt Xtreme's 3rd update!",
+      "classification": {
+        "tipo": "SUV esportivo (BMW X6)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "BMW (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "BMW X6 criado para a 3ª atualização de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real BMW",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real BMW e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 15,
+      "uid": "251c700d13954e1896222f7584ef624d",
+      "name": "Borchia V8 - fictional grand tourer sports car",
+      "viewer_url": "https://sketchfab.com/3d-models/borchia-v8-fictional-grand-tourer-sports-car-251c700d13954e1896222f7584ef624d",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/251c700d13954e1896222f7584ef624d/thumbnails/ec63eeb823e94e46af61e62ac9bd8633/0361f8109e8c4289bc703e6351a6b779.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-11-15T17:25:28.225437",
+      "face_count": 167079,
+      "vertex_count": 105443,
+      "material_count": 13,
+      "texture_count": 48,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "automotive",
+        "supercar",
+        "v8",
+        "deep",
+        "metallic",
+        "fictional",
+        "borchia",
+        "carpaint",
+        "clearcoat",
+        "design",
+        "car"
+      ],
+      "description": "Another day, another paint color.\n\nThe bush assets were created and shared by Yughues on deviantart: http://fav.me/d7htz3v\n\nThe original version of this car model (without the environment assets) is available for sale:\nhttps://sketchfab.com/models/cd4ffabca37840cfa49f3d8f6742e448",
+      "classification": {
+        "tipo": "Gran turismo esportivo fictício (Borchia V8)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Projeto autoral (cena com asset de terceiro)"
+      },
+      "resumo_pt": "Gran turismo fictício Borchia V8 em cena com vegetação de Yughues; a versão original do carro é vendida à parte (Borchia V8 VC).",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Asset de terceiro na cena (vegetação de Yughues)",
+        "Versão original à venda tem licença Editorial"
+      ],
+      "legal_alert": "A cena não tem licença nem download (isDownloadable=false) e inclui vegetação de terceiro (Yughues). A versão original indicada na descrição (Borchia V8 VC) é paga e tem licença Editorial — imprópria para jogo comercial.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 16,
+      "uid": "7217db7ce1ae4f32af48678d5248353b",
+      "name": "\"RUFFIAN\" fictional truck - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/ruffian-fictional-truck-detonation-racing-7217db7ce1ae4f32af48678d5248353b",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/7217db7ce1ae4f32af48678d5248353b/thumbnails/9ec48856cc6c42dbaf91af26093d53cb/234da02223ff48bda8c3aa98b1d397c3.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-03-16T10:23:39.138688",
+      "face_count": 87092,
+      "vertex_count": 51002,
+      "material_count": 9,
+      "texture_count": 22,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "truck",
+        "pickup",
+        "automotive",
+        "fictional",
+        "vehicle",
+        "racing",
+        "car",
+        "detonation"
+      ],
+      "description": "The RUFFIAN is a badass street racing truck featured in the action racing game DETONATION RACING.\n\nMore renders on my Artstation: https://www.artstation.com/artwork/B32lE6",
+      "classification": {
+        "tipo": "Picape fictícia de rua (\"RUFFIAN\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia do jogo)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "Picape de corrida de rua fictícia apresentada em Detonation Racing.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 17,
+      "uid": "01988132ab554c708d5e32a9361865fd",
+      "name": "\"Lynx RAIDER\" off-road hot rod",
+      "viewer_url": "https://sketchfab.com/3d-models/lynx-raider-off-road-hot-rod-01988132ab554c708d5e32a9361865fd",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/01988132ab554c708d5e32a9361865fd/thumbnails/40928046a1c74563a6209e9182486cc0/8e9071b4adf1455a8aba031d434f0959.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-09-27T13:30:26.265134",
+      "face_count": 20055,
+      "vertex_count": 21514,
+      "material_count": 6,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "videogame",
+        "offroad",
+        "raider",
+        "hotrod",
+        "xtreme",
+        "gameloft",
+        "asphalt",
+        "lynx",
+        "car"
+      ],
+      "description": "A fictional brand hot rod created for Asphalt Xtreme, here with the rat rod look!",
+      "classification": {
+        "tipo": "Hot rod off-road fictício (\"Lynx RAIDER\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia Lynx)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Hot rod off-road de marca fictícia (Lynx) com visual rat rod, criado para Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Ainda que a marca seja fictícia, foi criado para Asphalt Xtreme/Gameloft; uso exigiria autorização da Gameloft e do autor.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 18,
+      "uid": "f8d3c7506f3545108dcf7f6c170e19e1",
+      "name": "\"2085 Restomod\" JetVette",
+      "viewer_url": "https://sketchfab.com/3d-models/2085-restomod-jetvette-f8d3c7506f3545108dcf7f6c170e19e1",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/f8d3c7506f3545108dcf7f6c170e19e1/thumbnails/800b369850c54c57997e96026b27964c/377c2a894a204146a6fb0a89f056dd11.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2018-11-30T13:16:57.230833",
+      "face_count": 244322,
+      "vertex_count": 136194,
+      "material_count": 24,
+      "texture_count": 94,
+      "is_downloadable": false,
+      "download_count_api": 1422,
+      "price_raw_api": 14900,
+      "price_display": "Pago — price=14900 (API)",
+      "license": {
+        "label": "Editorial",
+        "full_name": "Editorial",
+        "requirements": "Use only in connection with events that are newsworthy or of public interest",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "ed"
+      },
+      "license_label": "Editorial",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "chevrolet",
+        "corvette",
+        "automotive",
+        "supercar",
+        "jet",
+        "streamside",
+        "fictional",
+        "gullwing",
+        "sports-car",
+        "ollitei",
+        "widebody",
+        "clearcoat",
+        "substance",
+        "3dsmax",
+        "vehicle",
+        "racing",
+        "car",
+        "jetvette"
+      ],
+      "description": "\"In a time when personal vehicles are no longer the norm and most means of transportation have both been automated and taken airborne, causing the streets and old highways being left empty and unused... There are still those who have an affinity to the aesthetics and technology from the turn of the millennium. To times when vehicles still relied to the dialogue between rubber and asphalt. When cars were still maneuvered by a human being... a driver.\"\n\nThis has been my largest personal project so far and a lot of thought have been put into having it appear technically somewhat plausible and as cool as possible. I worked on this one little by little over a rather long period of time and it turned out to become a bit of a strange mix of modern and future  technology with styling not only from 2010's but from the 70's and 80's as well. It has been built to be game-ready, meaning that a great effort was put into having the geometry and textures as efficient as possible but without sacrificing visual fidelity.",
+      "classification": {
+        "tipo": "Restomod futurista (\"2085 Restomod\" JetVette)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Referência à Chevrolet/Corvette (tags e nome \"JetVette\")",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Restomod futurista estilo Corvette com portas asa-de-gaivota, grande projeto pessoal do autor; linguagem visual Chevrolet/Corvette.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença Editorial (restrita a contexto jornalístico/de interesse público)",
+        "isDownloadable=false (estado atual da API)",
+        "Pago (price=14900; não gratuito)",
+        "Referências de marca real (Chevrolet/Corvette; nome \"JetVette\")"
+      ],
+      "legal_alert": "Licença Editorial (apenas eventos jornalísticos/de interesse público) — incompatível com jogo comercial. Pago (price=14900) e isDownloadable=false na API atual. Há referências de marca real (tags Chevrolet/Corvette e nome \"JetVette\"). A API registra downloadCount histórico 1422, mas o estado atual não permite download.",
+      "login_requirement": "API atual: isDownloadable=false; não há download gratuito. Compra/login não removem a restrição Editorial."
+    },
+    {
+      "rank": 19,
+      "uid": "9cb45037aa994311865651a5856bf8d7",
+      "name": "Mini John Cooper Works",
+      "viewer_url": "https://sketchfab.com/3d-models/mini-john-cooper-works-9cb45037aa994311865651a5856bf8d7",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/9cb45037aa994311865651a5856bf8d7/thumbnails/b316c4f7b6bc4f96aa86a99d8a22c7cd/58ebf064518f448c958cd156cfede260.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-12-21T08:56:49.049767",
+      "face_count": 36940,
+      "vertex_count": 23790,
+      "material_count": 8,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "mini",
+        "cooper",
+        "videogame",
+        "rally",
+        "john",
+        "works",
+        "xtreme",
+        "asphalt",
+        "car"
+      ],
+      "description": "The Mini JCW in full rally trim, created for Asphalt Xtreme!",
+      "classification": {
+        "tipo": "Carro de rally (Mini John Cooper Works)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Mini (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Mini John Cooper Works em preparação completa de rally, criado para Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Mini",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Mini e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 20,
+      "uid": "addd0c10d83e4d5ea7defece8c202366",
+      "name": "\"VANDAL\" fictional SUV - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/vandal-fictional-suv-detonation-racing-addd0c10d83e4d5ea7defece8c202366",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/addd0c10d83e4d5ea7defece8c202366/thumbnails/b42b64472b1f4ee589dc13068fbaacc0/30ebbdd1caa4441cb21efb44e624845e.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-04-20T11:39:13.270920",
+      "face_count": 105742,
+      "vertex_count": 60998,
+      "material_count": 8,
+      "texture_count": 18,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "suv",
+        "automotive",
+        "fictional",
+        "vehicle",
+        "racing",
+        "car",
+        "detonation"
+      ],
+      "description": "The \"VANDAL\" is a fictional SUV for an unnamed fictional car brand. The general styling of the brand is faceted and angular. This was the third and last model to be created for the brand.",
+      "classification": {
+        "tipo": "SUV fictício (\"VANDAL\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia do jogo)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "SUV fictício de linhas facetadas e angulares; terceiro e último modelo da marca fictícia criada para Detonation Racing.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 21,
+      "uid": "13254883516a4967bd408629210114b7",
+      "name": "Women's black leather boots & gloves",
+      "viewer_url": "https://sketchfab.com/3d-models/womens-black-leather-boots-gloves-13254883516a4967bd408629210114b7",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/13254883516a4967bd408629210114b7/thumbnails/ab7a7b17d6274954bc1084d76973cab6/d7c9f7b0456743dd905efd2b243de21e.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2023-01-11T19:05:25.706292",
+      "face_count": 426152,
+      "vertex_count": 217552,
+      "material_count": 8,
+      "texture_count": 20,
+      "is_downloadable": false,
+      "download_count_api": 3,
+      "price_raw_api": 600,
+      "price_display": "Pago — price=600 (API)",
+      "license": {
+        "label": "Standard",
+        "full_name": "Standard",
+        "requirements": "Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "st"
+      },
+      "license_label": "Standard",
+      "categories": [
+        "Fashion & Style"
+      ],
+      "tags": [
+        "leather",
+        "motorcycle",
+        "boots",
+        "metal",
+        "Women's",
+        "motorist",
+        "gloves",
+        "ladies",
+        "rocknroll",
+        "rock"
+      ],
+      "description": "These accessories were created for a render as a personal project: https://www.artstation.com/artwork/Vyw19P\nThe helmet is a quick modification of this one: https://skfb.ly/6TN6n (This \"lite\" helmet is also included in the download of the full helmet.)\n\nModeled in quads so they tessellate nicely for a smooth look as seen here. Not specifically modeled as game ready but the geometry is not super dense either. No insides. All items have UVs. \n\nThe download includes:\n+ this Sketchfab scene (tessellated geometry)\n+ all items arranged onto a character A-pose (character model not included)\n+ .max file that has this scene as well as the A-pose\n+ all textures you see here (metal-rough)",
+      "classification": {
+        "tipo": "Botas e luvas de couro femininas (vestuário/acessório; não é veículo)",
+        "is_terrestrial_vehicle": false,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Botas e luvas femininas de couro preto com detalhes metálicos, criadas para um render pessoal; não é veículo.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Não é veículo (vestuário/acessório)",
+        "isDownloadable=false",
+        "Licença Standard (não é CC0 nem CC BY 4.0)",
+        "Pago (price=600; não gratuito)"
+      ],
+      "legal_alert": "Não é veículo (vestuário/acessório). Licença Standard (não CC0/CC BY 4.0), pago (price=600) e isDownloadable=false na API.",
+      "login_requirement": "Não há download gratuito; se o item ainda estiver à venda, exigiria conta Sketchfab + compra."
+    },
+    {
+      "rank": 22,
+      "uid": "2629f13887c94c64ab419a69826825f4",
+      "name": "Scifi Motorcycle \"G20 Prototype\"",
+      "viewer_url": "https://sketchfab.com/3d-models/scifi-motorcycle-g20-prototype-2629f13887c94c64ab419a69826825f4",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/2629f13887c94c64ab419a69826825f4/thumbnails/e92fab7693384fd983e037afbc4f22fa/31860c3ce25747449d633f06be3b8617.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2020-06-11T12:13:54.836273",
+      "face_count": 175363,
+      "vertex_count": 98621,
+      "material_count": 6,
+      "texture_count": 23,
+      "is_downloadable": false,
+      "download_count_api": 11,
+      "price_raw_api": 6900,
+      "price_display": "Pago — price=6900 (API)",
+      "license": {
+        "label": "Standard",
+        "full_name": "Standard",
+        "requirements": "Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "st"
+      },
+      "license_label": "Standard",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "bike",
+        "motorbike",
+        "moto",
+        "motorcycle",
+        "unique",
+        "original",
+        "Game-ready",
+        "fictional",
+        "ollitei",
+        "madewithsubstance",
+        "clearcoat",
+        "vehicle",
+        "sci-fi",
+        "discordmotorcyclechallenge"
+      ],
+      "description": "A sci-fi motorcycle with a strange electro-magnetic drivetrain. Based on a concept drawing https://imgur.com/nA6gNS2 by a friend of mine https://www.artstation.com/gavinmanners.\n\nCreated using 3dsMax and Substance 3D Painter. Most of the components have normal maps baked into them but the bodywork has a normal map only for the flakes and the carbon fiber effect.",
+      "classification": {
+        "tipo": "Moto sci-fi fictícia (\"G20 Prototype\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictícia)",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Motocicleta sci-fi com trem de força eletromagnético, baseada em desenho-conceito do amigo Gavin Manners.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "isDownloadable=false (item pago)",
+        "Licença Standard (não é CC0 nem CC BY 4.0)",
+        "Pago (price=6900; não gratuito)",
+        "Baseado em concept art de terceiro (Gavin Manners)"
+      ],
+      "legal_alert": "Veículo fictício, mas pago (price=6900), com licença Standard (não CC0/CC BY 4.0) e isDownloadable=false na API. Baseado em desenho-conceito de terceiro (Gavin Manners), o que pode exigir autorização adicional.",
+      "login_requirement": "Não há download gratuito; se ainda estiver à venda, exigiria conta Sketchfab + compra."
+    },
+    {
+      "rank": 23,
+      "uid": "f1ca1d720433485a9cceb8b15a2a9244",
+      "name": "Mitsubishi Lancer Evo X",
+      "viewer_url": "https://sketchfab.com/3d-models/mitsubishi-lancer-evo-x-f1ca1d720433485a9cceb8b15a2a9244",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/f1ca1d720433485a9cceb8b15a2a9244/thumbnails/3775154408e34309b42a7a372e0c7244/e79823fe48f1426bbe829f0887fb427b.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-03-22T13:48:52.363612",
+      "face_count": 36752,
+      "vertex_count": 20779,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "windows",
+        "videogame",
+        "rally",
+        "mitsubishi",
+        "lancer",
+        "evolution",
+        "evo",
+        "android",
+        "ios",
+        "xtreme",
+        "gameloft",
+        "asphalt",
+        "ollitei"
+      ],
+      "description": "Mitsubishi Lancer Evolution X created for Asphalt Xtreme!\n\nThis car is featured in the 3rd update that is out now.",
+      "classification": {
+        "tipo": "Carro de rally (Mitsubishi Lancer Evo X)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Mitsubishi (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Mitsubishi Lancer Evolution X criado para a 3ª atualização de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Mitsubishi",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Mitsubishi e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 24,
+      "uid": "b6327eaee2694d5a89e26fbaff66bc9d",
+      "name": "Goblin V12 Trackmania2",
+      "viewer_url": "https://sketchfab.com/3d-models/goblin-v12-trackmania2-b6327eaee2694d5a89e26fbaff66bc9d",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/b6327eaee2694d5a89e26fbaff66bc9d/thumbnails/791414da7c964de0b7f08af861ba381f/2cc9a4e178314472b1a5b1838f1aef81.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2015-01-24T18:19:45",
+      "face_count": 69234,
+      "vertex_count": 37030,
+      "material_count": 1,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "goblin",
+        "videogame",
+        "automotive",
+        "supercar",
+        "fictional",
+        "v12",
+        "trackmania",
+        "design",
+        "car"
+      ],
+      "description": "A friend suggested I build my car project from 2013 here as well.\n\nDrive it in TrackMania2! See here: http://fav.me/d7b5hon\nAlso found on Steam Workshop.",
+      "classification": {
+        "tipo": "Supercarro fictício (variação do Goblin V12)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Projeto autoral / TrackMania 2 (Steam Workshop)"
+      },
+      "resumo_pt": "Versão do Goblin V12 de 2013 publicada para TrackMania 2; o autor a disponibilizou no Steam Workshop.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Variação direta do V12 Goblin já presente no jogo",
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)"
+      ],
+      "legal_alert": "Variação direta do Goblin V12 já usado no jogo; sem licença e sem download (isDownloadable=false). Não serve como carro \"novo\" e não há autorização de uso na Sketchfab.",
+      "login_requirement": "Não há download na Sketchfab nem com login; o autor menciona o Steam Workshop/TrackMania 2, mas isso não concede licença para este jogo."
+    },
+    {
+      "rank": 25,
+      "uid": "dde3a6e86fa14b63bd78fa2d830cd25a",
+      "name": "\"SPECTRE\" fictional supercar - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/spectre-fictional-supercar-detonation-racing-dde3a6e86fa14b63bd78fa2d830cd25a",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/dde3a6e86fa14b63bd78fa2d830cd25a/thumbnails/9f5ab1319cc546448239b1183da86664/ef6c036bf61e4125afff687d94a0e1fd.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-05-23T15:39:53.939110",
+      "face_count": 340182,
+      "vertex_count": 188398,
+      "material_count": 12,
+      "texture_count": 23,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "square",
+        "automotive",
+        "supercar",
+        "racecar",
+        "fictional",
+        "racing",
+        "car",
+        "electric",
+        "detonation"
+      ],
+      "description": "The supercar of the fictional brand \"NWE\" is known as \"SPECTRE\" in the action racing game DETONATION RACING. The SPECTRE was the last NWE to be designed and I am personally super happy on how it turned out. Definitely a personal favourite!\n\nLet me know what you think!",
+      "classification": {
+        "tipo": "Supercarro elétrico fictício (\"SPECTRE\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia NWE)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "Supercarro da marca fictícia NWE, último da marca a ser projetado e favorito pessoal do autor em Detonation Racing.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Veículo da marca fictícia NWE criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 26,
+      "uid": "bc4258abfdab47dba228b4bddcf9260b",
+      "name": "\"American 01\" - Bugbear's Wreckfest",
+      "viewer_url": "https://sketchfab.com/3d-models/american-01-bugbears-wreckfest-bc4258abfdab47dba228b4bddcf9260b",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/bc4258abfdab47dba228b4bddcf9260b/thumbnails/04203cc151a54580bdca1220c752ab40/25dc665773d542139d936161f6495b2c.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-11-27T10:09:06.672792",
+      "face_count": 125708,
+      "vertex_count": 80954,
+      "material_count": 11,
+      "texture_count": 38,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "muscle",
+        "next",
+        "bugbear",
+        "wreckfest",
+        "game",
+        "car"
+      ],
+      "description": "A fictional muscle car with styling cues from various 70's American muscle cars. Created around 2013 for Wreckfest by Bugbear Entertainment! The game can be found on Steam.\n\nI don't have any of the original textures so I whipped up a new set for this scene!",
+      "classification": {
+        "tipo": "Muscle car fictício (\"American 01\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Wreckfest (Bugbear Entertainment)"
+      },
+      "resumo_pt": "Muscle car fictício com influências de carros americanos dos anos 1970, criado por volta de 2013 para Wreckfest (Bugbear).",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Wreckfest/Bugbear Entertainment"
+      ],
+      "legal_alert": "Sem licença e sem download. Criado para Wreckfest (Bugbear Entertainment): design e jogo são IP do estúdio; exigiria autorização.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 27,
+      "uid": "ee59a632b09042db8d38f9364acb13ff",
+      "name": "Mercedes-Benz C63 AMG Touring Car 2016",
+      "viewer_url": "https://sketchfab.com/3d-models/mercedes-benz-c63-amg-touring-car-2016-ee59a632b09042db8d38f9364acb13ff",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/ee59a632b09042db8d38f9364acb13ff/thumbnails/f7225b975186478c9c8906f0f6b120c9/d7159be7fe93490a9250f3d2e33ff9f0.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-09-21T09:40:53.327794",
+      "face_count": 31777,
+      "vertex_count": 18784,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "videogame",
+        "touring",
+        "benz",
+        "MERCEDES",
+        "amg",
+        "dtm",
+        "xtreme",
+        "gameloft",
+        "c63",
+        "asphalt",
+        "car",
+        "race"
+      ],
+      "description": "A bit unusual car model created for Asphalt Xtreme's 6th update, in beautiful unpainted carbon fiber!\n\nThis was a fun car to work on because of all the cool shapes in there.",
+      "classification": {
+        "tipo": "Carro de turismo (Mercedes-Benz C63 AMG Touring Car 2016)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Mercedes-Benz (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Mercedes-Benz C63 AMG de turismo em fibra de carbono sem pintura, criado para a 6ª atualização de Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Mercedes-Benz",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Mercedes-Benz e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 28,
+      "uid": "0244735e425a4625bfa4d83267e7827a",
+      "name": "C7 Corvette rally car",
+      "viewer_url": "https://sketchfab.com/3d-models/c7-corvette-rally-car-0244735e425a4625bfa4d83267e7827a",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/0244735e425a4625bfa4d83267e7827a/thumbnails/09f6611e50c44010895f9442f92eda4b/528878afb15e44adbc4c084f83d58820.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2017-11-11T16:46:05.164643",
+      "face_count": 33632,
+      "vertex_count": 22057,
+      "material_count": 7,
+      "texture_count": null,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "mouth",
+        "videogames",
+        "chevrolet",
+        "rally",
+        "muscle",
+        "teeth",
+        "corvette",
+        "offroad",
+        "xtreme",
+        "grin",
+        "asphalt",
+        "racing",
+        "car"
+      ],
+      "description": "Another one built for Asphalt Xtreme; a Corvette in rally trim and with a vicious grin! This one here is a mix of two visual variations of the car in the game.",
+      "classification": {
+        "tipo": "Carro de rally (C7 Corvette)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": true,
+        "brand_notes": "Chevrolet Corvette (marca real)",
+        "source_project": "Asphalt Xtreme (Gameloft)"
+      },
+      "resumo_pt": "Chevrolet Corvette C7 em preparação de rally com visual \"sorriso\", criado para Asphalt Xtreme.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "Marca real Chevrolet Corvette",
+        "IP de Asphalt Xtreme/Gameloft"
+      ],
+      "legal_alert": "Sem licença e sem download. Marca real Chevrolet Corvette e criado para Asphalt Xtreme/Gameloft; exigiria autorização da Gameloft e clearance de marca.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 29,
+      "uid": "4b23e929638247289e3ea8055fa2e1fe",
+      "name": "\"VORTEX\" fictional drift car - DETONATION RACING",
+      "viewer_url": "https://sketchfab.com/3d-models/vortex-fictional-drift-car-detonation-racing-4b23e929638247289e3ea8055fa2e1fe",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/4b23e929638247289e3ea8055fa2e1fe/thumbnails/a766fc12eb94458699b5cae3365d57c4/28d28bad6c37466cb8ddbc08636003af.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2022-04-01T09:32:06.310653",
+      "face_count": 294397,
+      "vertex_count": 161697,
+      "material_count": 10,
+      "texture_count": 26,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": null,
+        "full_name": null,
+        "requirements": null,
+        "url": null,
+        "slug": null
+      },
+      "license_label": "Nenhuma / sem licença informada",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "muscle",
+        "automotive",
+        "drift",
+        "fictional",
+        "sports-car",
+        "livery",
+        "vehicle",
+        "racing",
+        "car",
+        "detonation"
+      ],
+      "description": "The VORTEX as it is known in the action racing game \"DETONATION RACING\". This was the first car to be developed and I am very proud on how this car turned out! Let me know in the comments what you think of it!\n\nHigh quality renders of this car and others in the game can be seen on my Artstation page: https://www.artstation.com/artwork/ArXPXe",
+      "classification": {
+        "tipo": "Carro de drift fictício (\"VORTEX\")",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (marca fictícia do jogo)",
+        "source_project": "Detonation Racing (Electric Square)"
+      },
+      "resumo_pt": "Carro de drift com motor V8, primeiro veículo desenvolvido para Detonation Racing e um dos favoritos do autor.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença ausente (todos os direitos reservados)",
+        "isDownloadable=false (sem download)",
+        "IP de Detonation Racing/Electric Square"
+      ],
+      "legal_alert": "Sem licença e sem download. Criado para Detonation Racing (Electric Square); design e jogo são IP do estúdio/produtora.",
+      "login_requirement": "Não há download disponível, nem com login; somente contato direto com autor/estúdio."
+    },
+    {
+      "rank": 30,
+      "uid": "cd4ffabca37840cfa49f3d8f6742e448",
+      "name": "Borchia V8 VC",
+      "viewer_url": "https://sketchfab.com/3d-models/borchia-v8-vc-cd4ffabca37840cfa49f3d8f6742e448",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/cd4ffabca37840cfa49f3d8f6742e448/thumbnails/b7e79d9336484c4b8b549371e26398ef/d3976c48e73148bf97d4206212bd178f.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2016-02-14T20:42:49.181933",
+      "face_count": 135257,
+      "vertex_count": 81086,
+      "material_count": 9,
+      "texture_count": 36,
+      "is_downloadable": false,
+      "download_count_api": 0,
+      "price_raw_api": 9900,
+      "price_display": "Pago — price=9900 (API)",
+      "license": {
+        "label": "Editorial",
+        "full_name": "Editorial",
+        "requirements": "Use only in connection with events that are newsworthy or of public interest",
+        "url": "https://sketchfab.com/licenses",
+        "slug": "ed"
+      },
+      "license_label": "Editorial",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "supercar",
+        "v8",
+        "UE4",
+        "borchia",
+        "ollitei",
+        "vc",
+        "olli",
+        "teittinen",
+        "car"
+      ],
+      "description": "Fictional sports car model inspired by a sketch drawing http://fav.me/d4exrde by Matteo Pandolfi.\nIncludes a full exterior and a full interior.\n\nOriginally rendered in Unreal Engine 4 as my introduction to UE4. You can find the UE4 renders featured at\nSeriouswheels.com:\nhttp://www.seriouswheels.com/cars/2015/top-2015-Borchia-V8-VC-by-Olli-Teittinen.html \nmy dA gallery:\nhttp://ollite20.deviantart.com .",
+      "classification": {
+        "tipo": "Esportivo fictício (Borchia V8 VC)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Projeto autoral (vendido na Sketchfab)"
+      },
+      "resumo_pt": "Esportivo fictício Borchia V8 com exterior e interior completos, inspirado em esboço de Matteo Pandolfi; renders feitos em Unreal Engine 4.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": false,
+        "cc_by_or_cc0": false,
+        "free_and_downloadable": false
+      },
+      "status": "NÃO ELEGÍVEL",
+      "exclusion_reasons": [
+        "Licença Editorial (restrita a contexto jornalístico/de interesse público)",
+        "isDownloadable=false",
+        "Pago (price=9900; não gratuito)",
+        "Inspirado em esboço de terceiro (Matteo Pandolfi)"
+      ],
+      "legal_alert": "Licença Editorial (apenas eventos jornalísticos/de interesse público) — incompatível com jogo comercial; pago (price=9900) e isDownloadable=false na API. Inspirado em esboço de terceiro (Matteo Pandolfi).",
+      "login_requirement": "API retorna isDownloadable=false; não há download gratuito. Compra/login não removem a restrição Editorial."
+    },
+    {
+      "rank": 31,
+      "uid": "0a20e49ad5774d778567cb5c3f345786",
+      "name": "Fictional supercar - V12 Goblin",
+      "viewer_url": "https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786",
+      "thumbnail_720_url": "https://media.sketchfab.com/models/0a20e49ad5774d778567cb5c3f345786/thumbnails/c20ff186b33541baa7e57f7024086c9e/bfbd0da7eab144d0a5ae8eb549edc487.jpeg",
+      "author": {
+        "username": "ollitei",
+        "display_name": "ollitei",
+        "profile_url": "https://sketchfab.com/ollitei"
+      },
+      "published_at": "2016-08-10T13:48:22.841822",
+      "face_count": 86623,
+      "vertex_count": 46836,
+      "material_count": 5,
+      "texture_count": 10,
+      "is_downloadable": true,
+      "download_count_api": 36249,
+      "price_raw_api": null,
+      "price_display": "Gratuito",
+      "license": {
+        "label": "CC Attribution",
+        "full_name": "Creative Commons Attribution",
+        "requirements": "Author must be credited. Commercial use is allowed.",
+        "url": "http://creativecommons.org/licenses/by/4.0/",
+        "slug": "by"
+      },
+      "license_label": "CC Attribution",
+      "categories": [
+        "Cars & Vehicles"
+      ],
+      "tags": [
+        "goblin",
+        "automotive",
+        "supercar",
+        "fictional",
+        "v12",
+        "3dsmax",
+        "vehicle",
+        "design",
+        "car",
+        "free"
+      ],
+      "description": "A fictional car design project created some time in 2012. Unique exterior. No interior.\n\nCheck out the annotations for more information about the design process.\n\nThis car was also featured at seriouswheels.com:\nhttp://www.seriouswheels.com/cars/2013/top-2013-V12-Goblin-Concept-by-Olli-Teittinen.html",
+      "classification": {
+        "tipo": "Supercarro fictício (V12 Goblin)",
+        "is_terrestrial_vehicle": true,
+        "has_real_brand": false,
+        "brand_notes": "Nenhuma marca real declarada (fictício)",
+        "source_project": "Projeto autoral"
+      },
+      "resumo_pt": "Supercarro fictício V12 Goblin, projeto de 2012 com exterior único e sem interior; é o modelo do ollitei já usado no jogo.",
+      "eligibility": {
+        "eligible_for_addition": false,
+        "already_in_game": true,
+        "cc_by_or_cc0": true,
+        "free_and_downloadable": true
+      },
+      "status": "JÁ NO JOGO — excluído",
+      "exclusion_reasons": [
+        "Já está no jogo (excluído por instrução)"
+      ],
+      "legal_alert": "CC BY 4.0 (Creative Commons Attribution): uso comercial permitido com atribuição ao autor (ollitei / Olli Teittinen, conforme links das descrições), link da fonte e da licença, e indicação de alterações. JÁ ESTÁ NO JOGO, portanto foi excluído da lista de novos.",
+      "login_requirement": "Download gratuito habilitado (isDownloadable=true), mas exige conta Sketchfab logada e aceite da licença/atribuição; nenhum GLB foi baixado nesta pesquisa."
+    }
+  ]
+}

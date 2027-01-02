@@ -444,7 +444,9 @@ export class StreetLampLights {
       light.specular = new Color3(1.15, 0.76, 0.37);
       light.shadowEnabled = false;
       light.renderPriority = 7;
-      light.setEnabled(false);
+      // Kept enabled at intensity 0 for the whole session: toggling a light's enabled state
+      // resyncs every mesh's light sources and recompiles all materials (day/night hitch).
+      light.setEnabled(true);
       this.lights.push(light);
     }
     // Dedicated car-only overhead streetlamp lights illuminate cars clearly without brightening the road.
@@ -457,7 +459,7 @@ export class StreetLampLights {
       light.shadowEnabled = false;
       light.renderPriority = 10;
       light.includedOnlyMeshes = [];
-      light.setEnabled(false);
+      light.setEnabled(true);
       this.carLights.push(light);
     }
   }
@@ -682,11 +684,9 @@ export class StreetLampLights {
         }
         for (const l of this.lights) {
           l.intensity = 0;
-          if (l.isEnabled()) l.setEnabled(false);
         }
         for (const cl of this.carLights) {
           cl.intensity = 0;
-          if (cl.isEnabled()) cl.setEnabled(false);
         }
       }
       return;
@@ -695,13 +695,6 @@ export class StreetLampLights {
     if (!this._enabled) {
       this._enabled = true;
       this._lastFocusSelX = 1e9;
-      // Enable pooled lights once on entering night so driving past lamps never recompiles shaders.
-      for (const l of this.lights) {
-        if (!l.isEnabled()) l.setEnabled(true);
-      }
-      for (const cl of this.carLights) {
-        if (!cl.isEnabled()) cl.setEnabled(true);
-      }
     }
 
     if (this._staticDirty) {

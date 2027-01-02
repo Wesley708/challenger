@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#8B7CFF">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pocket Raceway – Free Low-Poly PSX Race Track Kit (3D, CC0) | dotplays</title>
+  <meta name="description" content="Free CC0 low-poly race track kit with a PSX look: 86 modular 3D pieces (roads, slopes, banked curves, hills, pit lane, props, pickups), 3 demo maps, glTF…">
+  <link rel="canonical" href="https://dotplays.com/game-assets/race-track-kit/">
+  
+  
+  <meta name="yandex-verification" content="6e7e56d2d273432d">
+  
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Pocket Raceway – Free Low-Poly PSX Race Track Kit (3D, CC0) | dotplays">
+  <meta property="og:description" content="Free CC0 low-poly race track kit with a PSX look: 86 modular 3D pieces (roads, slopes, banked curves, hills, pit lane, props, pickups), 3 demo maps, glTF…">
+  <meta property="og:image" content="https://dotplays.com/game-assets/race-track-kit/v1/og.jpg">
+  <meta property="og:url" content="https://dotplays.com/game-assets/race-track-kit/">
+  <meta name="twitter:card" content="summary_large_image">
+  
+  <script type="application/ld+json">[{"@context":"https://schema.org","@type":"Product","name":"Pocket Raceway Kit","url":"https://dotplays.com/game-assets/race-track-kit/","image":["https://dotplays.com/game-assets/race-track-kit/v1/og.jpg","https://dotplays.com/game-assets/race-track-kit/v1/hero_sunday.webp","https://dotplays.com/game-assets/race-track-kit/v1/pit_sunday.webp","https://dotplays.com/game-assets/race-track-kit/v1/start_sunday.webp"],"description":"A low-poly modular race track kit with a PSX retro look: roads that climb and bank, smooth hills and mountains, a whole pit complex and arcade pickups, all on one 8 m grid and one 256×256 texture. 86 pieces, 8895 triangles, glTF 2.0 (.glb), CC0.","category":"Game assets > 3D models > Low-poly race track kit","brand":{"@type":"Brand","name":"dotplays"},"version":"1.1","offers":[{"@type":"Offer","priceCurrency":"USD","availability":"https://schema.org/InStock","name":"FREE","price":"0","url":"https://dotplays.com/game-assets/race-track-kit/v1/pocket-raceway-kit-free-v1.1.zip","shippingDetails":{"@type":"OfferShippingDetails","shippingRate":{"@type":"MonetaryAmount","value":0,"currency":"USD"},"shippingDestination":{"@type":"DefinedRegion","addressCountry":["US","GB","CA","AU","DE","FR"]},"deliveryTime":{"@type":"ShippingDeliveryTime","handlingTime":{"@type":"QuantitativeValue","minValue":0,"maxValue":0,"unitCode":"DAY"},"transitTime":{"@type":"QuantitativeValue","minValue":0,"maxValue":0,"unitCode":"DAY"}}},"hasMerchantReturnPolicy":{"@type":"MerchantReturnPolicy","applicableCountry":["US","GB","CA","AU","DE","FR"],"returnPolicyCategory":"https://schema.org/MerchantReturnNotPermitted"}}]},{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://dotplays.com/"},{"@type":"ListItem","position":2,"name":"Game assets","item":"https://dotplays.com/game-assets/"},{"@type":"ListItem","position":3,"name":"Pocket Raceway Kit","item":"https://dotplays.com/game-assets/race-track-kit/"}]}]</script>
+  <meta name="theme-color" content="#F7F7F2">
+  <script type="678323ad48c72a4891bfd775-text/javascript">
+    // Áp theme trước khi vẽ trang để không nháy (G3)
+    try { var t = localStorage.getItem('dp-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  
+<link rel="preload" href="/fonts/dm-sans-latin-v17.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/space-grotesk-latin-v22.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:'DM Sans';font-style:normal;font-weight:400 700;font-display:swap;src:url(/fonts/dm-sans-latin-ext-v17.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'DM Sans';font-style:normal;font-weight:400 700;font-display:swap;src:url(/fonts/dm-sans-latin-v17.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:500 700;font-display:swap;src:url(/fonts/space-grotesk-vietnamese-v22.woff2) format('woff2');unicode-range:U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:500 700;font-display:swap;src:url(/fonts/space-grotesk-latin-ext-v22.woff2) format('woff2');unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'Space Grotesk';font-style:normal;font-weight:500 700;font-display:swap;src:url(/fonts/space-grotesk-latin-v22.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'DM Sans Fallback';font-weight:100 600;src:local('Arial'),local('ArialMT'),local('Liberation Sans'),local('Helvetica');size-adjust:105.61%;ascent-override:93.93%;descent-override:29.35%;line-gap-override:0.00%}
+@font-face{font-family:'DM Sans Fallback';font-weight:700 900;src:local('Arial Bold'),local('Arial-BoldMT'),local('Liberation Sans Bold'),local('Helvetica Bold');size-adjust:102.82%;ascent-override:96.48%;descent-override:30.15%;line-gap-override:0.00%}
+@font-face{font-family:'Space Grotesk Fallback';font-weight:100 600;src:local('Arial'),local('ArialMT'),local('Liberation Sans'),local('Helvetica');size-adjust:110.91%;ascent-override:88.72%;descent-override:26.33%;line-gap-override:0.00%}
+@font-face{font-family:'Space Grotesk Fallback';font-weight:700 900;src:local('Arial Bold'),local('Arial-BoldMT'),local('Liberation Sans Bold'),local('Helvetica Bold');size-adjust:102.50%;ascent-override:96.00%;descent-override:28.49%;line-gap-override:0.00%}
+
+</style>
+
+  <link rel="stylesheet" href="/css/dl.css?v=mya7trwn.p4m">
+  <script type="678323ad48c72a4891bfd775-text/javascript">
+    // F3: ở EEA/UK/CH dừng gọi quảng cáo tới khi người dùng chọn; từ chối → chỉ quảng cáo không cá nhân hoá
+    window.DP_CONSENT_REQUIRED = false;
+    window.DP_CONSENT_UI = "google";
+    (function () {
+      var ads = window.adsbygoogle = window.adsbygoogle || [], c = null;
+      try { c = JSON.parse(localStorage.getItem('dp-consent') || 'null'); } catch (e) {}
+      if (!window.DP_CONSENT_REQUIRED) return;
+      if (!c) ads.pauseAdRequests = 1;
+      else if (!c.ads) ads.requestNonPersonalizedAds = 1;
+    })();
+  </script>
+  
+
+<script type="678323ad48c72a4891bfd775-text/javascript">
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){ dataLayer.push(arguments); }
+  (function () {
+    var c = null; try { c = JSON.parse(localStorage.getItem('dp-consent') || 'null'); } catch (e) {}
+    var ok = window.DP_CONSENT_REQUIRED === false || !!(c && c.analytics);
+    gtag('consent', 'default', { analytics_storage: ok ? 'granted' : 'denied', wait_for_update: 500 });
+  })();
+  gtag('js', new Date());
+  // page_location lấy ngay lúc này: trang game xoá utm_* / via khỏi thanh địa chỉ (play-ugc.js, play.js) trước khi gtag.js kịp tải
+  gtag('config', 'G-LRJ6SQZVEN', { page_location: location.href });
+</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LRJ6SQZVEN" type="678323ad48c72a4891bfd775-text/javascript"></script>
+
+
+  
+  
+  
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6705616556499368" data-overlays="collapsed-bottom" crossorigin="anonymous" type="678323ad48c72a4891bfd775-text/javascript"></script>
+  
+</head>
+<body>
+  <a class="skip-link" href="#main" lang="en">Skip to content</a>
+  <header class="site-header" lang="en">
+  <div class="container header-inner">
+    <a class="logo" href="/" aria-label="dotplays home">d<span class="logo-dot" aria-hidden="true"></span>tplays</a>
+
+    
+    
+    
+    <nav class="nav-desktop" aria-label="Main">
+      <a href="/play">Games</a>
+      <details class="nav-dropdown">
+        <summary>Categories</summary>
+        <ul>
+          <li><a href="/play/genre/puzzle">Puzzle</a></li><li><a href="/play/genre/skill">Skill</a></li><li><a href="/play/genre/simulation">Simulation</a></li><li><a href="/play/genre/strategy">Strategy</a></li><li><a href="/play/genre/platformer">Platformer &amp; Adventure</a></li>
+          <li class="nav-dd-all"><a href="/play">All games</a></li>
+          <li><a href="/play/community">Community games</a></li>
+        </ul>
+      </details>
+      
+      <details class="nav-dropdown nav-assets">
+        <summary aria-current=&#34;page&#34;>Game Assets</summary>
+        <ul>
+          <li class="nav-dd-first"><a href="/game-assets/">All game assets</a></li><li><a href="/game-assets/characters/">Character sprite sheets<span class="nav-new">NEW</span></a></li><li><a href="/game-assets/#tilesets">Tilesets</a></li><li><a href="/game-assets/#full-kits">Complete game kits</a></li><li><a href="/game-assets/#templates">Phaser templates</a></li><li><a href="/game-assets/#vfx">VFX packs</a></li><li><a href="/game-assets/#pixel">16×16 pixel interiors</a></li><li><a href="/game-assets/community">Community packs</a></li>
+        </ul>
+      </details>
+    </nav>
+
+    
+    
+    <div class="header-actions">
+      
+      <a class="header-signin" href="/auth/login?next=%2Fgame-assets%2Frace-track-kit%2F" rel="nofollow">Sign in</a>
+      
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark mode">
+        <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3M12 19.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1.5 12h3M19.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+      </button>
+      <button type="button" class="icon-btn menu-btn" id="menu-open" aria-label="Open menu" aria-expanded="false" aria-controls="drawer">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+<nav class="drawer" id="drawer" aria-label="Menu" hidden>
+  <div class="drawer-head">
+    <a class="logo" href="/">d<span class="logo-dot" aria-hidden="true"></span>tplays</a>
+    <button type="button" class="icon-btn" id="menu-close" aria-label="Close menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <ul class="drawer-list">
+    <li><a href="/">Home</a></li>
+    <li><a href="/play">All games</a></li>
+    <li><a href="/play/community">Community games</a></li>
+  </ul>
+  <details class="drawer-group">
+    <summary class="drawer-label">Categories</summary>
+    <ul class="drawer-list">
+      <li><a href="/play/genre/puzzle">Puzzle</a></li><li><a href="/play/genre/skill">Skill</a></li><li><a href="/play/genre/simulation">Simulation</a></li><li><a href="/play/genre/strategy">Strategy</a></li><li><a href="/play/genre/platformer">Platformer &amp; Adventure</a></li>
+    </ul>
+  </details>
+  <details class="drawer-group" open>
+    <summary class="drawer-label">Game Assets</summary>
+    <ul class="drawer-list">
+      <li><a href="/game-assets/">All game assets</a></li><li><a href="/game-assets/characters/">Character sprite sheets<span class="nav-new">NEW</span></a></li><li><a href="/game-assets/#tilesets">Tilesets</a></li><li><a href="/game-assets/#full-kits">Complete game kits</a></li><li><a href="/game-assets/#templates">Phaser templates</a></li><li><a href="/game-assets/#vfx">VFX packs</a></li><li><a href="/game-assets/#pixel">16×16 pixel interiors</a></li><li><a href="/game-assets/community">Community packs</a></li>
+    </ul>
+  </details>
+  <ul class="drawer-list drawer-secondary">
+    
+    <li><a href="/auth/login?next=%2Fgame-assets%2Frace-track-kit%2F" rel="nofollow">Sign in</a></li>
+    <li><a href="/play/submit">Upload your game</a></li>
+    
+    
+  </ul>
+  <p class="drawer-legal"><a href="/privacy-policy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/dmca">DMCA</a></p>
+</nav>
+
+  <main id="main">
+    
+
+<style>
+.cs{padding-top:18px;padding-bottom:48px}
+.cs .breadcrumb{justify-content:flex-start;margin-bottom:6px}
+.cs-eyebrow{display:inline-block;background:var(--lavender-soft);color:var(--lavender-text);font-weight:700;font-size:13px;letter-spacing:.04em;text-transform:uppercase;padding:4px 10px;border-radius:999px}
+.cs-hero{padding:18px 0 4px}
+.cs-hero h1{font-size:clamp(30px,4.6vw,46px);margin:10px 0 10px;max-width:860px}
+.cs-hero p{color:var(--muted);font-size:18px;max-width:720px;margin:0}
+.cs-chips{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0;padding:0;list-style:none}
+.cs-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:13px;font-weight:500}
+.cs-chip.free{background:var(--lime);color:var(--on-lime,#171717);border-color:transparent;font-weight:700}
+.cs-chip.full{background:var(--lavender-soft);color:var(--lavender-text);border-color:transparent;font-weight:700}
+.cs-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:26px 0 4px}
+.cs-filters button{font:inherit;font-weight:500;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:8px 14px;cursor:pointer;min-height:40px}
+.cs-filters button[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.cs-filters .cs-count{margin-left:auto;color:var(--muted);font-size:14px}
+.cs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;padding:16px 0 32px;margin:0;list-style:none}
+.cs-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--shadow)}
+.cs-stage{position:relative;display:block;aspect-ratio:4/3;background:radial-gradient(ellipse 22% 4% at 50% 86%,rgba(0,0,0,.16) 0 60%,transparent 100%),linear-gradient(180deg,var(--lavender-soft) 0%,var(--bg) 100%)}
+.cs-stage img,.cs-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cs-stage.cs-live img{visibility:hidden}
+.cs-stage .cs-badge{position:absolute;right:10px;top:10px;z-index:1}
+.cs-body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:10px;flex:1}
+.cs-body h2,.cs-body h3{margin:0;font-size:21px}
+.cs-body h2 a,.cs-body h3 a{text-decoration:none}
+.cs-body h2 a:hover,.cs-body h3 a:hover{color:var(--lavender-text)}
+.cs-role{color:var(--muted);font-size:14px;margin:-6px 0 0}
+.cs-body p{margin:0;font-size:15px}
+.cs-tags{display:flex;flex-wrap:wrap;gap:6px}
+.cs-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--border);font-size:14px}
+.cs-foot b{font-family:var(--font-head);font-size:17px}
+.cs-sec{padding:28px 0;border-top:1px solid var(--border)}
+.cs-sec h2{font-size:26px;margin:0 0 12px}
+.cs-sec p{max-width:780px}
+.cs-fmt{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.cs-fmt>div{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
+.cs-fmt h3{font-size:17px;margin:0 0 4px}
+.cs-fmt p{margin:0;color:var(--muted);font-size:15px}
+.cs-faq details{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-bottom:8px;max-width:860px}
+.cs-faq summary{font-weight:600;cursor:pointer}
+.cs-faq p{margin:8px 0 0}
+/* character page */
+.cs-top{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start;padding:16px 0 32px}
+@media (max-width:900px){.cs-top{grid-template-columns:1fr}}
+.cs-pv{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.cs-pv .cs-stage{aspect-ratio:16/10;background:repeating-conic-gradient(#e9e8e2 0 25%,#f7f7f2 0 50%) 0 0/24px 24px}
+.cs-pv .cs-stage[data-bg="light"]{background:#F7F7F2}
+.cs-pv .cs-stage[data-bg="dark"]{background:#1d1d22}
+.cs-pv .cs-stage[data-bg="scene"]{background:linear-gradient(180deg,#ffd9a0 0%,#f6b26b 58%,#c97b43 86%,#8f5530 100%)}
+.cs-meta{position:absolute;right:10px;top:10px;font:600 12px/1 var(--font-body);background:rgba(23,23,23,.75);color:#fff;padding:5px 8px;border-radius:8px;z-index:1}
+.cs-acts{display:flex;flex-wrap:wrap;gap:6px;padding:12px;border-top:1px solid var(--border)}
+.cs-acts button{font:inherit;font-size:14px;font-weight:600;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:999px;padding:6px 12px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;min-height:36px}
+.cs-acts button[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+.cs-acts button:disabled{opacity:.4;cursor:default}
+.cs-acts .t{font-size:10px;font-weight:800;letter-spacing:.05em;padding:2px 5px;border-radius:5px;background:var(--lime);color:#171717}
+.cs-acts .t.full{background:var(--lavender-soft);color:var(--lavender-text)}
+.cs-ctrl{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 12px;border-top:1px solid var(--border);font-size:14px}
+.cs-ctrl button,.cs-ctrl select{font:inherit;font-size:14px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:8px;padding:6px 10px;cursor:pointer;min-height:34px}
+.cs-ctrl label{display:inline-flex;gap:6px;align-items:center;color:var(--muted)}
+.cs-buy{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;display:flex;flex-direction:column;gap:12px;position:sticky;top:84px}
+.cs-buy h2{font-size:18px;margin:0}
+.cs-buy ul{margin:0;padding-left:18px;font-size:15px}
+.cs-small{font-size:13px;color:var(--muted);margin:0}
+.cs-price{font:700 30px/1 var(--font-head)}
+.cs-btn{display:flex;align-items:center;justify-content:center;gap:8px;font:700 16px/1.2 var(--font-head);padding:14px 18px;border-radius:12px;text-decoration:none;border:2px solid var(--text);text-align:center}
+.cs-btn.lime{background:var(--lime);color:#171717}
+.cs-btn.dark{background:var(--text);color:var(--bg)}
+.cs-btn.ghost{background:transparent;color:var(--text);border-color:var(--border);font-weight:600}
+.cs-btn.soon{background:var(--bg);color:var(--muted);border:2px dashed var(--border);cursor:default}
+table.cs-tbl{width:100%;border-collapse:collapse;font-size:15px;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.cs-tbl th,.cs-tbl td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border)}
+.cs-tbl th{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.cs-scroll{overflow-x:auto}
+pre.cs-code{background:#171717;color:#e8e8e0;padding:14px 16px;border-radius:12px;overflow-x:auto;font-size:13.5px;line-height:1.5;margin:0}
+.cs-tabs{display:flex;gap:6px;margin-bottom:8px}
+.cs-tabs button{font:inherit;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:8px;padding:6px 12px;cursor:pointer}
+.cs-tabs button[aria-selected="true"]{background:var(--text);color:var(--bg)}
+.cs-kai{display:flex;gap:16px;align-items:center;background:var(--lavender-soft);border-radius:var(--radius);padding:18px;flex-wrap:wrap}
+.cs-kai p{margin:0}
+.cs-sheet{background:repeating-conic-gradient(#e9e8e2 0 25%,#f7f7f2 0 50%) 0 0/20px 20px;border:1px solid var(--border);border-radius:12px;max-height:560px;overflow:auto}
+.cs-sheet img{width:100%;height:auto;display:block}
+.cs-feat{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin:0;padding:0;list-style:none}
+</style>
+
+
+<style>
+.tk-demo{background:#141418;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.tk-stage{position:relative;aspect-ratio:16/9;background:#1d1d22}
+#tk-stage{scroll-margin-top:76px}
+.tk-stage img,.tk-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;object-fit:cover;image-rendering:pixelated}
+.tk-play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(0,0,0,0) 40%,rgba(0,0,0,.45));border:0;cursor:pointer;color:#fff;font:700 18px/1.2 var(--font-head)}
+.tk-play span{display:inline-flex;gap:10px;align-items:center;background:var(--lime);color:#171717;border-radius:999px;padding:14px 22px;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.tk-bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;padding:10px 14px;color:#d8d8e0;font-size:14px}
+.tk-bar a{color:var(--lime)}
+.tk-gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.tk-gal figure{margin:0}
+.tk-gal img{width:100%;height:auto;border-radius:12px;display:block;image-rendering:pixelated;background:#1d1d22}
+.tk-gal figcaption{font-size:14px;color:var(--muted);margin-top:6px}
+@media (max-width:640px){.tk-gal{grid-template-columns:1fr}}
+.tk-sheet{border-radius:12px;background:#34363f;overflow:hidden}
+.tk-sheet img{width:100%;height:auto;display:block}
+.tk-maps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (max-width:900px){.tk-maps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.tk-maps .cs-card{padding:0;overflow:hidden}
+.tk-maps img{width:100%;height:auto;display:block}
+.tk-maps div{padding:12px 14px}
+@media (max-width:640px){.tk-maps{grid-template-columns:1fr}}
+.tk-atl{display:flex;gap:14px;flex-wrap:wrap}
+.tk-atl figure{margin:0;flex:1 1 220px;max-width:320px}
+.tk-atl img{width:100%;height:auto;image-rendering:pixelated;border-radius:8px;display:block}
+.tk-full{border:2px dashed var(--border);border-radius:12px;padding:12px 14px;font-size:14px}
+.tk-full b{display:block;font-size:15px;margin-bottom:4px}
+</style>
+<div class="container cs">
+  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/game-assets/">Game assets</a><span aria-hidden="true">/</span><span aria-current="page">Pocket Raceway Kit</span></nav>
+
+  <section class="cs-hero" style="padding-bottom:0">
+    <span class="cs-eyebrow">3D asset kit · free · CC0</span>
+    <h1>Pocket Raceway Kit — Low-Poly PSX Race Track Assets</h1>
+    <p>A low-poly modular race track kit with a PSX retro look: roads that climb and bank, smooth hills and mountains, a whole pit complex and arcade pickups, all on one 8 m grid and one 256×256 texture.</p>
+    <ul class="cs-chips">
+      <li class="cs-chip">86 modular pieces</li><li class="cs-chip">8,895 triangles in all</li>
+      <li class="cs-chip">1 texture 256×256 · 2 palettes</li><li class="cs-chip">glTF 2.0 (.glb)</li><li class="cs-chip">Godot 4 · Three.js · Blender</li>
+      <li class="cs-chip">3 demo maps</li><li class="cs-chip">Made in code, no AI</li><li class="cs-chip free">FREE · CC0</li>
+    </ul>
+  </section>
+
+  <div class="cs-top">
+    <div class="tk-demo">
+      <div class="tk-stage" id="tk-stage" google-side-rail-overlap="false">
+        <img src="/game-assets/race-track-kit/v1/hero_sunday.webp" width="1280" height="720" alt="Valley Ring demo map, Sunday palette: pit lane, grandstands and the mountain loop" fetchpriority="high">
+        <button type="button" class="tk-play" id="tk-play" aria-label="Play the 3D demo map in this page"><span>▶ Play the 3D demo</span></button>
+      </div>
+      <div class="tk-bar"><span>Drag to orbit · scroll to zoom · switch map, palette, camera and PSX filter in the panel</span><a href="/game-assets/race-track-kit/demo/?full=1" target="_blank" rel="noopener">Open full screen ↗</a></div>
+    </div>
+
+    <aside class="cs-buy" aria-labelledby="buy-h">
+      <h2 id="buy-h">Get Pocket Raceway Kit</h2>
+      <a class="cs-btn lime" href="/game-assets/race-track-kit/v1/pocket-raceway-kit-free-v1.1.zip" download>⬇ Download FREE (CC0)</a>
+      <p class="cs-small" style="margin-top:-4px">v1.1 · 102 files · 11.4 MB · no sign-in</p>
+      <ul>
+        <li>13 road pieces: straights, slopes, banked and climbing curves, S-bends, hairpin, ramp, bridge</li>
+        <li>12 terrain pieces: grass, rock, hill slopes and corners, smooth hills and mountains</li>
+        <li>54 track-side props: barriers, signs, pit lane, grandstand, lights, trees</li>
+        <li>7 arcade pickups: item box, coin, nitro, ring, boost pad, oil, jump pad</li>
+        <li>3 demo maps as .glb scenes + JSON placement lists</li>
+        <li>Sunday + Dusk palettes (one PNG swap)</li>
+      </ul>
+      <div class="tk-full"><b>FULL version: in production</b>More road shapes, four seasons, a Godot 4 demo project, racing-line data and 2D renders. Planned price $12.90. The FREE kit stays free.</div>
+      <p class="cs-small">CC0 1.0: use it in any game, free or commercial, edit it, no credit needed. <a href="#license">License</a></p>
+    </aside>
+  </div>
+
+  <section class="cs-sec" aria-labelledby="shots-h">
+    <h2 id="shots-h">Screenshots</h2>
+    <p class="cs-small" style="margin-bottom:12px">Captured from the live demo above at 480p with the PSX filter (vertex snap, affine textures, 15-bit dither), except the last one.</p>
+    <div class="tk-gal">
+      <figure><img src="/game-assets/race-track-kit/v1/hero_sunday.webp" width="1280" height="720" alt="Valley Ring demo map, Sunday palette: pit lane, grandstands and the mountain loop" loading="eager" decoding="async"><figcaption>Valley Ring demo map, Sunday palette: pit lane, grandstands and the mountain loop</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/pit_sunday.webp" width="1280" height="720" alt="Pit lane: garages, pit wall, pit boxes, tool carts, tire stacks, timing tower and camera tower" loading="eager" decoding="async"><figcaption>Pit lane: garages, pit wall, pit boxes, tool carts, tire stacks, timing tower and camera tower</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/start_sunday.webp" width="1280" height="720" alt="Start straight: start lights, gantry, grandstands, catch fence and a pickup ring" loading="lazy" decoding="async"><figcaption>Start straight: start lights, gantry, grandstands, catch fence and a pickup ring</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/climb_sunday.webp" width="1280" height="720" alt="The climb: linear road slopes meet the hillsides with no steps, banked curve and S-bends" loading="lazy" decoding="async"><figcaption>The climb: linear road slopes meet the hillsides with no steps, banked curve and S-bends</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/braking_sunday.webp" width="1280" height="720" alt="Braking zone: 300/200/100 boards, catch fence, marshal post, hay bales and a billboard" loading="lazy" decoding="async"><figcaption>Braking zone: 300/200/100 boards, catch fence, marshal post, hay bales and a billboard</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/ride_sunday.webp" width="1280" height="720" alt="Ride-along camera on the Valley Ring with coins and delineator posts" loading="lazy" decoding="async"><figcaption>Ride-along camera on the Valley Ring with coins and delineator posts</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/hero_dusk.webp" width="1280" height="720" alt="The same map in the Dusk palette: one texture swap" loading="lazy" decoding="async"><figcaption>The same map in the Dusk palette: one texture swap</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/ride_dusk.webp" width="1280" height="720" alt="Dusk palette at 240p with the PSX filter" loading="lazy" decoding="async"><figcaption>Dusk palette at 240p with the PSX filter</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/serpent_sunday.webp" width="1280" height="720" alt="Serpent Pass demo map: one connected road winding around a mountain massif" loading="lazy" decoding="async"><figcaption>Serpent Pass demo map: one connected road winding around a mountain massif</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/zigzag_sunday.webp" width="1280" height="720" alt="Serpent Pass: the zig-zag staircase of corners climbing the massif" loading="lazy" decoding="async"><figcaption>Serpent Pass: the zig-zag staircase of corners climbing the massif</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/pass_sunday.webp" width="1280" height="720" alt="Chase camera on the Serpent Pass staircase, with the boost arch ahead" loading="lazy" decoding="async"><figcaption>Chase camera on the Serpent Pass staircase, with the boost arch ahead</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/serpent_dusk.webp" width="1280" height="720" alt="Serpent Pass in the Dusk palette" loading="lazy" decoding="async"><figcaption>Serpent Pass in the Dusk palette</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/circuit_sunday.webp" width="1280" height="720" alt="Pit Circuit demo map: flat loop with a jump ramp and a full pit complex" loading="lazy" decoding="async"><figcaption>Pit Circuit demo map: flat loop with a jump ramp and a full pit complex</figcaption></figure><figure><img src="/game-assets/race-track-kit/v1/psxoff_sunday.webp" width="1280" height="720" alt="PSX filter off: the clean low-poly meshes" loading="lazy" decoding="async"><figcaption>PSX filter off: the clean low-poly meshes</figcaption></figure>
+    </div>
+  </section>
+
+  
+
+
+<div class="ad-slot" data-ad data-state="loading" role="complementary" aria-label="Advertisement">
+  <span class="ad-label" lang="en">Advertisement</span>
+  
+  <ins class="ad-ins" style="display:block" data-ad-client="ca-pub-6705616556499368" data-ad-slot="9419215971"
+       data-ad-format="auto" data-full-width-responsive="true"></ins>
+  
+</div>
+
+
+
+
+  <section class="cs-sec" aria-labelledby="maps-h">
+    <h2 id="maps-h">Three demo maps in the zip</h2>
+    <p>Every map is built only from kit pieces and ships two ways: as a ready <code>.glb</code> scene (pieces share meshes, so it stays small) and as a JSON list of placements you can rebuild in your own engine or level editor.</p>
+    <div class="tk-maps">
+      <div class="cs-card"><img src="/game-assets/race-track-kit/v1/hero_sunday.webp" width="1280" height="720" alt="Valley Ring demo map" loading="lazy"><div><b>Valley Ring</b><p class="cs-small" style="margin:4px 0 0">Mountain loop: climbs 4 m over linear slopes, banked curve, S-bends, pit lane, grandstands, braking zone, pickups. 2,021 placed pieces, 71 kinds, <code>maps/valley-ring.glb</code> 818 KB.</p></div></div><div class="cs-card"><img src="/game-assets/race-track-kit/v1/serpent_sunday.webp" width="1280" height="720" alt="Serpent Pass demo map" loading="lazy"><div><b>Serpent Pass</b><p class="cs-small" style="margin:4px 0 0">One long connected loop (~350 m) that winds around a mountain massif: zig-zag climb, hairpin staircase, S-bends down, ringed by peaks. 1,975 placed pieces, 47 kinds, <code>maps/serpent-pass.glb</code> 655 KB.</p></div></div><div class="cs-card"><img src="/game-assets/race-track-kit/v1/circuit_sunday.webp" width="1280" height="720" alt="Pit Circuit demo map" loading="lazy"><div><b>Pit Circuit</b><p class="cs-small" style="margin:4px 0 0">Flat loop with a jump ramp, full pit lane and garages, start lights, catch fences and pickups. 460 placed pieces, 59 kinds, <code>maps/pit-circuit.glb</code> 469 KB.</p></div></div>
+    </div>
+  </section>
+
+  <section class="cs-sec" aria-labelledby="inside-h">
+    <h2 id="inside-h">Every piece</h2>
+    <div class="tk-sheet"><img src="/game-assets/race-track-kit/v1/pieces_sunday.webp" width="2560" height="2860" alt="Contact sheet of all 86 pieces of Pocket Raceway Kit in the Sunday palette" loading="lazy" decoding="async"></div>
+    <p class="cs-small" style="margin:8px 0 18px">Sunday palette. <a href="/game-assets/race-track-kit/v1/pieces_dusk.webp">Same sheet in the Dusk palette</a>. Sizes are width × height × depth in metres; a tile is 8 × 8 m.</p>
+    
+    <h3 style="margin:18px 0 8px">Road (13)</h3>
+    <div class="cs-scroll"><table class="cs-tbl">
+      <thead><tr><th scope="col">File</th><th scope="col">What it is</th><th scope="col">Tiles</th><th scope="col">Size (m)</th><th scope="col">Triangles</th></tr></thead>
+      <tbody><tr><td><code>road_straight.glb</code></td><td>Straight</td><td>1×1</td><td>8.0 × 1.1 × 8.0</td><td>112</td></tr><tr><td><code>road_start.glb</code></td><td>Start / finish straight (grid slots)</td><td>1×1</td><td>8.0 × 1.1 × 8.0</td><td>112</td></tr><tr><td><code>road_slope.glb</code></td><td>Slope, +2 m over 1 tile</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>112</td></tr><tr><td><code>road_slope_long.glb</code></td><td>Long slope, +4 m over 2 tiles</td><td>1×2</td><td>8.0 × 5.1 × 16.0</td><td>232</td></tr><tr><td><code>road_corner.glb</code></td><td>Corner, radius 4</td><td>1×1</td><td>8.0 × 1.1 × 8.0</td><td>130</td></tr><tr><td><code>road_curve_large.glb</code></td><td>Large curve, radius 12 (2×2)</td><td>2×2</td><td>16.0 × 1.1 × 16.0</td><td>368</td></tr><tr><td><code>road_curve_large_up.glb</code></td><td>Climbing large curve</td><td>2×2</td><td>16.0 × 3.1 × 16.0</td><td>368</td></tr><tr><td><code>road_curve_banked.glb</code></td><td>Banked large curve</td><td>2×2</td><td>16.0 × 1.9 × 16.0</td><td>368</td></tr><tr><td><code>road_s_bend_right.glb</code></td><td>S-bend, right</td><td>2×2</td><td>16.0 × 1.1 × 16.0</td><td>368</td></tr><tr><td><code>road_s_bend_left.glb</code></td><td>S-bend, left</td><td>2×2</td><td>16.0 × 1.1 × 16.0</td><td>368</td></tr><tr><td><code>road_hairpin.glb</code></td><td>Hairpin (2×2)</td><td>2×2</td><td>16.0 × 1.1 × 16.0</td><td>419</td></tr><tr><td><code>road_ramp.glb</code></td><td>Jump ramp</td><td>1×1</td><td>8.0 × 1.8 × 8.0</td><td>118</td></tr><tr><td><code>road_bridge.glb</code></td><td>Bridge deck</td><td>1×1</td><td>8.0 × 1.7 × 8.0</td><td>172</td></tr></tbody>
+    </table></div>
+    
+    <h3 style="margin:18px 0 8px">Terrain + mountains (12)</h3>
+    <div class="cs-scroll"><table class="cs-tbl">
+      <thead><tr><th scope="col">File</th><th scope="col">What it is</th><th scope="col">Tiles</th><th scope="col">Size (m)</th><th scope="col">Triangles</th></tr></thead>
+      <tbody><tr><td><code>terrain_grass.glb</code></td><td>Grass</td><td>1×1</td><td>8.0 × 1.1 × 8.0</td><td>64</td></tr><tr><td><code>terrain_rock.glb</code></td><td>Rock</td><td>1×1</td><td>8.0 × 1.1 × 8.0</td><td>64</td></tr><tr><td><code>terrain_slope.glb</code></td><td>Hill slope, +2 m</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>64</td></tr><tr><td><code>terrain_slope_out.glb</code></td><td>Hill outer corner</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>75</td></tr><tr><td><code>terrain_slope_in.glb</code></td><td>Hill inner corner</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>75</td></tr><tr><td><code>terrain_rock_slope.glb</code></td><td>Rock slope, +2 m</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>64</td></tr><tr><td><code>terrain_block.glb</code></td><td>Earth block, 2 m (stack under raised tiles)</td><td>1×1</td><td>8.0 × 2.0 × 8.0</td><td>36</td></tr><tr><td><code>terrain_cliff.glb</code></td><td>Rock block, 2 m</td><td>1×1</td><td>8.0 × 2.0 × 8.0</td><td>36</td></tr><tr><td><code>terrain_slope_saddle.glb</code></td><td>Hill saddle (two opposite corners up)</td><td>1×1</td><td>8.0 × 3.1 × 8.0</td><td>75</td></tr><tr><td><code>terrain_mountain.glb</code></td><td>Mountain, one smooth mesh (~17 m)</td><td>4×4</td><td>30.5 × 17.4 × 30.1</td><td>306</td></tr><tr><td><code>terrain_mountain_twin.glb</code></td><td>Twin-peak mountain (~21 m)</td><td>5×5</td><td>43.7 × 20.9 × 44.3</td><td>418</td></tr><tr><td><code>terrain_hill.glb</code></td><td>Round hill (~6 m)</td><td>3×3</td><td>23.3 × 5.9 × 23.3</td><td>176</td></tr></tbody>
+    </table></div>
+    
+    <h3 style="margin:18px 0 8px">Track-side props (54)</h3>
+    <div class="cs-scroll"><table class="cs-tbl">
+      <thead><tr><th scope="col">File</th><th scope="col">What it is</th><th scope="col">Tiles</th><th scope="col">Size (m)</th><th scope="col">Triangles</th></tr></thead>
+      <tbody><tr><td><code>prop_tire_wall.glb</code></td><td>Tire wall</td><td>—</td><td>1.9 × 0.5 × 0.6</td><td>114</td></tr><tr><td><code>prop_armco.glb</code></td><td>Armco guard rail, 4 m</td><td>—</td><td>4.0 × 0.8 × 0.2</td><td>66</td></tr><tr><td><code>prop_tree_pine.glb</code></td><td>Pine tree</td><td>—</td><td>2.5 × 4.1 × 2.5</td><td>48</td></tr><tr><td><code>prop_boulder.glb</code></td><td>Boulder</td><td>—</td><td>1.9 × 1.3 × 1.9</td><td>34</td></tr><tr><td><code>prop_boulder_big.glb</code></td><td>Big boulder</td><td>—</td><td>5.0 × 3.0 × 4.2</td><td>68</td></tr><tr><td><code>prop_cone.glb</code></td><td>Traffic cone</td><td>—</td><td>0.4 × 0.6 × 0.4</td><td>18</td></tr><tr><td><code>prop_gantry.glb</code></td><td>Start / finish gantry</td><td>—</td><td>8.2 × 5.7 × 0.8</td><td>108</td></tr><tr><td><code>prop_grandstand.glb</code></td><td>Grandstand</td><td>—</td><td>8.6 × 4.4 × 3.8</td><td>160</td></tr><tr><td><code>prop_bridge_pillar.glb</code></td><td>Bridge pillars, 2 m (stack under the bridge)</td><td>—</td><td>6.0 × 2.0 × 1.0</td><td>32</td></tr><tr><td><code>prop_barrier_concrete.glb</code></td><td>Concrete jersey barrier, 4 m</td><td>—</td><td>4.0 × 0.8 × 0.6</td><td>44</td></tr><tr><td><code>prop_barrier_water.glb</code></td><td>Water-filled barrier, red, 2 m</td><td>—</td><td>2.0 × 0.9 × 0.6</td><td>28</td></tr><tr><td><code>prop_barrier_water_blue.glb</code></td><td>Water-filled barrier, blue, 2 m</td><td>—</td><td>2.0 × 0.9 × 0.6</td><td>28</td></tr><tr><td><code>prop_hay_round.glb</code></td><td>Round hay bale</td><td>—</td><td>1.2 × 1.3 × 1.4</td><td>36</td></tr><tr><td><code>prop_hay_stack.glb</code></td><td>Square hay bales, stacked</td><td>—</td><td>3.7 × 0.9 × 0.5</td><td>50</td></tr><tr><td><code>prop_catch_fence.glb</code></td><td>Catch fence, 8 m (see-through mesh)</td><td>—</td><td>8.1 × 3.2 × 0.1</td><td>90</td></tr><tr><td><code>prop_foam_block.glb</code></td><td>Foam crash block</td><td>—</td><td>2.0 × 1.0 × 1.0</td><td>16</td></tr><tr><td><code>prop_sandbags.glb</code></td><td>Sandbags</td><td>—</td><td>2.5 × 0.6 × 0.4</td><td>90</td></tr><tr><td><code>prop_delineator.glb</code></td><td>Delineator post</td><td>—</td><td>0.1 × 1.0 × 0.1</td><td>18</td></tr><tr><td><code>prop_sign_chevron.glb</code></td><td>Chevron sign</td><td>—</td><td>1.6 × 1.6 × 0.2</td><td>30</td></tr><tr><td><code>prop_sign_chevron_wide.glb</code></td><td>Chevron board, 3 panels</td><td>—</td><td>4.7 × 1.6 × 0.2</td><td>60</td></tr><tr><td><code>prop_sign_warning.glb</code></td><td>Warning sign (cut-out)</td><td>—</td><td>1.2 × 2.2 × 0.1</td><td>14</td></tr><tr><td><code>prop_board_300.glb</code></td><td>Braking board 300</td><td>—</td><td>1.2 × 2.0 × 0.2</td><td>30</td></tr><tr><td><code>prop_board_200.glb</code></td><td>Braking board 200</td><td>—</td><td>1.2 × 2.0 × 0.2</td><td>30</td></tr><tr><td><code>prop_board_100.glb</code></td><td>Braking board 100</td><td>—</td><td>1.2 × 2.0 × 0.2</td><td>30</td></tr><tr><td><code>prop_start_lights.glb</code></td><td>Start lights, off</td><td>—</td><td>8.5 × 6.4 × 0.5</td><td>98</td></tr><tr><td><code>prop_start_lights_on.glb</code></td><td>Start lights, on</td><td>—</td><td>8.5 × 6.4 × 0.5</td><td>98</td></tr><tr><td><code>prop_checkpoint_arch.glb</code></td><td>Inflatable checkpoint arch</td><td>—</td><td>10.7 × 5.2 × 1.5</td><td>268</td></tr><tr><td><code>prop_flag_checker.glb</code></td><td>Checkered flag</td><td>—</td><td>1.3 × 4.0 × 0.2</td><td>24</td></tr><tr><td><code>prop_flag_red.glb</code></td><td>Red flag</td><td>—</td><td>1.3 × 4.0 × 0.2</td><td>24</td></tr><tr><td><code>prop_marshal_post.glb</code></td><td>Marshal post with flag</td><td>—</td><td>3.0 × 4.0 × 2.0</td><td>54</td></tr><tr><td><code>prop_timing_tower.glb</code></td><td>Timing tower</td><td>—</td><td>2.0 × 9.0 × 1.2</td><td>52</td></tr><tr><td><code>prop_big_screen.glb</code></td><td>Big screen</td><td>—</td><td>6.4 × 7.1 × 0.7</td><td>104</td></tr><tr><td><code>prop_pit_garage.glb</code></td><td>Pit garage with roller door</td><td>—</td><td>8.4 × 4.9 × 8.6</td><td>164</td></tr><tr><td><code>prop_pit_wall.glb</code></td><td>Pit wall with fence, 8 m</td><td>—</td><td>8.1 × 2.6 × 0.4</td><td>94</td></tr><tr><td><code>prop_pit_box.glb</code></td><td>Pit box floor marking</td><td>—</td><td>4.0 × 0.00 × 6.0</td><td>4</td></tr><tr><td><code>prop_tent.glb</code></td><td>Gazebo tent</td><td>—</td><td>3.1 × 3.2 × 3.1</td><td>76</td></tr><tr><td><code>prop_tire_stack.glb</code></td><td>Tire stack</td><td>—</td><td>0.6 × 1.0 × 0.6</td><td>70</td></tr><tr><td><code>prop_tire_pile.glb</code></td><td>Tire pile</td><td>—</td><td>2.0 × 0.8 × 0.8</td><td>132</td></tr><tr><td><code>prop_fuel_pump.glb</code></td><td>Fuel pump</td><td>—</td><td>1.2 × 1.9 × 1.0</td><td>32</td></tr><tr><td><code>prop_barrel.glb</code></td><td>Barrel</td><td>—</td><td>0.6 × 0.9 × 0.6</td><td>28</td></tr><tr><td><code>prop_barrel_group.glb</code></td><td>Barrels, group of four</td><td>—</td><td>1.5 × 0.9 × 1.9</td><td>120</td></tr><tr><td><code>prop_crate.glb</code></td><td>Crate</td><td>—</td><td>1.0 × 1.0 × 1.0</td><td>10</td></tr><tr><td><code>prop_crate_stack.glb</code></td><td>Crates, stack of three</td><td>—</td><td>2.1 × 2.0 × 1.2</td><td>30</td></tr><tr><td><code>prop_pallet.glb</code></td><td>Wooden pallet</td><td>—</td><td>1.2 × 0.1 × 1.2</td><td>80</td></tr><tr><td><code>prop_jerry_can.glb</code></td><td>Jerry cans, pair</td><td>—</td><td>0.8 × 0.5 × 0.2</td><td>36</td></tr><tr><td><code>prop_tool_cart.glb</code></td><td>Tool cart</td><td>—</td><td>1.2 × 1.1 × 0.6</td><td>114</td></tr><tr><td><code>prop_floodlight.glb</code></td><td>Floodlight mast, 12 m</td><td>—</td><td>4.0 × 13.4 × 1.5</td><td>98</td></tr><tr><td><code>prop_camera_tower.glb</code></td><td>TV camera tower</td><td>—</td><td>2.4 × 5.5 × 2.4</td><td>200</td></tr><tr><td><code>prop_billboard.glb</code></td><td>Billboard</td><td>—</td><td>6.0 × 5.5 × 0.3</td><td>40</td></tr><tr><td><code>prop_bunting.glb</code></td><td>Bunting line, 8 m</td><td>—</td><td>8.1 × 4.2 × 0.09</td><td>184</td></tr><tr><td><code>prop_tree_round.glb</code></td><td>Round tree</td><td>—</td><td>3.1 × 4.0 × 3.2</td><td>114</td></tr><tr><td><code>prop_tree_birch.glb</code></td><td>Birch tree</td><td>—</td><td>2.4 × 4.9 × 1.7</td><td>88</td></tr><tr><td><code>prop_bush.glb</code></td><td>Bush</td><td>—</td><td>2.4 × 1.0 × 1.5</td><td>102</td></tr><tr><td><code>prop_log.glb</code></td><td>Log</td><td>—</td><td>3.2 × 0.6 × 0.8</td><td>24</td></tr></tbody>
+    </table></div>
+    
+    <h3 style="margin:18px 0 8px">Pickups (7)</h3>
+    <div class="cs-scroll"><table class="cs-tbl">
+      <thead><tr><th scope="col">File</th><th scope="col">What it is</th><th scope="col">Tiles</th><th scope="col">Size (m)</th><th scope="col">Triangles</th></tr></thead>
+      <tbody><tr><td><code>item_box.glb</code></td><td>Item box (?)</td><td>—</td><td>1.2 × 1.2 × 1.2</td><td>12</td></tr><tr><td><code>item_coin.glb</code></td><td>Coin</td><td>—</td><td>1.0 × 0.9 × 0.1</td><td>36</td></tr><tr><td><code>item_nitro.glb</code></td><td>Nitro canister</td><td>—</td><td>0.6 × 1.3 × 0.6</td><td>46</td></tr><tr><td><code>item_ring.glb</code></td><td>Fly-through ring</td><td>—</td><td>5.6 × 5.6 × 0.4</td><td>240</td></tr><tr><td><code>item_boost_pad.glb</code></td><td>Boost pad (arrows point forward)</td><td>—</td><td>3.0 × 0.03 × 6.0</td><td>28</td></tr><tr><td><code>item_oil_slick.glb</code></td><td>Oil slick</td><td>—</td><td>3.5 × 0.00 × 3.2</td><td>9</td></tr><tr><td><code>item_jump_pad.glb</code></td><td>Jump pad kicker</td><td>—</td><td>3.0 × 0.6 × 2.4</td><td>20</td></tr></tbody>
+    </table></div>
+    
+  </section>
+
+  <section class="cs-sec" aria-labelledby="grid-h">
+    <h2 id="grid-h">One grid, pieces that snap</h2>
+    <ul>
+      <li>1 unit = 1 metre, one tile = 8 × 8 m, one level = 2 m. Road surface at 0, verge 0.08 m, slabs go down to −1.</li>
+      <li>A road piece starts at the middle of its back edge and runs forward; the origin is the centre of its first tile. Curves turn right: rotate them, or drive them the other way, for left turns.</li>
+      <li>Road slopes climb 2 m per tile, exactly like the hill slope tiles, so the verge meets the hillside with no step. Hills and mountains are single smooth meshes that sit on flat grass.</li>
+      <li>Props and pickups stand on their origin. Pickups are separate meshes so you can spin, bob and hide them in game.</li>
+    </ul>
+  </section>
+
+  <section class="cs-sec" aria-labelledby="look-h">
+    <h2 id="look-h">One texture, two palettes</h2>
+    <p>The whole kit uses one 256×256 atlas: 64 cells of 32 px, 16 colours or fewer per cell. Swap <code>atlas_sunday.png</code> for <code>atlas_dusk.png</code> (same layout) to recolour every piece at once. Fence mesh and warning signs use cut-out alpha (glTF alpha mode MASK).</p>
+    <div class="tk-atl">
+      <figure><img src="/game-assets/race-track-kit/v1/atlas_sunday_x3.png" width="768" height="768" alt="Sunday palette texture atlas, 64 cells" loading="lazy"><figcaption class="cs-small">Sunday (bright arcade)</figcaption></figure>
+      <figure><img src="/game-assets/race-track-kit/v1/atlas_dusk_x3.png" width="768" height="768" alt="Dusk palette texture atlas, 64 cells" loading="lazy"><figcaption class="cs-small">Dusk (warm rally)</figcaption></figure>
+    </div>
+  </section>
+
+  
+
+
+<div class="ad-slot" data-ad data-state="loading" role="complementary" aria-label="Advertisement">
+  <span class="ad-label" lang="en">Advertisement</span>
+  
+  <ins class="ad-ins" style="display:block" data-ad-client="ca-pub-6705616556499368" data-ad-slot="9286434166"
+       data-ad-format="auto" data-full-width-responsive="true"></ins>
+  
+</div>
+
+
+
+
+  <section class="cs-sec" aria-labelledby="eng-h">
+    <h2 id="eng-h">Use it in Three.js or Godot 4</h2>
+    <h3 style="margin:8px 0">Three.js</h3>
+<pre class="cs-code">import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+new GLTFLoader().load('maps/valley-ring.glb', (g) => {
+  g.scene.traverse((o) => {
+    if (o.isMesh && o.material.map) {           // PSX look: hard pixels, no mipmaps
+      o.material.map.magFilter = o.material.map.minFilter = THREE.NearestFilter;
+      o.material.map.generateMipmaps = false;
+      o.material.map.needsUpdate = true;
+    }
+  });
+  scene.add(g.scene);
+});</pre>
+    <h3 style="margin:16px 0 8px">Godot 4</h3>
+<pre class="cs-code"># Copy models/ and maps/ into res://. Every .glb imports as a scene you can instance.
+# Pixel look: Project Settings > Rendering > Textures > Default Texture Filter = Nearest
+var piece := preload("res://models/road/road_curve_banked.glb").instantiate()
+piece.position = Vector3(0, 0, -8)   # one tile forward (8 m)
+add_child(piece)</pre>
+    <p class="cs-small" style="margin-top:8px">The map JSON lists <code>{"piece", "pos": [x, y, z], "rotY", "scale"}</code> in Y-up metres, the same axes as glTF, Three.js and Godot.</p>
+  </section>
+
+  <section class="cs-sec" aria-labelledby="files-h">
+    <h2 id="files-h">In the FREE zip (102 files)</h2>
+    <ul>
+      <li><code>models/road/</code>, <code>models/terrain/</code>, <code>models/props/</code>, <code>models/pickups/</code> – one <code>.glb</code> per piece, texture embedded</li>
+      <li><code>models/kit_all_pieces.glb</code> – every piece in one file</li>
+      <li><code>maps/valley-ring.glb</code>, <code>maps/serpent-pass.glb</code>, <code>maps/pit-circuit.glb</code> + <code>.json</code> placement lists</li>
+      <li><code>textures/atlas_sunday.png</code>, <code>textures/atlas_dusk.png</code>, <code>textures/atlas.json</code> (cell names)</li>
+      <li><code>pieces.json</code> – group, triangles, footprint and size of every piece</li>
+      <li><code>previews/</code> – contact sheets in both palettes · <code>README.md</code>, <code>LICENSE.txt</code>, <code>CHANGELOG.md</code></li>
+    </ul>
+  </section>
+
+  <section class="cs-sec" id="license" aria-labelledby="lic-h">
+    <h2 id="lic-h">License: CC0, made in code</h2>
+    <p>The FREE kit is released under <a href="https://creativecommons.org/publicdomain/zero/1.0/" rel="noopener">CC0 1.0</a>: copy it, edit it, use it in free and commercial games, no permission or credit needed (a "Pocket Raceway Kit by dotplays.com" credit is welcome). Every mesh was generated by our Blender Python scripts and the texture was drawn pixel by pixel by Pillow scripts: no AI image tools were used.</p>
+  </section>
+
+  
+
+
+<div class="ad-slot" data-ad data-state="loading" role="complementary" aria-label="Advertisement">
+  <span class="ad-label" lang="en">Advertisement</span>
+  
+  <ins class="ad-ins" style="display:block" data-ad-client="ca-pub-6705616556499368" data-ad-slot="4830389221"
+       data-ad-format="auto" data-full-width-responsive="true"></ins>
+  
+</div>
+
+
+
+
+  <section class="cs-sec cs-faq" aria-labelledby="faq-h">
+    <h2 id="faq-h">Questions</h2>
+    <details><summary>Which engines can load it?</summary><p>Anything that reads glTF 2.0 binary (.glb): Godot 4 and Three.js (our demo runs on it) load it directly, and so does Blender. Other engines need their glTF importer.</p></details>
+    <details><summary>Can I use it in a commercial game?</summary><p>Yes. CC0 means no conditions: sell your game, change the models, no credit required.</p></details>
+    <details><summary>Does it come with a car?</summary><p>Not yet. The demo car is a placeholder made of boxes; cars are planned for a later update.</p></details>
+    <details><summary>Why does it look jittery and pixelated in the demo?</summary><p>That is the PSX filter: vertices snap to the low-resolution grid, textures are not perspective-corrected and colours are dithered to 15-bit. Turn it off in the demo panel to see the clean meshes.</p></details>
+  </section>
+
+  <section class="cs-sec" aria-labelledby="ver-h">
+    <h2 id="ver-h">Version history</h2>
+    <ul><li>v1.1 (08/12/2026): new demo map Serpent Pass, one connected loop winding around a mountain massif.</li><li>v1.0 (08/12/2026): first release: 86 pieces, Sunday + Dusk palettes, Valley Ring + Pit Circuit demo maps.</li></ul>
+  </section>
+
+  <p><a href="/game-assets/">All game assets →</a></p>
+
+  
+
+
+<div class="ad-slot" data-ad data-state="loading" role="complementary" aria-label="Advertisement">
+  <span class="ad-label" lang="en">Advertisement</span>
+  
+  <ins class="ad-ins" style="display:block" data-ad-format="autorelaxed" data-ad-client="ca-pub-6705616556499368" data-ad-slot="8521368598"></ins>
+  
+</div>
+
+
+
+</div>
+<script type="678323ad48c72a4891bfd775-text/javascript">
+(function () {
+  var b = document.getElementById('tk-play'), st = document.getElementById('tk-stage');
+  if (!b || !st) return;
+  function start(how) {
+    if (window.gtag) gtag('event', 'asset_demo_play', { kit: 'race-track-kit', mode: 'inline', how: how });
+    var f = document.createElement('iframe');
+    f.src = '/game-assets/race-track-kit/demo/?embed=1';
+    f.title = 'Pocket Raceway Kit 3D demo map';
+    f.allow = 'fullscreen';
+    st.innerHTML = '';
+    st.appendChild(f);
+    f.focus();
+  }
+  b.addEventListener('click', function () { start('click'); });
+  // itch / old links to /demo/ arrive as #play (middleware/assetDemos.js): start at once on wide screens
+  if (location.hash === '#play' && window.matchMedia('(min-width: 900px) and (pointer: fine)').matches) { start('itch'); st.scrollIntoView({ block: 'start' }); }
+})();
+</script>
+
+  </main>
+  <footer class="site-footer" lang="en">
+  <div class="container">
+    
+    
+
+    <div class="footer-grid" style="--footer-cols: 3">
+      <div class="footer-brand">
+        <a class="logo" href="/">d<span class="logo-dot" aria-hidden="true"></span>tplays</a>
+        <p class="footer-tag">Play instantly. Explore freely.</p>
+        <p class="footer-small">Free browser games, plus the game assets and Phaser templates they are built with.</p>
+      </div>
+      <div>
+        <h3>Play</h3>
+        <ul>
+          <li><a href="/play">All Games</a></li>
+          <li><a href="/play/community">Community Games</a></li>
+          <li><a href="/christmas-games">🎄 Christmas Games</a></li>
+          <li><a href="/play/genre/puzzle">Puzzle</a></li><li><a href="/play/genre/skill">Skill</a></li><li><a href="/play/genre/simulation">Simulation</a></li><li><a href="/play/genre/strategy">Strategy</a></li>
+          
+          <li><a href="https://mijigsaw.com/" rel="noopener">Jigsaw Puzzles · MiJigsaw</a></li>
+        </ul>
+      </div>
+      
+      <div>
+        <h3>Create</h3>
+        <ul>
+          <li><a href="/game-assets/">Game Assets</a></li>
+          <li><a href="/game-assets/characters/">Character Sprite Sheets</a></li>
+          <li><a href="/game-assets/#templates-h">Phaser Game Templates</a></li>
+          <li><a href="https://dotplays.itch.io/" rel="noopener">dotplays on itch.io</a></li>
+          <li><a href="https://dotgex.itch.io/" rel="noopener">PS1-style 3D packs · dotgex</a></li>
+          <li><a href="/blog">Blog</a></li>
+        </ul>
+      </div>
+      <div>
+        <h3>Legal</h3>
+        <ul>
+          <li><a href="/privacy-policy">Privacy</a></li>
+          <li><a href="/terms">Terms</a></li>
+          <li><a href="/dmca">Copyright · DMCA</a></li>
+          <li><button type="button" class="footer-linkbtn" data-consent-open>Privacy Settings</button></li>
+        </ul>
+      </div>
+    </div>
+    <p class="footer-copy">© 2027 dotplays</p>
+  </div>
+</footer>
+
+  <div class="toast-region" id="toasts" aria-live="polite"></div>
+  
+<div class="consent-backdrop" id="consent-backdrop" hidden></div>
+<section class="consent" id="consent" role="dialog" aria-modal="false" aria-labelledby="consent-title" hidden>
+  <div class="consent-main" id="consent-main">
+    <span class="consent-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 4 4 0 0 1-4-4 4 4 0 0 1-5-5z"/><path d="M8.5 11h.01M12 16h.01M15.5 14h.01M9 15.5h.01"/></svg>
+    </span>
+    <h2 id="consent-title">Your privacy matters</h2>
+    <p>We use cookies and similar technologies to operate this site, measure performance and, with your permission, show personalized ads. See our <a href="/privacy-policy">Privacy Policy</a>.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn-outline" data-consent="reject">Reject All</button>
+      <button type="button" class="btn-outline" data-consent="accept">Accept All</button>
+    </div>
+    <button type="button" class="btn-link" data-consent="manage">Manage Preferences</button>
+  </div>
+
+  <form class="consent-prefs" id="consent-prefs" hidden>
+    <h2>Privacy preferences</h2>
+    <div class="pref-row">
+      <div><strong>Strictly necessary</strong><p>Security, rate limiting and remembering your choices. Always on.</p></div>
+      <span class="pref-always">Always on</span>
+    </div>
+    <label class="pref-row">
+      <div><strong>Analytics</strong><p>Anonymous visit statistics (Google Analytics) that show which games and pages people use, so we can improve them.</p></div>
+      <input type="checkbox" class="switch" name="analytics">
+    </label>
+    <label class="pref-row">
+      <div><strong>Personalized ads</strong><p>Lets Google and its partners use cookies to show ads based on your interests. When off, you still see ads, but they aren't personalized.</p></div>
+      <input type="checkbox" class="switch" name="ads">
+    </label>
+    <div class="consent-actions">
+      <button type="button" class="btn-outline" data-consent="back">Back</button>
+      <button type="submit" class="btn-outline">Save</button>
+    </div>
+  </form>
+</section>
+
+  <script type="678323ad48c72a4891bfd775-text/javascript">window.DP = { platforms: [{"key":"tiktok","name":"TikTok","slug":"tiktok-video-downloader","hosts":["tiktok.com"],"shortHosts":["vm.tiktok.com","vt.tiktok.com"],"listed":true},{"key":"instagram","name":"Instagram","slug":"instagram-downloader","hosts":["instagram.com"],"shortHosts":["instagr.am"],"listed":true},{"key":"facebook","name":"Facebook","slug":"facebook-video-downloader","hosts":["facebook.com","fb.com"],"shortHosts":["fb.watch","fb.me"],"listed":true},{"key":"twitter","name":"X","slug":"twitter-x-video-downloader","hosts":["x.com","twitter.com"],"shortHosts":["t.co"],"listed":true},{"key":"pinterest","name":"Pinterest","slug":"pinterest-video-downloader","hosts":["pinterest.com"],"shortHosts":["pin.it"],"listed":true},{"key":"reddit","name":"Reddit","slug":"reddit-video-downloader","hosts":["reddit.com","redd.it"],"shortHosts":["redd.it"],"listed":true},{"key":"snapchat","name":"Snapchat","slug":"snapchat-video-downloader","hosts":["snapchat.com"],"shortHosts":[],"listed":true},{"key":"threads","name":"Threads","slug":"threads-video-downloader","hosts":["threads.net","threads.com"],"shortHosts":[],"listed":true},{"key":"bluesky","name":"Bluesky","slug":"bluesky-video-downloader","hosts":["bsky.app"],"shortHosts":["go.bsky.app"],"listed":true},{"key":"tumblr","name":"Tumblr","slug":"tumblr-video-downloader","hosts":["tumblr.com"],"shortHosts":[],"listed":true},{"key":"telegram","name":"Telegram","slug":"telegram-video-downloader","hosts":["t.me","telegram.me","telegram.dog"],"shortHosts":[],"listed":true},{"key":"streamable","name":"Streamable","slug":"streamable-downloader","hosts":["streamable.com"],"shortHosts":[],"listed":true},{"key":"ninegag","name":"9GAG","slug":"9gag-video-downloader","hosts":["9gag.com"],"shortHosts":[],"listed":true},{"key":"imgur","name":"Imgur","slug":"imgur-downloader","hosts":["imgur.com"],"shortHosts":[],"listed":true},{"key":"linkedin","name":"LinkedIn","slug":"linkedin-video-downloader","hosts":["linkedin.com"],"shortHosts":[],"listed":true},{"key":"kick","name":"Kick","slug":"kick-clip-downloader","hosts":["kick.com"],"shortHosts":[],"listed":true},{"key":"okru","name":"OK.ru","slug":"ok-ru-video-downloader","hosts":["ok.ru"],"shortHosts":[],"listed":true},{"key":"ifunny","name":"iFunny","slug":"ifunny-video-downloader","hosts":["ifunny.co"],"shortHosts":[],"listed":true},{"key":"bitchute","name":"BitChute","slug":"bitchute-video-downloader","hosts":["bitchute.com"],"shortHosts":[],"listed":true},{"key":"lemon8","name":"Lemon8","slug":"lemon8-video-downloader","hosts":["lemon8-app.com"],"shortHosts":["v.lemon8-app.com"],"listed":true},{"key":"rednote","name":"RedNote","slug":"rednote-video-downloader","hosts":["xiaohongshu.com","rednote.com","xhslink.com"],"shortHosts":["xhslink.com"],"listed":true}], page: null, maintenance: [] };</script>
+  <script src="/js/dl.js?v=mya7trwn.p4m" defer type="678323ad48c72a4891bfd775-text/javascript"></script>
+  <script src="/js/ads.js?v=mya7trwn.p4m" defer type="678323ad48c72a4891bfd775-text/javascript"></script>
+<script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js" data-cf-settings="678323ad48c72a4891bfd775-|49" defer></script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"c72363af9cc54519963e064f057393b2","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>

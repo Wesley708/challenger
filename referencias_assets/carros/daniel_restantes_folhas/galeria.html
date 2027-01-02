@@ -1,0 +1,1701 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Galeria local dos 136 modelos de Daniel Zhabotinsky no Sketchfab: 103 elegíveis CC BY 4.0 e 33 excluídos/não elegíveis.">
+<title>Daniel Zhabotinsky — 136 modelos (galeria local)</title>
+<style>
+:root{
+  --bg:#0b0d11; --panel:#151922; --panel2:#1b202b; --line:#2a3140; --line2:#353e50;
+  --text:#eef2f8; --muted:#9aa6b8; --dim:#7d899d; --yellow:#f2c94c;
+  --green:#5ddf7a; --green-bg:rgba(93,223,122,.12);
+  --red:#ff7b6b; --red-bg:rgba(255,123,107,.12);
+  --blue:#6cb6ff; --blue-bg:rgba(108,182,255,.12);
+  --orange:#ffb454; --orange-bg:rgba(255,180,84,.12);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{
+  margin:0;color:var(--text);line-height:1.5;-webkit-font-smoothing:antialiased;
+  background:radial-gradient(1200px 520px at 72% -10%,rgba(242,201,76,.10),transparent 62%),var(--bg);
+  font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{width:min(1480px,calc(100% - 36px));margin-inline:auto}
+.hero{padding:46px 0 34px;border-bottom:1px solid var(--line)}
+.kicker{margin:0 0 10px;color:var(--yellow);font-size:.77rem;font-weight:800;letter-spacing:.13em;text-transform:uppercase}
+h1{margin:0 0 14px;font-size:clamp(2rem,4.6vw,3.4rem);line-height:1.06;letter-spacing:-.025em}
+h1 .thin{font-weight:400;color:var(--muted)}
+.lead{max-width:1050px;margin:0 0 26px;color:#c6d0df;font-size:1.04rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.stat{position:relative;overflow:hidden;padding:18px 20px 17px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--panel2),var(--panel))}
+.stat::before{content:"";position:absolute;top:0;bottom:0;left:0;width:4px;background:var(--accent,var(--line2))}
+.stat b{display:block;color:var(--accent,var(--text));font-size:2.15rem;line-height:1;letter-spacing:-.02em}
+.stat span{display:block;margin-top:8px;color:#d7deea;font-size:.94rem;font-weight:650}
+.stat small{display:block;margin-top:2px;color:var(--dim);font-size:.79rem;font-weight:400}
+.stat.total{--accent:var(--yellow)} .stat.ok{--accent:var(--green)} .stat.out{--accent:var(--red)} .stat.sheets{--accent:var(--blue)}
+.toc-bar{position:sticky;top:0;z-index:50;border-bottom:1px solid var(--line);background:rgba(11,13,17,.91);backdrop-filter:blur(10px)}
+.toc{display:flex;gap:8px;padding:10px 0;overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+.toc a{flex:0 0 auto;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.02);color:#cfd8e6;font-size:.85rem;font-weight:650}
+.toc a:hover{border-color:var(--yellow);color:var(--yellow);text-decoration:none}
+main{padding:34px 0 70px}
+section{scroll-margin-top:72px}
+.section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:22px;flex-wrap:wrap;margin-bottom:10px}
+.eyebrow{margin:0 0 6px;color:var(--yellow);font-size:.74rem;font-weight:800;letter-spacing:.13em;text-transform:uppercase}
+h2{margin:0;font-size:clamp(1.5rem,2.6vw,2.12rem);line-height:1.15;letter-spacing:-.018em}
+.section-note{max-width:1120px;margin:8px 0 18px;color:var(--muted);font-size:.92rem}
+.section-note strong{color:#d9e1ee}
+.legend{display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--dim);font-size:.78rem}
+.sheet-pills{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 26px}
+.sheet-pills a{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:#cfd8e6;font-size:.79rem;font-weight:700}
+.sheet-pills a:hover{border-color:var(--yellow);color:var(--yellow);text-decoration:none}
+.sheet{max-width:1400px;margin:0 auto 38px;overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 18px 50px rgba(0,0,0,.28)}
+.sheet.extra{border-color:rgba(108,182,255,.42)}
+.sheet-link{display:block;line-height:0;background:#000}
+.sheet img{display:block;width:100%;height:auto}
+.sheet figcaption{padding:14px 18px 16px;border-top:1px solid var(--line)}
+.sheet figcaption strong{display:block;color:var(--yellow);font-size:1rem;letter-spacing:.01em}
+.sheet.extra figcaption strong{color:var(--blue)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.chips a{padding:3px 8px;border:1px solid rgba(255,255,255,.07);border-radius:6px;background:rgba(255,255,255,.025);color:#c7d1e0;font-size:.77rem}
+.chips a:hover{border-color:var(--blue);color:var(--blue);text-decoration:none}
+.group{margin-top:34px}
+.group-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 11px}
+.group-head h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0;font-size:1.2rem;letter-spacing:-.01em}
+.group-head p{margin:0;color:var(--muted);font-size:.84rem}
+.count{display:inline-flex;align-items:center;justify-content:center;padding:2px 9px;border-radius:999px;background:var(--yellow);color:#0b0d11;font-size:.74rem;font-weight:800;line-height:1.5}
+.count.blue{background:var(--blue)} .count.green{background:var(--green)} .count.red{background:var(--red)} .count.orange{background:var(--orange)}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--panel)}
+table{width:100%;min-width:1110px;border-collapse:collapse;font-size:.9rem}
+thead th{padding:11px 12px;border-bottom:1px solid var(--line);background:#1a1f2a;color:#aeb9ca;font-size:.72rem;font-weight:800;letter-spacing:.09em;text-align:left;text-transform:uppercase;white-space:nowrap}
+tbody td{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.055);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even){background:rgba(255,255,255,.015)}
+tbody tr:hover{background:rgba(242,201,76,.045)}
+tbody tr:target{background:rgba(242,201,76,.11);outline:2px solid rgba(242,201,76,.48);outline-offset:-2px}
+td.num{width:56px;color:var(--yellow);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;white-space:nowrap}
+td.num a{color:inherit}
+td.num a:hover{text-decoration:none}
+td.thumb-cell{width:150px;padding-top:8px;padding-bottom:8px}
+.thumb{position:relative;display:flex;align-items:center;justify-content:center;width:132px;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line2);border-radius:8px;background:#090b0f}
+.thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.thumb.thumb-missing::after{content:"sem prévia";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#090b0f;color:var(--dim);font-size:.68rem}
+td.name{min-width:300px}
+td.name > a{display:inline-block;color:#f2f5fa;font-weight:650;line-height:1.35}
+td.name > a:hover{color:var(--yellow)}
+.sub{margin-top:4px;color:var(--dim);font-size:.75rem;line-height:1.45;word-break:break-word}
+.sub code{padding:1px 4px;border-radius:4px;background:rgba(255,255,255,.045);color:#aab6c9;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.71rem}
+td.faces{color:#dfe6f0;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;font-size:.69rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.badge.ok{color:var(--green);background:var(--green-bg);border:1px solid rgba(93,223,122,.32)}
+.badge.bad{color:var(--red);background:var(--red-bg);border:1px solid rgba(255,123,107,.32)}
+.badge.warn{color:var(--orange);background:var(--orange-bg);border:1px solid rgba(255,180,84,.32)}
+.lic{font-size:.83rem;font-weight:650;white-space:nowrap}
+.lic.by{color:#8fe7a2}.lic.free{color:var(--orange)}.lic.none{color:var(--dim)}
+td.obs{min-width:280px;max-width:440px;color:#b9c4d4;font-size:.81rem}
+.obs-main{color:#e3e9f2;font-weight:550}
+.obs-note{margin-top:2px;color:var(--dim);font-size:.76rem}
+.alert{color:#ffcf8a}
+.muted{color:var(--dim)}
+.info-box{margin:18px 0 4px;padding:13px 16px;border:1px solid rgba(108,182,255,.3);border-left:4px solid var(--blue);border-radius:10px;background:rgba(108,182,255,.07);color:#c8d5e6;font-size:.86rem}
+.info-box strong{color:#e9f1fc}
+footer{padding:28px 0 48px;border-top:1px solid var(--line);color:var(--dim);font-size:.85rem}
+.footer-links{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:9px}
+footer p{margin:4px 0}
+.to-top{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;align-items:center;justify-content:center;width:42px;height:42px;border:1px solid var(--line2);border-radius:50%;background:#1b2130;color:var(--yellow);font-size:1.15rem;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.to-top:hover{border-color:var(--yellow);background:#242c3e;text-decoration:none}
+@media (max-width:700px){
+  .wrap{width:min(100% - 24px,1480px)}
+  .hero{padding:30px 0 26px}
+  .stat b{font-size:1.85rem}
+  .sheet{margin-bottom:24px;border-radius:12px}
+  .sheet figcaption{padding:12px 13px 14px}
+  td.obs{min-width:240px}
+}
+@media print{
+  .toc-bar,.to-top{display:none}
+  body{background:#fff;color:#111}
+  .sheet{break-inside:avoid}
+}
+</style>
+</head>
+<body id="top">
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">Catálogo visual · Sketchfab · levantamento 01/01/2027</p>
+    <h1>Daniel Zhabotinsky <span class="thin">— 136 modelos</span></h1>
+    <p class="lead">Todos os modelos encontrados no perfil <a href="https://sketchfab.com/DanielZhabotinsky" target="_blank" rel="noopener">DanielZhabotinsky</a>, reunidos em uma galeria local: as 19 folhas de contato (18 dos elegíveis + 1 extra Free Standard), miniaturas e a tabela completa dos 136 registros com licença, status, motivo de exclusão e link para o Sketchfab.</p>
+    <div class="stats" aria-label="Totais">
+      <div class="stat total"><b>136</b><span>modelos encontrados</span><small>UIDs únicos no perfil</small></div>
+      <div class="stat ok"><b>103</b><span>elegíveis CC BY 4.0</span><small>53 civil · 29 frotas · 21 Retro PS1</small></div>
+      <div class="stat out"><b>33</b><span>excluídos / não elegíveis</span><small>31 excluídos + 2 Free Standard</small></div>
+      <div class="stat sheets"><b>19</b><span>folhas de contato</span><small>18 principais + 1 extra</small></div>
+    </div>
+  </div>
+</header>
+<nav class="toc-bar" aria-label="Navegação da galeria">
+  <div class="wrap toc"><a href="#folhas">Folhas (19)</a><a href="#elegiveis">Elegíveis (103)</a><a href="#civil">Civil (53)</a><a href="#servico">Frotas (29)</a><a href="#retro">Retro PS1 (21)</a><a href="#excluidos">Excluídos (33)</a><a href="#ex-ja">Já no jogo (16)</a><a href="#ex-removidos">Removidos (2)</a><a href="#ex-nao-carro">Não-carro (13)</a><a href="#ex-free">Free Standard (2)</a><a href="#creditos">Créditos</a></div>
+</nav>
+<main class="wrap">
+  <section id="folhas">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Inspeção visual</p>
+        <h2>Folhas de contato — 19 imagens</h2>
+      </div>
+      <div class="legend"><span>Clique em qualquer folha para abri-la em tamanho real.</span></div>
+    </div>
+    <p class="section-note">As <strong>18 folhas principais</strong> cobrem os <strong>103 elegíveis</strong> CC BY 4.0 (6 por folha; a folha 18 fecha com 1 modelo), numerados <strong>001–103</strong> na ordem civil/desempenho → polícia/táxi/comercial → Retro PS1. A <strong>folha 19 (extra)</strong> traz os <strong>2 carros Free Standard</strong>, que ficam fora do critério estrito CC BY/CC0.</p>
+    <div class="sheet-pills" aria-label="Ir para uma folha"><a href="#folha-1">1</a><a href="#folha-2">2</a><a href="#folha-3">3</a><a href="#folha-4">4</a><a href="#folha-5">5</a><a href="#folha-6">6</a><a href="#folha-7">7</a><a href="#folha-8">8</a><a href="#folha-9">9</a><a href="#folha-10">10</a><a href="#folha-11">11</a><a href="#folha-12">12</a><a href="#folha-13">13</a><a href="#folha-14">14</a><a href="#folha-15">15</a><a href="#folha-16">16</a><a href="#folha-17">17</a><a href="#folha-18">18</a><a href="#folha-extra">Extra</a></div>
+    <figure class="sheet" id="folha-1">
+  <a class="sheet-link" href="daniel_restantes_1.jpg" target="_blank" rel="noopener" title="Abrir a folha 1 em tamanho real">
+    <img src="daniel_restantes_1.jpg" alt="Folha 1 — modelos 001–006" width="2224" height="1098" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 1 — modelos 001–006</strong>
+    <div class="chips"><a href="#m-001">001 · Lightbody Lifted &#x27;85 - Low poly model</a><a href="#m-002">002 · Bokaroo &#x27;67 - Low poly model</a><a href="#m-003">003 · Shvan 92 Traveller - Low poly model</a><a href="#m-004">004 · Eugene MK6 &#x27;65 - Low poly model</a><a href="#m-005">005 · Hazer Turbo &#x27;81 - Low poly model</a><a href="#m-006">006 · Shvan 92 Custom - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-2">
+  <a class="sheet-link" href="daniel_restantes_2.jpg" target="_blank" rel="noopener" title="Abrir a folha 2 em tamanho real">
+    <img src="daniel_restantes_2.jpg" alt="Folha 2 — modelos 007–012" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 2 — modelos 007–012</strong>
+    <div class="chips"><a href="#m-007">007 · Doutrive &#x27;78 - Low poly model</a><a href="#m-008">008 · Cheetah &#x27;84 - Low poly Model</a><a href="#m-009">009 · Fairheaven SW &#x27;80 - Low poly model</a><a href="#m-010">010 · Shvan &#x27;92 - Low poly model</a><a href="#m-011">011 · Canyon &#x27;75 Custom - Low poly model</a><a href="#m-012">012 · Negotiator &#x27;80 Grove St - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-3">
+  <a class="sheet-link" href="daniel_restantes_3.jpg" target="_blank" rel="noopener" title="Abrir a folha 3 em tamanho real">
+    <img src="daniel_restantes_3.jpg" alt="Folha 3 — modelos 013–018" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 3 — modelos 013–018</strong>
+    <div class="chips"><a href="#m-013">013 · Coupe &#x27;33 Hot Rod #3 - Low Poly Model</a><a href="#m-014">014 · Conquer &#x27;89 Pickup - Low poly model</a><a href="#m-015">015 · APX &#x27;70 - Low poly model</a><a href="#m-016">016 · Carter &#x27;98 - Low Poly Model</a><a href="#m-017">017 · Negotiator &#x27;80 - Low poly model</a><a href="#m-018">018 · Fairheaven LT &#x27;80 - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-4">
+  <a class="sheet-link" href="daniel_restantes_4.jpg" target="_blank" rel="noopener" title="Abrir a folha 4 em tamanho real">
+    <img src="daniel_restantes_4.jpg" alt="Folha 4 — modelos 019–024" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 4 — modelos 019–024</strong>
+    <div class="chips"><a href="#m-019">019 · Trinity &#x27;03 - Low Poly model</a><a href="#m-020">020 · Fairheaven SW &#x27;84 - Low poly model</a><a href="#m-021">021 · Tozzo &#x27;98 Tuned - Low Poly model</a><a href="#m-022">022 · Riverside &#x27;88 - Low poly model</a><a href="#m-023">023 · LCT 3000 &#x27;95 - Low poly model</a><a href="#m-024">024 · Rancher &#x27;80 Lifted - Low Poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-5">
+  <a class="sheet-link" href="daniel_restantes_5.jpg" target="_blank" rel="noopener" title="Abrir a folha 5 em tamanho real">
+    <img src="daniel_restantes_5.jpg" alt="Folha 5 — modelos 025–030" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 5 — modelos 025–030</strong>
+    <div class="chips"><a href="#m-025">025 · Tiara GT &#x27;83 - Low Poly model</a><a href="#m-026">026 · Duke &#x27;69 - Low Poly Model</a><a href="#m-027">027 · Tiara GT &#x27;83 Tuned - Low poly model</a><a href="#m-028">028 · Sialia SW &#x27;68 Racemod - Low poly model</a><a href="#m-029">029 · Ace &#x27;11 - Low Poly model</a><a href="#m-030">030 · Kiri &#x27;94 Racemod - Low Poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-6">
+  <a class="sheet-link" href="daniel_restantes_6.jpg" target="_blank" rel="noopener" title="Abrir a folha 6 em tamanho real">
+    <img src="daniel_restantes_6.jpg" alt="Folha 6 — modelos 031–036" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 6 — modelos 031–036</strong>
+    <div class="chips"><a href="#m-031">031 · Tozzo &#x27;98 - Low poly model</a><a href="#m-032">032 · Sqarebird &#x27;70 - Low poly model</a><a href="#m-033">033 · Sigil &#x27;07 - Low poly model</a><a href="#m-034">034 · Rancher &#x27;50 Custom - Low Poly model</a><a href="#m-035">035 · NFR &#x27;90 - Low Poly model</a><a href="#m-036">036 · Urban &#x27;10 - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-7">
+  <a class="sheet-link" href="daniel_restantes_7.jpg" target="_blank" rel="noopener" title="Abrir a folha 7 em tamanho real">
+    <img src="daniel_restantes_7.jpg" alt="Folha 7 — modelos 037–042" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 7 — modelos 037–042</strong>
+    <div class="chips"><a href="#m-037">037 · Murphy &#x27;92 - Low poly model</a><a href="#m-038">038 · El Alamo &#x27;78 - Low Poly model</a><a href="#m-039">039 · Roadster &#x27;00 - Low poly model</a><a href="#m-040">040 · LCT 3000 &#x27;07- Low poly model</a><a href="#m-041">041 · Maureen &#x27;67 - Low Poly model</a><a href="#m-042">042 · Compact &#x27;07 - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-8">
+  <a class="sheet-link" href="daniel_restantes_8.jpg" target="_blank" rel="noopener" title="Abrir a folha 8 em tamanho real">
+    <img src="daniel_restantes_8.jpg" alt="Folha 8 — modelos 043–048" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 8 — modelos 043–048</strong>
+    <div class="chips"><a href="#m-043">043 · Kiri &#x27;94 - Low Poly model</a><a href="#m-044">044 · Lolita &#x27;91 - Low poly model</a><a href="#m-045">045 · Ukrainer &#x27;79 - Low poly model</a><a href="#m-046">046 · Phoenix &#x27;93 - Low poly model</a><a href="#m-047">047 · Miner W4 &#x27;70 - Low poly model</a><a href="#m-048">048 · Placeholder MV6 &#x27;83 - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-9">
+  <a class="sheet-link" href="daniel_restantes_9.jpg" target="_blank" rel="noopener" title="Abrir a folha 9 em tamanho real">
+    <img src="daniel_restantes_9.jpg" alt="Folha 9 — modelos 049–054" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 9 — modelos 049–054</strong>
+    <div class="chips"><a href="#m-049">049 · Kiri &#x27;10 - Low poly model</a><a href="#m-050">050 · Chapman &#x27;73 - Low poly model</a><a href="#m-051">051 · Colby &#x27;80 - Low poly model</a><a href="#m-052">052 · Olympic &#x27;95 - Low poly model</a><a href="#m-053">053 · French delivery van - Low poly model</a><a href="#m-054">054 · Lightbody &#x27;90 MD Pickup - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-10">
+  <a class="sheet-link" href="daniel_restantes_10.jpg" target="_blank" rel="noopener" title="Abrir a folha 10 em tamanho real">
+    <img src="daniel_restantes_10.jpg" alt="Folha 10 — modelos 055–060" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 10 — modelos 055–060</strong>
+    <div class="chips"><a href="#m-055">055 · Lightbody &#x27;90 MD Utility - Low poly model</a><a href="#m-056">056 · Phoenix 455 &#x27;71 Interceptor - Low poly model</a><a href="#m-057">057 · Lightbody &#x27;90 MD Tow Truck - Low poly model</a><a href="#m-058">058 · Shvan &#x27;92 Ambulance - Low Poly model</a><a href="#m-059">059 · Gallo &#x27;99 Interceptor - Low poly model</a><a href="#m-060">060 · Lightbody &#x27;90 MD Flatbed - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-11">
+  <a class="sheet-link" href="daniel_restantes_11.jpg" target="_blank" rel="noopener" title="Abrir a folha 11 em tamanho real">
+    <img src="daniel_restantes_11.jpg" alt="Folha 11 — modelos 061–066" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 11 — modelos 061–066</strong>
+    <div class="chips"><a href="#m-061">061 · Lightbody &#x27;90 MD Chassis - Low poly model</a><a href="#m-062">062 · Milano &#x27;95 Interceptor - Low poly model</a><a href="#m-063">063 · Fairheaven SW &#x27;80 Fire Dept. - Low poly model</a><a href="#m-064">064 · Negotiator &#x27;80 Cop Cruiser - Low poly model</a><a href="#m-065">065 · Trinity &#x27;03 Cop Interceptor - Low poly model</a><a href="#m-066">066 · MD &#x27;84 Armored - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-12">
+  <a class="sheet-link" href="daniel_restantes_12.jpg" target="_blank" rel="noopener" title="Abrir a folha 12 em tamanho real">
+    <img src="daniel_restantes_12.jpg" alt="Folha 12 — modelos 067–072" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 12 — modelos 067–072</strong>
+    <div class="chips"><a href="#m-067">067 · Negotiator &#x27;80 Taxi - Low poly model</a><a href="#m-068">068 · Thunderbolt &#x27;96 Interceptor - Low poly model</a><a href="#m-069">069 · Canyon &#x27;75 Taxi - Low poly model</a><a href="#m-070">070 · Illinois &#x27;90 Taxi #2 - Low poly model</a><a href="#m-071">071 · Illinois &#x27;90 Taxi #1 - Low poly model</a><a href="#m-072">072 · Illinois &#x27;90 Police cruiser - Low poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-13">
+  <a class="sheet-link" href="daniel_restantes_13.jpg" target="_blank" rel="noopener" title="Abrir a folha 13 em tamanho real">
+    <img src="daniel_restantes_13.jpg" alt="Folha 13 — modelos 073–078" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 13 — modelos 073–078</strong>
+    <div class="chips"><a href="#m-073">073 · Urban &#x27;10 Cop Enforcer - Low poly model</a><a href="#m-074">074 · Fairheaven LT &#x27;80 Cop Cruiser - Low poly model</a><a href="#m-075">075 · Illinois &#x27;90 - Low poly model</a><a href="#m-076">076 · Murphy &#x27;97 SP Cruiser - Low Poly model</a><a href="#m-077">077 · Fairheaven LT &#x27;80 Taxi - Low poly model</a><a href="#m-078">078 · Murphy &#x27;97 Cruiser - Low Poly model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-14">
+  <a class="sheet-link" href="daniel_restantes_14.jpg" target="_blank" rel="noopener" title="Abrir a folha 14 em tamanho real">
+    <img src="daniel_restantes_14.jpg" alt="Folha 14 — modelos 079–084" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 14 — modelos 079–084</strong>
+    <div class="chips"><a href="#m-079">079 · Murphy &#x27;92 Cop Cruiser - Low poly model</a><a href="#m-080">080 · Exterminator &#x27;00 Interceptor - Low poly model</a><a href="#m-081">081 · Phoenix &#x27;93 Interceptor - Low poly model</a><a href="#m-082">082 · Chapman &#x27;73 Cop cruiser - Low poly model</a><a href="#m-083">083 · Thunderbolt &#x27;96 - Retro Styled Model</a><a href="#m-084">084 · Slater MK1 &#x27;93 - Retro Style model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-15">
+  <a class="sheet-link" href="daniel_restantes_15.jpg" target="_blank" rel="noopener" title="Abrir a folha 15 em tamanho real">
+    <img src="daniel_restantes_15.jpg" alt="Folha 15 — modelos 085–090" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 15 — modelos 085–090</strong>
+    <div class="chips"><a href="#m-085">085 · Slayer EXP &#x27;87 - Low Poly model</a><a href="#m-086">086 · Phoenix &#x27;93 - Retro Styled Model</a><a href="#m-087">087 · Chapman &#x27;91 Tuned - Retro Styled model</a><a href="#m-088">088 · Tanner &#x27;72 - Retro Styled model</a><a href="#m-089">089 · STG V12 &#x27;96 - Retro Styled model</a><a href="#m-090">090 · Nevada Special &#x27;92 - Retro Styled Model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-16">
+  <a class="sheet-link" href="daniel_restantes_16.jpg" target="_blank" rel="noopener" title="Abrir a folha 16 em tamanho real">
+    <img src="daniel_restantes_16.jpg" alt="Folha 16 — modelos 091–096" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 16 — modelos 091–096</strong>
+    <div class="chips"><a href="#m-091">091 · Eagle Turbo &#x27;92 - Retro Style Model</a><a href="#m-092">092 · Vaquero &#x27;80 - Retro Style Model</a><a href="#m-093">093 · Casini &#x27;75 - Retro Styled Model</a><a href="#m-094">094 · Hyper Turbo &#x27;90 - Retro Style model</a><a href="#m-095">095 · Sanremo &#x27;70 - Retro Styled Model</a><a href="#m-096">096 · Stallion &#x27;70 - Retro Styled model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-17">
+  <a class="sheet-link" href="daniel_restantes_17.jpg" target="_blank" rel="noopener" title="Abrir a folha 17 em tamanho real">
+    <img src="daniel_restantes_17.jpg" alt="Folha 17 — modelos 097–102" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 17 — modelos 097–102</strong>
+    <div class="chips"><a href="#m-097">097 · Cosmos &#x27;85 - Retro Styled model</a><a href="#m-098">098 · Tipo 400 &#x27;74 - Retro Styled model</a><a href="#m-099">099 · Venom &#x27;90 - Retro Styled model</a><a href="#m-100">100 · El Triello &#x27;70 - Retro Styled Model</a><a href="#m-101">101 · Pueblo &#x27;74 - Retro Styled Model</a><a href="#m-102">102 · Paragon &#x27;95 - Retro Styled model</a></div>
+  </figcaption>
+</figure><figure class="sheet" id="folha-18">
+  <a class="sheet-link" href="daniel_restantes_18.jpg" target="_blank" rel="noopener" title="Abrir a folha 18 em tamanho real">
+    <img src="daniel_restantes_18.jpg" alt="Folha 18 — modelo 103" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 18 — modelo 103</strong>
+    <div class="chips"><a href="#m-103">103 · Graveler &#x27;84 - Retro Styled model</a></div>
+  </figcaption>
+</figure><figure class="sheet extra" id="folha-extra">
+  <a class="sheet-link" href="daniel_free_standard_1.jpg" target="_blank" rel="noopener" title="Abrir a folha extra em tamanho real">
+    <img src="daniel_free_standard_1.jpg" alt="Folha 19 (extra) — Free Standard: modelos 001–002" width="2224" height="1098" loading="lazy" decoding="async">
+  </a>
+  <figcaption>
+    <strong>Folha 19 (extra) — Free Standard: modelos 001–002 (fora do critério estrito CC BY 4.0)</strong>
+    <div class="chips"><a href="#m-121">Extra 001 · Suggan &#x27;53 Modified - Low poly model</a><a href="#m-120">Extra 002 · Milano &#x27;95 Racemod - Low poly model</a></div>
+  </figcaption>
+</figure>
+  </section>
+
+  <section id="elegiveis" style="margin-top:54px">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Tabela completa · parte 1</p>
+        <h2>Elegíveis — 103 modelos CC BY 4.0</h2>
+      </div>
+      <div class="legend"><span><span class="badge ok">Elegível</span> baixável, grátis, veículo terrestre e fora do jogo/removidos</span></div>
+    </div>
+    <p class="section-note">Miniaturas locais em <code>thumbs/</code> (funcionam offline). O número <strong>Nº</strong> de cada linha é o mesmo número usado nas folhas de contato; o nome leva ao <code>viewerUrl</code> no Sketchfab. A coluna de observações destaca alertas legais/marca e notas do levantamento.</p>
+
+    <section class="group" id="civil">
+      <div class="group-head">
+        <h3>Civil / desempenho <span class="count green">53</span></h3>
+        <p>Low-poly semi-realista · 6.963 a 37.407 faces</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-001">
+  <td class="num"><a href="#m-001" title="Número na galeria / folha">001</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/67beae18c3d24be68f9c8f0ec382d8e3.jpg" alt="Miniatura de Lightbody Lifted &#x27;85 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-lifted-85-low-poly-model-67beae18c3d24be68f9c8f0ec382d8e3" target="_blank" rel="noopener">Lightbody Lifted &#x27;85 - Low poly model</a><div class="sub">UID <code>67beae18c3d24be68f9c8f0ec382d8e3</code> · Folha 1 · nº 001 · Catálogo oficial #18</div></td>
+  <td class="faces">37.407</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #18 (Lightbody Lifted &#x27;85). 37.407 faces — acima da faixa ideal; bom para off-road/picape.</div></td>
+</tr>
+<tr id="m-002">
+  <td class="num"><a href="#m-002" title="Número na galeria / folha">002</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/22015d1863d6455aa31cfd738b972c50.jpg" alt="Miniatura de Bokaroo &#x27;67 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/bokaroo-67-low-poly-model-22015d1863d6455aa31cfd738b972c50" target="_blank" rel="noopener">Bokaroo &#x27;67 - Low poly model</a><div class="sub">UID <code>22015d1863d6455aa31cfd738b972c50</code> · Folha 1 · nº 002 · Catálogo oficial #19</div></td>
+  <td class="faces">28.316</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #19 (Bokaroo &#x27;67). Inspirado em SUVs utilitários suburbanos dos anos 60 (tags citam &#x27;scout&#x27;); sem marca no nome.</div></td>
+</tr>
+<tr id="m-003">
+  <td class="num"><a href="#m-003" title="Número na galeria / folha">003</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/c5134fcf8d2944b4b8800ec46fa02e17.jpg" alt="Miniatura de Shvan 92 Traveller - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/shvan-92-traveller-low-poly-model-c5134fcf8d2944b4b8800ec46fa02e17" target="_blank" rel="noopener">Shvan 92 Traveller - Low poly model</a><div class="sub">UID <code>c5134fcf8d2944b4b8800ec46fa02e17</code> · Folha 1 · nº 003</div></td>
+  <td class="faces">27.503</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 27.503 faces; add-ons de motorhome intercambiáveis com Shvan &#x27;92; janelas traseiras não funcionais.</div></td>
+</tr>
+<tr id="m-004">
+  <td class="num"><a href="#m-004" title="Número na galeria / folha">004</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/22732575b0644cc9b65cf21857288189.jpg" alt="Miniatura de Eugene MK6 &#x27;65 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/eugene-mk6-65-low-poly-model-22732575b0644cc9b65cf21857288189" target="_blank" rel="noopener">Eugene MK6 &#x27;65 - Low poly model</a><div class="sub">UID <code>22732575b0644cc9b65cf21857288189</code> · Folha 1 · nº 004</div></td>
+  <td class="faces">26.205</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. Inspirado em SUV clássico de entre-eixos alongado; 26.205 faces.</div></td>
+</tr>
+<tr id="m-005">
+  <td class="num"><a href="#m-005" title="Número na galeria / folha">005</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/ef6411864cd24046aad6ae75dbdb7ea7.jpg" alt="Miniatura de Hazer Turbo &#x27;81 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/hazer-turbo-81-low-poly-model-ef6411864cd24046aad6ae75dbdb7ea7" target="_blank" rel="noopener">Hazer Turbo &#x27;81 - Low poly model</a><div class="sub">UID <code>ef6411864cd24046aad6ae75dbdb7ea7</code> · Folha 1 · nº 005 · Catálogo oficial #13</div></td>
+  <td class="faces">25.829</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado no DeLorean DMC-12 (&#x27;legendary stainless steel covered sportcar&#x27;); sem marca citada.</div><div class="obs-note">Catálogo #13. 25.829 faces.</div></td>
+</tr>
+<tr id="m-006">
+  <td class="num"><a href="#m-006" title="Número na galeria / folha">006</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/46ebb084bed64843b8311d87fb0459d4.jpg" alt="Miniatura de Shvan 92 Custom - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/shvan-92-custom-low-poly-model-46ebb084bed64843b8311d87fb0459d4" target="_blank" rel="noopener">Shvan 92 Custom - Low poly model</a><div class="sub">UID <code>46ebb084bed64843b8311d87fb0459d4</code> · Folha 1 · nº 006</div></td>
+  <td class="faces">25.155</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 25.155 faces; van de painel com saias laterais e quebra-mato agressivo; peças custom intercambiáveis com as versões stock/ambulância.</div></td>
+</tr>
+<tr id="m-007">
+  <td class="num"><a href="#m-007" title="Número na galeria / folha">007</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/30700a84311c4bea9ef722f0773ce92a.jpg" alt="Miniatura de Doutrive &#x27;78 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/doutrive-78-low-poly-model-30700a84311c4bea9ef722f0773ce92a" target="_blank" rel="noopener">Doutrive &#x27;78 - Low poly model</a><div class="sub">UID <code>30700a84311c4bea9ef722f0773ce92a</code> · Folha 2 · nº 007</div></td>
+  <td class="faces">24.585</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 24.585 faces; interior despojado com gaiola; homenagem a carros de demolição derby.</div></td>
+</tr>
+<tr id="m-008">
+  <td class="num"><a href="#m-008" title="Número na galeria / folha">008</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/c967ab4abbc54ae4b7933fd81a86c99c.jpg" alt="Miniatura de Cheetah &#x27;84 - Low poly Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/cheetah-84-low-poly-model-c967ab4abbc54ae4b7933fd81a86c99c" target="_blank" rel="noopener">Cheetah &#x27;84 - Low poly Model</a><div class="sub">UID <code>c967ab4abbc54ae4b7933fd81a86c99c</code> · Folha 2 · nº 008</div></td>
+  <td class="faces">23.338</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: &#x27;imagem coletiva da cultura pop&#x27; de superesportivo italiano dos anos 80.</div><div class="obs-note">Novo. 23.338 faces.</div></td>
+</tr>
+<tr id="m-009">
+  <td class="num"><a href="#m-009" title="Número na galeria / folha">009</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/ff4cf29564094dc7bd18a8c18e988dc4.jpg" alt="Miniatura de Fairheaven SW &#x27;80 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-sw-80-low-poly-model-ff4cf29564094dc7bd18a8c18e988dc4" target="_blank" rel="noopener">Fairheaven SW &#x27;80 - Low poly model</a><div class="sub">UID <code>ff4cf29564094dc7bd18a8c18e988dc4</code> · Folha 2 · nº 009</div></td>
+  <td class="faces">23.237</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo (fora do catálogo; o catálogo tem a SW &#x27;84, esta é a remake 1980). 23.237 faces; remake do antigo Fairheaven SW.</div></td>
+</tr>
+<tr id="m-010">
+  <td class="num"><a href="#m-010" title="Número na galeria / folha">010</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/09d718c9cf72401b8534d265a06a803f.jpg" alt="Miniatura de Shvan &#x27;92 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/shvan-92-low-poly-model-09d718c9cf72401b8534d265a06a803f" target="_blank" rel="noopener">Shvan &#x27;92 - Low poly model</a><div class="sub">UID <code>09d718c9cf72401b8534d265a06a803f</code> · Folha 2 · nº 010 · Catálogo oficial #21</div></td>
+  <td class="faces">23.045</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #21. 23.045 faces; inspirada na van preta de filmes de ação.</div></td>
+</tr>
+<tr id="m-011">
+  <td class="num"><a href="#m-011" title="Número na galeria / folha">011</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/bd4c9883b9194ba1ac1c7f22300976b9.jpg" alt="Miniatura de Canyon &#x27;75 Custom - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/canyon-75-custom-low-poly-model-bd4c9883b9194ba1ac1c7f22300976b9" target="_blank" rel="noopener">Canyon &#x27;75 Custom - Low poly model</a><div class="sub">UID <code>bd4c9883b9194ba1ac1c7f22300976b9</code> · Folha 2 · nº 011</div></td>
+  <td class="faces">22.393</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 22.393 faces; táxi americano dos anos 70 levemente customizado em hot rod.</div></td>
+</tr>
+<tr id="m-012">
+  <td class="num"><a href="#m-012" title="Número na galeria / folha">012</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/cf7d0a7796e1452ea31684e3975f3d07.jpg" alt="Miniatura de Negotiator &#x27;80 Grove St - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/negotiator-80-grove-st-low-poly-model-cf7d0a7796e1452ea31684e3975f3d07" target="_blank" rel="noopener">Negotiator &#x27;80 Grove St - Low poly model</a><div class="sub">UID <code>cf7d0a7796e1452ea31684e3975f3d07</code> · Folha 2 · nº 012</div></td>
+  <td class="faces">21.901</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: o nome &#x27;Grove St&#x27; é referência a GTA: San Andreas (apenas nome; sem marca real).</div><div class="obs-note">Novo. 21.901 faces; versão de acabamento superior do Negotiator.</div></td>
+</tr>
+<tr id="m-013">
+  <td class="num"><a href="#m-013" title="Número na galeria / folha">013</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/cb5b519024c7472895ef10a8663fb533.jpg" alt="Miniatura de Coupe &#x27;33 Hot Rod #3 - Low Poly Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/coupe-33-hot-rod-3-low-poly-model-cb5b519024c7472895ef10a8663fb533" target="_blank" rel="noopener">Coupe &#x27;33 Hot Rod #3 - Low Poly Model</a><div class="sub">UID <code>cb5b519024c7472895ef10a8663fb533</code> · Folha 3 · nº 013</div></td>
+  <td class="faces">21.482</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 21.482 faces; 2ª versão atualizada do hot rod (o jogo usa o #1). Variante do carro já no jogo — bom se quiser outro hot rod, mas é temática repetida.</div></td>
+</tr>
+<tr id="m-014">
+  <td class="num"><a href="#m-014" title="Número na galeria / folha">014</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/6c48c94be8974dc7a5932f697c0ba68f.jpg" alt="Miniatura de Conquer &#x27;89 Pickup - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/conquer-89-pickup-low-poly-model-6c48c94be8974dc7a5932f697c0ba68f" target="_blank" rel="noopener">Conquer &#x27;89 Pickup - Low poly model</a><div class="sub">UID <code>6c48c94be8974dc7a5932f697c0ba68f</code> · Folha 3 · nº 014 · Catálogo oficial #20</div></td>
+  <td class="faces">21.130</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #20. 21.130 faces.</div></td>
+</tr>
+<tr id="m-015">
+  <td class="num"><a href="#m-015" title="Número na galeria / folha">015</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/28ef95f2c0ef41a697b90c071fd4b25c.jpg" alt="Miniatura de APX &#x27;70 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/apx-70-low-poly-model-28ef95f2c0ef41a697b90c071fd4b25c" target="_blank" rel="noopener">APX &#x27;70 - Low poly model</a><div class="sub">UID <code>28ef95f2c0ef41a697b90c071fd4b25c</code> · Folha 3 · nº 015</div></td>
+  <td class="faces">20.496</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.496 faces.</div></td>
+</tr>
+<tr id="m-016">
+  <td class="num"><a href="#m-016" title="Número na galeria / folha">016</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/3af773617c7f481da2ba5d307412ce35.jpg" alt="Miniatura de Carter &#x27;98 - Low Poly Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/carter-98-low-poly-model-3af773617c7f481da2ba5d307412ce35" target="_blank" rel="noopener">Carter &#x27;98 - Low Poly Model</a><div class="sub">UID <code>3af773617c7f481da2ba5d307412ce35</code> · Folha 3 · nº 016</div></td>
+  <td class="faces">19.927</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.927 faces; sedã americano-europeu genérico.</div></td>
+</tr>
+<tr id="m-017">
+  <td class="num"><a href="#m-017" title="Número na galeria / folha">017</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/892b2684fb37442299bfad9222cf331c.jpg" alt="Miniatura de Negotiator &#x27;80 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/negotiator-80-low-poly-model-892b2684fb37442299bfad9222cf331c" target="_blank" rel="noopener">Negotiator &#x27;80 - Low poly model</a><div class="sub">UID <code>892b2684fb37442299bfad9222cf331c</code> · Folha 3 · nº 017</div></td>
+  <td class="faces">19.747</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.747 faces; inspirado em sedan policial dos anos 70 em pintura verde; o texto menciona opção de cores de época.</div></td>
+</tr>
+<tr id="m-018">
+  <td class="num"><a href="#m-018" title="Número na galeria / folha">018</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/e2678da920cc4be68dbc193727919ffb.jpg" alt="Miniatura de Fairheaven LT &#x27;80 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-lt-80-low-poly-model-e2678da920cc4be68dbc193727919ffb" target="_blank" rel="noopener">Fairheaven LT &#x27;80 - Low poly model</a><div class="sub">UID <code>e2678da920cc4be68dbc193727919ffb</code> · Folha 3 · nº 018 · Catálogo oficial #10</div></td>
+  <td class="faces">19.709</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #10. 19.709 faces.</div></td>
+</tr>
+<tr id="m-019">
+  <td class="num"><a href="#m-019" title="Número na galeria / folha">019</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/32ac065960334899afc8ff6fbb2d79ee.jpg" alt="Miniatura de Trinity &#x27;03 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/trinity-03-low-poly-model-32ac065960334899afc8ff6fbb2d79ee" target="_blank" rel="noopener">Trinity &#x27;03 - Low Poly model</a><div class="sub">UID <code>32ac065960334899afc8ff6fbb2d79ee</code> · Folha 4 · nº 019</div></td>
+  <td class="faces">19.617</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.617 faces.</div></td>
+</tr>
+<tr id="m-020">
+  <td class="num"><a href="#m-020" title="Número na galeria / folha">020</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/aa0becb6e854422596cac6b21bf79787.jpg" alt="Miniatura de Fairheaven SW &#x27;84 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787" target="_blank" rel="noopener">Fairheaven SW &#x27;84 - Low poly model</a><div class="sub">UID <code>aa0becb6e854422596cac6b21bf79787</code> · Folha 4 · nº 020 · Catálogo oficial #11</div></td>
+  <td class="faces">19.461</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #11. 19.461 faces.</div></td>
+</tr>
+<tr id="m-021">
+  <td class="num"><a href="#m-021" title="Número na galeria / folha">021</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/766fd3dd48a949a4817a918bed05604d.jpg" alt="Miniatura de Tozzo &#x27;98 Tuned - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tozzo-98-tuned-low-poly-model-766fd3dd48a949a4817a918bed05604d" target="_blank" rel="noopener">Tozzo &#x27;98 Tuned - Low Poly model</a><div class="sub">UID <code>766fd3dd48a949a4817a918bed05604d</code> · Folha 4 · nº 021</div></td>
+  <td class="faces">19.432</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.432 faces; variante tunada do Tozzo &#x27;98 (base do catálogo #23, ainda não usada).</div></td>
+</tr>
+<tr id="m-022">
+  <td class="num"><a href="#m-022" title="Número na galeria / folha">022</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/8509a7f82665442592627940b7a1cfab.jpg" alt="Miniatura de Riverside &#x27;88 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/riverside-88-low-poly-model-8509a7f82665442592627940b7a1cfab" target="_blank" rel="noopener">Riverside &#x27;88 - Low poly model</a><div class="sub">UID <code>8509a7f82665442592627940b7a1cfab</code> · Folha 4 · nº 022</div></td>
+  <td class="faces">19.332</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.332 faces; interior texturizado.</div></td>
+</tr>
+<tr id="m-023">
+  <td class="num"><a href="#m-023" title="Número na galeria / folha">023</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/663a0953c038434a918cb85725c88ffa.jpg" alt="Miniatura de LCT 3000 &#x27;95 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa" target="_blank" rel="noopener">LCT 3000 &#x27;95 - Low poly model</a><div class="sub">UID <code>663a0953c038434a918cb85725c88ffa</code> · Folha 4 · nº 023</div></td>
+  <td class="faces">18.947</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 18.947 faces; bom para tráfego comercial.</div></td>
+</tr>
+<tr id="m-024">
+  <td class="num"><a href="#m-024" title="Número na galeria / folha">024</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/fbf1767c4c3a450caa59c6431af79263.jpg" alt="Miniatura de Rancher &#x27;80 Lifted - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rancher-80-lifted-low-poly-model-fbf1767c4c3a450caa59c6431af79263" target="_blank" rel="noopener">Rancher &#x27;80 Lifted - Low Poly model</a><div class="sub">UID <code>fbf1767c4c3a450caa59c6431af79263</code> · Folha 4 · nº 024</div></td>
+  <td class="faces">18.763</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 18.763 faces.</div></td>
+</tr>
+<tr id="m-025">
+  <td class="num"><a href="#m-025" title="Número na galeria / folha">025</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/8918b07a427443cd8d1b334d9ad213a5.jpg" alt="Miniatura de Tiara GT &#x27;83 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tiara-gt-83-low-poly-model-8918b07a427443cd8d1b334d9ad213a5" target="_blank" rel="noopener">Tiara GT &#x27;83 - Low Poly model</a><div class="sub">UID <code>8918b07a427443cd8d1b334d9ad213a5</code> · Folha 5 · nº 025</div></td>
+  <td class="faces">18.761</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta médio: a série Tiara GT remete ao Toyota AE86 / &#x27;hachiroku&#x27;; a versão Tuned cita explicitamente &#x27;Famous animated Series and Manga&#x27; (Initial D). O base não cita marca.</div><div class="obs-note">Novo. 18.761 faces; interior simples e motor; portas não abrem.</div></td>
+</tr>
+<tr id="m-026">
+  <td class="num"><a href="#m-026" title="Número na galeria / folha">026</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/46fed79f600c4fc69e060991f9e3e4f9.jpg" alt="Miniatura de Duke &#x27;69 - Low Poly Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/duke-69-low-poly-model-46fed79f600c4fc69e060991f9e3e4f9" target="_blank" rel="noopener">Duke &#x27;69 - Low Poly Model</a><div class="sub">UID <code>46fed79f600c4fc69e060991f9e3e4f9</code> · Folha 5 · nº 026 · Catálogo oficial #3</div></td>
+  <td class="faces">18.555</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #3 — um dos mais desejados e ainda não usado! 18.555 faces; interior simples e motor; portas não abrem.</div></td>
+</tr>
+<tr id="m-027">
+  <td class="num"><a href="#m-027" title="Número na galeria / folha">027</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/59a0eaaa2af144b2956957e7032d0221.jpg" alt="Miniatura de Tiara GT &#x27;83 Tuned - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tiara-gt-83-tuned-low-poly-model-59a0eaaa2af144b2956957e7032d0221" target="_blank" rel="noopener">Tiara GT &#x27;83 Tuned - Low poly model</a><div class="sub">UID <code>59a0eaaa2af144b2956957e7032d0221</code> · Folha 5 · nº 027</div></td>
+  <td class="faces">18.553</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta médio: descrição cita &#x27;Famous animated Series and Manga&#x27; e tag &#x27;hachiroku&#x27; (Toyota AE86 / Initial D — obra de terceiros e carro real).</div><div class="obs-note">Novo. 18.553 faces.</div></td>
+</tr>
+<tr id="m-028">
+  <td class="num"><a href="#m-028" title="Número na galeria / folha">028</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/2e63fb0a8f7e4ea9b3cbf796e8373d49.jpg" alt="Miniatura de Sialia SW &#x27;68 Racemod - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sialia-sw-68-racemod-low-poly-model-2e63fb0a8f7e4ea9b3cbf796e8373d49" target="_blank" rel="noopener">Sialia SW &#x27;68 Racemod - Low poly model</a><div class="sub">UID <code>2e63fb0a8f7e4ea9b3cbf796e8373d49</code> · Folha 5 · nº 028</div></td>
+  <td class="faces">18.543</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirada no lendário piloto/equipe australiana de perua de corrida (referência cultural, sem marca).</div><div class="obs-note">Novo. 18.543 faces; variante de corrida do Sialia SW &#x27;68 já no jogo.</div></td>
+</tr>
+<tr id="m-029">
+  <td class="num"><a href="#m-029" title="Número na galeria / folha">029</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/055ff8a21b8d4d279debca089e2fafcd.jpg" alt="Miniatura de Ace &#x27;11 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd" target="_blank" rel="noopener">Ace &#x27;11 - Low Poly model</a><div class="sub">UID <code>055ff8a21b8d4d279debca089e2fafcd</code> · Folha 5 · nº 029 · Catálogo oficial #25</div></td>
+  <td class="faces">18.442</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #25. 18.442 faces; atualizado em 2025.</div></td>
+</tr>
+<tr id="m-030">
+  <td class="num"><a href="#m-030" title="Número na galeria / folha">030</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/64d5d6f074a84717ac6d764f35c95285.jpg" alt="Miniatura de Kiri &#x27;94 Racemod - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/kiri-94-racemod-low-poly-model-64d5d6f074a84717ac6d764f35c95285" target="_blank" rel="noopener">Kiri &#x27;94 Racemod - Low Poly model</a><div class="sub">UID <code>64d5d6f074a84717ac6d764f35c95285</code> · Folha 5 · nº 030</div></td>
+  <td class="faces">18.042</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 18.042 faces; variante de corrida do Kiri &#x27;94 (base do catálogo #9, ainda não usada).</div></td>
+</tr>
+<tr id="m-031">
+  <td class="num"><a href="#m-031" title="Número na galeria / folha">031</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d43bb748da364af2b3f0a9348365f0fb.jpg" alt="Miniatura de Tozzo &#x27;98 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tozzo-98-low-poly-model-d43bb748da364af2b3f0a9348365f0fb" target="_blank" rel="noopener">Tozzo &#x27;98 - Low poly model</a><div class="sub">UID <code>d43bb748da364af2b3f0a9348365f0fb</code> · Folha 6 · nº 031 · Catálogo oficial #23</div></td>
+  <td class="faces">17.928</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #23. 17.928 faces.</div></td>
+</tr>
+<tr id="m-032">
+  <td class="num"><a href="#m-032" title="Número na galeria / folha">032</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/75040a15fa9c48318b5720e3d10900a4.jpg" alt="Miniatura de Sqarebird &#x27;70 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sqarebird-70-low-poly-model-75040a15fa9c48318b5720e3d10900a4" target="_blank" rel="noopener">Sqarebird &#x27;70 - Low poly model</a><div class="sub">UID <code>75040a15fa9c48318b5720e3d10900a4</code> · Folha 6 · nº 032</div></td>
+  <td class="faces">17.626</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta ALTO: reproduz o Plymouth Road Runner Superbird (asa gigante, design real icônico da NASCAR); o nome é trocadilho com &#x27;Superbird&#x27;; tags trans-am/group7. Não cita marca no texto, mas o design é imediatamente reconhecível.</div><div class="obs-note">Novo. 17.626 faces.</div></td>
+</tr>
+<tr id="m-033">
+  <td class="num"><a href="#m-033" title="Número na galeria / folha">033</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/22abe5284d4c4b55920b8462eb24a8c1.jpg" alt="Miniatura de Sigil &#x27;07 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sigil-07-low-poly-model-22abe5284d4c4b55920b8462eb24a8c1" target="_blank" rel="noopener">Sigil &#x27;07 - Low poly model</a><div class="sub">UID <code>22abe5284d4c4b55920b8462eb24a8c1</code> · Folha 6 · nº 033</div></td>
+  <td class="faces">16.963</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.963 faces; inspirado em cabrio europeu transformado em shooting brake.</div></td>
+</tr>
+<tr id="m-034">
+  <td class="num"><a href="#m-034" title="Número na galeria / folha">034</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/7f75854aba96417f8279bd9f1b24e6b2.jpg" alt="Miniatura de Rancher &#x27;50 Custom - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rancher-50-custom-low-poly-model-7f75854aba96417f8279bd9f1b24e6b2" target="_blank" rel="noopener">Rancher &#x27;50 Custom - Low Poly model</a><div class="sub">UID <code>7f75854aba96417f8279bd9f1b24e6b2</code> · Folha 6 · nº 034</div></td>
+  <td class="faces">16.951</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.951 faces; rodas de 3 raios, suspensão rebaixada.</div></td>
+</tr>
+<tr id="m-035">
+  <td class="num"><a href="#m-035" title="Número na galeria / folha">035</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/776078e51fbe4ec9addbe45ba13e1aad.jpg" alt="Miniatura de NFR &#x27;90 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/nfr-90-low-poly-model-776078e51fbe4ec9addbe45ba13e1aad" target="_blank" rel="noopener">NFR &#x27;90 - Low Poly model</a><div class="sub">UID <code>776078e51fbe4ec9addbe45ba13e1aad</code> · Folha 6 · nº 035</div></td>
+  <td class="faces">16.883</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.883 faces; motor central; interior simples; portas não abrem.</div></td>
+</tr>
+<tr id="m-036">
+  <td class="num"><a href="#m-036" title="Número na galeria / folha">036</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/2866efdfa943484391ef8313768e074d.jpg" alt="Miniatura de Urban &#x27;10 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d" target="_blank" rel="noopener">Urban &#x27;10 - Low poly model</a><div class="sub">UID <code>2866efdfa943484391ef8313768e074d</code> · Folha 6 · nº 036</div></td>
+  <td class="faces">16.577</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.577 faces; atualizado em 2025.</div></td>
+</tr>
+<tr id="m-037">
+  <td class="num"><a href="#m-037" title="Número na galeria / folha">037</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/bae7fbb58bc04de1ab2d62cd056a4652.jpg" alt="Miniatura de Murphy &#x27;92 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/murphy-92-low-poly-model-bae7fbb58bc04de1ab2d62cd056a4652" target="_blank" rel="noopener">Murphy &#x27;92 - Low poly model</a><div class="sub">UID <code>bae7fbb58bc04de1ab2d62cd056a4652</code> · Folha 7 · nº 037</div></td>
+  <td class="faces">16.447</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.447 faces; modelo simples/econômico.</div></td>
+</tr>
+<tr id="m-038">
+  <td class="num"><a href="#m-038" title="Número na galeria / folha">038</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/41b3a5c0bc534817b3311c3736c403e6.jpg" alt="Miniatura de El Alamo &#x27;78 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/el-alamo-78-low-poly-model-41b3a5c0bc534817b3311c3736c403e6" target="_blank" rel="noopener">El Alamo &#x27;78 - Low Poly model</a><div class="sub">UID <code>41b3a5c0bc534817b3311c3736c403e6</code> · Folha 7 · nº 038</div></td>
+  <td class="faces">16.172</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.172 faces; inspirado em picape leve famosa do fim dos anos 70.</div></td>
+</tr>
+<tr id="m-039">
+  <td class="num"><a href="#m-039" title="Número na galeria / folha">039</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/82fd2008ce304df688ec4dfcd42d41ce.jpg" alt="Miniatura de Roadster &#x27;00 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/roadster-00-low-poly-model-82fd2008ce304df688ec4dfcd42d41ce" target="_blank" rel="noopener">Roadster &#x27;00 - Low poly model</a><div class="sub">UID <code>82fd2008ce304df688ec4dfcd42d41ce</code> · Folha 7 · nº 039</div></td>
+  <td class="faces">15.939</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta ALTO: tags citam marcas reais &#x27;Opel&#x27; e &#x27;Vauxhall&#x27; e &#x27;speedster&#x27;; descrição: &#x27;tribute to NFS HP2&#x27; (Need for Speed Hot Pursuit 2) — é o Opel/Vauxhall Speedster real, sem nome de marca no título.</div><div class="obs-note">Novo. 15.939 faces.</div></td>
+</tr>
+<tr id="m-040">
+  <td class="num"><a href="#m-040" title="Número na galeria / folha">040</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/3be03b6a43aa41898c9ca806b8787052.jpg" alt="Miniatura de LCT 3000 &#x27;07- Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lct-3000-07-low-poly-model-3be03b6a43aa41898c9ca806b8787052" target="_blank" rel="noopener">LCT 3000 &#x27;07- Low poly model</a><div class="sub">UID <code>3be03b6a43aa41898c9ca806b8787052</code> · Folha 7 · nº 040</div></td>
+  <td class="faces">15.846</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 15.846 faces.</div></td>
+</tr>
+<tr id="m-041">
+  <td class="num"><a href="#m-041" title="Número na galeria / folha">041</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/e9abc7cb4713498ab04edd9678c44998.jpg" alt="Miniatura de Maureen &#x27;67 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/maureen-67-low-poly-model-e9abc7cb4713498ab04edd9678c44998" target="_blank" rel="noopener">Maureen &#x27;67 - Low Poly model</a><div class="sub">UID <code>e9abc7cb4713498ab04edd9678c44998</code> · Folha 7 · nº 041</div></td>
+  <td class="faces">15.641</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 15.641 faces; interior simples e motor; portas não abrem.</div></td>
+</tr>
+<tr id="m-042">
+  <td class="num"><a href="#m-042" title="Número na galeria / folha">042</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/25c6874d173a4f6ca63e150bbd505686.jpg" alt="Miniatura de Compact &#x27;07 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/compact-07-low-poly-model-25c6874d173a4f6ca63e150bbd505686" target="_blank" rel="noopener">Compact &#x27;07 - Low poly model</a><div class="sub">UID <code>25c6874d173a4f6ca63e150bbd505686</code> · Folha 7 · nº 042</div></td>
+  <td class="faces">15.081</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: a miniatura lembra bastante o Smart Fortwo (design real reconhecível), sem marca citada na descrição/tags.</div><div class="obs-note">Novo. 15.081 faces; atualizado em 2025.</div></td>
+</tr>
+<tr id="m-043">
+  <td class="num"><a href="#m-043" title="Número na galeria / folha">043</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/b92072c8cd9d4ee6b3c0be45de48223c.jpg" alt="Miniatura de Kiri &#x27;94 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/kiri-94-low-poly-model-b92072c8cd9d4ee6b3c0be45de48223c" target="_blank" rel="noopener">Kiri &#x27;94 - Low Poly model</a><div class="sub">UID <code>b92072c8cd9d4ee6b3c0be45de48223c</code> · Folha 8 · nº 043 · Catálogo oficial #9</div></td>
+  <td class="faces">14.646</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Catálogo #9. 14.646 faces.</div></td>
+</tr>
+<tr id="m-044">
+  <td class="num"><a href="#m-044" title="Número na galeria / folha">044</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/128691a403ec4dd5af28c2e7c9037a3a.jpg" alt="Miniatura de Lolita &#x27;91 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lolita-91-low-poly-model-128691a403ec4dd5af28c2e7c9037a3a" target="_blank" rel="noopener">Lolita &#x27;91 - Low poly model</a><div class="sub">UID <code>128691a403ec4dd5af28c2e7c9037a3a</code> · Folha 8 · nº 044</div></td>
+  <td class="faces">14.179</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: nome &#x27;Lolita&#x27; é referência ao personagem de Nabokov (não é marca; pode ser renomeado no jogo). Design de roadster japonês compacto.</div><div class="obs-note">Novo. 14.179 faces.</div></td>
+</tr>
+<tr id="m-045">
+  <td class="num"><a href="#m-045" title="Número na galeria / folha">045</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/7129af29b710479ca62cd5376fbc4aa4.jpg" alt="Miniatura de Ukrainer &#x27;79 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/ukrainer-79-low-poly-model-7129af29b710479ca62cd5376fbc4aa4" target="_blank" rel="noopener">Ukrainer &#x27;79 - Low poly model</a><div class="sub">UID <code>7129af29b710479ca62cd5376fbc4aa4</code> · Folha 8 · nº 045</div></td>
+  <td class="faces">13.754</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em carro soviético real amplamente conhecido (sem marca citada); nome &#x27;Ukrainer&#x27; pode ser sensível no contexto atual.</div><div class="obs-note">Novo. 13.754 faces.</div></td>
+</tr>
+<tr id="m-046">
+  <td class="num"><a href="#m-046" title="Número na galeria / folha">046</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/7830ba793e894d90bd613cac24e20516.jpg" alt="Miniatura de Phoenix &#x27;93 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/phoenix-93-low-poly-model-7830ba793e894d90bd613cac24e20516" target="_blank" rel="noopener">Phoenix &#x27;93 - Low poly model</a><div class="sub">UID <code>7830ba793e894d90bd613cac24e20516</code> · Folha 8 · nº 046</div></td>
+  <td class="faces">13.333</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: &#x27;generic American sportcar with obvious inspirations&#x27; — claramente inspirado em Corvette C4 dos anos 90, sem marca citada.</div><div class="obs-note">Novo. 13.333 faces.</div></td>
+</tr>
+<tr id="m-047">
+  <td class="num"><a href="#m-047" title="Número na galeria / folha">047</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/e9dd83b45ce841ac85da3feaa02b9274.jpg" alt="Miniatura de Miner W4 &#x27;70 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/miner-w4-70-low-poly-model-e9dd83b45ce841ac85da3feaa02b9274" target="_blank" rel="noopener">Miner W4 &#x27;70 - Low poly model</a><div class="sub">UID <code>e9dd83b45ce841ac85da3feaa02b9274</code> · Folha 8 · nº 047</div></td>
+  <td class="faces">13.294</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 13.294 faces; inspirado em microcarro britânico de 3 rodas, mas o modelo tem 4 rodas para uso em game engine.</div></td>
+</tr>
+<tr id="m-048">
+  <td class="num"><a href="#m-048" title="Número na galeria / folha">048</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d78bdfc34e024ac7926853f9ae863190.jpg" alt="Miniatura de Placeholder MV6 &#x27;83 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/placeholder-mv6-83-low-poly-model-d78bdfc34e024ac7926853f9ae863190" target="_blank" rel="noopener">Placeholder MV6 &#x27;83 - Low poly model</a><div class="sub">UID <code>d78bdfc34e024ac7926853f9ae863190</code> · Folha 8 · nº 048</div></td>
+  <td class="faces">13.162</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 13.162 faces; atualizado em 2025.</div></td>
+</tr>
+<tr id="m-049">
+  <td class="num"><a href="#m-049" title="Número na galeria / folha">049</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/7fd6e15785fa4aa9bfd6e31eb7c97ba6.jpg" alt="Miniatura de Kiri &#x27;10 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6" target="_blank" rel="noopener">Kiri &#x27;10 - Low poly model</a><div class="sub">UID <code>7fd6e15785fa4aa9bfd6e31eb7c97ba6</code> · Folha 9 · nº 049</div></td>
+  <td class="faces">13.035</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 13.035 faces; atualizado em 2025.</div></td>
+</tr>
+<tr id="m-050">
+  <td class="num"><a href="#m-050" title="Número na galeria / folha">050</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/f30b644b59b54e809355009dce463d47.jpg" alt="Miniatura de Chapman &#x27;73 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/chapman-73-low-poly-model-f30b644b59b54e809355009dce463d47" target="_blank" rel="noopener">Chapman &#x27;73 - Low poly model</a><div class="sub">UID <code>f30b644b59b54e809355009dce463d47</code> · Folha 9 · nº 050</div></td>
+  <td class="faces">12.817</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta médio: tags citam modelos reais da Chevrolet &#x27;impala&#x27; e &#x27;caprice&#x27;; descrição fala apenas &#x27;typical American sedan of the 70s&#x27;.</div><div class="obs-note">Novo. 12.817 faces; interior simples e motor; portas não abrem.</div></td>
+</tr>
+<tr id="m-051">
+  <td class="num"><a href="#m-051" title="Número na galeria / folha">051</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/bc2f89ad9ace4f45b074b13172c7168f.jpg" alt="Miniatura de Colby &#x27;80 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/colby-80-low-poly-model-bc2f89ad9ace4f45b074b13172c7168f" target="_blank" rel="noopener">Colby &#x27;80 - Low poly model</a><div class="sub">UID <code>bc2f89ad9ace4f45b074b13172c7168f</code> · Folha 9 · nº 051</div></td>
+  <td class="faces">12.338</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 12.338 faces.</div></td>
+</tr>
+<tr id="m-052">
+  <td class="num"><a href="#m-052" title="Número na galeria / folha">052</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/4809a093a0f341409757298a9e7e0003.jpg" alt="Miniatura de Olympic &#x27;95 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/olympic-95-low-poly-model-4809a093a0f341409757298a9e7e0003" target="_blank" rel="noopener">Olympic &#x27;95 - Low poly model</a><div class="sub">UID <code>4809a093a0f341409757298a9e7e0003</code> · Folha 9 · nº 052</div></td>
+  <td class="faces">11.841</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 11.841 faces.</div></td>
+</tr>
+<tr id="m-053">
+  <td class="num"><a href="#m-053" title="Número na galeria / folha">053</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/a350a422d200485ea57778dc42139edc.jpg" alt="Miniatura de French delivery van - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/french-delivery-van-low-poly-model-a350a422d200485ea57778dc42139edc" target="_blank" rel="noopener">French delivery van - Low poly model</a><div class="sub">UID <code>a350a422d200485ea57778dc42139edc</code> · Folha 9 · nº 053</div></td>
+  <td class="faces">6.963</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Civil / desempenho</div></td>
+  <td class="obs"><div class="obs-note">Novo. 6.963 faces — abaixo da faixa ideal; mais simples, autor sugere trocar rodas; bom para tráfego de fundo.</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+
+    <section class="group" id="servico">
+      <div class="group-head">
+        <h3>Polícia / táxi / emergência / comercial <span class="count blue">29</span></h3>
+        <p>Frotas, serviços e variantes · 13.812 a 27.092 faces</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-054">
+  <td class="num"><a href="#m-054" title="Número na galeria / folha">054</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/3b3ac59245c44872b06ad85673be9643.jpg" alt="Miniatura de Lightbody &#x27;90 MD Pickup - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-90-md-pickup-low-poly-model-3b3ac59245c44872b06ad85673be9643" target="_blank" rel="noopener">Lightbody &#x27;90 MD Pickup - Low poly model</a><div class="sub">UID <code>3b3ac59245c44872b06ad85673be9643</code> · Folha 9 · nº 054</div></td>
+  <td class="faces">27.092</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 27.092 faces; chassi comercial de picape japonesa reestilizada.</div></td>
+</tr>
+<tr id="m-055">
+  <td class="num"><a href="#m-055" title="Número na galeria / folha">055</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d3aca50a8f2b4917bb9f4ce2bf1ccfe5.jpg" alt="Miniatura de Lightbody &#x27;90 MD Utility - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-90-md-utility-low-poly-model-d3aca50a8f2b4917bb9f4ce2bf1ccfe5" target="_blank" rel="noopener">Lightbody &#x27;90 MD Utility - Low poly model</a><div class="sub">UID <code>d3aca50a8f2b4917bb9f4ce2bf1ccfe5</code> · Folha 10 · nº 055</div></td>
+  <td class="faces">26.606</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 26.606 faces; picape convertida em veículo de serviço.</div></td>
+</tr>
+<tr id="m-056">
+  <td class="num"><a href="#m-056" title="Número na galeria / folha">056</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/fbd5b96599944932a71fc8c81291253c.jpg" alt="Miniatura de Phoenix 455 &#x27;71 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/phoenix-455-71-interceptor-low-poly-model-fbd5b96599944932a71fc8c81291253c" target="_blank" rel="noopener">Phoenix 455 &#x27;71 Interceptor - Low poly model</a><div class="sub">UID <code>fbd5b96599944932a71fc8c81291253c</code> · Folha 10 · nº 056</div></td>
+  <td class="faces">26.505</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 26.505 faces; variante policial do Phoenix 455 já no jogo.</div></td>
+</tr>
+<tr id="m-057">
+  <td class="num"><a href="#m-057" title="Número na galeria / folha">057</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/5cba208001c64e8ea164f89e4dde91e7.jpg" alt="Miniatura de Lightbody &#x27;90 MD Tow Truck - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-90-md-tow-truck-low-poly-model-5cba208001c64e8ea164f89e4dde91e7" target="_blank" rel="noopener">Lightbody &#x27;90 MD Tow Truck - Low poly model</a><div class="sub">UID <code>5cba208001c64e8ea164f89e4dde91e7</code> · Folha 10 · nº 057</div></td>
+  <td class="faces">26.150</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 26.150 faces.</div></td>
+</tr>
+<tr id="m-058">
+  <td class="num"><a href="#m-058" title="Número na galeria / folha">058</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/2856dd3c61f940909dced9a5c0379484.jpg" alt="Miniatura de Shvan &#x27;92 Ambulance - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/shvan-92-ambulance-low-poly-model-2856dd3c61f940909dced9a5c0379484" target="_blank" rel="noopener">Shvan &#x27;92 Ambulance - Low Poly model</a><div class="sub">UID <code>2856dd3c61f940909dced9a5c0379484</code> · Folha 10 · nº 058</div></td>
+  <td class="faces">25.943</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 25.943 faces.</div></td>
+</tr>
+<tr id="m-059">
+  <td class="num"><a href="#m-059" title="Número na galeria / folha">059</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/cd19005ea4c5415d834adebdd6c9bb56.jpg" alt="Miniatura de Gallo &#x27;99 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/gallo-99-interceptor-low-poly-model-cd19005ea4c5415d834adebdd6c9bb56" target="_blank" rel="noopener">Gallo &#x27;99 Interceptor - Low poly model</a><div class="sub">UID <code>cd19005ea4c5415d834adebdd6c9bb56</code> · Folha 10 · nº 059</div></td>
+  <td class="faces">24.490</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 24.490 faces; pacote policial do JDM Sport &#x27;99 (já no jogo).</div></td>
+</tr>
+<tr id="m-060">
+  <td class="num"><a href="#m-060" title="Número na galeria / folha">060</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/39195e554c7a41a2884186c10d5079c0.jpg" alt="Miniatura de Lightbody &#x27;90 MD Flatbed - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-90-md-flatbed-low-poly-model-39195e554c7a41a2884186c10d5079c0" target="_blank" rel="noopener">Lightbody &#x27;90 MD Flatbed - Low poly model</a><div class="sub">UID <code>39195e554c7a41a2884186c10d5079c0</code> · Folha 10 · nº 060</div></td>
+  <td class="faces">24.090</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 24.090 faces.</div></td>
+</tr>
+<tr id="m-061">
+  <td class="num"><a href="#m-061" title="Número na galeria / folha">061</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/f82693fc5d394de59362fa4e833ae3ab.jpg" alt="Miniatura de Lightbody &#x27;90 MD Chassis - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lightbody-90-md-chassis-low-poly-model-f82693fc5d394de59362fa4e833ae3ab" target="_blank" rel="noopener">Lightbody &#x27;90 MD Chassis - Low poly model</a><div class="sub">UID <code>f82693fc5d394de59362fa4e833ae3ab</code> · Folha 11 · nº 061</div></td>
+  <td class="faces">22.882</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 22.882 faces.</div></td>
+</tr>
+<tr id="m-062">
+  <td class="num"><a href="#m-062" title="Número na galeria / folha">062</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/0c89233ec030458dbeceda99dbb8533f.jpg" alt="Miniatura de Milano &#x27;95 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/milano-95-interceptor-low-poly-model-0c89233ec030458dbeceda99dbb8533f" target="_blank" rel="noopener">Milano &#x27;95 Interceptor - Low poly model</a><div class="sub">UID <code>0c89233ec030458dbeceda99dbb8533f</code> · Folha 11 · nº 062</div></td>
+  <td class="faces">21.533</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 21.533 faces; variante policial do Milano &#x27;95 já no jogo.</div></td>
+</tr>
+<tr id="m-063">
+  <td class="num"><a href="#m-063" title="Número na galeria / folha">063</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/0cd661aaab6949ba9d77dbb13ab146c5.jpg" alt="Miniatura de Fairheaven SW &#x27;80 Fire Dept. - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-sw-80-fire-dept-low-poly-model-0cd661aaab6949ba9d77dbb13ab146c5" target="_blank" rel="noopener">Fairheaven SW &#x27;80 Fire Dept. - Low poly model</a><div class="sub">UID <code>0cd661aaab6949ba9d77dbb13ab146c5</code> · Folha 11 · nº 063</div></td>
+  <td class="faces">21.331</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 21.331 faces; bom para veículo de emergência.</div></td>
+</tr>
+<tr id="m-064">
+  <td class="num"><a href="#m-064" title="Número na galeria / folha">064</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/945fd09f513f4d1ab19b6388a7ea7323.jpg" alt="Miniatura de Negotiator &#x27;80 Cop Cruiser - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/negotiator-80-cop-cruiser-low-poly-model-945fd09f513f4d1ab19b6388a7ea7323" target="_blank" rel="noopener">Negotiator &#x27;80 Cop Cruiser - Low poly model</a><div class="sub">UID <code>945fd09f513f4d1ab19b6388a7ea7323</code> · Folha 11 · nº 064</div></td>
+  <td class="faces">21.049</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 21.049 faces.</div></td>
+</tr>
+<tr id="m-065">
+  <td class="num"><a href="#m-065" title="Número na galeria / folha">065</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/6a5c6c8a75764eea905541fd5b05e9bf.jpg" alt="Miniatura de Trinity &#x27;03 Cop Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/trinity-03-cop-interceptor-low-poly-model-6a5c6c8a75764eea905541fd5b05e9bf" target="_blank" rel="noopener">Trinity &#x27;03 Cop Interceptor - Low poly model</a><div class="sub">UID <code>6a5c6c8a75764eea905541fd5b05e9bf</code> · Folha 11 · nº 065</div></td>
+  <td class="faces">20.760</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.760 faces.</div></td>
+</tr>
+<tr id="m-066">
+  <td class="num"><a href="#m-066" title="Número na galeria / folha">066</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/26e809cce40e4359a3199649f12ef295.jpg" alt="Miniatura de MD &#x27;84 Armored - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/md-84-armored-low-poly-model-26e809cce40e4359a3199649f12ef295" target="_blank" rel="noopener">MD &#x27;84 Armored - Low poly model</a><div class="sub">UID <code>26e809cce40e4359a3199649f12ef295</code> · Folha 11 · nº 066</div></td>
+  <td class="faces">20.364</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.364 faces; inspirada em filmes e jogos dos anos 2000.</div></td>
+</tr>
+<tr id="m-067">
+  <td class="num"><a href="#m-067" title="Número na galeria / folha">067</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/436ee962d7ff4397ba1c2d0c7ce998d5.jpg" alt="Miniatura de Negotiator &#x27;80 Taxi - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/negotiator-80-taxi-low-poly-model-436ee962d7ff4397ba1c2d0c7ce998d5" target="_blank" rel="noopener">Negotiator &#x27;80 Taxi - Low poly model</a><div class="sub">UID <code>436ee962d7ff4397ba1c2d0c7ce998d5</code> · Folha 12 · nº 067</div></td>
+  <td class="faces">20.121</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.121 faces.</div></td>
+</tr>
+<tr id="m-068">
+  <td class="num"><a href="#m-068" title="Número na galeria / folha">068</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/caf7ea9fdf90462cbdc2b0edf872ead8.jpg" alt="Miniatura de Thunderbolt &#x27;96 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/thunderbolt-96-interceptor-low-poly-model-caf7ea9fdf90462cbdc2b0edf872ead8" target="_blank" rel="noopener">Thunderbolt &#x27;96 Interceptor - Low poly model</a><div class="sub">UID <code>caf7ea9fdf90462cbdc2b0edf872ead8</code> · Folha 12 · nº 068</div></td>
+  <td class="faces">20.098</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.098 faces; variante policial do Thunderbolt &#x27;96 já no jogo.</div></td>
+</tr>
+<tr id="m-069">
+  <td class="num"><a href="#m-069" title="Número na galeria / folha">069</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/9e8f92a215784f3d8aaaaeab1bef54c4.jpg" alt="Miniatura de Canyon &#x27;75 Taxi - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/canyon-75-taxi-low-poly-model-9e8f92a215784f3d8aaaaeab1bef54c4" target="_blank" rel="noopener">Canyon &#x27;75 Taxi - Low poly model</a><div class="sub">UID <code>9e8f92a215784f3d8aaaaeab1bef54c4</code> · Folha 12 · nº 069</div></td>
+  <td class="faces">20.037</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 20.037 faces; interior texturizado.</div></td>
+</tr>
+<tr id="m-070">
+  <td class="num"><a href="#m-070" title="Número na galeria / folha">070</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/fa1a26fc2b0848c38efba4ed132b49ad.jpg" alt="Miniatura de Illinois &#x27;90 Taxi #2 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/illinois-90-taxi-2-low-poly-model-fa1a26fc2b0848c38efba4ed132b49ad" target="_blank" rel="noopener">Illinois &#x27;90 Taxi #2 - Low poly model</a><div class="sub">UID <code>fa1a26fc2b0848c38efba4ed132b49ad</code> · Folha 12 · nº 070</div></td>
+  <td class="faces">19.905</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.905 faces; com anúncio no teto e quebra-mato traseiro.</div></td>
+</tr>
+<tr id="m-071">
+  <td class="num"><a href="#m-071" title="Número na galeria / folha">071</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/72d91f4bce814818b3cd1f2de60f8ef2.jpg" alt="Miniatura de Illinois &#x27;90 Taxi #1 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/illinois-90-taxi-1-low-poly-model-72d91f4bce814818b3cd1f2de60f8ef2" target="_blank" rel="noopener">Illinois &#x27;90 Taxi #1 - Low poly model</a><div class="sub">UID <code>72d91f4bce814818b3cd1f2de60f8ef2</code> · Folha 12 · nº 071</div></td>
+  <td class="faces">19.852</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.852 faces.</div></td>
+</tr>
+<tr id="m-072">
+  <td class="num"><a href="#m-072" title="Número na galeria / folha">072</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/dc81625478a744649b210c7f248b0b6a.jpg" alt="Miniatura de Illinois &#x27;90 Police cruiser - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/illinois-90-police-cruiser-low-poly-model-dc81625478a744649b210c7f248b0b6a" target="_blank" rel="noopener">Illinois &#x27;90 Police cruiser - Low poly model</a><div class="sub">UID <code>dc81625478a744649b210c7f248b0b6a</code> · Folha 12 · nº 072</div></td>
+  <td class="faces">19.700</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.700 faces.</div></td>
+</tr>
+<tr id="m-073">
+  <td class="num"><a href="#m-073" title="Número na galeria / folha">073</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/745830362bb342128ef6509345606ffe.jpg" alt="Miniatura de Urban &#x27;10 Cop Enforcer - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/urban-10-cop-enforcer-low-poly-model-745830362bb342128ef6509345606ffe" target="_blank" rel="noopener">Urban &#x27;10 Cop Enforcer - Low poly model</a><div class="sub">UID <code>745830362bb342128ef6509345606ffe</code> · Folha 13 · nº 073</div></td>
+  <td class="faces">19.580</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.580 faces; inspirado em SUVs policiais de videogame.</div></td>
+</tr>
+<tr id="m-074">
+  <td class="num"><a href="#m-074" title="Número na galeria / folha">074</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/61766c1e6e1e4b2b803c174f33433a74.jpg" alt="Miniatura de Fairheaven LT &#x27;80 Cop Cruiser - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-lt-80-cop-cruiser-low-poly-model-61766c1e6e1e4b2b803c174f33433a74" target="_blank" rel="noopener">Fairheaven LT &#x27;80 Cop Cruiser - Low poly model</a><div class="sub">UID <code>61766c1e6e1e4b2b803c174f33433a74</code> · Folha 13 · nº 074</div></td>
+  <td class="faces">19.505</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 19.505 faces.</div></td>
+</tr>
+<tr id="m-075">
+  <td class="num"><a href="#m-075" title="Número na galeria / folha">075</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d604871eee5b4181bb298163b0b675b7.jpg" alt="Miniatura de Illinois &#x27;90 - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/illinois-90-low-poly-model-d604871eee5b4181bb298163b0b675b7" target="_blank" rel="noopener">Illinois &#x27;90 - Low poly model</a><div class="sub">UID <code>d604871eee5b4181bb298163b0b675b7</code> · Folha 13 · nº 075</div></td>
+  <td class="faces">19.354</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: descrição diz &#x27;in a police package&#x27; (o modelo base já vem com pacote policial).</div><div class="obs-note">Novo. 19.354 faces; há também as versões Police cruiser e Taxi #1/#2.</div></td>
+</tr>
+<tr id="m-076">
+  <td class="num"><a href="#m-076" title="Número na galeria / folha">076</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/27ac1eed14824ed29eb8c22812a05351.jpg" alt="Miniatura de Murphy &#x27;97 SP Cruiser - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/murphy-97-sp-cruiser-low-poly-model-27ac1eed14824ed29eb8c22812a05351" target="_blank" rel="noopener">Murphy &#x27;97 SP Cruiser - Low Poly model</a><div class="sub">UID <code>27ac1eed14824ed29eb8c22812a05351</code> · Folha 13 · nº 076</div></td>
+  <td class="faces">18.983</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: mesma base do Murphy &#x27;97 Cruiser (referência a NFS: Most Wanted).</div><div class="obs-note">Novo. 18.983 faces; versão &#x27;Special&#x27; com para-choques, spoiler e lanternas diferentes.</div></td>
+</tr>
+<tr id="m-077">
+  <td class="num"><a href="#m-077" title="Número na galeria / folha">077</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/7da68ec2677f4abd8e31e9998b497a67.jpg" alt="Miniatura de Fairheaven LT &#x27;80 Taxi - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/fairheaven-lt-80-taxi-low-poly-model-7da68ec2677f4abd8e31e9998b497a67" target="_blank" rel="noopener">Fairheaven LT &#x27;80 Taxi - Low poly model</a><div class="sub">UID <code>7da68ec2677f4abd8e31e9998b497a67</code> · Folha 13 · nº 077</div></td>
+  <td class="faces">18.831</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 18.831 faces.</div></td>
+</tr>
+<tr id="m-078">
+  <td class="num"><a href="#m-078" title="Número na galeria / folha">078</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/31f0ac0f03ad42e3bbf236b3ecb2049e.jpg" alt="Miniatura de Murphy &#x27;97 Cruiser - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/murphy-97-cruiser-low-poly-model-31f0ac0f03ad42e3bbf236b3ecb2049e" target="_blank" rel="noopener">Murphy &#x27;97 Cruiser - Low Poly model</a><div class="sub">UID <code>31f0ac0f03ad42e3bbf236b3ecb2049e</code> · Folha 13 · nº 078</div></td>
+  <td class="faces">17.419</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado no &#x27;carro base usado em Need for Speed: Most Wanted&#x27; (referência a jogo de terceiros; sem marca citada).</div><div class="obs-note">Novo. 17.419 faces.</div></td>
+</tr>
+<tr id="m-079">
+  <td class="num"><a href="#m-079" title="Número na galeria / folha">079</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/13de926717214b8a94eaf90b0f0067d6.jpg" alt="Miniatura de Murphy &#x27;92 Cop Cruiser - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/murphy-92-cop-cruiser-low-poly-model-13de926717214b8a94eaf90b0f0067d6" target="_blank" rel="noopener">Murphy &#x27;92 Cop Cruiser - Low poly model</a><div class="sub">UID <code>13de926717214b8a94eaf90b0f0067d6</code> · Folha 14 · nº 079</div></td>
+  <td class="faces">16.713</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.713 faces.</div></td>
+</tr>
+<tr id="m-080">
+  <td class="num"><a href="#m-080" title="Número na galeria / folha">080</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/c7f7365a7ef64c839ba55e802ff37319.jpg" alt="Miniatura de Exterminator &#x27;00 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/exterminator-00-interceptor-low-poly-model-c7f7365a7ef64c839ba55e802ff37319" target="_blank" rel="noopener">Exterminator &#x27;00 Interceptor - Low poly model</a><div class="sub">UID <code>c7f7365a7ef64c839ba55e802ff37319</code> · Folha 14 · nº 080</div></td>
+  <td class="faces">16.102</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-note">Novo. 16.102 faces; variante policial do Exterminator &#x27;00 já no jogo.</div></td>
+</tr>
+<tr id="m-081">
+  <td class="num"><a href="#m-081" title="Número na galeria / folha">081</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/ac4a91cb1b184ebd82c598c1bc54ba3d.jpg" alt="Miniatura de Phoenix &#x27;93 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/phoenix-93-interceptor-low-poly-model-ac4a91cb1b184ebd82c598c1bc54ba3d" target="_blank" rel="noopener">Phoenix &#x27;93 Interceptor - Low poly model</a><div class="sub">UID <code>ac4a91cb1b184ebd82c598c1bc54ba3d</code> · Folha 14 · nº 081</div></td>
+  <td class="faces">14.648</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: mesma base do Phoenix &#x27;93 (inspiração óbvia em esportivo americano dos anos 90, sem marca citada).</div><div class="obs-note">Novo. 14.648 faces; versão policial do Phoenix &#x27;93.</div></td>
+</tr>
+<tr id="m-082">
+  <td class="num"><a href="#m-082" title="Número na galeria / folha">082</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/b71558486d024ecc8dc4abbb1263f022.jpg" alt="Miniatura de Chapman &#x27;73 Cop cruiser - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/chapman-73-cop-cruiser-low-poly-model-b71558486d024ecc8dc4abbb1263f022" target="_blank" rel="noopener">Chapman &#x27;73 Cop cruiser - Low poly model</a><div class="sub">UID <code>b71558486d024ecc8dc4abbb1263f022</code> · Folha 14 · nº 082</div></td>
+  <td class="faces">13.812</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Polícia / táxi / comercial / emergência</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: mesma base do Chapman &#x27;73 (tags citam Impala/Caprice).</div><div class="obs-note">Novo. 13.812 faces.</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+
+    <section class="group" id="retro">
+      <div class="group-head">
+        <h3>Retro Styled (PS1) <span class="count orange">21</span></h3>
+        <p>Série simples estilo PS1 · 1.627 a 5.017 faces</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-083">
+  <td class="num"><a href="#m-083" title="Número na galeria / folha">083</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/b99b7f2db19f49638302f4181f06b64a.jpg" alt="Miniatura de Thunderbolt &#x27;96 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/thunderbolt-96-retro-styled-model-b99b7f2db19f49638302f4181f06b64a" target="_blank" rel="noopener">Thunderbolt &#x27;96 - Retro Styled Model</a><div class="sub">UID <code>b99b7f2db19f49638302f4181f06b64a</code> · Folha 14 · nº 083</div></td>
+  <td class="faces">5.017</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1; releitura PS1 do Thunderbolt &#x27;96 já no jogo.</div></td>
+</tr>
+<tr id="m-084">
+  <td class="num"><a href="#m-084" title="Número na galeria / folha">084</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/8b0db2a59de243dab175090e3c9c98a7.jpg" alt="Miniatura de Slater MK1 &#x27;93 - Retro Style model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/slater-mk1-93-retro-style-model-8b0db2a59de243dab175090e3c9c98a7" target="_blank" rel="noopener">Slater MK1 &#x27;93 - Retro Style model</a><div class="sub">UID <code>8b0db2a59de243dab175090e3c9c98a7</code> · Folha 14 · nº 084</div></td>
+  <td class="faces">3.840</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em veículo militar americano famoso (Humvee/H1); design PS1 genérico.</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-085">
+  <td class="num"><a href="#m-085" title="Número na galeria / folha">085</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/b0b9d847d9ce473d9bb2dbf1a5d25e49.jpg" alt="Miniatura de Slayer EXP &#x27;87 - Low Poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/slayer-exp-87-low-poly-model-b0b9d847d9ce473d9bb2dbf1a5d25e49" target="_blank" rel="noopener">Slayer EXP &#x27;87 - Low Poly model</a><div class="sub">UID <code>b0b9d847d9ce473d9bb2dbf1a5d25e49</code> · Folha 15 · nº 085</div></td>
+  <td class="faces">3.688</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1 (apesar do nome dizer &#x27;Low Poly model&#x27;, descrição diz estilo de consoles antigos / tag ps1-graphics).</div></td>
+</tr>
+<tr id="m-086">
+  <td class="num"><a href="#m-086" title="Número na galeria / folha">086</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/e7626bef2217427ab2594c8f0e9e1317.jpg" alt="Miniatura de Phoenix &#x27;93 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/phoenix-93-retro-styled-model-e7626bef2217427ab2594c8f0e9e1317" target="_blank" rel="noopener">Phoenix &#x27;93 - Retro Styled Model</a><div class="sub">UID <code>e7626bef2217427ab2594c8f0e9e1317</code> · Folha 15 · nº 086</div></td>
+  <td class="faces">3.633</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1; releitura PS1 do Phoenix &#x27;93 low-poly.</div></td>
+</tr>
+<tr id="m-087">
+  <td class="num"><a href="#m-087" title="Número na galeria / folha">087</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/53cd9606525d4e16a55f19a0f5f3a8b2.jpg" alt="Miniatura de Chapman &#x27;91 Tuned - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/chapman-91-tuned-retro-styled-model-53cd9606525d4e16a55f19a0f5f3a8b2" target="_blank" rel="noopener">Chapman &#x27;91 Tuned - Retro Styled model</a><div class="sub">UID <code>53cd9606525d4e16a55f19a0f5f3a8b2</code> · Folha 15 · nº 087</div></td>
+  <td class="faces">3.565</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-088">
+  <td class="num"><a href="#m-088" title="Número na galeria / folha">088</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/65fb7560bdad4f49b9aa19b9b5ea7162.jpg" alt="Miniatura de Tanner &#x27;72 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tanner-72-retro-styled-model-65fb7560bdad4f49b9aa19b9b5ea7162" target="_blank" rel="noopener">Tanner &#x27;72 - Retro Styled model</a><div class="sub">UID <code>65fb7560bdad4f49b9aa19b9b5ea7162</code> · Folha 15 · nº 088</div></td>
+  <td class="faces">3.463</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-089">
+  <td class="num"><a href="#m-089" title="Número na galeria / folha">089</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/85ecc07273b9467383b51067a51e53df.jpg" alt="Miniatura de STG V12 &#x27;96 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/stg-v12-96-retro-styled-model-85ecc07273b9467383b51067a51e53df" target="_blank" rel="noopener">STG V12 &#x27;96 - Retro Styled model</a><div class="sub">UID <code>85ecc07273b9467383b51067a51e53df</code> · Folha 15 · nº 089</div></td>
+  <td class="faces">3.419</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-090">
+  <td class="num"><a href="#m-090" title="Número na galeria / folha">090</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/f4ef1099f7de41d2a9867c6eae5d5275.jpg" alt="Miniatura de Nevada Special &#x27;92 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/nevada-special-92-retro-styled-model-f4ef1099f7de41d2a9867c6eae5d5275" target="_blank" rel="noopener">Nevada Special &#x27;92 - Retro Styled Model</a><div class="sub">UID <code>f4ef1099f7de41d2a9867c6eae5d5275</code> · Folha 15 · nº 090</div></td>
+  <td class="faces">3.313</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1; liveries alternativas incluídas.</div></td>
+</tr>
+<tr id="m-091">
+  <td class="num"><a href="#m-091" title="Número na galeria / folha">091</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/eb7d6c072bf54d9ba6a48f6d49e6abeb.jpg" alt="Miniatura de Eagle Turbo &#x27;92 - Retro Style Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/eagle-turbo-92-retro-style-model-eb7d6c072bf54d9ba6a48f6d49e6abeb" target="_blank" rel="noopener">Eagle Turbo &#x27;92 - Retro Style Model</a><div class="sub">UID <code>eb7d6c072bf54d9ba6a48f6d49e6abeb</code> · Folha 16 · nº 091</div></td>
+  <td class="faces">3.115</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-092">
+  <td class="num"><a href="#m-092" title="Número na galeria / folha">092</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/39b926a032364d4da170a1bd0deb7fb9.jpg" alt="Miniatura de Vaquero &#x27;80 - Retro Style Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/vaquero-80-retro-style-model-39b926a032364d4da170a1bd0deb7fb9" target="_blank" rel="noopener">Vaquero &#x27;80 - Retro Style Model</a><div class="sub">UID <code>39b926a032364d4da170a1bd0deb7fb9</code> · Folha 16 · nº 092</div></td>
+  <td class="faces">2.918</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: tags citam &#x27;bronco&#x27; e &#x27;ojbronco&#x27; (Ford Bronco / caso O.J. Simpson).</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-093">
+  <td class="num"><a href="#m-093" title="Número na galeria / folha">093</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/52d1fddd66ce4edfb360b09aa0a1b039.jpg" alt="Miniatura de Casini &#x27;75 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/casini-75-retro-styled-model-52d1fddd66ce4edfb360b09aa0a1b039" target="_blank" rel="noopener">Casini &#x27;75 - Retro Styled Model</a><div class="sub">UID <code>52d1fddd66ce4edfb360b09aa0a1b039</code> · Folha 16 · nº 093</div></td>
+  <td class="faces">2.907</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em cupê japonês de motor rotativo dos anos 70 (sem marca citada).</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-094">
+  <td class="num"><a href="#m-094" title="Número na galeria / folha">094</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/5f2ecf9df12d42758a20ddffc469fbf8.jpg" alt="Miniatura de Hyper Turbo &#x27;90 - Retro Style model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/hyper-turbo-90-retro-style-model-5f2ecf9df12d42758a20ddffc469fbf8" target="_blank" rel="noopener">Hyper Turbo &#x27;90 - Retro Style model</a><div class="sub">UID <code>5f2ecf9df12d42758a20ddffc469fbf8</code> · Folha 16 · nº 094</div></td>
+  <td class="faces">2.710</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-095">
+  <td class="num"><a href="#m-095" title="Número na galeria / folha">095</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/0cb46023cd1041a4a896e589bf2b852f.jpg" alt="Miniatura de Sanremo &#x27;70 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sanremo-70-retro-styled-model-0cb46023cd1041a4a896e589bf2b852f" target="_blank" rel="noopener">Sanremo &#x27;70 - Retro Styled Model</a><div class="sub">UID <code>0cb46023cd1041a4a896e589bf2b852f</code> · Folha 16 · nº 095</div></td>
+  <td class="faces">2.415</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1; releitura PS1 do Sanremo &#x27;70 já no jogo.</div></td>
+</tr>
+<tr id="m-096">
+  <td class="num"><a href="#m-096" title="Número na galeria / folha">096</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/0a7e200181db468495485d09121029dc.jpg" alt="Miniatura de Stallion &#x27;70 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/stallion-70-retro-styled-model-0a7e200181db468495485d09121029dc" target="_blank" rel="noopener">Stallion &#x27;70 - Retro Styled model</a><div class="sub">UID <code>0a7e200181db468495485d09121029dc</code> · Folha 16 · nº 096</div></td>
+  <td class="faces">2.353</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: tags citam &#x27;bronco&#x27; e &#x27;ojbronco&#x27; (Ford Bronco / caso O.J. Simpson); design PS1 genérico.</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-097">
+  <td class="num"><a href="#m-097" title="Número na galeria / folha">097</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/8e30578aaa3349f58b7e30359afbce56.jpg" alt="Miniatura de Cosmos &#x27;85 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/cosmos-85-retro-styled-model-8e30578aaa3349f58b7e30359afbce56" target="_blank" rel="noopener">Cosmos &#x27;85 - Retro Styled model</a><div class="sub">UID <code>8e30578aaa3349f58b7e30359afbce56</code> · Folha 17 · nº 097</div></td>
+  <td class="faces">2.289</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-098">
+  <td class="num"><a href="#m-098" title="Número na galeria / folha">098</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/80364d5d34724737b2b7a5a4da769e57.jpg" alt="Miniatura de Tipo 400 &#x27;74 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/tipo-400-74-retro-styled-model-80364d5d34724737b2b7a5a4da769e57" target="_blank" rel="noopener">Tipo 400 &#x27;74 - Retro Styled model</a><div class="sub">UID <code>80364d5d34724737b2b7a5a4da769e57</code> · Folha 17 · nº 098</div></td>
+  <td class="faces">2.211</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em superesportivo italiano famoso dos anos 70 (sem marca citada).</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-099">
+  <td class="num"><a href="#m-099" title="Número na galeria / folha">099</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/178014a09458423c9547712c6c09cd82.jpg" alt="Miniatura de Venom &#x27;90 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/venom-90-retro-styled-model-178014a09458423c9547712c6c09cd82" target="_blank" rel="noopener">Venom &#x27;90 - Retro Styled model</a><div class="sub">UID <code>178014a09458423c9547712c6c09cd82</code> · Folha 17 · nº 099</div></td>
+  <td class="faces">2.174</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-100">
+  <td class="num"><a href="#m-100" title="Número na galeria / folha">100</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/fefa94b06cce47ab8ce4d96b973336dd.jpg" alt="Miniatura de El Triello &#x27;70 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/el-triello-70-retro-styled-model-fefa94b06cce47ab8ce4d96b973336dd" target="_blank" rel="noopener">El Triello &#x27;70 - Retro Styled Model</a><div class="sub">UID <code>fefa94b06cce47ab8ce4d96b973336dd</code> · Folha 17 · nº 100</div></td>
+  <td class="faces">1.961</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em carro-conceito italiano famoso dos anos 70 (sem marca citada).</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-101">
+  <td class="num"><a href="#m-101" title="Número na galeria / folha">101</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d66b00e369af4d118c3310ab7156f7b5.jpg" alt="Miniatura de Pueblo &#x27;74 - Retro Styled Model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/pueblo-74-retro-styled-model-d66b00e369af4d118c3310ab7156f7b5" target="_blank" rel="noopener">Pueblo &#x27;74 - Retro Styled Model</a><div class="sub">UID <code>d66b00e369af4d118c3310ab7156f7b5</code> · Folha 17 · nº 101</div></td>
+  <td class="faces">1.822</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-102">
+  <td class="num"><a href="#m-102" title="Número na galeria / folha">102</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/8109fdf5b4104e3299fe1738e1a349d5.jpg" alt="Miniatura de Paragon &#x27;95 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/paragon-95-retro-styled-model-8109fdf5b4104e3299fe1738e1a349d5" target="_blank" rel="noopener">Paragon &#x27;95 - Retro Styled model</a><div class="sub">UID <code>8109fdf5b4104e3299fe1738e1a349d5</code> · Folha 17 · nº 102</div></td>
+  <td class="faces">1.677</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+<tr id="m-103">
+  <td class="num"><a href="#m-103" title="Número na galeria / folha">103</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/d76303fb784442da861eefd3bf2f00b3.jpg" alt="Miniatura de Graveler &#x27;84 - Retro Styled model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/graveler-84-retro-styled-model-d76303fb784442da861eefd3bf2f00b3" target="_blank" rel="noopener">Graveler &#x27;84 - Retro Styled model</a><div class="sub">UID <code>d76303fb784442da861eefd3bf2f00b3</code> · Folha 18 · nº 103</div></td>
+  <td class="faces">1.627</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge ok">Elegível</span><div class="sub">Retro Styled (PS1)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Alerta leve: inspirado em carro de rali europeu famoso dos anos 80 (sem marca citada).</div><div class="obs-note">Série Retro PS1.</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+  </section>
+
+  <section id="excluidos" style="margin-top:56px">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Tabela completa · parte 2</p>
+        <h2>Excluídos / não elegíveis — 33 modelos</h2>
+      </div>
+      <div class="legend"><span><span class="badge bad">Excluído</span> com motivo indicado em cada linha</span></div>
+    </div>
+    <p class="section-note">São <strong>31 excluídos</strong> (16 já no jogo ou duplicata, 2 removidos de propósito, 13 não-carro/não-baixáveis) <strong>+ 2 Free Standard</strong> fora do critério estrito CC BY 4.0, totalizando <strong>33 não elegíveis</strong>. Os 31 excluídos não têm folha nem miniatura local: a prévia usa a URL <code>thumbnail720</code> do JSON (carregada com <code>loading="lazy"</code> e <code>referrerpolicy="no-referrer"</code>, portanto requer internet). Os 2 Free Standard usam a folha extra e miniaturas locais.</p>
+
+    <section class="group" id="ex-ja">
+      <div class="group-head">
+        <h3>Já no jogo / duplicata <span class="count red">16</span></h3>
+        <p>15 presentes em <code>vehicleSpecs.ts</code> + 1 variante duplicada do hot rod</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-110">
+  <td class="num"><a href="#m-110" title="Número na galeria">110</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/a9832fee5393460baf1675fade6f2f25/thumbnails/4f4809df842e4525bf76634edb11ea67/bc113cb25878495b97687d7c98f39863.jpeg" alt="Miniatura de Stinger &#x27;96 - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/stinger-96-low-poly-model-a9832fee5393460baf1675fade6f2f25" target="_blank" rel="noopener">Stinger &#x27;96 - Low Poly model</a><div class="sub">UID <code>a9832fee5393460baf1675fade6f2f25</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">13.389</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Stinger &#x27;96 (jogo: stinger)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-112">
+  <td class="num"><a href="#m-112" title="Número na galeria">112</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/8419d645064e4b1699d970375e1c3cc7/thumbnails/c76026420cfe44c1a86aaed3d7d8be9b/6b2fadddd48e4bd694b47de81526151b.jpeg" alt="Miniatura de Palomino Special &#x27;67 - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/palomino-special-67-low-poly-model-8419d645064e4b1699d970375e1c3cc7" target="_blank" rel="noopener">Palomino Special &#x27;67 - Low Poly model</a><div class="sub">UID <code>8419d645064e4b1699d970375e1c3cc7</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">16.389</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Palomino Special &#x27;67 (jogo: palomino)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-113">
+  <td class="num"><a href="#m-113" title="Número na galeria">113</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/6dd4ae19c454414d9eed2bc524515d78/thumbnails/ba9e2420fe92480785b66560e2ad8c40/3920ea3d9e444029a7eb9948a6a1cbc4.jpeg" alt="Miniatura de JDM Sport &#x27;99 - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/jdm-sport-99-low-poly-model-6dd4ae19c454414d9eed2bc524515d78" target="_blank" rel="noopener">JDM Sport &#x27;99 - Low Poly model</a><div class="sub">UID <code>6dd4ae19c454414d9eed2bc524515d78</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">23.191</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">JDM Sport &#x27;99 (jogo: jdm)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-119">
+  <td class="num"><a href="#m-119" title="Número na galeria">119</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/25a4ff2002834ec1b4441c57ecd7ca9f/thumbnails/899675fa276f461f9b2904f9750b0f77/671b47f7858e43d599be33f5a4e2e271.jpeg" alt="Miniatura de Thunderbolt &#x27;96 - Low Poly Model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/thunderbolt-96-low-poly-model-25a4ff2002834ec1b4441c57ecd7ca9f" target="_blank" rel="noopener">Thunderbolt &#x27;96 - Low Poly Model</a><div class="sub">UID <code>25a4ff2002834ec1b4441c57ecd7ca9f</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">18.799</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Thunderbolt &#x27;96 (jogo: thunderbolt)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-122">
+  <td class="num"><a href="#m-122" title="Número na galeria">122</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/c880d700b7ec445ea9718e1b73f97e3e/thumbnails/13f767053d464ad0b40c06a745b31041/e30be96f83314061a38e35cfb0ae9a24.jpeg" alt="Miniatura de Coupe &#x27;33 Hot Rod #2 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/coupe-33-hot-rod-2-low-poly-model-c880d700b7ec445ea9718e1b73f97e3e" target="_blank" rel="noopener">Coupe &#x27;33 Hot Rod #2 - Low poly model</a><div class="sub">UID <code>c880d700b7ec445ea9718e1b73f97e3e</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">18.294</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Duplicata de carro já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Hot rod 1933 (variante)</div><div class="obs-note">Coupe &#x27;33 Hot Rod #2 — item #26 do catálogo, porém NÃO é o usado no jogo (o jogo usa o #1, Coupe &#x27;33 Hotrod #1); é quase idêntico ao hotrod já presente, então foi descartado como duplicata/variante</div></td>
+</tr>
+<tr id="m-123">
+  <td class="num"><a href="#m-123" title="Número na galeria">123</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/955edc733c6d44fabc0ad7c246a15896/thumbnails/d24ba3ec51e348a99acc21a5f65320e6/62f6cf33c85b4b3fb3d77102b83c53b3.jpeg" alt="Miniatura de Phoenix 455 &#x27;71 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/phoenix-455-71-low-poly-model-955edc733c6d44fabc0ad7c246a15896" target="_blank" rel="noopener">Phoenix 455 &#x27;71 - Low poly model</a><div class="sub">UID <code>955edc733c6d44fabc0ad7c246a15896</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">25.947</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Phoenix 455 &#x27;71 (jogo: phoenix)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-124">
+  <td class="num"><a href="#m-124" title="Número na galeria">124</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/122a22d210234596ad23623588d0d166/thumbnails/e7b3036706a24c82b321025c2c828443/598221d259de4c779974674447dfd36e.jpeg" alt="Miniatura de Milano &#x27;95 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/milano-95-low-poly-model-122a22d210234596ad23623588d0d166" target="_blank" rel="noopener">Milano &#x27;95 - Low poly model</a><div class="sub">UID <code>122a22d210234596ad23623588d0d166</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">18.064</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Milano &#x27;95 (jogo: milano)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-125">
+  <td class="num"><a href="#m-125" title="Número na galeria">125</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/1269720ec7b84c899eac77c1d325141e/thumbnails/3b8df7d1fd4a46879355a0ea05e2fd82/be6f1368c6624ee299600e9c36e58d9f.jpeg" alt="Miniatura de Lasley &#x27;67 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/lasley-67-low-poly-model-1269720ec7b84c899eac77c1d325141e" target="_blank" rel="noopener">Lasley &#x27;67 - Low poly model</a><div class="sub">UID <code>1269720ec7b84c899eac77c1d325141e</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">21.050</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Lasley &#x27;67 (jogo: lasley)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-129">
+  <td class="num"><a href="#m-129" title="Número na galeria">129</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/5c17c582ef9549798f694b660feea42a/thumbnails/b772f817c5b543a1b95de9e8719e3196/f4b9038fea754910a20ba8476a97c7da.jpeg" alt="Miniatura de Kiri &#x27;86 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/kiri-86-low-poly-model-5c17c582ef9549798f694b660feea42a" target="_blank" rel="noopener">Kiri &#x27;86 - Low poly model</a><div class="sub">UID <code>5c17c582ef9549798f694b660feea42a</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">20.319</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Kiri &#x27;86 (jogo: kiri)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-130">
+  <td class="num"><a href="#m-130" title="Número na galeria">130</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/b2261c471645417a8b7e5882d541c248/thumbnails/48875a31cf074dd3bff1ba26cbddfcdd/0214a8136fbc45fab05b2ed39c44d067.jpeg" alt="Miniatura de Sanremo &#x27;70 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sanremo-70-low-poly-model-b2261c471645417a8b7e5882d541c248" target="_blank" rel="noopener">Sanremo &#x27;70 - Low poly model</a><div class="sub">UID <code>b2261c471645417a8b7e5882d541c248</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">13.629</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Sanremo &#x27;70 (jogo: sanremo)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-131">
+  <td class="num"><a href="#m-131" title="Número na galeria">131</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/eea2291a90f04a4b860c9e74be14f2d6/thumbnails/adfa065e919c47fa972a0f460b268a8d/4ada788d34f64b70981d5e0843c25273.jpeg" alt="Miniatura de Sialia SW &#x27;68 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/sialia-sw-68-low-poly-model-eea2291a90f04a4b860c9e74be14f2d6" target="_blank" rel="noopener">Sialia SW &#x27;68 - Low poly model</a><div class="sub">UID <code>eea2291a90f04a4b860c9e74be14f2d6</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">18.049</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Sialia SW &#x27;68 (jogo: sialia)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-132">
+  <td class="num"><a href="#m-132" title="Número na galeria">132</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/1f00f875bd594469ad41e377585dc0fc/thumbnails/5bbc17dbeca048c38e6d0ad45a90070e/9c40900517a7472faa19682be3534b88.jpeg" alt="Miniatura de Coupe &#x27;33 Hotrod #1 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/coupe-33-hotrod-1-low-poly-model-1f00f875bd594469ad41e377585dc0fc" target="_blank" rel="noopener">Coupe &#x27;33 Hotrod #1 - Low poly model</a><div class="sub">UID <code>1f00f875bd594469ad41e377585dc0fc</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">17.573</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Coupe &#x27;33 Hotrod #1 (jogo: hotrod)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-133">
+  <td class="num"><a href="#m-133" title="Número na galeria">133</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/a6840c4f4b4b45ca805d0f76e809f042/thumbnails/ef09f20db060466a932682a83af37bd2/39f5fef5c869423a9ef12596e1190165.jpeg" alt="Miniatura de Duntov &#x27;57 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/duntov-57-low-poly-model-a6840c4f4b4b45ca805d0f76e809f042" target="_blank" rel="noopener">Duntov &#x27;57 - Low poly model</a><div class="sub">UID <code>a6840c4f4b4b45ca805d0f76e809f042</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">18.212</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Duntov &#x27;57 (jogo: duntov)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-134">
+  <td class="num"><a href="#m-134" title="Número na galeria">134</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/97b15b067111443ebe05840137b49c65/thumbnails/877e4dc7b33246a7ad98f49c3c0df515/9f7c9fb136f349669d27c9603a118009.jpeg" alt="Miniatura de Asti Stradale &#x27;89 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/asti-stradale-89-low-poly-model-97b15b067111443ebe05840137b49c65" target="_blank" rel="noopener">Asti Stradale &#x27;89 - Low poly model</a><div class="sub">UID <code>97b15b067111443ebe05840137b49c65</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">20.942</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Asti Stradale &#x27;89 (jogo: asti)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-135">
+  <td class="num"><a href="#m-135" title="Número na galeria">135</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/2e14302c06b546b0821af441da718b68/thumbnails/c4b9e92b313b48088ec4a37df3ce3bda/fe2ad6bf66f141d5a8a6f6508cd9df6b.jpeg" alt="Miniatura de Libeccio V6 &#x27;91 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/libeccio-v6-91-low-poly-model-2e14302c06b546b0821af441da718b68" target="_blank" rel="noopener">Libeccio V6 &#x27;91 - Low poly model</a><div class="sub">UID <code>2e14302c06b546b0821af441da718b68</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">14.025</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Libeccio V6 &#x27;91 (jogo: libeccio)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+<tr id="m-136">
+  <td class="num"><a href="#m-136" title="Número na galeria">136</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/857f048c4bbb40b4be4fb0b765a52116/thumbnails/af40dd70b82e40d3a6dd21ae5d0504c8/75458499a3e847959a2be0b4706a5363.jpeg" alt="Miniatura de Exterminator &#x27;00 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/exterminator-00-low-poly-model-857f048c4bbb40b4be4fb0b765a52116" target="_blank" rel="noopener">Exterminator &#x27;00 - Low poly model</a><div class="sub">UID <code>857f048c4bbb40b4be4fb0b765a52116</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">14.803</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Já no jogo</div></td>
+  <td class="obs"><div class="obs-main">Exterminator &#x27;00 (jogo: exterminator)</div><div class="obs-note">já presente em src/engine/vehicles/vehicleSpecs.ts</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+
+    <section class="group" id="ex-removidos">
+      <div class="group-head">
+        <h3>Removidos de propósito / variante <span class="count red">2</span></h3>
+        <p>Saba V12 '95 e seu Interceptor</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-111">
+  <td class="num"><a href="#m-111" title="Número na galeria">111</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/63aa215521334cef9c4d8c4c391252ad/thumbnails/1e6a4f48bcb546d6a361324947e82f41/1134a2d888e944cd8d81ea484ce58ee8.jpeg" alt="Miniatura de Saba V12 &#x27;95 Interceptor - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/saba-v12-95-interceptor-low-poly-model-63aa215521334cef9c4d8c4c391252ad" target="_blank" rel="noopener">Saba V12 &#x27;95 Interceptor - Low poly model</a><div class="sub">UID <code>63aa215521334cef9c4d8c4c391252ad</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">25.445</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Variante de removido</div></td>
+  <td class="obs"><div class="obs-main">Saba V12 Interceptor (policial)</div><div class="obs-note">Saba V12 &#x27;95 Interceptor — variante policial DIRETA do Saba V12 &#x27;95, removido de propósito; excluído por precaução (tecnicamente é modelo separado CC BY, 25.445 faces)</div></td>
+</tr>
+<tr id="m-126">
+  <td class="num"><a href="#m-126" title="Número na galeria">126</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/3ab977050c334c13b6abb5de078b4957/thumbnails/876b6c144e5b4bc8baf719b1a8871547/bf0f9d8d2af34e6d902c3b557cbf09f8.jpeg" alt="Miniatura de Saba V12 &#x27;95 - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/saba-v12-95-low-poly-model-3ab977050c334c13b6abb5de078b4957" target="_blank" rel="noopener">Saba V12 &#x27;95 - Low poly model</a><div class="sub">UID <code>3ab977050c334c13b6abb5de078b4957</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">24.552</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Removido de propósito</div></td>
+  <td class="obs"><div class="obs-main">Saba V12 (supercarro italiano)</div><div class="obs-note">Saba V12 &#x27;95 — removido de propósito do jogo; não trazer</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+
+    <section class="group" id="ex-nao-carro">
+      <div class="group-head">
+        <h3>Não-carro / não-baixável / fora do escopo <span class="count red">13</span></h3>
+        <p>Arquitetura, RC, testes, diecast, sistema de materiais e carrinho de golfe</p>
+      </div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-104">
+  <td class="num"><a href="#m-104" title="Número na galeria">104</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/357bbcc2b27049b89b794720caddf5a3/thumbnails/e652d729d7584c3caf2dca2105544a4a/f7d4b3b863504b4d8e591c2e23cae1a0.jpeg" alt="Miniatura de SPB One-material Buildings test" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/spb-one-material-buildings-test-357bbcc2b27049b89b794720caddf5a3" target="_blank" rel="noopener">SPB One-material Buildings test</a><div class="sub">UID <code>357bbcc2b27049b89b794720caddf5a3</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">2.608</td>
+  <td><span class="lic none">Sem licença</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: teste de arquitetura (buildings)</div><div class="obs-note">sem licença declarada; não baixável</div></td>
+</tr>
+<tr id="m-105">
+  <td class="num"><a href="#m-105" title="Número na galeria">105</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/d38b4026867949cc9e0797440a7ad25f/thumbnails/a92db6984fe1476b8931ca92ffd5d6ce/5c8d53036fd9436b9ad666efdd1de3fa.jpeg" alt="Miniatura de Dzintara &#x27;85 - 1/64 Diecast Production prototype" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/dzintara-85-164-diecast-production-prototype-d38b4026867949cc9e0797440a7ad25f" target="_blank" rel="noopener">Dzintara &#x27;85 - 1/64 Diecast Production prototype</a><div class="sub">UID <code>d38b4026867949cc9e0797440a7ad25f</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">1.187.260</td>
+  <td><span class="lic none">Sem licença</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: protótipo de diecast 1/64 (1.187.260 faces) — cita GAZ-24 (marca real)</div><div class="obs-note">sem licença declarada; não baixável</div></td>
+</tr>
+<tr id="m-106">
+  <td class="num"><a href="#m-106" title="Número na galeria">106</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/f6cb9d82bfbf4cc08a0338c5d2939fbd/thumbnails/c075f2ddd15d41118207a12a8899a2af/33406a37edbd4a5b897f8a66157b4a3c.jpeg" alt="Miniatura de Murphy &#x27;95 new gen test" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/murphy-95-new-gen-test-f6cb9d82bfbf4cc08a0338c5d2939fbd" target="_blank" rel="noopener">Murphy &#x27;95 new gen test</a><div class="sub">UID <code>f6cb9d82bfbf4cc08a0338c5d2939fbd</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">31.105</td>
+  <td><span class="lic none">Sem licença</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: teste interno &#x27;Murphy &#x27;95 new gen test&#x27;</div><div class="obs-note">sem licença declarada; não baixável</div></td>
+</tr>
+<tr id="m-107">
+  <td class="num"><a href="#m-107" title="Número na galeria">107</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/e6f91667186448a2af1cdd24340cbd45/thumbnails/ee14a369aa1a4a4f88d09c095b0e88fd/d11726f4e5e24a29894ee089097f1feb.jpeg" alt="Miniatura de Low Poly Car material System - Public Domain" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/low-poly-car-material-system-public-domain-e6f91667186448a2af1cdd24340cbd45" target="_blank" rel="noopener">Low Poly Car material System - Public Domain</a><div class="sub">UID <code>e6f91667186448a2af1cdd24340cbd45</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">216.493</td>
+  <td><span class="lic free">Free Standard</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: sistema/demo de materiais para carros (216.493 faces) — não é veículo jogável</div><div class="obs-note">licença Free Standard (não CC BY/CC0), apesar do título dizer &#x27;Public Domain&#x27;; baixável</div></td>
+</tr>
+<tr id="m-108">
+  <td class="num"><a href="#m-108" title="Número na galeria">108</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/4140e7aca8474bab8da103837a4aefea/thumbnails/cad9f525bab74a378b87d8cf33476e6e/8610e9d37270478f9ea9622d662b13bc.jpeg" alt="Miniatura de RC Annihilator - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rc-annihilator-low-poly-model-4140e7aca8474bab8da103837a4aefea" target="_blank" rel="noopener">RC Annihilator - Low poly model</a><div class="sub">UID <code>4140e7aca8474bab8da103837a4aefea</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">6.322</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: carrinho RC estilizado/cartunesco (RC Annihilator)</div><div class="obs-note">CC BY 4.0, baixável, mas brinquedo RC de proporções cartunescas</div></td>
+</tr>
+<tr id="m-109">
+  <td class="num"><a href="#m-109" title="Número na galeria">109</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/6fffef601f2f4ccfa0c12cee673ad8b5/thumbnails/89da9f689c294db6aeb39536229749db/17c4576223e64a5f8d24895e59899427.jpeg" alt="Miniatura de RC Highwayman - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rc-highwayman-low-poly-model-6fffef601f2f4ccfa0c12cee673ad8b5" target="_blank" rel="noopener">RC Highwayman - Low poly model</a><div class="sub">UID <code>6fffef601f2f4ccfa0c12cee673ad8b5</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">7.498</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: carrinho RC (RC Highwayman, inspirado em clássico dos anos 50)</div><div class="obs-note">CC BY 4.0, baixável, mas brinquedo RC</div></td>
+</tr>
+<tr id="m-114">
+  <td class="num"><a href="#m-114" title="Número na galeria">114</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/d5cbc471d20c4c9da31c3df656648916/thumbnails/14b76575a6f84c50bbccf733cf3ce57c/116e4f25d0fd409da05bd6b498af6db5.jpeg" alt="Miniatura de Midcity Buildings Set - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/midcity-buildings-set-low-poly-model-d5cbc471d20c4c9da31c3df656648916" target="_blank" rel="noopener">Midcity Buildings Set - Low Poly model</a><div class="sub">UID <code>d5cbc471d20c4c9da31c3df656648916</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">4.933</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: pack de prédios (Midcity Buildings Set)</div><div class="obs-note">CC BY 4.0, baixável, mas arquitetura</div></td>
+</tr>
+<tr id="m-115">
+  <td class="num"><a href="#m-115" title="Número na galeria">115</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/51ab7e74bac347a89725f1d22b928edf/thumbnails/0a71e2fd5c654820aa6f2ed06bcc22c6/fcaa56a3328840e38d231182320604e5.jpeg" alt="Miniatura de Rural Buildings Set - Low Poly models" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf" target="_blank" rel="noopener">Rural Buildings Set - Low Poly models</a><div class="sub">UID <code>51ab7e74bac347a89725f1d22b928edf</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">10.306</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: pack de prédios (Rural Buildings Set)</div><div class="obs-note">CC BY 4.0, baixável, mas arquitetura</div></td>
+</tr>
+<tr id="m-116">
+  <td class="num"><a href="#m-116" title="Número na galeria">116</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/e0b0d0342be24e6c923319991a2a4d3d/thumbnails/4e5340cdcd8c44cfa1b5f414958acb10/30566d08666149f0b792dd2ad0f522e8.jpeg" alt="Miniatura de Industrial Buildings Set - Low poly models" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/industrial-buildings-set-low-poly-models-e0b0d0342be24e6c923319991a2a4d3d" target="_blank" rel="noopener">Industrial Buildings Set - Low poly models</a><div class="sub">UID <code>e0b0d0342be24e6c923319991a2a4d3d</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">30.627</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: pack de prédios (Industrial Buildings Set)</div><div class="obs-note">CC BY 4.0, baixável, mas arquitetura</div></td>
+</tr>
+<tr id="m-117">
+  <td class="num"><a href="#m-117" title="Número na galeria">117</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/7378e7fb9c914c39880d9913a6f4e1d6/thumbnails/b8935603d4ed4539904502f6a9a6c05d/d8424dbc15cf46e5912c6a23fc15ae15.jpeg" alt="Miniatura de Downtown Buildings Set - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/downtown-buildings-set-low-poly-model-7378e7fb9c914c39880d9913a6f4e1d6" target="_blank" rel="noopener">Downtown Buildings Set - Low Poly model</a><div class="sub">UID <code>7378e7fb9c914c39880d9913a6f4e1d6</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">45.584</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: pack de prédios (Downtown Buildings Set)</div><div class="obs-note">CC BY 4.0, baixável, mas arquitetura</div></td>
+</tr>
+<tr id="m-118">
+  <td class="num"><a href="#m-118" title="Número na galeria">118</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/b15e6344acd844eabc823e1cc8332574/thumbnails/73cdd16e49854dae845faf35e185beb3/49e18a40d42f40eb8063a1c7bd73b4fc.jpeg" alt="Miniatura de Brownstone Building Set - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/brownstone-building-set-low-poly-model-b15e6344acd844eabc823e1cc8332574" target="_blank" rel="noopener">Brownstone Building Set - Low poly model</a><div class="sub">UID <code>b15e6344acd844eabc823e1cc8332574</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">68.393</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: pack de prédios (Brownstone Building Set)</div><div class="obs-note">CC BY 4.0, baixável, mas arquitetura</div></td>
+</tr>
+<tr id="m-127">
+  <td class="num"><a href="#m-127" title="Número na galeria">127</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/ab8ebb3435504ec0b44982c93c5c6c30/thumbnails/d1cf83b6b7f94d8892c28d02277c05d8/de155695969e4bdbba9da52973f7fe6e.jpeg" alt="Miniatura de RC Shvan - Low poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/rc-shvan-low-poly-model-ab8ebb3435504ec0b44982c93c5c6c30" target="_blank" rel="noopener">RC Shvan - Low poly model</a><div class="sub">UID <code>ab8ebb3435504ec0b44982c93c5c6c30</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">10.168</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro: van de controle remoto/brinquedo (RC Shvan)</div><div class="obs-note">CC BY 4.0, baixável, mas brinquedo RC</div></td>
+</tr>
+<tr id="m-128">
+  <td class="num"><a href="#m-128" title="Número na galeria">128</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="https://media.sketchfab.com/models/5c3f4d1c558746808711eb84ec4b5731/thumbnails/cbb0b5ca1dbf41b180eba32b1cf72651/8dc33ccd8c08460dbfe0086a19719d49.jpeg" alt="Miniatura de Club &#x27;90 - Low Poly model" width="720" height="405" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.thumb').classList.add('thumb-missing');this.remove();"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/club-90-low-poly-model-5c3f4d1c558746808711eb84ec4b5731" target="_blank" rel="noopener">Club &#x27;90 - Low Poly model</a><div class="sub">UID <code>5c3f4d1c558746808711eb84ec4b5731</code> · sem folha principal · miniatura remota (Sketchfab)</div></td>
+  <td class="faces">10.936</td>
+  <td><span class="lic by">CC BY 4.0</span></td>
+  <td><span class="badge bad">Excluído</span><div class="sub">Não-carro ou não-baixável</div></td>
+  <td class="obs"><div class="obs-main">Não-carro de rua: carrinho de golfe com gaiola (Club &#x27;90)</div><div class="obs-note">CC BY 4.0, baixável, mas veículo de golfe</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+
+    <section class="group" id="ex-free">
+      <div class="group-head">
+        <h3>Free Standard — fora do critério CC BY 4.0 <span class="count orange">2</span></h3>
+        <p>Carros completos e baixáveis, mas não são CC BY 4.0 nem CC0</p>
+      </div>
+      <div class="info-box"><strong>Observação:</strong> estes dois modelos aparecem na <a href="#folha-extra">folha 19 (extra)</a> e têm miniaturas locais, mas foram contados entre os <strong>33 não elegíveis</strong> porque o critério estrito pede CC BY 4.0/CC0. A licença Free Standard permite uso comercial com crédito ao autor; se o projeto aceitar essa licença, eles são bons candidatos.</div>
+      <div class="table-wrap"><table><thead>
+  <tr>
+    <th>Nº</th>
+    <th>Miniatura</th>
+    <th>Modelo / link Sketchfab</th>
+    <th>Faces</th>
+    <th>Licença</th>
+    <th>Classe / status</th>
+    <th>Observações / motivo</th>
+  </tr>
+</thead><tbody>
+<tr id="m-120">
+  <td class="num"><a href="#m-120" title="Número na galeria">120</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/e1213e8029bf40738987f3f3230d542e.jpg" alt="Miniatura de Milano &#x27;95 Racemod - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/milano-95-racemod-low-poly-model-e1213e8029bf40738987f3f3230d542e" target="_blank" rel="noopener">Milano &#x27;95 Racemod - Low poly model</a><div class="sub">UID <code>e1213e8029bf40738987f3f3230d542e</code> · Folha extra · nº 002 · fora das 18 folhas principais</div></td>
+  <td class="faces">20.172</td>
+  <td><span class="lic free">Free Standard</span></td>
+  <td><span class="badge warn">Excluído</span><div class="sub">Free Standard (fora do critério)</div></td>
+  <td class="obs"><div class="obs-main">Milano &#x27;95 Racemod — hatch compacto europeu de corrida/amador (variante do Milano &#x27;95 já no jogo)</div><div class="obs-note">Free Standard (não é CC BY/CC0, mas permite uso comercial: &#x27;use worldwide, on all types of media, commercially or not&#x27;; o autor ainda dá permissão incondicional para uso comercial no texto). Baixável com login.</div></td>
+</tr>
+<tr id="m-121">
+  <td class="num"><a href="#m-121" title="Número na galeria">121</a></td>
+  <td class="thumb-cell"><span class="thumb"><img src="thumbs/dd4a4752aa254249990882159a014683.jpg" alt="Miniatura de Suggan &#x27;53 Modified - Low poly model" width="720" height="405" loading="lazy" decoding="async"></span></td>
+  <td class="name"><a href="https://sketchfab.com/3d-models/suggan-53-modified-low-poly-model-dd4a4752aa254249990882159a014683" target="_blank" rel="noopener">Suggan &#x27;53 Modified - Low poly model</a><div class="sub">UID <code>dd4a4752aa254249990882159a014683</code> · Folha extra · nº 001 · fora das 18 folhas principais</div></td>
+  <td class="faces">22.895</td>
+  <td><span class="lic free">Free Standard</span></td>
+  <td><span class="badge warn">Excluído</span><div class="sub">Free Standard (fora do critério)</div></td>
+  <td class="obs"><div class="obs-main alert">⚠ Inspirado em veículo militar real sueco (Volvo TP21 &quot;Sugga&quot;)</div><div class="obs-main">Suggan &#x27;53 Modified — SUV/off-road militar sueco dos anos 50 modernizado (inspirado no Volvo TP21 &#x27;Sugga&#x27;)</div><div class="obs-note">Free Standard (não é CC BY/CC0, mas permite uso comercial; autor dá permissão incondicional para uso comercial). Baixável com login. ⚠ Inspirado em veículo militar sueco real (Volvo TP21, apelido &#x27;Sugga&#x27;); sem marca no nome/descrição.</div></td>
+</tr>
+</tbody></table></div>
+    </section>
+  </section>
+</main>
+<footer id="creditos">
+  <div class="wrap">
+    <div class="footer-links">
+      <a href="../daniel_restantes.md">Relatório completo (daniel_restantes.md)</a>
+      <a href="../daniel_restantes.json">Dados brutos (daniel_restantes.json)</a>
+      <a href="index.json">Índice das folhas (index.json)</a>
+      <a href="https://sketchfab.com/DanielZhabotinsky" target="_blank" rel="noopener">Perfil no Sketchfab</a>
+    </div>
+    <p>Dados coletados em 01/01/2027 via API pública do Sketchfab. Modelos por <strong>Daniel Zhabotinsky</strong> (<a href="https://sketchfab.com/DanielZhabotinsky" target="_blank" rel="noopener">DanielZhabotinsky</a>).</p>
+    <p>Crédito obrigatório para os modelos CC BY 4.0: <code>"&lt;nome do modelo&gt;" by Daniel Zhabotinsky (https://sketchfab.com/DanielZhabotinsky), licensed under CC BY 4.0</code>. Confira sempre texturas, emblemas e adesivos antes de importar no jogo.</p>
+  </div>
+</footer>
+<a class="to-top" href="#top" aria-label="Voltar ao topo" title="Voltar ao topo">↑</a>
+</body>
+</html>

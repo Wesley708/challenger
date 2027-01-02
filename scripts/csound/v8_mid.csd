@@ -18,7 +18,7 @@ opcode HemiCylPulse, a, akkk
   xout aRaw
 endop
 
-instr 1 ; 426 Hemi Cross-Plane V8 Continuous Engine Loop (Phase-Locked)
+instr 1 ; V8 Cross-Plane Continuous Engine Loop (Phase-Locked)
   iDur      = p3
   iRpm      = p4
   iLoad     = p5   ; 0.0 (idle/decel) .. 1.0 (WOT load)

@@ -21,19 +21,11 @@ export interface ExhaustVehicleSource {
   speed: number;
   rpmNorm: number; // 0..1
   throttle: number; // 0..1
-  driftFactor: number; // 0..1 (burnout / tire slip)
-  slipRatio: number; // 0..1 tire slip ratio (> 0.25 triggers tire smoke)
-  wheelspinSlip?: number; // 0..1 launch wheelspin (> 0.25 triggers tire smoke)
-  /** Per-axle tire work (0..1): front understeer/brake-lock, rear drift/handbrake/wheelspin. */
-  frontSlip?: number;
-  rearSlip?: number;
-  frontTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
   heatBurst: number; // 0..1 (upshift / rev blip)
   isPlayer: boolean;
-  /** Subtle rear tire warmth (0..1, Rapier only) that lowers smoke threshold and thickens drift/donut plumes. */
-  tireHeat?: number;
   exhaustTipOffsets?: ReadonlyArray<readonly [number, number, number]>;
-  rearTireOffsets?: ReadonlyArray<readonly [number, number, number]>;
+  /** Diâmetro interno real da ponteira (m) — escala o jato de chama e o clarão do bocal. */
+  exhaustPipeDiameter?: number;
 }
 
 interface PuffParticle {
@@ -81,7 +73,7 @@ const MAX_PUFFS_DESKTOP = 420;
 const MAX_PUFFS_LOW = 220;
 const MAX_FLAMES = 128;
 
-// Exact 1970 Dodge Challenger R/T dual-twin rear exhaust tip bore coordinates in bodyShell space
+// Exact Muscle 1970 dual-twin rear exhaust tip bore coordinates in bodyShell space
 const QUAD_TIP_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
   [-0.618, 0.235, -2.51],
   [-0.502, 0.235, -2.51],
@@ -89,13 +81,8 @@ const QUAD_TIP_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
   [0.618, 0.235, -2.51],
 ];
 
-// Rear tire ground contact patches in root space for drift / burnout plumes
-const REAR_TIRE_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
-  [-0.92, 0.06, -1.38],
-  [0.92, 0.06, -1.38],
-];
-
-// Cor branco-acinzentada (#e4e7ec) para fumaça realista nos pneus
+// Cor neutra para baforadas de escape e fumaça de raspão na lataria.
+// A fumaça/poeira dos pneus agora vive em tireSmoke.ts (ciente do solo e da física).
 const SMOKE_BASE_COLOR = Color3.FromHexString('#e4e7ec').toLinearSpace();
 
 const _localPt = new Vector3();
@@ -103,7 +90,6 @@ const _localBack = new Vector3(0, 0.06, -1);
 const _worldPt = new Vector3();
 const _worldBack = new Vector3();
 const _worldFwd = new Vector3();
-const _worldRight = new Vector3();
 const _camFwd = new Vector3();
 const _flameUp = new Vector3();
 const _flameRight = new Vector3();
@@ -282,7 +268,6 @@ export class VolumetricExhaustSmokeSystem {
   private flameMatrices: Float32Array;
   private flameParams: Float32Array;
 
-  private tireAccumByVehicle = new Map<string, number>();
   private lastCamPos = new Vector3(0, 4, -10);
   private lastCamFwd = new Vector3(0, 0, 1);
   private hasCamPose = false;
@@ -443,6 +428,7 @@ export class VolumetricExhaustSmokeSystem {
    * Não depende de derrapagem: emite 2 puffs suaves por ponteira ativa.
    */
   public emitExhaustPuff(src: ExhaustVehicleSource, strength = 0.5): void {
+    if (Array.isArray(src.exhaustTipOffsets) && src.exhaustTipOffsets.length === 0) return;
     if (!src.isPlayer && this.hasCamPose) {
       const rp = src.root.position;
       const dx = rp.x - this.lastCamPos.x;
@@ -460,7 +446,6 @@ export class VolumetricExhaustSmokeSystem {
     Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
     _worldBack.normalize();
     _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
-    _worldRight.set(_worldFwd.z, 0, -_worldFwd.x).normalize();
 
     const tips =
       src.exhaustTipOffsets && src.exhaustTipOffsets.length > 0
@@ -587,7 +572,7 @@ export class VolumetricExhaustSmokeSystem {
     return oldest;
   }
 
-  public update(dt: number, camera: Camera, vehicles: ExhaustVehicleSource[]) {
+  public update(dt: number, camera: Camera) {
     const camPos = camera.globalPosition;
     this.lastCamPos.copyFrom(camPos);
     camera.getDirectionToRef(Vector3.Forward(), _camFwd);
@@ -597,152 +582,7 @@ export class VolumetricExhaustSmokeSystem {
     this.material.setColor3('uFogColor', this.scene.fogColor);
     this.material.setFloat('uFogDensity', this.scene.fogDensity);
 
-    // 1. Emitir partículas macias nos pneus em derrapagem/largada
-    for (let v = 0; v < vehicles.length; v++) {
-      const src = vehicles[v];
-      const rootPos = src.root.position;
-      const dxApprox = rootPos.x - camPos.x;
-      const dyApprox = rootPos.y - camPos.y;
-      const dzApprox = rootPos.z - camPos.z;
-      const carDistSq = dxApprox * dxApprox + dyApprox * dyApprox + dzApprox * dzApprox;
-      const fwdDot = dxApprox * _camFwd.x + dyApprox * _camFwd.y + dzApprox * _camFwd.z;
-      if (
-        !src.isPlayer &&
-        (carDistSq > 95 * 95 || (fwdDot < -0.25 && carDistSq > 24 * 24))
-      ) {
-        this.tireAccumByVehicle.set(src.id, 0.5);
-        continue;
-      }
-
-      src.root.computeWorldMatrix(true);
-      const anchor = src.bodyShell ?? src.root;
-      anchor.computeWorldMatrix(true);
-      const bodyMat = anchor.getWorldMatrix();
-
-      Vector3.TransformNormalToRef(_localBack, bodyMat, _worldBack);
-      _worldBack.normalize();
-      _worldFwd.set(-_worldBack.x, -_worldBack.y, -_worldBack.z);
-      _worldRight.set(_worldFwd.z, 0, -_worldFwd.x).normalize();
-
-      const rearTires = src.rearTireOffsets && src.rearTireOffsets.length > 0 ? src.rearTireOffsets : REAR_TIRE_OFFSETS;
-
-      // Fumaça volumétrica nos pontos de contato dos pneus que estão deslizando de verdade
-      // (somente com o carro em movimento; dianteiros apenas em travamento/subesterço extremo em alta velocidade).
-      const absSpd = Math.abs(src.speed);
-      const wheelspin = src.wheelspinSlip ?? 0;
-      const rearSlipVal = Math.max(src.rearSlip ?? src.slipRatio, wheelspin);
-      const frontSlipVal = src.frontSlip ?? 0;
-      const frontTires =
-        src.frontTireOffsets && src.frontTireOffsets.length > 0 ? src.frontTireOffsets : null;
-      const tireHeat = src.tireHeat ? Math.max(0, Math.min(1, src.tireHeat)) : 0;
-      const REAR_SMOKE_THRESHOLD = 0.42 - tireHeat * 0.13;
-      const FRONT_SMOKE_THRESHOLD = 0.58;
-      const rearActive =
-        (absSpd > 2.2 || (rearSlipVal > REAR_SMOKE_THRESHOLD && wheelspin > 0.30)) &&
-        rearSlipVal > REAR_SMOKE_THRESHOLD;
-      const frontActive = Boolean(
-        frontTires &&
-          (absSpd > 8.0 || wheelspin > 0.35) &&
-          frontSlipVal > FRONT_SMOKE_THRESHOLD,
-      );
-      if (rearActive || frontActive) {
-        const rootMat = src.root.getWorldMatrix();
-        const rearStrength = rearActive
-          ? Math.max(0.15, Math.min(1, (rearSlipVal - REAR_SMOKE_THRESHOLD) / 0.52))
-          : 0;
-        const frontStrength = frontActive
-          ? Math.max(0.12, Math.min(1, (frontSlipVal - FRONT_SMOKE_THRESHOLD) / 0.40))
-          : 0;
-        const slipStrength = Math.max(rearStrength, frontStrength);
-        const distScale = src.isPlayer
-          ? 1.0
-          : carDistSq > 60 * 60
-            ? 0.30
-            : carDistSq > 32 * 32
-              ? 0.55
-              : 0.85;
-        const emitHz = (24 + slipStrength * 32) * (1.0 + tireHeat * 0.45) * distScale;
-
-        const prevTireAcc = this.tireAccumByVehicle.get(src.id) ?? 0.65;
-        let tireAcc = prevTireAcc + dt * emitHz;
-
-        while (tireAcc >= 1.0) {
-          tireAcc -= 1.0 + (Math.random() - 0.5) * 0.30;
-          const emitTire = (
-            tp: readonly [number, number, number],
-            tIndex: number,
-            strength: number,
-            isFront: boolean,
-          ) => {
-            const slot = this.allocSlot();
-            if (!slot) return;
-
-            const sideSign = tIndex === 0 ? -1 : 1;
-            const jitterLat = (Math.random() - 0.5) * 0.14;
-            const jitterLong = (Math.random() - 0.5) * 0.16;
-            // Ponto de contato do pneu diretamente sobre o asfalto
-            const contactY = 0.02 + Math.random() * 0.02;
-            _localPt.set(tp[0] + jitterLat, contactY, tp[2] + jitterLong);
-            Vector3.TransformCoordinatesToRef(_localPt, rootMat, _worldPt);
-
-            const heatBoost = isFront ? 0 : tireHeat;
-            slot.active = true;
-            slot.age = 0;
-            slot.life = (0.60 + strength * 0.12) * (1.0 + heatBoost * 0.22);
-            slot.startScale = 0.11;
-            slot.endScale = (0.40 + strength * 0.10) * (1.0 + heatBoost * 0.26);
-            slot.aspectX = 0.94 + Math.random() * 0.16;
-            slot.aspectY = 0.88 + Math.random() * 0.14;
-            slot.aspectZ = 1.0;
-            slot.rotX = 0;
-            slot.rotY = 0;
-            slot.rotZ = Math.random() * Math.PI * 2;
-            slot.rotVelX = 0;
-            slot.rotVelY = 0;
-            slot.rotVelZ = (Math.random() - 0.5) * 3.4;
-
-            const tone = 0.96 + Math.random() * 0.05;
-            slot.r = SMOKE_BASE_COLOR.r * tone;
-            slot.g = SMOKE_BASE_COLOR.g * tone;
-            slot.b = SMOKE_BASE_COLOR.b * tone;
-            slot.peakAlpha = Math.min(
-              0.56,
-              (isFront ? 0.24 : 0.36 * (1.0 + heatBoost * 0.28)) * (0.55 + 0.45 * strength),
-            );
-            slot.heat = 0;
-            slot.seed = Math.random();
-            slot.drag = 2.1 + Math.random() * 0.5;
-            slot.buoyancy = 0.28 + strength * 0.24 + Math.random() * 0.12;
-
-            const inheritSpeed = absSpd * 0.35 + (Math.random() - 0.5) * 0.25;
-            const outwardSpeed =
-              sideSign * (0.28 + Math.random() * 0.38) + (Math.random() - 0.5) * 0.30;
-            slot.pos.copyFrom(_worldPt);
-            slot.vel.set(
-              _worldBack.x * inheritSpeed + _worldRight.x * outwardSpeed,
-              0.10 + Math.random() * 0.12,
-              _worldBack.z * inheritSpeed + _worldRight.z * outwardSpeed,
-            );
-          };
-
-          if (rearStrength > 0) {
-            for (let t = 0; t < rearTires.length; t++) {
-              emitTire(rearTires[t], t, rearStrength, false);
-            }
-          }
-          if (frontTires && frontStrength > 0) {
-            for (let t = 0; t < frontTires.length; t++) {
-              emitTire(frontTires[t], t, frontStrength, true);
-            }
-          }
-        }
-        this.tireAccumByVehicle.set(src.id, Math.max(0, tireAcc));
-      } else {
-        this.tireAccumByVehicle.set(src.id, 0);
-      }
-    }
-
-    // 2. Atualizar movimento, rotação 3D e coletar partículas ativas
+    // 1. Atualizar movimento, rotação 3D e coletar partículas ativas (baforadas de escape / raspão)
     this.activeScratch.length = 0;
     for (let i = 0; i < this.pool.length; i++) {
       const p = this.pool[i];
@@ -786,7 +626,7 @@ export class VolumetricExhaustSmokeSystem {
       return;
     }
 
-    // 3. Ordenação back-to-front e orientação billboard alinhada à câmera
+    // 2. Ordenação back-to-front e orientação billboard alinhada à câmera
     this.activeScratch.sort((a, b) => b.distSq - a.distSq);
 
     const vm = camera.getViewMatrix().m;
@@ -918,7 +758,6 @@ export class VolumetricExhaustSmokeSystem {
     for (let i = 0; i < this.flamePool.length; i++) {
       this.flamePool[i].active = false;
     }
-    this.tireAccumByVehicle.clear();
     this.mesh.isVisible = false;
     this.mesh.thinInstanceCount = 0;
     this.flameMesh.isVisible = false;

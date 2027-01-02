@@ -80,6 +80,18 @@ export function RivalsPanel({ npc }: { npc: NpcBindings }) {
           piloto individualmente. Tudo é salvo automaticamente.
         </p>
       </div>
+
+      <div className="ch-card">
+        <div className="ch-card-head">
+          <span className="ch-card-title">Campeonatos por classe (A · B · C)</span>
+        </div>
+        <p className="ch-card-hint" style={{ margin: 0 }}>
+          Na corrida rápida os 4 rivais continuam no grid clássico (Muscle 1970 + preset de ritmo
+          acima). Já no <strong>Campeonato por classe</strong> (aba Classes), os 4 pilotos recebem
+          carros sorteados da mesma classe do seu carro e cada um usa a física/spec do carro
+          sorteado — os presets de ritmo continuam valendo como ajuste fino de pilotagem.
+        </p>
+      </div>
     </div>
   );
 }

@@ -21,7 +21,7 @@ opcode HemiBlowdownPulse, a, akkkk
   xout aPulse
 endop
 
-instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop
+instr 1 ; V8 Cross-Plane Multi-Bank Acoustic Engine Loop
   iDur      = p3
   iRpm      = p4
   iLoad     = p5   ; 0.12 (idle/coast) .. 1.0 (WOT)

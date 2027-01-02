@@ -10,7 +10,7 @@ import {
 } from '../../engine/world/mapDefs';
 
 /** Chave de sessionStorage usada para reabrir o painel Circuitos após o reload. */
-export const MENU_PANEL_AFTER_RELOAD_KEY = 'challenger_menu_panel_after_reload';
+export const MENU_PANEL_AFTER_RELOAD_KEY = 'classic_racing_menu_panel_after_reload';
 
 const APPLY_DELAY_MS = 850;
 

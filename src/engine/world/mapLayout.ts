@@ -831,7 +831,8 @@ export function driveSurfaceHeightAtToRef(
   if (curbY !== null && curbY > baseSurfaceY - 0.005) {
     const lift = Math.max(0, curbY - (baseH + 0.036));
     out.y = Math.max(baseSurfaceY, curbY);
-    out.curbFactor = Math.min(1, lift / 0.055);
+    // A altura da zebra foi reduzida à metade: mantém o fator normalizado (0..1) até o topo.
+    out.curbFactor = Math.min(1, lift / 0.0275);
     return out;
   }
 

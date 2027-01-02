@@ -23,8 +23,8 @@ interface SampleEngineSpec {
 }
 
 const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
-  challenger: {
-    file: 'audio/engines/challenger.wav',
+  muscle: {
+    file: 'audio/engines/muscle_v8.wav',
     idleRpm: 800,
     redlineRpm: 6400,
     rateIdle: 0.357,
@@ -34,8 +34,8 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 315,
     cutWot: 3018,
   },
-  i30: {
-    file: 'audio/engines/i30.wav',
+  hatch: {
+    file: 'audio/engines/hatch_turbo.wav',
     idleRpm: 850,
     redlineRpm: 6750,
     rateIdle: 0.3689,
@@ -45,8 +45,8 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 400,
     cutWot: 3655,
   },
-  porsche_911: {
-    file: 'audio/engines/porsche.wav',
+  flat6: {
+    file: 'audio/engines/flat6_boxer.wav',
     idleRpm: 900,
     redlineRpm: 6800,
     rateIdle: 0.4046,
@@ -56,8 +56,8 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 378,
     cutWot: 3443,
   },
-  baja_buggy: {
-    file: 'audio/engines/bajabuggy.wav',
+  buggy: {
+    file: 'audio/engines/buggy_v8.wav',
     idleRpm: 900,
     redlineRpm: 6200,
     rateIdle: 0.3451,
@@ -67,8 +67,8 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     cutIdle: 408,
     cutWot: 3868,
   },
-  carro_rally: {
-    file: 'audio/engines/i30.wav',
+  rally: {
+    file: 'audio/engines/hatch_turbo.wav',
     idleRpm: 900,
     redlineRpm: 7000,
     rateIdle: 0.36,
@@ -77,6 +77,18 @@ const SAMPLE_ENGINE_SPECS: Record<VehicleAudioProfile, SampleEngineSpec> = {
     gain: 1.72,
     cutIdle: 410,
     cutWot: 3800,
+  },
+  compacto: {
+    // Reaproveita a gravação boxer do cupê flat-6 em rotação mais baixa: lembra o flat-4 a ar.
+    file: 'audio/engines/flat6_boxer.wav',
+    idleRpm: 850,
+    redlineRpm: 5500,
+    rateIdle: 0.36,
+    rateRedline: 1.36,
+    rateExp: 0.95,
+    gain: 1.58,
+    cutIdle: 330,
+    cutWot: 2950,
   },
 };
 
@@ -87,7 +99,7 @@ export class SampleEngineVoice {
   private nodeGain: GainNode;
   private src: AudioBufferSourceNode | null = null;
   private buffers = new Map<string, AudioBuffer>();
-  private profileId: VehicleAudioProfile = 'challenger';
+  private profileId: VehicleAudioProfile = 'muscle';
   private loadSeq = 0;
   private loadingUrl: string | null = null;
   private disposed = false;

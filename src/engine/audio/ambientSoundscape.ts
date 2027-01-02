@@ -1,5 +1,5 @@
 /**
- * AmbientSoundscape — voz procedural do MUNDO do Challenger (paisagem sonora).
+ * AmbientSoundscape — voz procedural do MUNDO do Classic Racing (paisagem sonora).
  *
  * Módulo autocontido (zero imports, zero assets externos, zero alocações por frame).
  * Todo o grafo (buffers de ruído, biquads, LFOs, panners) é construído uma única vez
@@ -14,7 +14,7 @@
  *            chirp agendados (sem alocar nós por evento); mais fortes perto da água; somem à noite.
  *   night  — grilos/sapos à noite: trilos AM de ruído em bandpass estreito (~3.7-5.3 kHz)
  *            + sapos (bandpass ~480 Hz pulsado); mistura dia/noite por nightFactor suave.
- *   diner  — Hemi 426 Diner (-22,-78): zumbido de neon (120 Hz saw + 60 Hz square + harmônicos,
+ *   diner  — Diner Clássico (-22,-78): zumbido de neon (120 Hz saw + 60 Hz square + harmônicos,
  *            flicker) + rádio abafado procedural (baixo/melodia/acorde pentatônico em lowpass 750 Hz).
  *   crowd  — arquibancadas (18.5,22) e (-23.5,12): murmúrio de multidão = ruído rosa através de
  *            formantes (bandpass 520/1120/2150/3000 Hz) com AM lento + "flap" de bandeiras/toldos;
@@ -31,7 +31,7 @@
  *
  * listener é compatível estruturalmente com AudioListenerState do soundEngine.
  * nightFactor é opcional: se omitido usa override (setNightOverride) → global
- * __challengerNightFactor → relógio do jogo estimado (inicia 17:30, 1 h = 60 s reais,
+ * __classicRacingNightFactor → relógio do jogo estimado (inicia 17:30, 1 h = 60 s reais,
  * mesma curva de computeNightFactor de dayNightSky).
  */
 
@@ -1018,7 +1018,7 @@ export class AmbientSoundscape {
     if (this.nightOverride !== null) return this.nightOverride;
     const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
     if (g) {
-      const forced = g.__challengerNightFactor;
+      const forced = g.__classicRacingNightFactor;
       if (typeof forced === 'number' && Number.isFinite(forced)) return clamp01(forced);
     }
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();

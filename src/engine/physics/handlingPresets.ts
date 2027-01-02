@@ -28,10 +28,10 @@ export const ENGINE_REAL_GAME_PRESETS: Partial<
     {
       id: 'driver_san_francisco',
       engineId: 'arcade',
-      gameTitle: 'Driver: San Francisco',
+      gameTitle: 'Arcade Clássico',
       subtitle: 'Direção ágil e drift fluido',
       description:
-        'Inspirado no estilo cinematográfico da Reflections: rolagem marcante nas curvas, transferência de peso rápida e powerslides longos com contra-esterço suave.',
+        'Inspirado em ação cinematográfica: rolagem marcante nas curvas, transferência de peso rápida e powerslides longos com contra-esterço suave.',
       nativeParams: {
         aeroDragScale: 0.95,
         downforceScale: 0.85,
@@ -64,10 +64,10 @@ export const ENGINE_REAL_GAME_PRESETS: Partial<
     {
       id: 'motorstorm',
       engineId: 'arcade',
-      gameTitle: 'MotorStorm',
+      gameTitle: 'Off-Road Radical',
       subtitle: 'Suspensão off-road pesada',
       description:
-        'Inspirado na física off-road da Evolution Studios: suspensão macia de longo curso que absorve impactos e zebras, peso intenso e tração forte fora do asfalto.',
+        'Física off-road de competição: suspensão macia de longo curso que absorve impactos e zebras, peso intenso e tração forte fora do asfalto.',
       nativeParams: {
         aeroDragScale: 1.12,
         downforceScale: 0.7,
@@ -100,10 +100,10 @@ export const ENGINE_REAL_GAME_PRESETS: Partial<
     {
       id: 'nfs_undercover',
       engineId: 'arcade',
-      gameTitle: 'Need for Speed: Undercover',
+      gameTitle: 'Rodovia em Alta',
       subtitle: 'Alta velocidade firme',
       description:
-        'Inspirado no Heroic Driving Engine em rodovias rápidas: downforce elevado colando o chassi no chão, respostas rápidas em alta velocidade e frenagem forte.',
+        'Direção de perseguição em rodovias rápidas: downforce elevado colando o chassi no chão, respostas rápidas em alta velocidade e frenagem forte.',
       nativeParams: {
         aeroDragScale: 0.8,
         downforceScale: 1.75,
@@ -143,7 +143,7 @@ export const ENGINE_REAL_GAME_PRESETS: Partial<
 export const OFFICIAL_HANDLING_PRESETS: readonly OfficialHandlingPreset[] = [
   {
     id: 'stock_rt',
-    name: 'Stock R/T (Original)',
+    name: 'Muscle 1970 (Original)',
     description: 'Ajuste equilibrado de fábrica: gruda nas curvas e ainda deixa o handbrake soltar a traseira.',
     tuning: {
       steerAngleScale: 1.0,
@@ -168,7 +168,7 @@ export const OFFICIAL_HANDLING_PRESETS: readonly OfficialHandlingPreset[] = [
   },
   {
     id: 'tokyo_drift',
-    name: 'Tokyo Drift Pro',
+    name: 'Drift Urbano Pro',
     description: 'Traseira solta e ângulo generoso; acelere para abrir o drift e alivie para fechar.',
     tuning: {
       steerAngleScale: 1.15,
@@ -367,8 +367,8 @@ export const OFFICIAL_HANDLING_PRESETS: readonly OfficialHandlingPreset[] = [
     },
   },
   {
-    id: 'baja_buggy',
-    name: 'Baja Off-Road (Curso Longo)',
+    id: 'buggy',
+    name: 'Buggy Off-Road (Curso Longo)',
     description: 'Suspensão alta de curso longo, esterço ágil, torque forte em baixa e tração elevada em zebras e grama.',
     tuning: {
       steerAngleScale: 1.2,

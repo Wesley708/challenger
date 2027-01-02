@@ -95,6 +95,8 @@ export interface RaceFinishBannerProps {
   onRestart: () => void;
   compact?: boolean;
   vehicleName?: string;
+  /** Rótulo opcional da ação principal (ex.: "Próxima rodada" no campeonato). */
+  primaryLabel?: string;
 }
 
 export const RaceFinishBanner = React.memo(function RaceFinishBanner({
@@ -107,6 +109,7 @@ export const RaceFinishBanner = React.memo(function RaceFinishBanner({
   onRestart,
   compact = false,
   vehicleName,
+  primaryLabel,
 }: RaceFinishBannerProps) {
   const sorted = React.useMemo(
     () => [...standings].sort((a, b) => a.position - b.position),
@@ -374,14 +377,15 @@ export const RaceFinishBanner = React.memo(function RaceFinishBanner({
               type="button"
               onClick={onRestart}
               className="finish-cta"
-              aria-label={isVictory ? 'Correr novamente' : 'Revanche — correr novamente'}
+              aria-label={primaryLabel ?? (isVictory ? 'Correr novamente' : 'Revanche — correr novamente')}
+              data-testid="finish-banner-cta"
             >
               {isVictory ? (
                 <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
               ) : (
                 <Swords className="h-4 w-4 shrink-0" aria-hidden="true" />
               )}
-              <span>{isVictory ? 'Correr novamente' : 'Revanche'}</span>
+              <span>{primaryLabel ?? (isVictory ? 'Correr novamente' : 'Revanche')}</span>
             </button>
             {vehicleName && <span className="finish-vehicle-name">{vehicleName}</span>}
           </div>

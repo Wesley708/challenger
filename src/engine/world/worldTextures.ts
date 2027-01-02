@@ -5,6 +5,10 @@ import pbrWaterAlbedoUrl from '../../assets/images/pbr_water_albedo_179839010873
 import pbrWaterNormalUrl from '../../assets/images/pbr_water_normal_1798390108338.jpg?url';
 import pbrRubberTireNormalUrl from '../../assets/images/pbr_rubber_tire_normal_1798390207295.jpg?url';
 import pbrWoodPlanksAlbedoUrl from '../../assets/images/pbr_wood_planks_albedo_1798390208923.jpg?url';
+import pbrLawnGrassAlbedoUrl from '../../assets/images/pbr_lawn_grass_albedo.jpg?url';
+import pbrLawnGrassNormalUrl from '../../assets/images/pbr_lawn_grass_normal.jpg?url';
+import pbrSnowAlbedoUrl from '../../assets/images/pbr_snow_albedo.jpg?url';
+import pbrSnowNormalUrl from '../../assets/images/pbr_snow_normal.jpg?url';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -177,7 +181,6 @@ interface PairedGroundData {
   size: number;
 }
 
-const grassPairCache = new WeakMap<Scene, PairedGroundData>();
 const gravelPairCache = new WeakMap<Scene, PairedGroundData>();
 
 function buildSeamlessNormalFromHeight(
@@ -227,146 +230,6 @@ function buildSeamlessNormalFromHeight(
   tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
   tex.update(true, false);
   return tex;
-}
-
-function getOrBuildGrassPair(scene: Scene): PairedGroundData {
-  const existing = grassPairCache.get(scene);
-  if (existing) return existing;
-
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const imgData = ctx.createImageData(size, size);
-  const data = imgData.data;
-
-  // Soft balanced macro patches so aerial/overview camera sees natural lush meadow variation without tiling grid
-  const macro = makeTileableHeightField(size, 0x31a551, 4);
-  const fine = makeTileableHeightField(size, 0x77b829, 6);
-  const height = new Float32Array(size * size);
-  const rng = mulberry32(0x4f92a317);
-
-  // Rich, fresh, sunlit coastal lawn palette (never muddy olive or neon)
-  const deepRgb = [46, 94, 34];   // shadowed lush turf
-  const midRgb = [74, 132, 48];   // dominant fresh racetrack green
-  const sunRgb = [108, 162, 62];  // sunlit healthy lawn blades
-
-  for (let i = 0; i < size * size; i++) {
-    const m = macro[i];
-    const f = fine[i];
-    const t = Math.max(0, Math.min(1, m * 0.56 + f * 0.34 + (rng() - 0.5) * 0.1));
-    height[i] = f * 0.45 + m * 0.15;
-
-    let r: number;
-    let g: number;
-    let b: number;
-    if (t < 0.5) {
-      const k = t * 2;
-      r = deepRgb[0] + (midRgb[0] - deepRgb[0]) * k;
-      g = deepRgb[1] + (midRgb[1] - deepRgb[1]) * k;
-      b = deepRgb[2] + (midRgb[2] - deepRgb[2]) * k;
-    } else {
-      const k = (t - 0.5) * 2;
-      r = midRgb[0] + (sunRgb[0] - midRgb[0]) * k;
-      g = midRgb[1] + (sunRgb[1] - midRgb[1]) * k;
-      b = midRgb[2] + (sunRgb[2] - midRgb[2]) * k;
-    }
-
-    const p = i * 4;
-    data[p] = Math.max(0, Math.min(255, Math.round(r)));
-    data[p + 1] = Math.max(0, Math.min(255, Math.round(g)));
-    data[p + 2] = Math.max(0, Math.min(255, Math.round(b)));
-    data[p + 3] = 255;
-  }
-  ctx.putImageData(imgData, 0, 0);
-
-  // Subtle mowed-turf organic shading tufts (soft radial clusters wrapped seamlessly)
-  for (let i = 0; i < 360; i++) {
-    const cx = rng() * size;
-    const cy = rng() * size;
-    const rad = 10 + rng() * 24;
-    const isLight = rng() > 0.48;
-    const alpha = 0.045 + rng() * 0.055;
-    const col = isLight ? `rgba(132,182,76,${alpha.toFixed(3)})` : `rgba(34,68,26,${alpha.toFixed(3)})`;
-    for (const oy of [0, -size, size]) {
-      if (cy + oy < -rad || cy + oy > size + rad) continue;
-      for (const ox of [0, -size, size]) {
-        if (cx + ox < -rad || cx + ox > size + rad) continue;
-        const g = ctx.createRadialGradient(cx + ox, cy + oy, 0, cx + ox, cy + oy, rad);
-        g.addColorStop(0, col);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-
-  // Crisp wrapped grass blades & small tufts stamped into both albedo and heightmap
-  ctx.lineCap = 'round';
-  const bladeCount = 8200;
-  for (let i = 0; i < bladeCount; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const len = 4.5 + rng() * 8.5;
-    const ang = rng() * Math.PI * 2;
-    const bend = (rng() - 0.5) * 4.5;
-    const dx = Math.cos(ang) * len;
-    const dy = Math.sin(ang) * len;
-    const nx = -Math.sin(ang) * bend;
-    const ny = Math.cos(ang) * bend;
-    const mx = x + dx * 0.5 + nx;
-    const my = y + dy * 0.5 + ny;
-    const ex = x + dx;
-    const ey = y + dy;
-
-    const shade = rng();
-    const lw = 0.8 + rng() * 1.1;
-    let bladeH = 0.5;
-    if (shade < 0.3) {
-      ctx.strokeStyle = `rgba(36,76,26,${(0.38 + rng() * 0.24).toFixed(2)})`;
-      bladeH = -0.14;
-    } else if (shade < 0.72) {
-      ctx.strokeStyle = `rgba(76,136,48,${(0.34 + rng() * 0.26).toFixed(2)})`;
-      bladeH = 0.14;
-    } else if (shade < 0.94) {
-      ctx.strokeStyle = `rgba(116,174,66,${(0.36 + rng() * 0.26).toFixed(2)})`;
-      bladeH = 0.24;
-    } else {
-      // Sparse crisp sunlit tip highlights
-      ctx.strokeStyle = `rgba(146,192,86,${(0.30 + rng() * 0.2).toFixed(2)})`;
-      bladeH = 0.3;
-    }
-
-    ctx.lineWidth = lw;
-    const xs = x < 16 ? [0, size] : x > size - 16 ? [0, -size] : [0];
-    const ys = y < 16 ? [0, size] : y > size - 16 ? [0, -size] : [0];
-    for (const ox of xs) {
-      for (const oy of ys) {
-        ctx.beginPath();
-        ctx.moveTo(x + ox, y + oy);
-        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
-        ctx.stroke();
-      }
-    }
-
-    // Stamp directional blade relief into heightfield for crisp sun glancing
-    const steps = 4;
-    for (let s = 0; s <= steps; s++) {
-      const u = s / steps;
-      const iu = 1 - u;
-      const px = ((Math.round(iu * iu * x + 2 * iu * u * mx + u * u * ex) % size) + size) % size;
-      const py = ((Math.round(iu * iu * y + 2 * iu * u * my + u * u * ey) % size) + size) % size;
-      const idx = py * size + px;
-      height[idx] = Math.max(0, Math.min(1, height[idx] + bladeH * (0.4 + 0.6 * u)));
-    }
-  }
-
-  const pair: PairedGroundData = { albedoCanvas: canvas, height, size };
-  grassPairCache.set(scene, pair);
-  return pair;
 }
 
 function getOrBuildGravelPair(scene: Scene): PairedGroundData {
@@ -575,17 +438,14 @@ export function createPbrGravelTexture(scene: Scene, maxAniso: number): Texture 
 }
 
 export function createPbrGrassTexture(scene: Scene, maxAniso: number): Texture {
-  const pair = getOrBuildGrassPair(scene);
-  const tex = new DynamicTexture('pbrGrassAlbedo', { width: pair.size, height: pair.size }, scene, true);
-  const ctx = tex.getContext() as unknown as Ctx;
-  ctx.drawImage(pair.albedoCanvas, 0, 0);
+  // CC0 1.0 (ambientCG "Grass005") photographic lawn albedo, 1024px, ~255 KB.
+  // ~11.2 m x 11.2 m per tile on the 1260x1360 m world (same UV density as before).
+  const tex = new Texture(pbrLawnGrassAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  // ~11.2 m × 11.2 m per tile on the 1260×1360 m world (crisp grass blades up close, smooth from above)
   tex.uScale = 112;
   tex.vScale = 121;
   tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
-  tex.update(true);
   return tex;
 }
 
@@ -598,7 +458,14 @@ export function createPbrDesertSandTexture(scene: Scene, maxAniso: number): Text
 }
 
 export function createPbrAlpineSnowTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralAlbedo('pbrAlpineSnowAlbedo', scene, maxAniso, 56, 60, 0x60606, [214, 224, 236], [180, 196, 214], [232, 238, 246], 256, 0.05);
+  // CC0 1.0 (ambientCG "Snow004") photographic clean snow albedo with soft blue drifts, 1024px.
+  const tex = new Texture(pbrSnowAlbedoUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 56;
+  tex.vScale = 60;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
 }
 
 export function createPbrFrozenIceTexture(scene: Scene, maxAniso: number): Texture {
@@ -680,18 +547,15 @@ export function createPbrWoodPlanksTexture(scene: Scene, maxAniso: number): Text
 }
 
 export function createPbrGrassNormalTexture(scene: Scene, maxAniso: number): Texture {
-  const pair = getOrBuildGrassPair(scene);
-  return buildSeamlessNormalFromHeight(
-    'pbrGrassNormal',
-    scene,
-    maxAniso,
-    112,
-    121,
-    0.62,
-    pair.height,
-    pair.size,
-    3.0,
-  );
+  // CC0 1.0 (ambientCG "Grass005") OpenGL normal map, 512px, ~55 KB.
+  const tex = new Texture(pbrLawnGrassNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 112;
+  tex.vScale = 121;
+  tex.level = 0.85;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
 }
 
 export function createPbrDesertSandNormalTexture(scene: Scene, maxAniso: number): Texture {
@@ -699,7 +563,15 @@ export function createPbrDesertSandNormalTexture(scene: Scene, maxAniso: number)
 }
 
 export function createPbrAlpineSnowNormalTexture(scene: Scene, maxAniso: number): Texture {
-  return createProceduralNormal('pbrAlpineSnowNormal', scene, maxAniso, 56, 60, 0xf0f0f, 1.5);
+  // CC0 1.0 (ambientCG "Snow004") OpenGL normal map, 512px.
+  const tex = new Texture(pbrSnowNormalUrl, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 56;
+  tex.vScale = 60;
+  tex.level = 0.85;
+  tex.anisotropicFilteringLevel = Math.max(1, Math.min(8, maxAniso));
+  return tex;
 }
 
 export function createPbrCurbNormalTexture(scene: Scene, maxAniso: number): Texture {
@@ -2150,9 +2022,9 @@ export function createCircuitSponsorStripTexture(
   ctx.fillRect(0, 0, width, height);
 
   const panels = [
-    { brand: 'ROTA 426', sub: 'DIVISÃO MOTOR', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
+    { brand: 'ROTA DA SERRA', sub: 'DIVISÃO MOTOR', bg: '#0b1325', fg: '#38bdf8', stripe: '#dc2626' },
     { brand: 'TRAÇÃO X', sub: 'PNEUS DE PISTA', bg: '#111827', fg: '#facc15', stripe: '#2563eb' },
-    { brand: 'VELOZ R/T', sub: 'EQUIPE OFICIAL', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
+    { brand: 'VELOZ ESPORTE', sub: 'EQUIPE OFICIAL', bg: '#1a0b0e', fg: '#f8fafc', stripe: '#ef4444' },
     { brand: 'OCTANA PRO', sub: 'COMBUSTÍVEL & ÓLEO', bg: '#1e1b08', fg: '#fde047', stripe: '#dc2626' },
   ];
 

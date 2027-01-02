@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Deterministic Blender builder v2 for the black Lamborghini Urus.
+"""Deterministic Blender builder v2 for the black SUV esportivo.
 
 Run headless (from the repo root):
     /home/wesley/blender_install/blender -b -P tools/blender_build_urus.py
 
-Coordinate convention (unchanged from v1 / build_i30_hothatch.py):
+Coordinate convention (unchanged from v1 / build_hatch_turbo.py):
     Blender: +X = car LEFT, -Y = car FRONT, +Z = up, origin on the ground
     between the axles.  glTF export (y-up): Blender (x, y, z) -> (x, z, -y)
     => Babylon +Z = forward.
@@ -28,7 +28,7 @@ import bmesh
 from mathutils import Vector, Matrix
 
 # ---------------------------------------------------------------------------
-# Global proportions (metres) - Lamborghini Urus
+# Global proportions (metres) - SUV esportivo
 # ---------------------------------------------------------------------------
 Y0 = -2.560            # nose
 Y1 = 2.560             # tail
@@ -38,7 +38,7 @@ TRACK = 0.845          # half track (wheel centre x)
 TIRE_WF, TIRE_WR = 0.300, 0.330
 ARCH_RY = 0.448        # arch half length in y
 ARCH_TOP = 0.834       # arch crest height
-ARCH_N = 2.5           # superellipse exponent (squared-off Urus arch)
+ARCH_N = 2.5           # superellipse exponent (squared-off SUV arch)
 XW = 0.600             # inner wheel-well wall |x|
 RIM_R = 0.283          # 22" bead seat radius
 
@@ -58,7 +58,7 @@ K_W = [  # half width at the shoulder (max body width)
     (1.960, 0.981), (2.160, 0.958), (2.340, 0.935), (2.460, 0.910),
     (2.530, 0.884), (2.560, 0.855),
 ]
-K_ZB = [  # beltline / shoulder crest height (high waist, Urus proportion)
+K_ZB = [  # beltline / shoulder crest height (high waist, SUV proportion)
     (-2.560, 0.978), (-2.460, 1.000), (-2.280, 1.014), (-2.000, 1.022),
     (-1.700, 1.026), (-1.480, 1.030), (-1.180, 1.038), (-0.880, 1.050),
     (-0.680, 1.086), (-0.380, 1.106), (0.020, 1.124), (0.420, 1.148),
@@ -1181,7 +1181,6 @@ def build_front_details(mats, body_group):
     bm_m = bmesh.new()           # matte mesh / backing
     bm_h = bmesh.new()           # headlight lens
     bm_d = bmesh.new()           # DRL accent
-    bm_c = bmesh.new()           # chrome emblem
     bm_s = bmesh.new()           # splitter
 
     # ---- central hexagonal grille -------------------------------------
@@ -1258,10 +1257,7 @@ def build_front_details(mats, body_group):
                     pass
     link_mesh("Front_Corner_Vents", bm_cur, mats["gloss"], parent=body_group, recalc=False)
 
-    # ---- shield emblem on the nose ------------------------------------
-    shield = [(0.0, 0.950), (0.036, 0.940), (0.036, 0.906), (0.0, 0.882),
-              (-0.036, 0.906), (-0.036, 0.940)]
-    prism_xz(bm_c, shield, yfce - 0.002, yf + 0.02, 0)
+    # ---- front nose emblem intentionally omitted ----------------------
 
     # ---- splitter blade ------------------------------------------------
     xs = [-0.80, -0.72, -0.58, -0.40, -0.20, 0.0, 0.20, 0.40, 0.58, 0.72, 0.80]
@@ -1277,7 +1273,6 @@ def build_front_details(mats, body_group):
     link_mesh("Front_Mesh", bm_m, mats["matte"], parent=body_group)
     link_mesh("Front_Headlights", bm_h, mats["headlight"], parent=body_group)
     link_mesh("Front_DRL", bm_d, mats["reverse"], parent=body_group)
-    link_mesh("Front_Emblem", bm_c, mats["chrome"], parent=body_group, recalc=True)
     link_mesh("Front_Splitter", bm_s, mats["gloss"], parent=body_group, recalc=True)
 
 
@@ -1297,7 +1292,6 @@ def build_rear_details(mats, body_group):
     bm_wrap = bmesh.new()
     bm_rev = bmesh.new()
     bm_plate = bmesh.new()
-    bm_ch = bmesh.new()
     bm_ex = bmesh.new()
     bm_bore = bmesh.new()
     bm_sp = bmesh.new()
@@ -1346,7 +1340,7 @@ def build_rear_details(mats, body_group):
         prism_xz(bm_rev, [(s * 0.600, 0.902), (s * 0.716, 0.896), (s * 0.720, 0.922), (s * 0.604, 0.926)],
                  yt + 0.019, yt - 0.01, 0)
 
-    # ---- tailgate trims / plate / emblems -----------------------------
+    # ---- tailgate trims / plate ---------------------------------------
     prism_xz(bm_g, [(-0.735, 0.860), (0.735, 0.860), (0.735, 0.926), (-0.735, 0.926)],
              yt + 0.008, IN, 0)
     prism_xz(bm_m, [(-0.295, 0.640), (0.295, 0.640), (0.295, 0.800), (-0.295, 0.800)],
@@ -1354,21 +1348,7 @@ def build_rear_details(mats, body_group):
     prism_xz(bm_plate, [(-0.260, 0.660), (0.260, 0.660), (0.260, 0.782), (-0.260, 0.782)],
              yt + 0.018, yt - 0.01, 0)
 
-    # "URUS" lettering (thin strokes, right side of the tailgate)
-    strokes_U = [[(0, 1), (0, 0.22), (0.16, 0), (0.44, 0), (0.60, 0.22), (0.60, 1)]]
-    strokes_R = [[(0, 0), (0, 1), (0.44, 1), (0.60, 0.86), (0.60, 0.62), (0.44, 0.50), (0, 0.50)],
-                 [(0.34, 0.50), (0.60, 0)]]
-    strokes_S = [[(0.60, 0.86), (0.44, 1), (0.16, 1), (0, 0.86), (0, 0.68), (0.16, 0.56),
-                  (0.44, 0.44), (0.60, 0.32), (0.60, 0.14), (0.44, 0), (0.16, 0), (0, 0.14)]]
-    letters = [strokes_U, strokes_R, strokes_U, strokes_S]
-    x0 = -0.150
-    for i, st in enumerate(letters):
-        mir = [[(0.60 - u, v) for (u, v) in line] for line in st]
-        polyline_strokes(bm_ch, mir, x0 - i * 0.052, 0.872, 0.050, 0.040,
-                         yt + 0.020, yt + 0.010, 0.0075)
-    # shield emblem on the left of the tailgate
-    shield = [(-0.452, 0.920), (-0.388, 0.920), (-0.388, 0.886), (-0.420, 0.862), (-0.452, 0.886)]
-    prism_xz(bm_ch, shield, yt + 0.020, yt + 0.010, 0)
+    # ---- tailgate lettering and shield emblems intentionally omitted ---
 
     # ---- diffuser + fins ----------------------------------------------
     diff = [(-0.775, 0.616), (0.775, 0.616), (0.702, 0.424), (-0.702, 0.424)]
@@ -1418,7 +1398,6 @@ def build_rear_details(mats, body_group):
     link_mesh("Taillight_Wrap", bm_wrap, mats["taillight"], parent=body_group, recalc=False)
     link_mesh("Reverse_Lamps", bm_rev, mats["reverse"], parent=body_group)
     link_mesh("License_Plate", bm_plate, mats["plate"], parent=body_group)
-    link_mesh("Rear_Emblems", bm_ch, mats["chrome"], parent=body_group)
     link_mesh("Exhaust_QuadTips", bm_ex, mats["exhaust"], parent=body_group)
     link_mesh("Exhaust_QuadBores", bm_bore, mats["matte"], parent=body_group)
     link_mesh("Rear_Reflectors", bm_acc, mats["redaccent"], parent=body_group)

@@ -90,7 +90,7 @@ def srgb_to_linear(hex_str):
 
 def create_materials():
     mats = {}
-    # Rich off-road petrol-blue Baja chassis & fenders (#2b6d8f sRGB -> linear)
+    # Rich off-road petrol-blue Buggy Off-Road V8 chassis & fenders (#2b6d8f sRGB -> linear)
     mats["paint"] = make_material(
         "CarPaint_BajaPetrolBlue",
         base_color=srgb_to_linear("#2b6d8f"),
@@ -231,7 +231,7 @@ def create_materials():
 
 
 # ---------------------------------------------------------------------------
-# Baja Off-Road Buggy Proportions (Faces -Y, +Z Up, +X Driver Left)
+# Buggy Off-Road V8 Proportions (Faces -Y, +Z Up, +X Driver Left)
 # Ground z = 0.0 when mounted on Step 2 mud-terrain wheels (r ~ 0.42..0.43 m)
 # ---------------------------------------------------------------------------
 WHEEL_FRONT_Y = -1.32
@@ -325,7 +325,7 @@ def arch_points(yc, r_arch, z_center):
 
 
 def _hood_center_z(y):
-    """Smooth sloped Baja hood centerline rising from nose (y=-1.90) to cowl (y=-0.64)."""
+    """Smooth sloped Buggy Off-Road V8 hood centerline rising from nose (y=-1.90) to cowl (y=-0.64)."""
     t = smoothstep(-1.90, -0.64, y)
     return 0.895 + 0.230 * t
 
@@ -894,7 +894,7 @@ def build_interior(mats, root):
     bmesh.ops.recalc_face_normals(sh_bm, faces=sh_bm.faces)
     link_mesh("Baja_Shifter", sh_bm, mats["cast_alu"], parent=int_group)
 
-    # Steerable Off-Road Steering Wheel (matches Challenger/i30 SteeringWheelPivot rig)
+    # Steerable Off-Road Steering Wheel (matches Classic Racing/Hatch 2.0T SteeringWheelPivot rig)
     sw_pivot = create_empty("SteeringWheelPivot", (0.34, -0.34, 0.99), int_group)
     sw_pivot.rotation_euler = Euler((math.radians(70), 0, 0), "XYZ")
 
@@ -942,7 +942,7 @@ def build_interior(mats, root):
 def build_chassis_and_rear_engine(mats, root):
     mech_group = create_empty("MechanicsGroup", (0, 0, 0), root)
 
-    # Heavy tubular / boxed Baja ladder chassis rails
+    # Heavy tubular / boxed Buggy Off-Road V8 ladder chassis rails
     ch_bm = bmesh.new()
     for rx in (-0.36, 0.36):
         add_box(ch_bm, (rx, 0.08, 0.40), (0.075, 3.62, 0.095), mat_index=0)

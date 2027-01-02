@@ -66,6 +66,13 @@ const _tmpLightCol = new Color3();
 const _axisX = new Vector3(1, 0, 0);
 const _axisY = new Vector3(0, 1, 0);
 const _axisZ = new Vector3(0, 0, 1);
+const DEFAULT_PIPE_DIAMETER = 0.085;
+
+/** Diâmetro real da ponteira em metros (limita a faixa para dados ausentes/absurdos). */
+function pipeDiameterOf(src: ExhaustVehicleSource | null): number {
+  const d = src?.exhaustPipeDiameter;
+  return Number.isFinite(d) && (d as number) > 0.02 ? Math.max(0.03, Math.min(0.16, d as number)) : DEFAULT_PIPE_DIAMETER;
+}
 
 function registerFlameShaders() {
   if (!Effect.ShadersStore['exhaustFlameV2VertexShader']) {
@@ -597,9 +604,11 @@ export class ExhaustFlamesSystem {
     jet.age = 0;
     jet.life = 0.055 + Math.random() * 0.065;
     jet.intensity = intensity * (0.72 + Math.random() * 0.42);
-    // Real-meter tailpipe plume diameter (~9..14 cm at mouth, blooming smoothly behind the tip)
-    jet.diameter = 0.095 + Math.random() * 0.042;
-    jet.length = 0.36 + intensity * 0.38 + Math.random() * 0.24;
+    // Escala o jato pelo diâmetro real da ponteira deste carro: boca do jato ~igual ao
+    // furo do escapamento (1.05–1.35× o diâmetro interno) e comprimento proporcional.
+    const pipeDia = pipeDiameterOf(src);
+    jet.diameter = pipeDia * (0.92 + Math.random() * 0.22);
+    jet.length = (0.30 + intensity * 0.28 + Math.random() * 0.18) * (pipeDia / 0.09);
     jet.seed = Math.random();
     jet.spreadX = (Math.random() - 0.5) * 0.14;
     jet.spreadY = (Math.random() - 0.25) * 0.12;
@@ -805,7 +814,7 @@ export class ExhaustFlamesSystem {
       Vector3.CrossToRef(_sideDir, _backDir, _upDir);
       _upDir.normalize();
 
-      const speedStretch = 1 + jet.speedFactor * 0.42 + lifeT * 0.28;
+      const speedStretch = 1 + jet.speedFactor * 0.34 + lifeT * 0.24;
       const len = jet.length * speedStretch;
       const dia = jet.diameter * (0.95 + lifeT * 0.45);
 
@@ -881,7 +890,7 @@ export class ExhaustFlamesSystem {
       _localTip.set(jet.lx, jet.ly, jet.lz - 0.012);
       Vector3.TransformCoordinatesToRef(_localTip, wm, _tipWorld);
 
-      const mSize = 0.095 + glowStrength * 0.055;
+      const mSize = pipeDiameterOf(jet.src) * (1.05 + glowStrength * 0.6);
       const mo = muzzleCount * 16;
       this.muzzleMatrices[mo] = _camRight.x * mSize;
       this.muzzleMatrices[mo + 1] = _camRight.y * mSize;

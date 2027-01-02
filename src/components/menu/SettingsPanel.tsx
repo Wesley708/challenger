@@ -1,40 +1,84 @@
-import React from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
   Camera,
   ChevronLeft,
-  ChevronRight,
   Gauge,
+  Maximize2,
+  Minimize2,
   Monitor,
-  Moon,
+  RefreshCw,
   SlidersHorizontal,
-  Sun,
   Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { GameButton, GamePanel } from '../ui';
 import {
   GRAPHICS_QUALITY_OPTIONS,
   GRAPHICS_QUALITY_PRESETS,
-  type GraphicsQualityId,
 } from '../../engine/scene/graphicsQuality';
 import type { DriveMode, SteeringControlMode, TransmissionMode } from '../../engine/vehicles/carMechanics';
 import { CAMERA_LABELS, type SettingsBindings } from './types';
-import { ControlsTable, Toggle } from './ui';
 
-const TIME_PRESETS: { hour: number; label: string }[] = [
-  { hour: 6, label: '06:00' },
-  { hour: 12, label: '12:00' },
-  { hour: 17.5, label: '17:30' },
-  { hour: 22, label: '22:00' },
-];
+export interface SettingsPanelProps {
+  settings: SettingsBindings;
+  onBack?: () => void;
+  /** `true` quando renderizado dentro da Pausa (sem cabeçalho/rodapé de tela). */
+  embedded?: boolean;
+  /** @deprecated mantido apenas para compatibilidade com chamadas antigas; ignorado. */
+  showControls?: boolean;
+}
+
+interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  title?: string;
+}
+
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  testIdPrefix,
+}: {
+  options: readonly SegmentedOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  testIdPrefix: string;
+}) {
+  return (
+    <div className="cr-seg" role="group" aria-label={ariaLabel}>
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            className="cr-seg__btn"
+            aria-pressed={active}
+            title={option.title}
+            data-testid={`${testIdPrefix}-${option.value}`}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <span className="cr-field-label">{children}</span>;
+}
 
 export function SettingsPanel({
   settings,
-  showControls = true,
-}: {
-  settings: SettingsBindings;
-  showControls?: boolean;
-}) {
+  onBack,
+  embedded = false,
+}: SettingsPanelProps) {
   const {
     graphicsQuality,
     resolvedGraphicsQuality,
@@ -45,10 +89,6 @@ export function SettingsPanel({
     onToggleAudio,
     showFps,
     onToggleFps,
-    currentTime,
-    formatTimeOfDay,
-    onSetTime,
-    onAdjustTime,
     cameraPreset,
     onCycleCamera,
     driveMode,
@@ -59,70 +99,92 @@ export function SettingsPanel({
     onChangeSteeringMode,
     isFullscreen,
     onToggleFullscreen,
-    onOpenHandlingPanel,
   } = settings;
 
-  const { timeStr, isNight } = formatTimeOfDay(currentTime);
-  const resolvedId = resolvedGraphicsQuality ?? (graphicsQuality === 'auto' ? 'high' : graphicsQuality);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const resolvedId =
+    resolvedGraphicsQuality ?? (graphicsQuality === 'auto' ? 'high' : graphicsQuality);
+  const resolvedLabel = GRAPHICS_QUALITY_PRESETS[resolvedId].label;
   const effectiveVolume = audioOn ? volume : 0;
-  const timeFill = `${Math.max(0, Math.min(100, (currentTime / 24) * 100))}%`;
+  const muted = !audioOn || volume === 0;
 
-  return (
-    <div className="ch-stack">
-      {/* Gráficos */}
-      <section className="ch-card" aria-label="Qualidade gráfica">
-        <div className="ch-card-head">
-          <span className="ch-card-title">
-            <Monitor /> Qualidade gráfica
+  // Foco inicial no primeiro controle da tela (apenas quando não está embutido na Pausa).
+  useEffect(() => {
+    if (embedded) return;
+    const raf = window.requestAnimationFrame(() => {
+      panelRef.current
+        ?.querySelector<HTMLElement>('[data-testid="settings-quality-auto"]')
+        ?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [embedded]);
+
+  const content = (
+    <div className="cr-settings__grid">
+      <GamePanel
+        as="section"
+        className="cr-settings__card cr-settings__card--graphics"
+        title="GRÁFICOS"
+        icon={<Monitor size={18} />}
+        accent="accent"
+        padding="md"
+        data-settings-section="graficos"
+        data-testid="settings-section-graficos"
+        actions={
+          <span className="ui-badge cr-settings__chip">
+            {graphicsQuality === 'auto' ? `AUTO · ${resolvedLabel}` : resolvedLabel}
           </span>
-          <span className="ch-chip is-gold">
-            {graphicsQuality === 'auto'
-              ? `AUTO · ${GRAPHICS_QUALITY_PRESETS[resolvedId].shortLabel}`
-              : GRAPHICS_QUALITY_PRESETS[resolvedId].shortLabel}
-          </span>
-        </div>
-        <div className="ch-grid-2" role="group" aria-label="Presets de qualidade gráfica">
+        }
+      >
+        <div className="cr-seg cr-seg--wrap" role="group" aria-label="Qualidade gráfica">
           {GRAPHICS_QUALITY_OPTIONS.map((option) => {
             const active = graphicsQuality === option.id;
+            const label = option.id === 'auto' ? 'Auto' : option.label;
             return (
               <button
                 key={option.id}
                 type="button"
-                onClick={() => onChangeGraphicsQuality(option.id)}
+                className="cr-seg__btn"
                 aria-pressed={active}
                 title={option.description}
-                className="ch-opt"
+                data-testid={`settings-quality-${option.id}`}
+                onClick={() => onChangeGraphicsQuality(option.id)}
               >
-                <span className="ch-opt-name">
-                  {option.label}
-                  {option.id === 'auto' && resolvedGraphicsQuality
-                    ? ` (${GRAPHICS_QUALITY_PRESETS[resolvedGraphicsQuality].label})`
-                    : ''}
-                </span>
-                <span className="ch-opt-desc">{option.description}</span>
+                {label}
               </button>
             );
           })}
         </div>
-      </section>
+      </GamePanel>
 
-      {/* Áudio */}
-      <section className="ch-card" aria-label="Áudio">
-        <div className="ch-card-head">
-          <span className="ch-card-title">
-            <Volume2 /> Áudio
-          </span>
-          <span className="ch-chip">{effectiveVolume}%</span>
-        </div>
-        <div className="ch-row" style={{ gap: 10 }}>
+      <GamePanel
+        as="section"
+        className="cr-settings__card cr-settings__card--audio"
+        title="ÁUDIO"
+        icon={<Volume2 size={18} />}
+        accent="steel"
+        padding="md"
+        data-settings-section="audio"
+        data-testid="settings-section-audio"
+        actions={<span className="ui-badge cr-settings__chip">{effectiveVolume}%</span>}
+      >
+        <div className="cr-audio-row">
           <button
             type="button"
+            className="cr-icon-btn cr-audio-row__mute"
             onClick={onToggleAudio}
-            className="ch-icon-btn"
-            aria-label={audioOn && volume > 0 ? 'Silenciar som' : 'Ativar som'}
-            title={audioOn && volume > 0 ? 'Silenciar' : 'Ativar som'}
+            aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+            aria-pressed={!muted}
+            title={muted ? 'Ativar som' : 'Silenciar'}
+            data-testid="settings-mute"
           >
-            {!audioOn || volume === 0 ? <VolumeX /> : volume < 50 ? <Volume1 /> : <Volume2 />}
+            {muted ? (
+              <VolumeX size={19} aria-hidden="true" />
+            ) : volume < 50 ? (
+              <Volume1 size={19} aria-hidden="true" />
+            ) : (
+              <Volume2 size={19} aria-hidden="true" />
+            )}
           </button>
           <input
             type="range"
@@ -131,220 +193,187 @@ export function SettingsPanel({
             step={1}
             value={effectiveVolume}
             aria-label={`Volume geral (${effectiveVolume}%)`}
-            onChange={(e) => onChangeVolume(Number.parseInt(e.target.value, 10))}
-            className="ch-range ch-grow"
-            style={{ '--ch-fill': `${effectiveVolume}%` } as React.CSSProperties}
+            onChange={(event) => onChangeVolume(Number.parseInt(event.target.value, 10))}
+            className="cr-range cr-grow"
+            data-testid="settings-volume"
+            style={{ '--cr-fill': `${effectiveVolume}%` } as CSSProperties}
           />
-          <span className="ch-mono" style={{ fontSize: 12, width: 38, textAlign: 'right', color: 'var(--ch-muted)' }}>
+          <span className="cr-audio-row__value" aria-hidden="true">
             {effectiveVolume}%
           </span>
         </div>
-        <p className="ch-card-hint" style={{ marginTop: 6 }}>
-          Motor, colisões, buzina e ambiente. Na corrida, use o scroll do mouse sobre o botão de som.
-        </p>
-      </section>
+      </GamePanel>
 
-      {/* Câmera & Iluminação */}
-      <section className="ch-card" aria-label="Câmera e iluminação">
-        <div className="ch-card-head">
-          <span className="ch-card-title">
-            <Camera /> Câmera & iluminação
-          </span>
-          <span className="ch-chip is-gold">
-            {isNight ? <Moon size={12} /> : <Sun size={12} />} {timeStr}
-          </span>
+      <GamePanel
+        as="section"
+        className="cr-settings__card cr-settings__card--controls"
+        title="CONTROLES"
+        icon={<Gauge size={18} />}
+        accent="accent"
+        padding="md"
+        data-settings-section="controles"
+        data-testid="settings-section-controles"
+      >
+        <div className="cr-field">
+          <SectionLabel>Modo de condução</SectionLabel>
+          <Segmented<DriveMode>
+            ariaLabel="Modo de condução"
+            testIdPrefix="settings-drive"
+            value={driveMode}
+            onChange={onChangeDriveMode}
+            options={[
+              { value: 'normal', label: 'Normal' },
+              { value: 'sport', label: 'Sport' },
+              { value: 'drift', label: 'Drift' },
+            ]}
+          />
         </div>
-        <div className="ch-row is-wrap" style={{ marginBottom: 10 }}>
-          <button
-            type="button"
+
+        <div className="cr-field">
+          <SectionLabel>
+            Câmbio <span className="cr-field-note">Marchas: F / Z</span>
+          </SectionLabel>
+          <Segmented<TransmissionMode>
+            ariaLabel="Câmbio"
+            testIdPrefix="settings-transmission"
+            value={transmissionMode}
+            onChange={onChangeTransmissionMode}
+            options={[
+              { value: 'auto', label: 'Automático' },
+              { value: 'manual', label: 'Manual' },
+            ]}
+          />
+        </div>
+
+        <div className="cr-field">
+          <SectionLabel>Controle na tela</SectionLabel>
+          <Segmented<SteeringControlMode>
+            ariaLabel="Controle na tela"
+            testIdPrefix="settings-steering"
+            value={steeringMode}
+            onChange={onChangeSteeringMode}
+            options={[
+              { value: 'arrows', label: 'Setas' },
+              { value: 'wheel', label: 'Volante' },
+              { value: 'slider', label: 'Barra' },
+              { value: 'gyro', label: 'Giro' },
+            ]}
+          />
+        </div>
+      </GamePanel>
+
+      <GamePanel
+        as="section"
+        className="cr-settings__card cr-settings__card--camera"
+        title="CÂMERA"
+        icon={<Camera size={18} />}
+        accent="steel"
+        padding="md"
+        data-settings-section="camera"
+        data-testid="settings-section-camera"
+      >
+        <div className="cr-camera-row">
+          <div className="cr-camera-row__current">
+            <span className="cr-field-label">Câmera padrão</span>
+            <span className="cr-camera-row__value">{CAMERA_LABELS[cameraPreset]}</span>
+          </div>
+          <GameButton
+            variant="default"
+            size="md"
+            icon={<RefreshCw size={16} />}
+            kbd="C"
             onClick={onCycleCamera}
-            className="ch-btn is-gold"
+            data-testid="settings-cycle-camera"
             aria-label={`Câmera padrão: ${CAMERA_LABELS[cameraPreset]} — trocar (C)`}
           >
-            <Camera /> Câmera: {CAMERA_LABELS[cameraPreset]}
-            <span className="ch-kbd is-dark">C</span>
-          </button>
-          <span className="ch-card-hint">
-            {cameraPreset === 'studio' ? 'Vista lateral cinematográfica na largada.' : 'Aplicada ao entrar na pista.'}
-          </span>
+            Trocar
+          </GameButton>
         </div>
-        <div className="ch-row" style={{ gap: 10 }}>
-          <span className="ch-card-title" style={{ minWidth: 66 }}>
-            Hora
+      </GamePanel>
+
+      <GamePanel
+        as="section"
+        className="cr-settings__card cr-settings__card--system"
+        title="SISTEMA"
+        icon={<SlidersHorizontal size={18} />}
+        accent="none"
+        padding="md"
+        data-settings-section="sistema"
+        data-testid="settings-section-sistema"
+      >
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showFps}
+          className={`cr-toggle-row${showFps ? ' is-on' : ''}`}
+          onClick={onToggleFps}
+          data-testid="settings-fps-toggle"
+          aria-label="Mostrar FPS"
+        >
+          <span className="cr-toggle-row__label">Mostrar FPS</span>
+          <span className={`cr-toggle${showFps ? ' is-on' : ''}`} aria-hidden="true">
+            <span className="cr-toggle__knob" />
           </span>
-          <input
-            type="range"
-            min={0}
-            max={24}
-            step={0.05}
-            value={currentTime}
-            aria-label="Horário do dia (00:00 a 24:00)"
-            onChange={(e) => onSetTime(Number.parseFloat(e.target.value))}
-            className="ch-range ch-grow"
-            style={{ '--ch-fill': timeFill } as React.CSSProperties}
-          />
-          <span className="ch-mono" style={{ fontSize: 12, width: 44, textAlign: 'right', color: 'var(--ch-gold-hi)' }}>
-            {timeStr}
-          </span>
-        </div>
-        <div className="ch-row" style={{ marginTop: 8, gap: 6 }}>
-          <div className="ch-grid-4 ch-grow">
-            {TIME_PRESETS.map((p) => (
-              <button
-                key={p.hour}
-                type="button"
-                className="ch-opt is-pill"
-                aria-pressed={Math.abs(currentTime - p.hour) < 0.06}
-                onClick={() => onSetTime(p.hour)}
-                aria-label={`Definir horário ${p.label}`}
+        </button>
+      </GamePanel>
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        className="cr-settings cr-settings--embedded"
+        data-testid="settings-panel"
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={panelRef} className="cr-page cr-settings-page" data-testid="settings-panel">
+      <div className="cr-page__inner cr-settings">
+        <header className="cr-page__head">
+          <div className="cr-page__head-left">
+            {onBack ? (
+              <GameButton
+                variant="ghost"
+                size="md"
+                icon={<ChevronLeft size={18} />}
+                onClick={onBack}
+                data-testid="back-btn"
               >
-                <span className="ch-opt-name">{p.label}</span>
-              </button>
-            ))}
+                Voltar
+              </GameButton>
+            ) : null}
+            <h1 className="cr-page__title">AJUSTES</h1>
           </div>
-          <button
-            type="button"
-            className="ch-icon-btn"
-            onClick={() => onAdjustTime(-1)}
-            aria-label="Diminuir 1 hora (Q)"
-            title="−1h (Q)"
-          >
-            <ChevronLeft />
-          </button>
-          <button
-            type="button"
-            className="ch-icon-btn"
-            onClick={() => onAdjustTime(1)}
-            aria-label="Aumentar 1 hora (E)"
-            title="+1h (E)"
-          >
-            <ChevronRight />
-          </button>
-        </div>
-      </section>
+          <div className="cr-page__head-right">
+            <button
+              type="button"
+              className="cr-icon-btn"
+              onClick={onToggleFullscreen}
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              data-testid="settings-fullscreen"
+            >
+              {isFullscreen ? (
+                <Minimize2 size={18} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={18} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </header>
 
-      {/* Condução */}
-      <section className="ch-card" aria-label="Condução">
-        <div className="ch-card-head">
-          <span className="ch-card-title">
-            <Gauge /> Condução
-          </span>
-        </div>
-        <div className="ch-stack" style={{ gap: 9 }}>
-          <div>
-            <div className="ch-card-hint" style={{ marginBottom: 4 }}>
-              Modo de condução <span className="ch-kbd">M</span>
-            </div>
-            <div className="ch-grid-3" role="group" aria-label="Modo de condução">
-              {(
-                [
-                  ['normal', 'Normal'],
-                  ['sport', 'Sport'],
-                  ['drift', 'Drift'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className="ch-opt is-pill"
-                  aria-pressed={driveMode === mode}
-                  onClick={() => onChangeDriveMode(mode as DriveMode)}
-                >
-                  <span className="ch-opt-name">{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="ch-card-hint" style={{ marginBottom: 4 }}>
-              Transmissão
-            </div>
-            <div className="ch-grid-2" role="group" aria-label="Transmissão">
-              {(
-                [
-                  ['auto', 'Automática'],
-                  ['manual', 'Manual (F / Z)'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className="ch-opt is-pill"
-                  aria-pressed={transmissionMode === mode}
-                  onClick={() => onChangeTransmissionMode(mode as TransmissionMode)}
-                >
-                  <span className="ch-opt-name">{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <div className="ch-card-hint" style={{ marginBottom: 4 }}>
-              Controle na tela (toque)
-            </div>
-            <div className="ch-grid-4" role="group" aria-label="Controle na tela">
-              {(
-                [
-                  ['arrows', 'Setas'],
-                  ['wheel', 'Volante'],
-                  ['slider', 'Barra'],
-                  ['gyro', 'Giro'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className="ch-opt is-pill"
-                  aria-pressed={steeringMode === mode}
-                  onClick={() => onChangeSteeringMode(mode as SteeringControlMode)}
-                >
-                  <span className="ch-opt-name">{label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+        <div className="cr-page__body">{content}</div>
 
-      {/* Sistema */}
-      <section className="ch-card" aria-label="Sistema">
-        <div className="ch-card-head">
-          <span className="ch-card-title">
-            <SlidersHorizontal /> Sistema
-          </span>
-        </div>
-        <div className="ch-grid-2">
-          <Toggle
-            checked={showFps}
-            onChange={onToggleFps}
-            label="Mostrar FPS"
-            ariaLabel="Mostrar contador de FPS"
-          />
-          <Toggle
-            checked={isFullscreen}
-            onChange={onToggleFullscreen}
-            label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
-            ariaLabel={isFullscreen ? 'Sair da tela cheia' : 'Entrar em tela cheia'}
-          />
-        </div>
-        <div className="ch-row" style={{ marginTop: 9, gap: 8 }}>
-          <button type="button" className="ch-btn ch-grow" onClick={onOpenHandlingPanel}>
-            <SlidersHorizontal /> Painel de dirigibilidade
-          </button>
-        </div>
-        <p className="ch-card-hint" style={{ marginTop: 7 }}>
-          Ajustes finos de suspensão, direção, câmbio, freio e aerodinâmica. Salvos automaticamente.
-        </p>
-      </section>
-
-      {showControls && (
-        <section className="ch-card" aria-label="Controles de teclado">
-          <div className="ch-card-head">
-            <span className="ch-card-title">Controles de teclado</span>
-          </div>
-          <ControlsTable />
-        </section>
-      )}
+        <footer className="cr-page__foot cr-settings__foot">
+          <span className="cr-page__foot-note">Salvo automaticamente</span>
+        </footer>
+      </div>
     </div>
   );
 }
+
+export default SettingsPanel;

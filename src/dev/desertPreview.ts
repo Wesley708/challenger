@@ -14,7 +14,7 @@
 // ribbon from mapLayout, then calls buildDesertScenery() exactly like worldMap
 // will.
 // ————————————————————————————————————————————————————————————————————————————
-(globalThis as unknown as { __CHALLENGER_MAP__?: string }).__CHALLENGER_MAP__ = 'desert';
+(globalThis as unknown as { __CLASSIC_RACING_MAP__?: string }).__CLASSIC_RACING_MAP__ = 'desert';
 
 import {
   Color3,

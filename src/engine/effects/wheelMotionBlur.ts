@@ -9,8 +9,8 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
-import type { ChallengerMechanicsController } from '../vehicles/carController';
-import type { CarInputState } from '../vehicles/vehicleSpecs';
+import type { CarMechanicsController } from '../vehicles/carController';
+import type { CarInputState, CarModelId } from '../vehicles/vehicleSpecs';
 
 interface WheelMotionBlurDisc {
   mesh: Mesh;
@@ -21,6 +21,49 @@ interface WheelMotionBlurDisc {
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
+
+const RIM_RATIO_BY_ID: Record<CarModelId, number> = {
+  muscle: 0.785,
+  hatch: 0.755,
+  buggy: 0.525,
+  flat6: 0.732,
+  rally: 0.73,
+  phoenix: 0.735,
+  asti: 0.72,
+  jdm: 0.74,
+  stinger: 0.745,
+  lasley: 0.72,
+  hotrod: 0.74,
+  hotrod33: 0.76,
+  thunderbolt: 0.735,
+  sialia: 0.73,
+  sanremo: 0.735,
+  goblin: 0.775,
+  goblin_ps2: 0.775,
+  palomino: 0.73,
+  palomino_ps2: 0.73,
+  duntov: 0.73,
+  milano: 0.73,
+  kiri: 0.73,
+  libeccio: 0.74,
+  exterminator: 0.75,
+  lightbody: 0.7,
+  bokaroo: 0.7,
+  shvantraveller: 0.7,
+  eugene: 0.68,
+  shvancustom: 0.73,
+  conquer: 0.72,
+  fairheavensw80: 0.73,
+  fairheavensw84: 0.73,
+  fairheavenlt: 0.73,
+  shvan92: 0.71,
+  doutrive: 0.72,
+  apx: 0.73,
+  negotiator: 0.72,
+  trinity: 0.74,
+  carter: 0.73,
+  canyon: 0.73,
+};
 
 export class WheelMotionBlurSystem {
   private readonly scene: Scene;
@@ -116,7 +159,7 @@ export class WheelMotionBlurSystem {
   }
 
   public attach(
-    ctrl: ChallengerMechanicsController,
+    ctrl: CarMechanicsController,
     prefix: string,
   ): void {
     this.ensureResources();
@@ -161,16 +204,7 @@ export class WheelMotionBlurSystem {
             ? ctrl.spec.frontHalfTireW
             : ctrl.spec.rearHalfTireW;
       const wheelRadius = w.isFront ? ctrl.spec.frontRadius : ctrl.spec.rearRadius;
-      const rimRatio =
-        ctrl.spec.id === 'baja_buggy'
-          ? 0.525
-          : ctrl.spec.id === 'challenger'
-            ? 0.785
-            : ctrl.spec.id === 'porsche_911'
-              ? 0.732
-              : ctrl.spec.id === 'carro_rally'
-                ? 0.73
-                : 0.755;
+      const rimRatio = RIM_RATIO_BY_ID[ctrl.spec.id];
       const rimRadius = wheelRadius * rimRatio;
       const discX = cx + sign * hw * 0.5;
 
@@ -195,7 +229,7 @@ export class WheelMotionBlurSystem {
     }
   }
 
-  public update(dt: number, ctrl: ChallengerMechanicsController | null, _input: CarInputState): void {
+  public update(dt: number, ctrl: CarMechanicsController | null, _input: CarInputState): void {
     if (!ctrl || this.discs.length === 0) return;
     if (this.warmupFrames > 0) {
       // Draw the blur discs at zero alpha for a couple of frames right after mounting so the

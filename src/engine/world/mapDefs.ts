@@ -1,13 +1,13 @@
-// Registry of playable circuits ("mapas") for Challenger R/T.
+// Registry of playable circuits ("mapas") for Classic Racing.
 //
 // This module is intentionally dependency-free (no Babylon, no DOM) so it can be
 // imported by the node simulation harness, by mapLayout.ts, by worldMap.ts and by
 // the menu UI alike.
 //
 // The active map is resolved ONCE when `mapLayout.ts` is first evaluated:
-//   1. `globalThis.__CHALLENGER_MAP__` (programmatic override, used by the node
-//      harness: `globalThis.__CHALLENGER_MAP__ = 'desert'` BEFORE importing mapLayout)
-//   2. `localStorage['challenger_map_v1']` (persisted selection from the menu)
+//   1. `globalThis.__CLASSIC_RACING_MAP__` (programmatic override, used by the node
+//      harness: `globalThis.__CLASSIC_RACING_MAP__ = 'desert'` BEFORE importing mapLayout)
+//   2. `localStorage['classic_racing_map_v1']` (persisted selection from the menu)
 //   3. default `'coast'` ("Costa da Serra")
 //
 // Switching maps at runtime requires a page reload: mapLayout.ts builds the
@@ -78,7 +78,7 @@ export interface MapDef {
   };
 }
 
-export const MAP_STORAGE_KEY = 'challenger_map_v1';
+export const MAP_STORAGE_KEY = 'classic_racing_map_v1';
 export const DEFAULT_MAP_ID: MapId = 'coast';
 export const MAP_IDS: ReadonlyArray<MapId> = ['coast', 'desert', 'alpine'];
 
@@ -262,8 +262,8 @@ export function isValidMapId(value: unknown): value is MapId {
 
 function readOverride(): MapId | null {
   try {
-    const g = globalThis as unknown as { __CHALLENGER_MAP__?: unknown };
-    if (isValidMapId(g.__CHALLENGER_MAP__)) return g.__CHALLENGER_MAP__;
+    const g = globalThis as unknown as { __CLASSIC_RACING_MAP__?: unknown };
+    if (isValidMapId(g.__CLASSIC_RACING_MAP__)) return g.__CLASSIC_RACING_MAP__;
   } catch {
     // ignore
   }
@@ -304,9 +304,9 @@ export function setActiveMapId(id: MapId): void {
   }
   // Programmatic override must not silently win over an explicit user choice.
   try {
-    const g = globalThis as unknown as { __CHALLENGER_MAP__?: unknown };
-    if (isValidMapId(g.__CHALLENGER_MAP__) && g.__CHALLENGER_MAP__ !== id) {
-      g.__CHALLENGER_MAP__ = id;
+    const g = globalThis as unknown as { __CLASSIC_RACING_MAP__?: unknown };
+    if (isValidMapId(g.__CLASSIC_RACING_MAP__) && g.__CLASSIC_RACING_MAP__ !== id) {
+      g.__CLASSIC_RACING_MAP__ = id;
     }
   } catch {
     // ignore

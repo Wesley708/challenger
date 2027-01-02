@@ -95,6 +95,9 @@ export function consolidateNpcCarMeshes(
     const det = m.getWorldMatrix().determinant() < 0 ? 1 : 0;
     const shadowFlag = isCarShadowCasterMesh(m, prefix) ? 1 : 0;
     const glowFlag = shouldGlowMesh(m) ? 1 : 0;
+    // Só meshes com o mesmo conjunto de atributos de vértice podem ser fundidas
+    // (GLBs de carros diferentes variam em UV2/cor/tangentes; misturar quebra o MergeMeshes).
+    const vertexAttrs = m.getVerticesDataKinds().slice().sort().join(',');
     const key = [
       anchor.uniqueId,
       mat.uniqueId,
@@ -103,6 +106,7 @@ export function consolidateNpcCarMeshes(
       shadowFlag,
       glowFlag,
       m.receiveShadows ? 1 : 0,
+      vertexAttrs,
     ].join('|');
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -126,7 +130,13 @@ export function consolidateNpcCarMeshes(
     const receiveShadows = list[0].receiveShadows;
     const isVisible = list[0].isVisible;
 
-    const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+    let merged: Mesh | null = null;
+    try {
+      merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+    } catch {
+      // Fallback seguro: mantém as malhas originais se o driver recusar a fusão deste bucket.
+      merged = null;
+    }
     if (!merged) continue;
 
     merged.name = mergedName;

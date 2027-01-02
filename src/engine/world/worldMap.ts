@@ -36,7 +36,6 @@ import {
   createValleyHazeMaterial,
   criarCeuPorDoSol,
   criarEstrelasCeu,
-  criarNuvensLowPoly,
   criarSolELua,
   criarSombraContato,
   type DayNightState,
@@ -45,6 +44,7 @@ import {
   type SkyAtmosphereController,
   SUN_DIR,
 } from './dayNightSky';
+import { queueVegTemplate } from './vegChunks';
 import { StreetLampLights, type StreetLampSite } from './streetLampLights';
 import { DestructibleWorldManager } from './destructibleProps';
 import { getActiveMapDef } from './mapDefs';
@@ -195,6 +195,9 @@ export interface WorldBuildResult {
   updateDesertScenery?: (dt: number, elapsed: number) => void;
 }
 
+// Low-poly horizon mountains: CC0 (Quaternius) GLB models replace the procedural cordillera.
+const USE_CC0_MOUNTAINS = true;
+
 export function buildDrivingWorld(
   scene: Scene,
   maxAniso: number,
@@ -289,11 +292,8 @@ export function buildDrivingWorld(
   skyDome.parent = null;
   freezeStaticSubtree(skyDome, { freezeMaterials: false, freezeBounds: true });
   const skyMat: ShaderMaterial | null = null;
-  const cloudsResult = criarNuvensLowPoly(scene);
-  if (cloudsResult) {
-    cloudsResult.mesh.parent = null;
-    freezeStaticSubtree(cloudsResult.mesh, { freezeMaterials: false, freezeBounds: true });
-  }
+  // Nuvens 3D removidas a pedido do usuário: os aglomerados facetados escuros pareciam rochas
+  // flutuando no céu/montanhas (principalmente à noite). Sem nuvens no céu por enquanto.
   const starsResult = criarEstrelasCeu(scene);
   starsResult.mesh.parent = null;
   freezeStaticSubtree(starsResult.mesh, { freezeMaterials: false, freezeBounds: true });
@@ -332,13 +332,18 @@ export function buildDrivingWorld(
     (mountainFootprints.length > 0 && isInsideMountainFootprint(px, pz, mountainFootprints, margin));
 
   // Shared exclusion check for road surface, curbs/shoulders, start-side pit plaza, diner apron, bridge, trackside structures, and horizon mountains
+  // Estruturas de proteção (guardrails, grades, jersey barriers) afastadas 4 m da pista,
+  // criando mais área de escape/grama em volta do circuito.
+  const BARRIER_BACK_SHIFT = 4.0;
   const isRestrictedPropZone = (
     px: number,
     pz: number,
     roadClearance: number,
     structMargin = 1.5,
   ): boolean => {
-    if (distToRoadFast(px, pz) < roadClearance) return true;
+    const clearance =
+      roadClearance >= 12.5 ? roadClearance + BARRIER_BACK_SHIFT : roadClearance;
+    if (distToRoadFast(px, pz) < clearance) return true;
     if (isUnderMountain(px, pz, Math.max(4, structMargin))) return true;
     if (isOverBridgeDeck(px, pz)) return true;
     // Coastal arch bridge corridor & abutment slopes (coast only)
@@ -352,7 +357,7 @@ export function buildDrivingWorld(
     if (px > -34.5 - structMargin && px < 33.0 + structMargin && pz > -36.0 - structMargin && pz < 40.5 + structMargin) {
       return true;
     }
-    // Rota 426 Diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
+    // Roadside diner & concrete apron (-22, -78), footprint x:[-30,-14], z:[-87,-69]
     if (px > -30.5 - structMargin && px < -13.5 + structMargin && pz > -87.5 - structMargin && pz < -68.5 + structMargin) {
       return true;
     }
@@ -383,7 +388,7 @@ export function buildDrivingWorld(
   // corridor the terrain is kept strictly below the visible ribbon (asphalt / curbs / gravel / grass
   // verge) and then blended into the natural terrain bed over a wide grass embankment — this
   // guarantees terrain triangles can never poke through the road surface.
-  const CORRIDOR_PAVE_EDGE = ROAD_WIDTH * 0.5 + 1.08 + 2.2; // asphalt half + curb + gravel = 10.53 m
+  const CORRIDOR_PAVE_EDGE = ROAD_WIDTH * 0.5 + 1.08 * 1.2 + 2.2; // asphalt half + curb (+20%) + gravel ≈ 10.75 m
   const CORRIDOR_VERGE_OUT = CORRIDOR_PAVE_EDGE + 3.4; // + roadside grass verge = 13.93 m
   const CORRIDOR_BLEND_OUT = CORRIDOR_VERGE_OUT + 14.0;
   const terrainProfileAt = (px: number, pz: number): number => {
@@ -676,11 +681,11 @@ export function buildDrivingWorld(
     sunZ: SUN_DIR.z,
     nearDist: 440,
     farDist: 1380,
-    maxStrength: isAlpine ? 0.78 : 0.84,
+    maxStrength: isAlpine ? 0.28 : 0.32,
     nightFactor: 0.0,
     mistFloorY: isAlpine ? 2.5 : 1.5,
     mistCeilingH: isAlpine ? 34.0 : 28.0,
-    mistDensity: isAlpine ? 0.44 : 0.50,
+    mistDensity: isAlpine ? 0.36 : 0.42,
     rimCenterX: trackCentroid.x,
     rimCenterZ: trackCentroid.z,
     rimFadeInner: 1120,
@@ -689,9 +694,10 @@ export function buildDrivingWorld(
 
   class MountainAtmospherePlugin extends MaterialPluginBase {
     constructor(material: PBRMaterial) {
-      super(material, 'MountainAtmosphere', 200, undefined, true, true);
+      super(material, 'MountainAtmosphere', 200, undefined, true, false);
       this.registerForExtraEvents = true;
       this.doNotSerialize = true;
+      this._enable(true);
     }
 
     override isCompatible(shaderLanguage: ShaderLanguage): boolean {
@@ -871,9 +877,10 @@ float mtnAtmosNoise2(vec2 p) {
       private readonly mtnIsAlpine = isAlpine;
 
       constructor(material: PBRMaterial) {
-        super(material, 'MountainTerrainSplat', 150, undefined, true, true);
+        super(material, 'MountainTerrainSplat', 150, undefined, true, false);
         this.registerForExtraEvents = true;
         this.doNotSerialize = true;
+        this._enable(true);
       }
 
       override isCompatible(shaderLanguage: ShaderLanguage): boolean {
@@ -1090,7 +1097,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     wCliff = cliffMask;
 
     float snowSlope = 1.0 - smoothstep(0.12, 0.29, mSteep - mWarp * 0.12);
-    float snowMask = smoothstep(0.30, 0.52, mH + mWarp * 0.24) * snowSlope;
+    float snowMask = smoothstep(0.52, 0.76, mH + mWarp * 0.24) * snowSlope;
     wGrass *= (1.0 - snowMask);
     wSoil *= (1.0 - snowMask);
     wCliff *= (1.0 - snowMask * 0.90);
@@ -1667,6 +1674,290 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     cordilleraMesh.alwaysSelectAsActiveMesh = true;
     freezeStaticSubtree(cordilleraMesh, { freezeMaterials: false, freezeBounds: true });
 
+    if (USE_CC0_MOUNTAINS) {
+      // Hide the old procedural ring (still used analytically for foothill exclusion/waterfall math
+      // above) and render downloaded CC0 Quaternius mountain models around the horizon instead.
+      cordilleraMesh.setEnabled(false);
+
+      type Cc0MtnPlacement = {
+        x: number;
+        y: number;
+        z: number;
+        yaw: number;
+        scale: number;
+        heightMul: number;
+        mirrored: boolean;
+      };
+      let mtnSeed = 0x51c0ffee;
+      const mtnRand = () => {
+        mtnSeed = (Math.imul(mtnSeed, 1664525) + 1013904223) >>> 0;
+        return mtnSeed / 4294967296;
+      };
+      // Foothill toe curve computed in section 2b (rInnerArr) already clears the track, bay and
+      // pit zones per angle; drive each ring placement from it so rings hug the circuit instead
+      // of intersecting the road where the layout bulges (e.g. the alpine circuit).
+      const rInnerAtAngle = (ang: number): number => {
+        let a = ang % (Math.PI * 2);
+        if (a < 0) a += Math.PI * 2;
+        const f = (a / (Math.PI * 2)) * angSegs;
+        const i0 = Math.floor(f) % angSegs;
+        const i1 = (i0 + 1) % angSegs;
+        const fr = f - Math.floor(f);
+        return rInnerArr[i0] + (rInnerArr[i1] - rInnerArr[i0]) * fr;
+      };
+      const makeMountainRing = (
+        count: number,
+        offsetMin: number,
+        offsetMax: number,
+        scaleMin: number,
+        scaleMax: number,
+        angleOffset: number,
+        baseMin: number,
+        baseMax: number,
+        tangent = false,
+        yawJitter = 0.3,
+      ): Cc0MtnPlacement[] => {
+        const out: Cc0MtnPlacement[] = [];
+        for (let i = 0; i < count; i++) {
+          const ang =
+            angleOffset + (i / count) * Math.PI * 2 + (mtnRand() - 0.5) * 0.3;
+          const rInner = rInnerAtAngle(ang);
+          const rad = rInner + offsetMin + mtnRand() * (offsetMax - offsetMin);
+          const scale = scaleMin + mtnRand() * (scaleMax - scaleMin);
+          // Follow the local tangent of the foothill curve (not the pure circle) so the curved
+          // range hugs the circuit outline.
+          const dr = (rInnerAtAngle(ang + 0.02) - rInnerAtAngle(ang - 0.02)) / (0.04 * rInner);
+          const curveYaw = Math.atan(dr);
+          out.push({
+            x: trackCentroid.x + Math.cos(ang) * rad,
+            y: baseMin + mtnRand() * (baseMax - baseMin),
+            z: trackCentroid.z + Math.sin(ang) * rad,
+            // Long mountain ranges follow the horizon ring (long local X axis = tangent);
+            // isolated peaks keep a random yaw.
+            yaw: tangent
+              ? -ang - Math.PI / 2 + curveYaw + (mtnRand() - 0.5) * yawJitter * 2
+              : mtnRand() * Math.PI * 2,
+            scale,
+            // Per-instance height variation + mirrored mesh variant to break up clone repetition.
+            heightMul: 0.82 + mtnRand() * 0.36,
+            mirrored: mtnRand() < 0.5,
+          });
+        }
+        return out;
+      };
+
+      const cc0Templates: Array<{
+        file: string;
+        key: string;
+        placements: Cc0MtnPlacement[];
+      }> = [
+        // "Low Poly Mountain Landscape" (mint.gg, CC0): snowy ridges extracted from the diorama
+        // into a flat-shaded stone/snow GLB (public/assets/models/mint_mountain_range.glb).
+        // Offsets are radial distances beyond the foothill toe (rInnerArr), roughly 30% closer
+        // than the original placement while still clearing the road on every map. The front
+        // ring is sparser/smaller and set back from the toe so it reads as distant peaks
+        // instead of a grey wall; counts 15+13+9 = 37 instances (was 46).
+        {
+          file: 'mint_mountain_range.glb',
+          key: 'mintMtnBack',
+          placements: makeMountainRing(15, 360, 520, 2.1, 3.1, 0.1, -30, -14, true, 0.34),
+        },
+        {
+          file: 'mint_mountain_range.glb',
+          key: 'mintMtnMid',
+          placements: makeMountainRing(
+            13,
+            230,
+            340,
+            1.35,
+            1.95,
+            Math.PI / 20 + 0.2,
+            -22,
+            -9,
+            true,
+            0.32,
+          ),
+        },
+        {
+          file: 'mint_mountain_range.glb',
+          key: 'mintMtnFront',
+          placements: makeMountainRing(9, 85, 150, 0.68, 0.98, 0.52, -10, -4, true, 0.3),
+        },
+      ];
+
+      const cc0Mats = new Map<string, PBRMaterial>();
+      const getCc0MountainMat = (kind: string): PBRMaterial => {
+        let mat = cc0Mats.get(kind);
+        if (!mat) {
+          const hex = kind === 'snow' ? '#f7fbff' : kind === 'dirt' ? '#6b5e46' : '#5f6765';
+          mat = new PBRMaterial(`cc0Mountain_${kind}`, scene);
+          mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
+          mat.metallic = 0;
+          mat.roughness = kind === 'snow' ? 0.78 : kind === 'dirt' ? 0.95 : 0.92;
+          mat.specularIntensity = kind === 'snow' ? 0.12 : 0.06;
+          mat.environmentIntensity = kind === 'snow' ? 0.5 : 0.36;
+          mat.maxSimultaneousLights = 4;
+          mat.fogEnabled = false;
+          mat.backFaceCulling = true;
+          cc0Mats.set(kind, mat);
+        }
+        return mat;
+      };
+
+      const cc0MountainRoot = new TransformNode('cc0HorizonMountains', scene);
+      cc0MountainRoot.parent = worldRoot;
+
+      for (const tpl of cc0Templates) {
+        importGlbMeshes(ASSET_MODELS_DIR, tpl.file, scene)
+          .then((result) => {
+            if (scene.isDisposed) return;
+            const srcMeshes = result.meshes.filter(
+              (m): m is Mesh =>
+                m instanceof Mesh && m.getTotalVertices() > 0 && m.getTotalIndices() > 0,
+            );
+            type MtnBucket = { positions: number[]; normals: number[]; indices: number[] };
+            const buckets = new Map<string, MtnBucket>();
+            const tmp = new Vector3();
+            for (const src of srcMeshes) {
+              const rawMat = (src.material?.name || src.name || 'stone').toLowerCase();
+              const kind = rawMat.includes('snow')
+                ? 'snow'
+                : rawMat.includes('dirt')
+                  ? 'dirt'
+                  : 'stone';
+              let bucket = buckets.get(kind);
+              if (!bucket) {
+                bucket = { positions: [], normals: [], indices: [] };
+                buckets.set(kind, bucket);
+              }
+              const world = src.computeWorldMatrix(true);
+              const pos = src.getVerticesData(VertexBuffer.PositionKind);
+              const nrm = src.getVerticesData(VertexBuffer.NormalKind);
+              const idx = src.getIndices();
+              if (!pos || !idx || idx.length === 0) continue;
+              const baseVertex = bucket.positions.length / 3;
+              for (let i = 0; i < pos.length; i += 3) {
+                Vector3.TransformCoordinatesFromFloatsToRef(
+                  pos[i],
+                  pos[i + 1],
+                  pos[i + 2],
+                  world,
+                  tmp,
+                );
+                bucket.positions.push(tmp.x, tmp.y, tmp.z);
+              }
+              if (nrm && nrm.length === pos.length) {
+                for (let i = 0; i < nrm.length; i += 3) {
+                  Vector3.TransformNormalFromFloatsToRef(
+                    nrm[i],
+                    nrm[i + 1],
+                    nrm[i + 2],
+                    world,
+                    tmp,
+                  );
+                  tmp.normalize();
+                  bucket.normals.push(tmp.x, tmp.y, tmp.z);
+                }
+              }
+              // glTF loader mirrors handedness through the asset's root (negative determinant
+              // world matrix). When merging manually we bake that transform into the vertices,
+              // so triangle winding must be reversed to keep faces outward-facing.
+              const worldDet = world.determinant();
+              const flipWinding = worldDet < 0;
+              for (let i = 0; i < idx.length; i += 3) {
+                if (flipWinding) {
+                  bucket.indices.push(
+                    idx[i] + baseVertex,
+                    idx[i + 2] + baseVertex,
+                    idx[i + 1] + baseVertex,
+                  );
+                } else {
+                  bucket.indices.push(
+                    idx[i] + baseVertex,
+                    idx[i + 1] + baseVertex,
+                    idx[i + 2] + baseVertex,
+                  );
+                }
+              }
+            }
+            // Remove the imported template meshes from the scene; geometry was merged above.
+            for (const src of result.meshes) {
+              if (!src.isDisposed()) src.dispose(false, true);
+            }
+            const buildMountainMesh = (
+              kind: string,
+              bucket: MtnBucket,
+              placements: Cc0MtnPlacement[],
+              mirrored: boolean,
+              nameSuffix: string,
+            ) => {
+              if (placements.length === 0) return;
+              const positions = mirrored
+                ? bucket.positions.map((v, i) => (i % 3 === 0 ? -v : v))
+                : bucket.positions;
+              const indices = new Array<number>(bucket.indices.length);
+              for (let i = 0; i < bucket.indices.length; i += 3) {
+                if (mirrored) {
+                  indices[i] = bucket.indices[i];
+                  indices[i + 1] = bucket.indices[i + 2];
+                  indices[i + 2] = bucket.indices[i + 1];
+                } else {
+                  indices[i] = bucket.indices[i];
+                  indices[i + 1] = bucket.indices[i + 1];
+                  indices[i + 2] = bucket.indices[i + 2];
+                }
+              }
+              const mesh = new Mesh(`${tpl.key}_${kind}${nameSuffix}`, scene);
+              mesh.parent = cc0MountainRoot;
+              mesh.isPickable = false;
+              mesh.receiveShadows = false;
+              mesh.alwaysSelectAsActiveMesh = true;
+              const vd = new VertexData();
+              vd.positions = positions;
+              if (bucket.normals.length === bucket.positions.length) {
+                vd.normals = mirrored
+                  ? bucket.normals.map((v, i) => (i % 3 === 0 ? -v : v))
+                  : bucket.normals;
+              } else {
+                const computed: number[] = [];
+                VertexData.ComputeNormals(positions, indices, computed);
+                vd.normals = computed;
+              }
+              vd.indices = indices;
+              vd.applyToMesh(mesh, false);
+              mesh.material = getCc0MountainMat(kind);
+              const matrices = new Float32Array(placements.length * 16);
+              const m4 = new Matrix();
+              const scaleVec = new Vector3(1, 1, 1);
+              const posVec = new Vector3();
+              const rotQ = new Quaternion();
+              for (let i = 0; i < placements.length; i++) {
+                const pl = placements[i];
+                scaleVec.set(pl.scale, pl.scale * pl.heightMul, pl.scale);
+                posVec.set(pl.x, pl.y, pl.z);
+                Quaternion.RotationYawPitchRollToRef(pl.yaw, 0, 0, rotQ);
+                Matrix.ComposeToRef(scaleVec, rotQ, posVec, m4);
+                m4.copyToArray(matrices, i * 16);
+              }
+              mesh.thinInstanceSetBuffer('matrix', matrices, 16, true);
+              mesh.thinInstanceRefreshBoundingInfo(true);
+            };
+            for (const [kind, bucket] of buckets) {
+              if (bucket.positions.length === 0 || bucket.indices.length === 0) continue;
+              const normalPl = tpl.placements.filter((pl) => !pl.mirrored);
+              const mirroredPl = tpl.placements.filter((pl) => pl.mirrored);
+              buildMountainMesh(kind, bucket, normalPl, false, '');
+              buildMountainMesh(kind, bucket, mirroredPl, true, '_m');
+            }
+          })
+          .catch((err) => {
+            if (!scene.isDisposed) {
+              console.error(`Failed to load CC0 mountain model ${tpl.file}:`, err);
+            }
+          });
+      }
+    }
+
     // 4. Scenic Finale (Coast & Alpine): Cascading gorge waterfalls + drifting orographic peak clouds
     const cascadeSectorCount = 5;
     const waterfallRibbonParts: Array<{
@@ -1679,7 +1970,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       plungeZ: number;
     }> = [];
 
-    for (let sec = 0; sec < cascadeSectorCount; sec++) {
+    for (let sec = 0; sec < (USE_CC0_MOUNTAINS ? 0 : cascadeSectorCount); sec++) {
       const iaStart = Math.floor((sec / cascadeSectorCount) * angSegs);
       const iaEnd = Math.floor(((sec + 1) / cascadeSectorCount) * angSegs);
       let bestScore = -Infinity;
@@ -2037,10 +2328,6 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         freezeStaticSubtree(plungeMistMesh, { freezeMaterials: false, freezeBounds: true });
         dynamicSceneryUpdaters.push((_dt, elapsed) => {
           plungeMat.alpha = (isAlpine ? 0.24 : 0.20) * (0.86 + 0.14 * Math.sin(elapsed * 1.6));
-          if (cloudsResult) {
-            plungeMat.diffuseColor.copyFrom(cloudsResult.mat.diffuseColor);
-            plungeMat.emissiveColor.copyFrom(cloudsResult.mat.emissiveColor);
-          }
         });
       }
 
@@ -2068,106 +2355,8 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       });
     }
 
-    // Orographic clouds hovering & gently drifting across the tallest cordillera summits
-    const peakCloudParts: Mesh[] = [];
-    const peakSectors = 7;
-    const irPeakMin = Math.max(4, Math.floor(radSegs * 0.44));
-    const irPeakMax = Math.min(radSegs - 3, Math.floor(radSegs * 0.86));
-    for (let s = 0; s < peakSectors; s++) {
-      const iaStart = Math.floor((s / peakSectors) * angSegs);
-      const iaEnd = Math.floor(((s + 1) / peakSectors) * angSegs);
-      let topY = -Infinity;
-      let topX = 0;
-      let topZ = 0;
-      let topAng = 0;
-
-      for (let ia = iaStart; ia < iaEnd; ia++) {
-        for (let ir = irPeakMin; ir <= irPeakMax; ir++) {
-          const i = ir * stride + ia;
-          if (gridY[i] > topY) {
-            topY = gridY[i];
-            topX = gridX[i];
-            topZ = gridZ[i];
-            topAng = (ia / angSegs) * Math.PI * 2;
-          }
-        }
-      }
-
-      if (topY < (isAlpine ? 76 : 62)) continue;
-      for (let bank = 0; bank < 2; bank++) {
-        const puff = MeshBuilder.CreateIcoSphere(
-          `peakCloud_${s}_${bank}`,
-          { radius: 1, subdivisions: 2 },
-          scene,
-        );
-        const halfW = (92 + bank * 34) * (isAlpine ? 1.05 : 1.12);
-        const halfH = 14 + bank * 4;
-        const halfD = 38 + bank * 14;
-        const phase = s * 1.9 + bank * 2.7;
-        const positions = puff.getVerticesData(VertexBuffer.PositionKind);
-        if (positions) {
-          for (let v = 0; v < positions.length; v += 3) {
-            const px = positions[v];
-            const py = positions[v + 1];
-            const pz = positions[v + 2];
-            const lobe =
-              0.22 * Math.sin(px * 3.0 + phase) * Math.cos(pz * 2.4 - phase) +
-              0.12 * Math.cos(px * 5.1 + py * 2.1);
-            const radial = 1.0 + lobe;
-            const bottomFlat = py < 0 ? 0.36 : 1.0;
-            positions[v] = px * radial * halfW;
-            positions[v + 1] = py * radial * bottomFlat * halfH;
-            positions[v + 2] = pz * radial * halfD;
-          }
-          puff.updateVerticesData(VertexBuffer.PositionKind, positions);
-        }
-        puff.convertToFlatShadedMesh();
-        // Relative to peakCloudsPivot centered at (cx, 0, cz)
-        const bankShift = (bank - 0.5) * 74;
-        puff.position.set(
-          topX - cx - Math.sin(topAng) * bankShift,
-          topY * (0.86 + bank * 0.09) + 3.5,
-          topZ - cz + Math.cos(topAng) * bankShift,
-        );
-        puff.rotation.y = Math.PI * 0.5 - topAng + (bank - 0.5) * 0.25;
-        peakCloudParts.push(puff);
-      }
-    }
-
-    if (peakCloudParts.length > 0) {
-      const peakCloudsPivot = new TransformNode('mountainPeakCloudsPivot', scene);
-      peakCloudsPivot.parent = worldRoot;
-      peakCloudsPivot.position.set(cx, 0, cz);
-
-      const peakCloudsMesh = Mesh.MergeMeshes(peakCloudParts, true, true, undefined, false, false);
-      if (peakCloudsMesh) {
-        peakCloudsMesh.name = 'mountainPeakClouds';
-        peakCloudsMesh.parent = peakCloudsPivot;
-        peakCloudsMesh.convertToFlatShadedMesh();
-        peakCloudsMesh.disableEdgesRendering();
-        peakCloudsMesh.isPickable = false;
-        peakCloudsMesh.receiveShadows = false;
-        peakCloudsMesh.alwaysSelectAsActiveMesh = true;
-
-        const peakCloudMat = new StandardMaterial('mountainPeakCloudMat', scene);
-        peakCloudMat.diffuseColor = Color3.FromHexString('#f0d8be');
-        peakCloudMat.emissiveColor = Color3.FromHexString('#6e686b');
-        peakCloudMat.specularColor = Color3.Black();
-        peakCloudMat.fogEnabled = false;
-        peakCloudMat.maxSimultaneousLights = 2;
-        peakCloudMat.alpha = isAlpine ? 0.42 : 0.34;
-        peakCloudMat.disableDepthWrite = true;
-        peakCloudsMesh.material = peakCloudMat;
-        dynamicSceneryUpdaters.push((_dt, elapsed) => {
-          peakCloudsPivot.rotation.y = elapsed * 0.0042;
-          peakCloudsPivot.position.y = Math.sin(elapsed * 0.28) * 1.4;
-          if (cloudsResult) {
-            peakCloudMat.diffuseColor.copyFrom(cloudsResult.mat.diffuseColor);
-            peakCloudMat.emissiveColor.copyFrom(cloudsResult.mat.emissiveColor);
-          }
-        });
-      }
-    }
+    // Nuvens orográficas flutuando sobre os picos removidas: pareciam rochas flutuando no céu,
+    // principalmente à noite (pedido do usuário). O céu mantém apenas o deck de nuvens altas.
   } else {
     buildDesertHorizonMesas({
       scene,
@@ -2180,29 +2369,16 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     });
   }
 
-  // 2c. Low-slung drifting valley mist belts nestled between foreground foothills and far cordillera ridges
-  const hazeLayerSpecs = isDesert
-    ? []
-    : [
-        {
-          name: 'valleyHazeNear',
-          radius: hazeNearRadius,
-          height: isAlpine ? 48 : 44,
-          y: isAlpine ? 18 : 16,
-          alpha: isAlpine ? 0.095 : 0.11,
-          warmBias: 0.14,
-          phase: 0.4,
-        },
-        {
-          name: 'valleyHazeFar',
-          radius: hazeFarRadius,
-          height: isAlpine ? 68 : 62,
-          y: isAlpine ? 25 : 22,
-          alpha: isAlpine ? 0.13 : 0.15,
-          warmBias: 0.20,
-          phase: 2.8,
-        },
-      ];
+  // 2c. Valley mist belts removidos: sem neblina entre as montanhas (pedido do usuário).
+  const hazeLayerSpecs: Array<{
+    name: string;
+    radius: number;
+    height: number;
+    y: number;
+    alpha: number;
+    warmBias: number;
+    phase: number;
+  }> = [];
   const hazeMats: ShaderMaterial[] = [];
   for (let i = 0; i < hazeLayerSpecs.length; i++) {
     const spec = hazeLayerSpecs[i];
@@ -2388,7 +2564,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   const seamIndices: number[] = [];
 
   const halfW = ROAD_WIDTH * 0.5;
-  const curbW = 1.08;
+  const curbW = 1.08 * 1.2; // zebra 20% mais larga (1.296 m)
   const gravelW = 2.2;
   const vergeW = 3.4;
   const edgeBlendW = isDesert ? 1.45 : isAlpine ? 1.35 : 1.15;
@@ -3077,7 +3253,8 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
 
       const makeSlice = (e: CurbEdgePoint & { s: number }): Array<[number, number, number]> => {
         const taper = Math.min(1.0, e.s / 1.4, (runLen - e.s) / 1.4);
-        const h = 0.125 * Math.max(0, taper);
+        // Altura da zebra 50% menor (0,0625 m): degrau suave que não vira o carro.
+        const h = 0.0625 * Math.max(0, taper);
         const p0: [number, number, number] = [e.inX, e.inY, e.inZ];
         const p1: [number, number, number] = [
           e.inX + (e.outX - e.inX) * 0.16,
@@ -3615,6 +3792,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     slabMesh.receiveShadows = true;
 
     const cableBase = MeshBuilder.CreateCylinder('bridgeCables', { diameter: 0.12, height: 1, tessellation: 6 }, scene);
+    cableBase.parent = worldRoot;
     cableBase.material = steelMat;
     applyThinInstances(cableBase, cableInstances, true);
 
@@ -3623,10 +3801,12 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       { width: (halfW + 1.25) * 2, height: 0.4, depth: 0.4 },
       scene,
     );
+    strutBase.parent = worldRoot;
     strutBase.material = steelMat;
     applyThinInstances(strutBase, strutInstances, true);
 
     const beaconBase = MeshBuilder.CreateBox('bridgeBeacons', { width: 1.8, height: 0.22, depth: 0.26 }, scene);
+    beaconBase.parent = worldRoot;
     beaconBase.material = bridgeAmberMat;
     applyThinInstances(beaconBase, beaconInstances, true);
 
@@ -3965,6 +4145,31 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     }
   };
 
+  // Shared across every gantry built on this map: cloned GLB materials (steel/concrete/flood/flag)
+  // and the checkered accent plate material/texture are identical for start and sector gantries.
+  // Only the start-gantry signal lights change colour at runtime and stay per-instance.
+  const sharedGantryMatCache = new Map<string, Material>();
+  const sharedGantrySigMats: { red?: PBRMaterial; green?: PBRMaterial } = {};
+  let sharedGantryCheckerMat: PBRMaterial | null = null;
+  let sharedGantryCheckerTex: DynamicTexture | null = null;
+  const getSharedGantryCheckerMat = (): PBRMaterial => {
+    if (!sharedGantryCheckerMat) {
+      sharedGantryCheckerTex = createSmallCheckerTexture('gantryCheckerTex');
+      const mat = new PBRMaterial('gantryCheckerMat', scene);
+      mat.albedoTexture = sharedGantryCheckerTex;
+      mat.emissiveTexture = sharedGantryCheckerTex;
+      mat.emissiveColor = new Color3(0.18, 0.18, 0.18);
+      mat.emissiveIntensity = 1.0;
+      mat.roughness = 0.85;
+      mat.metallic = 0.0;
+      mat.directIntensity = 0.4;
+      mat.environmentIntensity = 0.2;
+      mat.maxSimultaneousLights = 3;
+      sharedGantryCheckerMat = mat;
+    }
+    return sharedGantryCheckerMat;
+  };
+
   const buildGantry = (
     name: string,
     x: number,
@@ -4003,7 +4208,6 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         root.parent = g;
         root.position.set(0, 0, 0);
         const gantryMeshes: Mesh[] = [];
-        const clonedMats = new Map<Material, Material>();
         for (const m of root.getChildMeshes()) {
           if (!(m instanceof Mesh)) continue;
           if (m.getTotalVertices() === 0) continue;
@@ -4016,33 +4220,67 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
           }
           const srcMat = m.material;
           if (srcMat) {
-            let cloned = clonedMats.get(srcMat as Material);
-            if (!cloned) {
-              const clonedRaw = srcMat.clone(`${name}_${srcMat.name}`);
-              if (clonedRaw) {
-                cloned = clonedRaw;
-                clonedMats.set(srcMat as Material, cloned);
+            const srcLower = (srcMat.name || '').toLowerCase();
+            const isSigRed = lowerName.includes('sigred') || srcLower.includes('sigred');
+            const isSigGreen = lowerName.includes('siggreen') || srcLower.includes('siggreen');
+            let resolved: Material | null = null;
+            if (isSigRed || isSigGreen) {
+              if (isStartFinish) {
+                // Start lights animate (countdown red/green) so they must be per-instance materials.
+                const clonedRaw = srcMat.clone(`${name}_${srcMat.name}`);
+                if (clonedRaw) {
+                  resolved = clonedRaw;
+                  if (resolved instanceof PBRMaterial) {
+                    configureGantryMaterial(resolved, srcLower);
+                  }
+                }
+              } else {
+                // Sector gantries keep their signals dark/static: share two dormant materials.
+                const slot = isSigRed ? 'red' : 'green';
+                let shared = sharedGantrySigMats[slot];
+                if (!shared) {
+                  // Name intentionally does not contain 'sigred'/'siggreen' (dynamic patterns):
+                  // these two dormant signal materials never change and can be frozen after warm-up.
+                  const clonedRaw = srcMat.clone(`gantrySectorSignal${isSigRed ? 'Red' : 'Green'}`);
+                  if (clonedRaw instanceof PBRMaterial) {
+                    configureGantryMaterial(clonedRaw, srcLower);
+                    if (isSigRed) {
+                      clonedRaw.emissiveColor = Color3.FromHexString('#2a1212').toLinearSpace();
+                      clonedRaw.emissiveIntensity = 0.22;
+                      clonedRaw.albedoColor = Color3.FromHexString('#201212').toLinearSpace();
+                    } else {
+                      clonedRaw.emissiveColor = Color3.FromHexString('#122a1b').toLinearSpace();
+                      clonedRaw.emissiveIntensity = 0.22;
+                      clonedRaw.albedoColor = Color3.FromHexString('#121c15').toLinearSpace();
+                    }
+                    shared = clonedRaw;
+                    sharedGantrySigMats[slot] = shared;
+                  }
+                }
+                resolved = shared ?? null;
               }
+            } else {
+              // Structural gantry materials (steel, dark steel, concrete, flood, flag...) repeat on
+              // every gantry with identical settings -> reuse a single clone per source material.
+              const cacheKey = `${srcMat.getClassName()}|${srcLower}`;
+              let shared = sharedGantryMatCache.get(cacheKey);
+              if (!shared) {
+                const clonedRaw = srcMat.clone(`${srcMat.name}_gantryShared`);
+                if (clonedRaw) {
+                  if (clonedRaw instanceof PBRMaterial) {
+                    configureGantryMaterial(clonedRaw, srcLower);
+                  }
+                  shared = clonedRaw;
+                  sharedGantryMatCache.set(cacheKey, shared);
+                }
+              }
+              resolved = shared ?? null;
             }
-            if (cloned) m.material = cloned;
+            if (resolved) m.material = resolved;
             if (m.material instanceof PBRMaterial) {
-              configureGantryMaterial(m.material, (m.material.name || '').toLowerCase());
-              if (lowerName.includes('sigred')) {
-                if (isStartFinish) {
-                  startSigRedMat = m.material;
-                } else {
-                  m.material.emissiveColor = Color3.FromHexString('#2a1212').toLinearSpace();
-                  m.material.emissiveIntensity = 0.22;
-                  m.material.albedoColor = Color3.FromHexString('#201212').toLinearSpace();
-                }
-              } else if (lowerName.includes('siggreen')) {
-                if (isStartFinish) {
-                  startSigGreenMat = m.material;
-                } else {
-                  m.material.emissiveColor = Color3.FromHexString('#122a1b').toLinearSpace();
-                  m.material.emissiveIntensity = 0.22;
-                  m.material.albedoColor = Color3.FromHexString('#121c15').toLinearSpace();
-                }
+              if (isStartFinish) {
+                if (isSigRed) startSigRedMat = m.material;
+                else if (isSigGreen) startSigGreenMat = m.material;
               }
             }
           }
@@ -4059,6 +4297,9 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
           gm.refreshBoundingInfo();
           alwaysActiveMeshes.push(gm);
         }
+        // GLB comes in asynchronously after the sync world freeze pass: freeze its transforms and
+        // static materials here (runtime signal/pod materials stay unfrozen via the name filters).
+        freezeStaticSubtree(root, { freezeMaterials: true, freezeBounds: false });
         if (isStartFinish) {
           const prevPhase: GantryStartPhase = lastLightPhase || 'ready';
           const prevLit = lastLightLitRed >= 0 ? lastLightLitRed : 0;
@@ -4114,17 +4355,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       if (bannerMerged) alwaysActiveMeshes.push(bannerMerged);
 
       // Checkered motorsport accent plates flanking the banner inside the truss
-      const checkerMat = new PBRMaterial(`${name}_checkerMat`, scene);
-      const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
-      checkerMat.albedoTexture = checkerTex;
-      checkerMat.emissiveTexture = checkerTex;
-      checkerMat.emissiveColor = new Color3(0.18, 0.18, 0.18);
-      checkerMat.emissiveIntensity = 1.0;
-      checkerMat.roughness = 0.85;
-      checkerMat.metallic = 0.0;
-      checkerMat.directIntensity = 0.4;
-      checkerMat.environmentIntensity = 0.2;
-      checkerMat.maxSimultaneousLights = 3;
+      const checkerMat = getSharedGantryCheckerMat();
       const checkerParts: Mesh[] = [];
       for (const cx of [-4.48, 4.48]) {
         for (const cz of [0.56, -0.56]) {
@@ -4145,10 +4376,6 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       });
       if (checkerMerged) {
         alwaysActiveMeshes.push(checkerMerged);
-        if (checkerMerged.material instanceof PBRMaterial) {
-          checkerMerged.material.albedoTexture = checkerTex;
-          checkerMerged.material.emissiveTexture = checkerTex;
-        }
       }
 
       // Single centered digital chronometer panel (MM:SS.cc) — crisp 7-seg digits, mipmapped
@@ -4352,17 +4579,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       if (signMerged) alwaysActiveMeshes.push(signMerged);
 
       // Checkered accent plates flanking the sector scoreboard
-      const checkerMat = new PBRMaterial(`${name}_checkerMat`, scene);
-      const checkerTex = createSmallCheckerTexture(`${name}_checkerTex`);
-      checkerMat.albedoTexture = checkerTex;
-      checkerMat.emissiveTexture = checkerTex;
-      checkerMat.emissiveColor = new Color3(0.18, 0.18, 0.18);
-      checkerMat.emissiveIntensity = 1.0;
-      checkerMat.roughness = 0.85;
-      checkerMat.metallic = 0.0;
-      checkerMat.directIntensity = 0.4;
-      checkerMat.environmentIntensity = 0.2;
-      checkerMat.maxSimultaneousLights = 3;
+      const checkerMat = getSharedGantryCheckerMat();
       const checkerParts: Mesh[] = [];
       for (const cx of [-4.48, 4.48]) {
         for (const cz of [0.56, -0.56]) {
@@ -4426,7 +4643,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     return { t: bestT, x: p.x, z: p.z, yaw: Math.atan2(tan.x, tan.z), tan };
   };
 
-  buildGantry('gantryStart', 0, 24, 0, 'CHALLENGER R/T 426', activeMap.startBannerSubtitle, '#7f1d1d', true);
+  buildGantry('gantryStart', 0, 24, 0, 'CLASSIC RACING', activeMap.startBannerSubtitle, '#7f1d1d', true);
   const northBridgeSample = spine.length > 0 ? spine[spine.length - 1] : null;
   if (activeMap.sectors.length > 0) {
     // Sector gantries are defined by lap progress in mapDefs.ts (desert & alpine; coast uses landmark poses below)
@@ -4957,6 +5174,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   tireMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.18, 0));
+  tireMesh.parent = worldRoot;
   const tireMat = new PBRMaterial('tireBarrierMat', scene);
   tireMat.albedoColor = Color3.White();
   tireMat.bumpTexture = createPbrRubberTireNormalTexture(scene, maxAniso);
@@ -4987,7 +5205,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   addBoxCol('tireRowWestSouth', -9.8, 1.5, -17.0, 1.1, 4, 8);
   addBoxCol('tireRowWestNorth', -9.8, 1.5, 29.0, 1.1, 4, 20);
 
-  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · ROTA 426 SPEED SHOP")
+  // 9. Illuminated 4-Bay Pit Box Complex ("BOX 01 - BOX 04 · SPEED SHOP")
   // 9. Blender CLI High-Fidelity 4-Bay Pit Garage Complex with Cool Interior LED Lights & Equipment
   const garageNode = new TransformNode('PitGarageComplex', scene);
   garageNode.parent = worldRoot;
@@ -5232,7 +5450,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       worldRoot,
       isMobile,
       terrainSurfaceHeightAt,
-      mountainSurfaceSample: mountainSurfaceSample ?? undefined,
+      mountainSurfaceSample: USE_CC0_MOUNTAINS ? undefined : (mountainSurfaceSample ?? undefined),
       distToRoadFast,
       isRestrictedPropZone,
       addCylCol,
@@ -5321,7 +5539,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     }
 
     // 12c. Foothill & Valley Treeline Forest climbing the lower mountain slopes
-    if (mountainSurfaceSample) {
+    if (mountainSurfaceSample && !USE_CC0_MOUNTAINS) {
       const foothillTreeTarget = isMobile ? 280 : 520;
       let fPlaced = 0;
       let fTry = 0;
@@ -5374,36 +5592,71 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       }
     }
 
-    loadThinInstancedGlb(
-      scene,
-      worldRoot,
-      'pine_tree.glb',
-      (name) => {
-        if (name.includes('Trunk')) return pineTrunkInst;
-        if (name.includes('Canopy')) return pineCanopyInst;
-        return null;
-      },
-      {
-        shadowGenerator: null,
-        castShadows: false,
-        receiveShadows: false,
-      },
-    );
-    loadThinInstancedGlb(
-      scene,
-      worldRoot,
-      'leafy_tree.glb',
-      (name) => {
-        if (name.includes('Trunk')) return leafyTrunkInst;
-        if (name.includes('Canopy')) return leafyCanopyInst;
-        return null;
-      },
-      {
-        shadowGenerator: null,
-        castShadows: false,
-        receiveShadows: false,
-      },
-    );
+    // Quaternius Ultimate Nature Pack (CC0): pinheiros e folhosas variados (verde + outono),
+    // cada espécie é um GLB leve com nós Trunk/Canopy e cores por vértice.
+    const quatTreeOpts = {
+      shadowGenerator: null,
+      castShadows: false,
+      receiveShadows: false,
+    };
+    const pineSpecies: Array<{
+      file: string;
+      trunk: typeof pineTrunkInst;
+      canopy: typeof pineCanopyInst;
+    }> = [
+      { file: 'quat_pine_1.glb', trunk: [], canopy: [] },
+      { file: 'quat_pine_2.glb', trunk: [], canopy: [] },
+    ];
+    pineTrunkInst.forEach((tr, i) => {
+      const sp = pineSpecies[i % pineSpecies.length];
+      sp.trunk.push(tr);
+      sp.canopy.push(pineCanopyInst[i]);
+    });
+    for (const sp of pineSpecies) {
+      if (sp.trunk.length === 0) continue;
+      loadThinInstancedGlb(
+        scene,
+        worldRoot,
+        sp.file,
+        (name) => {
+          if (name.includes('Trunk')) return sp.trunk;
+          if (name.includes('Canopy')) return sp.canopy;
+          return null;
+        },
+        quatTreeOpts,
+      );
+    }
+    const leafySpecies: Array<{
+      file: string;
+      trunk: typeof leafyTrunkInst;
+      canopy: typeof leafyCanopyInst;
+    }> = [
+      { file: 'quat_common_1.glb', trunk: [], canopy: [] },
+      { file: 'quat_common_2.glb', trunk: [], canopy: [] },
+      { file: 'quat_birch_1.glb', trunk: [], canopy: [] },
+      { file: 'quat_willow_1.glb', trunk: [], canopy: [] },
+      { file: 'quat_common_autumn_1.glb', trunk: [], canopy: [] },
+      { file: 'quat_birch_autumn_1.glb', trunk: [], canopy: [] },
+    ];
+    leafyTrunkInst.forEach((tr, i) => {
+      const sp = leafySpecies[i % leafySpecies.length];
+      sp.trunk.push(tr);
+      sp.canopy.push(leafyCanopyInst[i]);
+    });
+    for (const sp of leafySpecies) {
+      if (sp.trunk.length === 0) continue;
+      loadThinInstancedGlb(
+        scene,
+        worldRoot,
+        sp.file,
+        (name) => {
+          if (name.includes('Trunk')) return sp.trunk;
+          if (name.includes('Canopy')) return sp.canopy;
+          return null;
+        },
+        quatTreeOpts,
+      );
+    }
   }
 
   // 12b. Coastal Fan Palms with Textured Bark & Arched Feathered Fronds (coast + desert oasis; none in alpine)
@@ -5511,10 +5764,10 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   }
   palmTrunkMesh.parent = worldRoot;
   palmTrunkMesh.receiveShadows = false;
-  applyThinInstances(palmTrunkMesh, palmTrunkInst, true);
+  applyThinInstances(palmTrunkMesh, palmTrunkInst, false);
   palmCrownMesh.parent = worldRoot;
   palmCrownMesh.receiveShadows = false;
-  applyThinInstances(palmCrownMesh, palmCrownInst, true);
+  applyThinInstances(palmCrownMesh, palmCrownInst, false);
   }
 
   // 13. Full-Circuit Formula 1 Perimeter Containment Barriers, Catch-Fencing & Corner Chevrons
@@ -5546,8 +5799,8 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       const rzDir = tan.x;
       const chevOuterSide = adx * rxDir + adz * rzDir > 0 ? -1 : 1;
       const chevDir: 'left' | 'right' = chevOuterSide > 0 ? 'left' : 'right';
-      const cx = p.x + rxDir * chevOuterSide * (halfW + 5.4);
-      const cz = p.z + rzDir * chevOuterSide * (halfW + 5.4);
+      const cx = p.x + rxDir * chevOuterSide * (halfW + 5.4 + BARRIER_BACK_SHIFT);
+      const cz = p.z + rzDir * chevOuterSide * (halfW + 5.4 + BARRIER_BACK_SHIFT);
       const cy = groundHeightAt(cx, cz);
       // Angle ~19.5 deg inward toward the road so the board faces approaching traffic squarely
       const chevYaw = Math.atan2(-tan.x, -tan.z) - chevOuterSide * 0.34;
@@ -5624,7 +5877,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
 
   const landCount = landIndices.length;
   const centerStepM = totalLen / perimN;
-  const baseRunoffOff = halfW + 6.5; // 13.75m from center (~5.4m of gravel + grass runoff beyond curbs)
+  const baseRunoffOff = halfW + 6.5 + BARRIER_BACK_SHIFT; // 17.75m from center (~9.4m of gravel + grass runoff beyond curbs)
   const bridgeEndOff = halfW + 1.00; // 8.25m flush with Coastal Bridge concrete parapets
 
   for (const side of [-1, 1] as const) {
@@ -5779,6 +6032,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         }
         for (const tm of templates) {
           applyThinInstances(tm, guardrailInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
         if (bodyMesh && activeShadowGen && !isMobile && !isSoftwareGl) {
           activeShadowGen.addShadowCaster(bodyMesh, false);
@@ -5822,6 +6076,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         });
         for (const tm of templates) {
           applyThinInstances(tm, wBeamInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
           if (activeShadowGen && !isMobile && !isSoftwareGl) {
             activeShadowGen.addShadowCaster(tm, false);
           }
@@ -5866,6 +6121,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
         tuneFenceMeshes(templates);
         for (const tm of templates) {
           applyThinInstances(tm, catchFenceInstances, true);
+          freezeStaticSubtree(tm, { freezeMaterials: true, freezeBounds: false });
         }
       }
     })
@@ -5881,6 +6137,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   chevPostMesh.bakeTransformIntoVertices(Matrix.Translation(0, 1.2, 0));
+  chevPostMesh.parent = worldRoot;
   chevPostMesh.material = steelMat;
   applyThinInstances(chevPostMesh, chevronPostInstances, true, false);
   chevPostMesh.receiveShadows = true;
@@ -5907,6 +6164,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   chevPanelLeftMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
+  chevPanelLeftMesh.parent = worldRoot;
   chevPanelLeftMesh.material = chevLeftMat;
   applyThinInstances(chevPanelLeftMesh, chevronLeftInstances, true, false);
   chevPanelLeftMesh.receiveShadows = true;
@@ -5917,6 +6175,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   chevPanelRightMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.05, 0));
+  chevPanelRightMesh.parent = worldRoot;
   chevPanelRightMesh.material = chevRightMat;
   applyThinInstances(chevPanelRightMesh, chevronRightInstances, true, false);
   chevPanelRightMesh.receiveShadows = true;
@@ -5931,6 +6190,8 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   );
 
   destructibleWorld.registerDistPostTemplate(steelMat);
+  // Boards with the same printed distance share one texture/material (labels repeat on bridge sides).
+  const distanceBoardMatCache = new Map<string, PBRMaterial>();
   const addDistanceBoard = (x: number, z: number, rotY: number, label: string) => {
     const grp = new TransformNode(`distBoard_${label}_${z}`, scene);
     grp.parent = worldRoot;
@@ -5947,10 +6208,14 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     pst.material = steelMat;
     pst.receiveShadows = true;
 
-    const bMat = new PBRMaterial(`dMat_${label}_${z}`, scene);
-    bMat.albedoTexture = createDistanceBoardTexture(scene, label, maxAniso);
-    bMat.roughness = 0.42;
-    bMat.metallic = 0.05;
+    let bMat = distanceBoardMatCache.get(label);
+    if (!bMat) {
+      bMat = new PBRMaterial(`dMat_${label}`, scene);
+      bMat.albedoTexture = createDistanceBoardTexture(scene, label, maxAniso);
+      bMat.roughness = 0.42;
+      bMat.metallic = 0.05;
+      distanceBoardMatCache.set(label, bMat);
+    }
     const brd = MeshBuilder.CreateBox(`dBrd_${label}_${z}`, { width: 0.95, height: 1.3, depth: 0.08 }, scene);
     brd.parent = grp;
     brd.position.set(0, 2.1, 0);
@@ -5995,10 +6260,12 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   flagPoleMesh.bakeTransformIntoVertices(Matrix.Translation(0, 2.6, 0));
+  flagPoleMesh.parent = worldRoot;
   flagPoleMesh.material = aluminumMat;
 
   const flagBannerMesh = MeshBuilder.CreateBox('flagBanners', { width: 0.04, height: 2.5, depth: 0.78 }, scene);
   flagBannerMesh.bakeTransformIntoVertices(Matrix.Translation(0, 3.85, 0.42));
+  flagBannerMesh.parent = worldRoot;
   const flagMat = new PBRMaterial('flagMat', scene);
   flagMat.albedoColor = Color3.White();
   flagMat.roughness = 0.55;
@@ -6040,6 +6307,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   bolMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.475, 0));
+  bolMesh.parent = worldRoot;
   const bolMat = new PBRMaterial('bolMat', scene);
   bolMat.albedoColor = Color3.FromHexString('#2c3648').toLinearSpace();
   bolMat.roughness = 0.7;
@@ -6052,6 +6320,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   bolCapMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.8, 0));
+  bolCapMesh.parent = worldRoot;
   bolCapMesh.material = bridgeAmberMat;
 
   const bolInst: Array<{ pos: Vector3 }> = [];
@@ -6079,7 +6348,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   applyThinInstances(bolCapMesh, bolInst, true, false);
   destructibleWorld.bindBollardMeshes(bolMesh, bolCapMesh, bolMat, bridgeAmberMat, bolInst.length);
 
-  // 15. Streamlined 1970 Art-Deco "ROTA 426 DINER" & Vintage Gas Pumps (-22, z=-78)
+  // 15. Streamlined 1970 Art-Deco "ROTA DA SERRA DINER" & Vintage Gas Pumps (-22, z=-78)
   // Removed on alpine ("Pico Glacial"); kept on coast and desert.
   if (!isAlpine) {
   const diner = new TransformNode('DinerStop', scene);
@@ -6175,7 +6444,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
   const dinerSignTex = createSignTexture(
     scene,
     'dinerSignTex',
-    'ROTA 426 DINER',
+    'ROTA DA SERRA',
     'COMBUSTÍVEL 98 OCTANAS · LANCHES 24H',
     '#991b1b',
     maxAniso,
@@ -6456,7 +6725,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       addCylCol(`roadsideBoulderCol_${i}`, bx, by + 0.5, bz, 0.95 * bs, 1.4);
     }
   }
-  if (!isDesert && mountainSurfaceSample) {
+  if (!isDesert && mountainSurfaceSample && !USE_CC0_MOUNTAINS) {
     const mtnBoulderTarget = isAlpine ? (isMobile ? 45 : 85) : isMobile ? 95 : 175;
     let mPlaced = 0;
     let mTry = 0;
@@ -6491,11 +6760,22 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       mPlaced++;
     }
   }
-  loadThinInstancedGlb(scene, worldRoot, 'rock_boulder.glb', () => boulderInst, {
-    shadowGenerator,
-    castShadows: false,
-    receiveShadows: false,
-  });
+  // Quaternius Ultimate Nature Pack (CC0): rochas variadas (com musgo / neve / deserto).
+  const rockFiles = isDesert
+    ? ['quat_rock_1.glb', 'quat_rock_2.glb', 'quat_rock_3.glb', 'quat_rock_moss_2.glb']
+    : isAlpine
+      ? ['quat_rock_snow_1.glb', 'quat_rock_snow_2.glb', 'quat_rock_moss_1.glb', 'quat_rock_2.glb', 'quat_rock_snow_1.glb']
+      : ['quat_rock_1.glb', 'quat_rock_2.glb', 'quat_rock_3.glb', 'quat_rock_moss_1.glb', 'quat_rock_moss_2.glb'];
+  const rockSpecies = rockFiles.map((file) => ({ file, list: [] as typeof boulderInst }));
+  boulderInst.forEach((tr, i) => rockSpecies[i % rockSpecies.length].list.push(tr));
+  for (const sp of rockSpecies) {
+    if (sp.list.length === 0) continue;
+    loadThinInstancedGlb(scene, worldRoot, sp.file, () => sp.list, {
+      shadowGenerator,
+      castShadows: false,
+      receiveShadows: false,
+    });
+  }
 
   const shrubInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
   let sAttempt = 0;
@@ -6570,7 +6850,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       });
     }
   }
-  if (!isDesert && mountainSurfaceSample) {
+  if (!isDesert && mountainSurfaceSample && !USE_CC0_MOUNTAINS) {
     const mtnShrubTarget = isAlpine ? (isMobile ? 45 : 90) : isMobile ? 110 : 210;
     let msPlaced = 0;
     let msTry = 0;
@@ -6599,11 +6879,60 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       msPlaced++;
     }
   }
-  loadThinInstancedGlb(scene, worldRoot, 'bush_shrub.glb', () => shrubInst, {
-    shadowGenerator,
-    castShadows: false,
-    receiveShadows: false,
-  });
+  // Quaternius Ultimate Nature Pack (CC0): arbustos, plantas, cactos e arbustos nevados.
+  const shrubFiles = isDesert
+    ? ['quat_cactus_1.glb', 'quat_cactus_2.glb', 'quat_cactus_3.glb', 'quat_cactus_flower_1.glb', 'quat_bush_2.glb']
+    : isAlpine
+      ? ['quat_bush_snow_1.glb', 'quat_bush_snow_1.glb', 'quat_bush_2.glb']
+      : ['quat_bush_1.glb', 'quat_bush_2.glb', 'quat_bush_berries_1.glb', 'quat_plant_1.glb', 'quat_plant_2.glb', 'quat_bush_1.glb'];
+  const shrubSpecies = shrubFiles.map((file) => ({ file, list: [] as typeof shrubInst }));
+  shrubInst.forEach((tr, i) => shrubSpecies[i % shrubSpecies.length].list.push(tr));
+  for (const sp of shrubSpecies) {
+    if (sp.list.length === 0) continue;
+    loadThinInstancedGlb(scene, worldRoot, sp.file, () => sp.list, {
+      shadowGenerator,
+      castShadows: false,
+      receiveShadows: false,
+    });
+  }
+
+  // Quaternius (CC0): troncos caídos e tocos isolados nas bordas da floresta (coast/alpine).
+  if (!isDesert) {
+    const deadwoodInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
+    for (let i = 0; i < 64; i++) {
+      const t = (i * 0.0157 + 0.07) % 1;
+      const p = getCurvePointAt(t);
+      const tan = getCurveTangentAt(t);
+      const side = i % 2 === 0 ? 1 : -1;
+      const distLat = halfW + curbW + gravelW + 8 + (i % 7) * 3.4;
+      const dx = p.x + -tan.z * side * distLat;
+      const dz = p.z + tan.x * side * distLat;
+      const dy = terrainSurfaceHeightAt(dx, dz);
+      if (dy < WATER_LEVEL + 0.45 || isBridgeCorridor(dx, dz)) continue;
+      if (isRestrictedPropZone(dx, dz, 14.5, 2.2)) continue;
+      const ds = 0.8 + (i % 5) * 0.16;
+      const tint = isAlpine ? 0.86 + (i % 4) * 0.05 : 0.92 + (i % 5) * 0.04;
+      deadwoodInst.push({
+        pos: new Vector3(dx, dy - 0.03 * ds, dz),
+        yaw: i * 1.13,
+        scale: new Vector3(ds * 1.05, ds, ds * 1.05),
+        color: isAlpine ? [tint * 0.92, tint * 0.95, tint * 1.0] : [tint, tint * 0.98, tint * 0.94],
+      });
+    }
+    const deadwoodSpecies = [
+      { file: 'quat_stump.glb', list: [] as typeof deadwoodInst },
+      { file: 'quat_log_moss.glb', list: [] as typeof deadwoodInst },
+    ];
+    deadwoodInst.forEach((tr, i) => deadwoodSpecies[i % deadwoodSpecies.length].list.push(tr));
+    for (const sp of deadwoodSpecies) {
+      if (sp.list.length === 0) continue;
+      loadThinInstancedGlb(scene, worldRoot, sp.file, () => sp.list, {
+        shadowGenerator,
+        castShadows: false,
+        receiveShadows: false,
+      });
+    }
+  }
 
   const lateralGrassHeightAt = (px: number, pz: number, distLat: number): number => {
     const innerBound = halfW + curbW + gravelW;
@@ -6900,7 +7229,8 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     }
   }
 
-  // Build the 3 archetype meshes now that every zone has filled its moita list
+  // Build the 3 archetype meshes now that every zone has filled its moita list;
+  // they are baked into spatial grass chunks (one merged mesh per chunk, distance-culled).
   for (let v = 0; v < 3; v++) {
     const mesh = buildGrassMoitaMesh(
       `grassClumps_${'abc'[v]}`,
@@ -6908,7 +7238,11 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       grassMoitaLayouts[v],
     );
     mesh.material = grassClumpMat;
-    applyThinInstances(mesh, moitaLists[v], true);
+    queueVegTemplate(scene, worldRoot, mesh, moitaLists[v], {
+      kind: 'grass',
+      group: 'grass',
+      material: grassClumpMat,
+    });
   }
 
   // Pequenas pedras angulares cinza-azuladas (paleta de rock_boulder #8b939d, convertida para
@@ -6958,7 +7292,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       });
     }
   }
-  applyThinInstances(pebbleMesh, pebbleInst, true);
+  queueVegTemplate(scene, worldRoot, pebbleMesh, pebbleInst, { kind: 'pebble' });
 
   if (isDesert) {
     // Desert theme foundations (owned by MAPA-1, see desertTheme.ts): saguaros/agaves, sandstone
@@ -7033,6 +7367,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   delinPostMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.55, 0));
+  delinPostMesh.parent = worldRoot;
   const delinMat = new PBRMaterial('delinMat', scene);
   delinMat.albedoColor = Color3.FromHexString('#dce2ea').toLinearSpace();
   delinMat.roughness = 0.45;
@@ -7045,6 +7380,7 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
     scene,
   );
   delinRefMesh.bakeTransformIntoVertices(Matrix.Translation(0, 0.88, 0));
+  delinRefMesh.parent = worldRoot;
   const delinRefMat = new PBRMaterial('delinRefMat', scene);
   delinRefMat.albedoColor = Color3.FromHexString('#eab308').toLinearSpace();
   delinRefMat.emissiveColor = Color3.FromHexString('#d97706').toLinearSpace();
@@ -7166,11 +7502,6 @@ vec3 mtnSplatTriPerturb(sampler2D nrmTex, vec3 posW, vec3 geoN, vec3 tw, float t
       if (forceSkyRedraw || lastSkyGradientHour < 0 || wrapDiff >= 0.015) {
         skyResult.updateGradient(state);
         lastSkyGradientHour = state.timeOfDay;
-      }
-
-      if (cloudsResult) {
-        cloudsResult.mat.diffuseColor.copyFrom(state.cloudDiffuse);
-        cloudsResult.mat.emissiveColor.copyFrom(state.cloudEmissive);
       }
 
       starsResult.mat.alpha = state.starAlpha;

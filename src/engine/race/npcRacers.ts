@@ -15,7 +15,8 @@ import {
   type CarControlFlags,
   type CarHandlingTuning,
   type CarInputState,
-  ChallengerMechanicsController,
+  type CarModelId,
+  CarMechanicsController,
   DEFAULT_HANDLING_TUNING,
   type DriveMode,
   extractCarRig,
@@ -27,6 +28,7 @@ import { consolidateNpcCarMeshes } from '../vehicles/npcCarConsolidation';
 import type { CollisionSparkEvent } from '../effects/collisionSparks';
 import type { DestructibleVehicleCollider } from '../world/destructibleProps';
 import type { ExhaustVehicleSource } from '../effects/exhaustSmoke';
+import type { TireSmokeVehicleSource } from '../effects/tireSmoke';
 import type { SkidVehicleSource } from '../effects/skidMarks';
 import {
   bounceRapierRival,
@@ -478,7 +480,7 @@ export function normalizeNpcTuning(raw?: Partial<NpcTuningConfig> | null): NpcTu
 }
 
 export const NPC_VEHICLE_SPEC: VehicleSpec = {
-  ...CAR_SPECS.challenger,
+  ...CAR_SPECS.muscle,
   gearMaxSpeeds: [16.19, 25.76, 35.42, 45.54, 55.20, 64.77],
   gearTorque: [22.26, 18.95, 15.64, 12.97, 10.86, 9.20],
   peakLatAccel: { normal: 62, sport: 78, drift: 52 },
@@ -505,7 +507,7 @@ function wrapAngle(rad: number): number {
   return a;
 }
 
-const NPC_MASS = CAR_SPECS.challenger.mass;
+const NPC_MASS = CAR_SPECS.muscle.mass;
 const NPC_AERO_DRAG = (0.5 * 1.225 * 0.30 * 2.25) / NPC_MASS;
 const NPC_ROLLING_DRAG = 0.28;
 const NPC_PLANNER_TOP_SPEED = 66.7;
@@ -534,6 +536,108 @@ export function evalV8TorqueCurve(rawRatio: number): number {
   }
   const t = (r - 0.82) / 0.18;
   return 1.10 - 0.18 * t * t;
+}
+
+/** Curva de torque por perfil — espelha `carController.evalV8TorqueCurve`. */
+export function evalTorqueCurveForProfile(
+  profile: VehicleSpec['torqueProfile'],
+  rawRatio: number,
+): number {
+  const r = clamp(rawRatio, 0.15, 1.0);
+  if (profile === 'buggy_offroad') {
+    if (r < 0.42) {
+      const t = (r - 0.15) / 0.27;
+      return 0.96 + 0.22 * Math.sin(t * Math.PI * 0.5);
+    }
+    if (r <= 0.74) return 1.18 - 0.06 * ((r - 0.42) / 0.32);
+    const t = (r - 0.74) / 0.26;
+    return 1.12 - 0.2 * (t * t);
+  }
+  if (profile === 'rally_turbo') {
+    if (r < 0.38) {
+      const t = (r - 0.15) / 0.23;
+      return 0.82 + 0.22 * Math.sin(t * Math.PI * 0.5);
+    }
+    if (r <= 0.84) {
+      const mid = 1.0 - Math.abs((r - 0.68) / 0.16);
+      return 1.06 + 0.09 * Math.max(0, mid);
+    }
+    const t = (r - 0.84) / 0.16;
+    return 1.06 - 0.13 * (t * t);
+  }
+  if (profile === 'flat6_sport') {
+    if (r < 0.5) {
+      const t = (r - 0.15) / 0.35;
+      return 0.76 + 0.34 * Math.sin(t * Math.PI * 0.5);
+    }
+    if (r <= 0.88) {
+      const mid = 1.0 - Math.abs((r - 0.72) / 0.18);
+      return 1.1 + 0.08 * Math.max(0, mid);
+    }
+    const t = (r - 0.88) / 0.12;
+    return 1.1 - 0.1 * (t * t);
+  }
+  if (profile === 'flat4_classic') {
+    if (r < 0.46) {
+      const t = (r - 0.15) / 0.31;
+      return 0.98 + 0.16 * Math.sin(t * Math.PI * 0.5);
+    }
+    if (r <= 0.78) return 1.14 - 0.05 * ((r - 0.46) / 0.32);
+    const t = (r - 0.78) / 0.22;
+    return 1.09 - 0.27 * (t * t);
+  }
+  return evalV8TorqueCurve(r);
+}
+
+/** Velocidade máxima de planejamento (m/s) do carro no modo NPC (topSpeedScale 1.0). */
+export function npcSpecTopSpeedMs(spec: VehicleSpec): number {
+  const gears = spec.gearMaxSpeeds;
+  return gears[gears.length - 1] ?? NPC_PLANNER_TOP_SPEED;
+}
+
+/**
+ * Envelope de grip lateral usado pelo planejador de IA para um carro específico da classe.
+ * O controlador do NPC entrega `peakLatAccel.sport * 1.35`; o planejador usa 1.15× para
+ * manter uma margem segura (equivalente ao envelope de 28,9 m/s² do NPC legado para
+ * carros com ~25 m/s² de grip).
+ */
+export function estimateLatGripForSpec(spec: VehicleSpec, speedMs: number): number {
+  if (spec === NPC_VEHICLE_SPEC) return estimateLatGripAtSpeed(speedMs);
+  const v = Math.max(0, speedMs);
+  const speedBoost = 1.0 + 0.07 * clamp((v - 10) / 30, 0, 1);
+  const downforce = 1.0 + (0.30 * v * v) / (Math.max(400, spec.mass) * 9.81);
+  return spec.peakLatAccel.sport * 1.15 * speedBoost * downforce;
+}
+
+/**
+ * Aceleração líquida (m/s²) de um NPC com a spec real de um carro da classe
+ * (mesma caixa de marchas, curva de torque e arrasto do controlador em modo esporte).
+ */
+export function evalNpcAccelForSpec(spec: VehicleSpec, speedMs: number, torqueScale = 1.0): number {
+  if (spec === NPC_VEHICLE_SPEC) return evalNpcAccelAtSpeed(speedMs, torqueScale);
+  const gears = spec.gearMaxSpeeds;
+  const torques = spec.gearTorque;
+  const n = gears.length;
+  if (n === 0) return 0;
+  const v = Math.max(0, speedMs);
+  let gear = 1;
+  for (let g = 1; g < n; g++) {
+    if (v > gears[g - 1] * 0.93 * 1.04) {
+      gear = g + 1;
+    } else {
+      break;
+    }
+  }
+  const gIdx = Math.min(n - 1, gear - 1);
+  const maxGearSpd = gears[gIdx] * 1.05;
+  const speedRatio = clamp(v / Math.max(1, maxGearSpd), 0, 1.04);
+  const rpmRatio = clamp(0.15 + 0.85 * clamp(speedRatio, 0, 1), 0.15, 1.0);
+  const curve = evalTorqueCurveForProfile(spec.torqueProfile, rpmRatio);
+  const limiter =
+    gIdx === n - 1 && speedRatio > 0.96 ? clamp(1.0 - (speedRatio - 0.96) / 0.045, 0, 1) : 1;
+  const engine = torques[gIdx] * 1.15 * torqueScale * curve * limiter;
+  const drag = (0.5 * 1.225 * 0.30 * 2.25 * v * v) / Math.max(400, spec.mass) + NPC_ROLLING_DRAG;
+  return engine - drag;
 }
 
 /**
@@ -850,17 +954,24 @@ export function solveTwoPassSpeedProfile(
     maxLatAccelMs2?: number;
     brakeDecelMs2?: number;
     torqueScale?: number;
+    /** Quando informado, usa a física do carro da classe (NPCs do campeonato). */
+    spec?: VehicleSpec;
   },
 ): void {
   const N = nodes.length;
   if (N === 0) return;
 
-  const topSpeed = options?.topSpeedMs ?? NPC_PLANNER_TOP_SPEED;
+  const spec = options?.spec;
+  const topSpeed = options?.topSpeedMs ?? (spec ? npcSpecTopSpeedMs(spec) : NPC_PLANNER_TOP_SPEED);
   const customLat = options?.maxLatAccelMs2;
   const brakeCap = options?.brakeDecelMs2 ?? 14.5;
   const torqueScale = options?.torqueScale ?? 1.0;
   const latAt = (v: number): number =>
-    customLat !== undefined ? customLat : estimateLatGripAtSpeed(v);
+    customLat !== undefined
+      ? customLat
+      : spec
+        ? estimateLatGripForSpec(spec, v)
+        : estimateLatGripAtSpeed(v);
 
   const speeds = new Float64Array(N);
 
@@ -900,7 +1011,12 @@ export function solveTwoPassSpeedProfile(
       const node = nodes[i];
       const vCurr = speeds[i];
       const latUse = clamp((vCurr * vCurr * node.curvature) / Math.max(1, latAt(vCurr)), 0, 1);
-      const engineAccel = Math.max(0.08, evalNpcAccelAtSpeed(vCurr, torqueScale));
+      const engineAccel = Math.max(
+        0.08,
+        spec
+          ? evalNpcAccelForSpec(spec, vCurr, torqueScale)
+          : evalNpcAccelAtSpeed(vCurr, torqueScale),
+      );
       const availAccel = engineAccel * clamp(1.0 - 0.25 * latUse, 0.55, 1.0);
       const vAccel = Math.sqrt(vCurr * vCurr + 2.0 * availAccel * node.ds);
       if (vAccel < speeds[next]) {
@@ -986,11 +1102,24 @@ function createRacingSampleBuf(): RacingLineSample {
   };
 }
 
+/**
+ * Perfil de velocidades-alvo por nó para um carro específico (NPCs de campeonato).
+ * Copia os nós para não sobrescrever o perfil global usado pelos NPCs legados.
+ */
+function computeSpeedProfileForSpec(nodes: RacingNode[], spec: VehicleSpec): Float32Array {
+  const clone = nodes.map((n) => ({ ...n }));
+  solveTwoPassSpeedProfile(clone, { spec });
+  const out = new Float32Array(clone.length);
+  for (let i = 0; i < clone.length; i++) out[i] = clone[i].targetSpeed;
+  return out;
+}
+
 function sampleRacingLineAtS(
   nodes: RacingNode[],
   totalLen: number,
   targetS: number,
   out: RacingLineSample,
+  speedProfile?: Float32Array | null,
 ): void {
   const n = nodes.length;
   if (n === 0) return;
@@ -1025,7 +1154,13 @@ function sampleRacingLineAtS(
   out.maxSafeLane = a.maxSafeLane + (b.maxSafeLane - a.maxSafeLane) * frac;
   out.curvature = a.curvature + (b.curvature - a.curvature) * frac;
   out.signedCurvature = a.signedCurvature + (b.signedCurvature - a.signedCurvature) * frac;
-  out.targetSpeed = a.targetSpeed + (b.targetSpeed - a.targetSpeed) * frac;
+  if (speedProfile && speedProfile.length === n) {
+    const va = speedProfile[lo];
+    const vb = speedProfile[(lo + 1) % n];
+    out.targetSpeed = va + (vb - va) * frac;
+  } else {
+    out.targetSpeed = a.targetSpeed + (b.targetSpeed - a.targetSpeed) * frac;
+  }
 }
 
 interface NearbyCarSample {
@@ -1070,7 +1205,13 @@ interface AiTrafficVehicle {
 
 interface NpcCarInstance extends AiDriverState {
   spec: NpcSpec;
-  controller: ChallengerMechanicsController;
+  /** Carro real usado por este NPC (campeonato por classe) ou 'muscle' no modo legado. */
+  carId: CarModelId;
+  vehicleSpec: VehicleSpec;
+  /** Perfil de velocidades-alvo próprio (apenas quando usa spec real de carro da classe). */
+  speedProfile: Float32Array | null;
+  isCustomSpec: boolean;
+  controller: CarMechanicsController;
   paintMat: PBRMaterial | null;
   blobShadow: Mesh;
   shadowCasters: AbstractMesh[];
@@ -1144,6 +1285,9 @@ interface CompetitiveAiOptions {
   errorRate: number;
   paceBoost: number;
   avoidanceStrength: number;
+  /** Spec real do carro da classe (apenas NPCs de campeonato); null = física legada. */
+  plannerSpec: VehicleSpec | null;
+  speedProfile: Float32Array | null;
 }
 
 function isCorridorFreeWithin(
@@ -1169,6 +1313,7 @@ function isCorridorFreeWithin(
 export class NpcRacerManager {
   private npcs: NpcCarInstance[] = [];
   private exhaustSourcesBuf: ExhaustVehicleSource[] = [];
+  private tireSourcesBuf: TireSmokeVehicleSource[] = [];
   private skidSourcesBuf: SkidVehicleSource[] = [];
   private destructibleCollidersBuf: DestructibleVehicleCollider[] = [];
   private telemetryDotsBuf: NpcTelemetryDot[] = [];
@@ -1215,8 +1360,16 @@ export class NpcRacerManager {
     errorRate: 0,
     paceBoost: 0,
     avoidanceStrength: 1,
+    plannerSpec: null,
+    speedProfile: null,
   };
+  /** Atribuições de carro por NPC (campeonato por classe). Vazio = NPCs legados. */
+  private readonly npcAssignments: Map<
+    number,
+    { carId: CarModelId; vehicleSpec: VehicleSpec; container: AssetContainer }
+  > = new Map();
   private exhaustOwners: NpcCarInstance[] = [];
+  private tireOwners: NpcCarInstance[] = [];
   private skidOwners: NpcCarInstance[] = [];
   private readonly isSoftwareGl: boolean;
   private tuning: NpcTuningConfig = normalizeNpcTuning(DEFAULT_NPC_TUNING);
@@ -1284,16 +1437,49 @@ export class NpcRacerManager {
     shadowGenerator: ShadowGenerator | null = null,
     isSoftwareGl = false,
     initialTuning?: Partial<NpcTuningConfig> | null,
+    npcAssignments?: ReadonlyArray<{
+      npcId: number;
+      carId: CarModelId;
+      container: AssetContainer;
+    }> | null,
   ) {
     this.isSoftwareGl = isSoftwareGl;
     if (initialTuning) {
       this.tuning = normalizeNpcTuning(initialTuning);
+    }
+    if (npcAssignments) {
+      for (const a of npcAssignments) {
+        const vehicleSpec = CAR_SPECS[a.carId];
+        if (!vehicleSpec) continue;
+        this.npcAssignments.set(a.npcId, { carId: a.carId, vehicleSpec, container: a.container });
+      }
     }
     this.racingNodes = buildGlobalRacingLine();
     const lastNode = this.racingNodes[this.racingNodes.length - 1];
     this.totalLineLen = lastNode ? lastNode.s + lastNode.ds : getCircuitLength();
     this.spawnNpcs(scene, container, shadowGenerator);
     this.applyTuningSideEffects();
+  }
+
+  /** Lista de pilotos/carros atuais (debug/UI). */
+  public getNpcLineup(): Array<{
+    npcId: number;
+    driverName: string;
+    carId: CarModelId;
+    vehicleName: string;
+    isCustomSpec: boolean;
+    topSpeedKmh: number;
+  }> {
+    return this.npcs.map((npc) => ({
+      npcId: npc.spec.id,
+      driverName: this.tuning.perNpc[npc.spec.id]?.name ?? npc.spec.name,
+      carId: npc.carId,
+      vehicleName: npc.vehicleSpec.name,
+      isCustomSpec: npc.isCustomSpec,
+      topSpeedKmh: Math.round(
+        (npc.vehicleSpec.gearMaxSpeeds[npc.vehicleSpec.gearMaxSpeeds.length - 1] ?? 0) * 3.6,
+      ),
+    }));
   }
 
   public getRacingNodes(): readonly RacingNode[] {
@@ -1534,7 +1720,12 @@ export class NpcRacerManager {
   private spawnNpcs(scene: Scene, container: AssetContainer, shadowGenerator: ShadowGenerator | null) {
     for (const spec of NPC_SPECS) {
       const prefix = `npc${spec.id}_`;
-      const inst = container.instantiateModelsToScene(
+      const assignment = this.npcAssignments.get(spec.id);
+      const carId: CarModelId = assignment?.carId ?? 'muscle';
+      const vehicleSpec: VehicleSpec = assignment?.vehicleSpec ?? NPC_VEHICLE_SPEC;
+      const isCustomSpec = Boolean(assignment);
+      const sourceContainer = assignment?.container ?? container;
+      const inst = sourceContainer.instantiateModelsToScene(
         (name: string) => `${prefix}${name}`,
         false,
         { doNotInstantiate: true },
@@ -1637,11 +1828,11 @@ export class NpcRacerManager {
         }
       }
 
-      const controller = new ChallengerMechanicsController(
+      const controller = new CarMechanicsController(
         rig,
         scene,
         this.isSoftwareGl,
-        NPC_VEHICLE_SPEC,
+        vehicleSpec,
         {
           enableHeadlightSpots: false,
           initialX: spec.startX,
@@ -1650,7 +1841,8 @@ export class NpcRacerManager {
         },
       );
 
-      const blobShadow = criarSombraContato(scene, 2.78, 5.6);
+      const [shadowW, shadowL] = vehicleSpec.contactShadowSize;
+      const blobShadow = criarSombraContato(scene, shadowW, shadowL);
       blobShadow.parent = rig.root;
       blobShadow.position.set(0, 0.02, 0);
       blobShadow.rotationQuaternion = Quaternion.Identity();
@@ -1684,8 +1876,15 @@ export class NpcRacerManager {
       const startNodeIdx = findNearestRacingNodeIdx(this.racingNodes, spec.startX, spec.startZ);
       const startLineOffset = this.racingNodes[startNodeIdx]?.laneOffset ?? 0;
       const paintMat = customMatCache.get('CarPaint_Crimson') ?? null;
+      const speedProfile = isCustomSpec
+        ? computeSpeedProfileForSpec(this.racingNodes, vehicleSpec)
+        : null;
       this.npcs.push({
         spec,
+        carId,
+        vehicleSpec,
+        speedProfile,
+        isCustomSpec,
         controller,
         paintMat,
         blobShadow,
@@ -1852,7 +2051,7 @@ export class NpcRacerManager {
 
   private computeCompetitiveAiInput(
     safeDt: number,
-    ctrl: ChallengerMechanicsController,
+    ctrl: CarMechanicsController,
     state: AiDriverState,
     outInput: CarInputState,
     opts: CompetitiveAiOptions,
@@ -1874,6 +2073,19 @@ export class NpcRacerManager {
     const tune = ctrl.getHandlingTuning();
     const absSpeed = Math.abs(ctrl.speed);
     const totalLen = this.totalLineLen;
+    // NPCs de campeonato usam a física do carro sorteado da classe; NPCs legados e o
+    // piloto automático do jogador mantêm exatamente o caminho antigo (planSpec = null).
+    const planSpec = opts.plannerSpec;
+    const planProfile = opts.speedProfile;
+    const latEstimate = (v: number): number =>
+      planSpec ? estimateLatGripForSpec(planSpec, v) : estimateLatGripAtSpeed(v);
+    const accelEstimate = (v: number, torqueScale: number): number =>
+      planSpec ? evalNpcAccelForSpec(planSpec, v, torqueScale) : evalNpcAccelAtSpeed(v, torqueScale);
+    const holdDragAt = (v: number): number =>
+      planSpec
+        ? ((0.5 * 1.225 * 0.30 * 2.25) / Math.max(400, planSpec.mass)) * v * v + NPC_ROLLING_DRAG
+        : NPC_AERO_DRAG * v * v + NPC_ROLLING_DRAG;
+    const plannerTopSpeed = planSpec ? npcSpecTopSpeedMs(planSpec) : NPC_PLANNER_TOP_SPEED;
     const nextRand = (): number => {
       state.rngState = (Math.imul(state.rngState, 1664525) + 1013904223) >>> 0;
       return state.rngState / 4294967296;
@@ -1886,7 +2098,7 @@ export class NpcRacerManager {
       (ctrl.pos.x - nearestNode.x) * nearestNode.tanX +
       (ctrl.pos.z - nearestNode.z) * nearestNode.tanZ;
     const currS = (((nearestNode.s + alongNode) % totalLen) + totalLen) % totalLen;
-    sampleRacingLineAtS(nodes, totalLen, currS, this.currSampleBuf);
+    sampleRacingLineAtS(nodes, totalLen, currS, this.currSampleBuf, planProfile);
     const curr = this.currSampleBuf;
 
     // Signed cross-track error relative to the drawn line & road centerline
@@ -1916,7 +2128,7 @@ export class NpcRacerManager {
       }
     }
     const cornerTightness = clamp((peakUpcomingCurv - 0.0020) / 0.0085, 0, 1);
-    sampleRacingLineAtS(nodes, totalLen, currS + 40.0, this.ahead38SampleBuf);
+    sampleRacingLineAtS(nodes, totalLen, currS + 40.0, this.ahead38SampleBuf, planProfile);
 
     // 2. Stuck & Incident Detection -> Explicit RECOVERY State
     const isOffAsphaltStalled = Math.abs(roadLat) > (onBridge ? 6.0 : 8.5) && absSpeed < 4.5;
@@ -1993,7 +2205,7 @@ export class NpcRacerManager {
     if (state.postRecoveryTimer > 0) {
       state.driveState = 'RECOVERY';
       state.postRecoveryTimer = Math.max(0, state.postRecoveryTimer - safeDt);
-      sampleRacingLineAtS(nodes, totalLen, currS + 8.5, this.aimSampleBuf);
+      sampleRacingLineAtS(nodes, totalLen, currS + 8.5, this.aimSampleBuf, planProfile);
       const rejoinYaw = Math.atan2(
         this.aimSampleBuf.x - ctrl.pos.x,
         this.aimSampleBuf.z - ctrl.pos.z,
@@ -2371,8 +2583,8 @@ export class NpcRacerManager {
         const gap = Math.abs(lateralFromCar);
         if (gap < 3.2) {
           const dir = lateralFromCar > 0.05 ? 1 : lateralFromCar < -0.05 ? -1 : roadLat >= baseTactical ? 1 : -1;
-          const challenger = obs.ahead < 0 && obs.speed > ctrl.speed + 1.0;
-          const w = clamp(avoidance, 0.3, 1.4) * (obs.ahead > -0.5 || challenger ? 1.0 : 0.7) * 1.15;
+          const closerBehind = obs.ahead < 0 && obs.speed > ctrl.speed + 1.0;
+          const w = clamp(avoidance, 0.3, 1.4) * (obs.ahead > -0.5 || closerBehind ? 1.0 : 0.7) * 1.15;
           const clearTarget = obs.obsOffsetFromLine + dir * 3.3;
           const push = clearTarget - baseTactical;
           sideShift += push * Math.min(1, (3.2 - gap) / 3.2) * w;
@@ -2394,7 +2606,7 @@ export class NpcRacerManager {
 
     // 4. Speed planning from the physical grip/brake envelope of this car
     const gripScale = opts.cornerGripScale;
-    const topProfile = NPC_PLANNER_TOP_SPEED;
+    const topProfile = plannerTopSpeed;
     const gripScaleAt = (vTarget: number): number => {
       const t = clamp((vTarget / topProfile - 0.72) / 0.24, 0, 1);
       return gripScale + (1 - gripScale) * t;
@@ -2445,12 +2657,12 @@ export class NpcRacerManager {
     let decelReq = 0;
     const vNow = Math.max(0, ctrl.speed);
     for (let d = scanStep; d <= 168.0; d += scanStep) {
-      sampleRacingLineAtS(nodes, totalLen, currS + d, this.brakeSampleBuf);
+      sampleRacingLineAtS(nodes, totalLen, currS + d, this.brakeSampleBuf, planProfile);
       const bs = this.brakeSampleBuf;
       const vFut = bs.targetSpeed * gripScaleAt(bs.targetSpeed);
       const latUseF = clamp(
         (vFut * vFut * bs.curvature) /
-          Math.max(1, estimateLatGripAtSpeed(vFut) * Math.max(0.5, gripScale)),
+          Math.max(1, latEstimate(vFut) * Math.max(0.5, gripScale)),
         0,
         1,
       );
@@ -2465,7 +2677,7 @@ export class NpcRacerManager {
 
     const latUseNow = clamp(
       (ctrl.speed * ctrl.speed * curr.curvature) /
-        Math.max(1, estimateLatGripAtSpeed(absSpeed) * Math.max(0.5, gripScale)),
+        Math.max(1, latEstimate(absSpeed) * Math.max(0.5, gripScale)),
       0,
       1,
     );
@@ -2539,9 +2751,12 @@ export class NpcRacerManager {
     const speedErr = goalSpeed - ctrl.speed;
     const engineAvail = Math.max(
       0.8,
-      evalNpcAccelAtSpeed(Math.max(0, ctrl.speed), tune.engineTorqueScale * (isSportMode ? 1.15 : 1.0)),
+      accelEstimate(
+        Math.max(0, ctrl.speed),
+        tune.engineTorqueScale * (isSportMode ? 1.15 : 1.0),
+      ),
     );
-    const holdDrag = NPC_AERO_DRAG * ctrl.speed * ctrl.speed + NPC_ROLLING_DRAG;
+    const holdDrag = holdDragAt(ctrl.speed);
     let throttleCmd = 0;
     let brakeCmd = 0;
     if (opts.isLaunchPhase) {
@@ -2623,7 +2838,7 @@ export class NpcRacerManager {
     const ldBase = (3.8 + absSpeed * (0.25 + 0.05 * clamp(opts.consistency, 0, 1))) * ldGripScale;
     const ldCurve = 1.45 / Math.max(0.0035, peakUpcomingCurv);
     const ld = clamp(Math.min(ldBase, ldCurve), 4.0, 34.0);
-    sampleRacingLineAtS(nodes, totalLen, currS + ld, this.aimSampleBuf);
+    sampleRacingLineAtS(nodes, totalLen, currS + ld, this.aimSampleBuf, planProfile);
     const aim = this.aimSampleBuf;
     const alignment = clamp(this.tuning.racingLineAdherence, 0, 1.25);
     const aimOffset = desiredLatOffset + aim.laneOffset * (alignment - 1) * 0.85;
@@ -2906,7 +3121,11 @@ export class NpcRacerManager {
       aiOpts.aggression = profile?.aggression ?? npc.spec.aggression;
       aiOpts.defensiveness = profile?.defensiveness ?? npc.spec.defensiveness;
       aiOpts.brakingBias = profile?.brakingBias ?? npc.spec.brakingBias;
-      aiOpts.baseTopSpeedMs = profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs;
+      aiOpts.baseTopSpeedMs = npc.isCustomSpec
+        ? npcSpecTopSpeedMs(npc.vehicleSpec)
+        : (profile?.baseTopSpeedMs ?? npc.spec.baseTopSpeedMs);
+      aiOpts.plannerSpec = npc.isCustomSpec ? npc.vehicleSpec : null;
+      aiOpts.speedProfile = npc.isCustomSpec ? npc.speedProfile : null;
       aiOpts.topSpeedScale = this.tuning.topSpeedScale * (profile?.topSpeedScale ?? 1.0);
       aiOpts.nemesisTopScale = 1.0 + paceBoost * 0.55;
       aiOpts.cornerGripScale = cornerGripScale;
@@ -2926,7 +3145,7 @@ export class NpcRacerManager {
 
   public computePlayerAutopilotInput(
     dt: number,
-    playerCtrl: ChallengerMechanicsController,
+    playerCtrl: CarMechanicsController,
     outInput: CarInputState,
     flags: CarControlFlags,
     initialSteer?: number,
@@ -3031,6 +3250,8 @@ export class NpcRacerManager {
     aiOpts.errorRate = 0;
     aiOpts.paceBoost = 0;
     aiOpts.avoidanceStrength = this.tuning.avoidanceStrength;
+    aiOpts.plannerSpec = null;
+    aiOpts.speedProfile = null;
     this.computeCompetitiveAiInput(
       safeDt,
       playerCtrl,
@@ -3179,10 +3400,6 @@ export class NpcRacerManager {
       const n = this.npcs[i];
       if (!n.runtimeEnabled) continue;
       const ctrl = n.controller;
-      const absSpd = Math.abs(ctrl.speed);
-      const slipRatio = absSpd > 2.5 ? ctrl.slipRatio : 0;
-      const driftFactor =
-        slipRatio > 0.25 ? clamp((slipRatio - 0.25) / 0.65, 0.15, 1) : 0;
       const rpmNorm = clamp((n.lastRpm - 750) / 5750, 0.05, 1.0);
       let entry = this.exhaustSourcesBuf[outIdx];
       if (!entry || this.exhaustOwners[outIdx] !== n) {
@@ -3195,13 +3412,10 @@ export class NpcRacerManager {
             speed: ctrl.speed,
             rpmNorm,
             throttle: n.lastInput.throttle,
-            driftFactor,
-            slipRatio,
-            wheelspinSlip: ctrl.wheelspinSlip,
             heatBurst: n.heatBurst,
             isPlayer: false,
             exhaustTipOffsets: ctrl.spec.exhaustTips,
-            rearTireOffsets: ctrl.spec.rearTireSmokeOffsets,
+            exhaustPipeDiameter: ctrl.spec.exhaustPipeDiameter,
           };
           this.exhaustSourcesBuf[outIdx] = entry;
         } else {
@@ -3211,26 +3425,79 @@ export class NpcRacerManager {
           entry.speed = ctrl.speed;
           entry.rpmNorm = rpmNorm;
           entry.throttle = n.lastInput.throttle;
-          entry.driftFactor = driftFactor;
-          entry.slipRatio = slipRatio;
-          entry.wheelspinSlip = ctrl.wheelspinSlip;
           entry.heatBurst = n.heatBurst;
           entry.exhaustTipOffsets = ctrl.spec.exhaustTips;
-          entry.rearTireOffsets = ctrl.spec.rearTireSmokeOffsets;
+          entry.exhaustPipeDiameter = ctrl.spec.exhaustPipeDiameter;
         }
       } else {
         entry.speed = ctrl.speed;
         entry.rpmNorm = rpmNorm;
         entry.throttle = n.lastInput.throttle;
-        entry.driftFactor = driftFactor;
-        entry.slipRatio = slipRatio;
-        entry.wheelspinSlip = ctrl.wheelspinSlip;
         entry.heatBurst = n.heatBurst;
       }
       outIdx++;
     }
     this.exhaustSourcesBuf.length = outIdx;
     return this.exhaustSourcesBuf;
+  }
+
+  /** Fontes de fumaça/poeira de pneu dos NPCs (mesma telemetria física do jogador). */
+  public getTireSmokeSources(): TireSmokeVehicleSource[] {
+    let outIdx = 0;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      if (!n.runtimeEnabled) continue;
+      const ctrl = n.controller;
+      const spec = ctrl.spec;
+      let entry = this.tireSourcesBuf[outIdx];
+      if (!entry || this.tireOwners[outIdx] !== n) {
+        this.tireOwners[outIdx] = n;
+        if (!entry) {
+          entry = {
+            id: n.audioTag,
+            root: ctrl.rig.root,
+            isPlayer: false,
+            speed: ctrl.speed,
+            latVel: ctrl.latVel,
+            throttle: n.lastInput.throttle,
+            brake: n.lastInput.brake,
+            handbrake: n.lastInput.handbrake,
+            frontHalfTrack: spec.frontHalfTrack,
+            rearHalfTrack: spec.rearHalfTrack,
+            frontTireZ: spec.frontTireZ,
+            rearTireZ: spec.rearTireZ,
+            frontHalfTireW: spec.frontHalfTireW,
+            rearHalfTireW: spec.rearHalfTireW,
+            frontLatSlip: ctrl.tireFrontLatSlip,
+            rearLatSlip: ctrl.tireRearLatSlip,
+            frontLongSlip: ctrl.tireFrontLongSlip,
+            rearLongSlip: ctrl.tireRearLongSlip,
+            frontGripUse: ctrl.tireFrontGripUse,
+            rearGripUse: ctrl.tireRearGripUse,
+            tireHeatFront: ctrl.tireHeatFront,
+            tireHeatRear: ctrl.tireHeatRear,
+          };
+          this.tireSourcesBuf[outIdx] = entry;
+        }
+      }
+      entry.root = ctrl.rig.root;
+      entry.speed = ctrl.speed;
+      entry.latVel = ctrl.latVel;
+      entry.throttle = n.lastInput.throttle;
+      entry.brake = n.lastInput.brake;
+      entry.handbrake = n.lastInput.handbrake;
+      entry.frontLatSlip = ctrl.tireFrontLatSlip;
+      entry.rearLatSlip = ctrl.tireRearLatSlip;
+      entry.frontLongSlip = ctrl.tireFrontLongSlip;
+      entry.rearLongSlip = ctrl.tireRearLongSlip;
+      entry.frontGripUse = ctrl.tireFrontGripUse;
+      entry.rearGripUse = ctrl.tireRearGripUse;
+      entry.tireHeatFront = ctrl.tireHeatFront;
+      entry.tireHeatRear = ctrl.tireHeatRear;
+      outIdx++;
+    }
+    this.tireSourcesBuf.length = outIdx;
+    return this.tireSourcesBuf;
   }
 
   public getSkidSources(): SkidVehicleSource[] {
@@ -3685,8 +3952,10 @@ export class NpcRacerManager {
     }
     this.npcs = [];
     this.exhaustSourcesBuf = [];
+    this.tireSourcesBuf = [];
     this.skidSourcesBuf = [];
     this.exhaustOwners = [];
+    this.tireOwners = [];
     this.skidOwners = [];
     this.sparkEventsBuf = [];
     this.destructibleCollidersBuf = [];

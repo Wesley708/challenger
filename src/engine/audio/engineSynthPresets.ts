@@ -1,9 +1,10 @@
 export type VehicleAudioProfile =
-  | 'challenger'
-  | 'i30'
-  | 'baja_buggy'
-  | 'porsche_911'
-  | 'carro_rally';
+  | 'muscle'
+  | 'hatch'
+  | 'buggy'
+  | 'flat6'
+  | 'rally'
+  | 'compacto';
 
 export const SYNTH_STEMS = [
   'intake',
@@ -56,7 +57,7 @@ export interface VehicleSynthConfig {
 }
 
 export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConfig> = {
-  challenger: {
+  muscle: {
     rpmScale: 0.595,
     rpmOffset: 0,
     outputTrim: 1.04,
@@ -78,7 +79,7 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.turbo': -36.0,
     },
   },
-  i30: {
+  hatch: {
     rpmScale: 0.6307,
     rpmOffset: 48,
     outputTrim: 0.98,
@@ -100,7 +101,7 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.turbo': -5.5,
     },
   },
-  baja_buggy: {
+  buggy: {
     rpmScale: 0.5474,
     rpmOffset: 24,
     outputTrim: 1.08,
@@ -122,7 +123,7 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.turbo': -36.0,
     },
   },
-  porsche_911: {
+  flat6: {
     rpmScale: 0.6426,
     rpmOffset: 60,
     outputTrim: 1.02,
@@ -144,7 +145,7 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.turbo': -4.2,
     },
   },
-  carro_rally: {
+  rally: {
     // 2.0 turbo rally four: quick spool, raspy exhaust and aggressive overrun.
     rpmScale: 0.64,
     rpmOffset: 55,
@@ -165,6 +166,29 @@ export const VEHICLE_SYNTH_CONFIGS: Record<VehicleAudioProfile, VehicleSynthConf
       'mix.exhaust': 1.9,
       'mix.mechanical': -7.2,
       'mix.turbo': -4.6,
+    },
+  },
+  compacto: {
+    // Flat-4 boxer refrigerado a ar: ronco grave e compassado, sem turbo, giro baixo.
+    rpmScale: 0.62,
+    rpmOffset: 40,
+    outputTrim: 1.0,
+    cabinBoomDb: 4.8,
+    cabinModes: [68, 122, 196],
+    params: {
+      'engine.cylinders': 4,
+      'engine.limiter': 3472,
+      'engine.lope': 0.34,
+      'exhaust.rumble': 0.96,
+      'exhaust.rasp': 0.44,
+      'intake.growl': 0.66,
+      'turbo.enabled': false,
+      'turbo.spoolGain': 0.0,
+      'mix.intake': -3.0,
+      'mix.engine': 1.1,
+      'mix.exhaust': 2.5,
+      'mix.mechanical': -7.4,
+      'mix.turbo': -36.0,
     },
   },
 };

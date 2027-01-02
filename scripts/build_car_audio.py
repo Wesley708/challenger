@@ -10,7 +10,7 @@ SAMPLE_RATE = 44100
 OUT_DIR = os.path.abspath("public/audio")
 SCRIPTS_CSD_DIR = os.path.abspath("scripts/csound")
 
-# Acoustic 426 Hemi Cross-Plane V8 Csound Synthesizer:
+# Acoustic muscle V8 Cross-Plane Csound Synthesizer:
 # - Uses physical biphasic combustion-blowdown + exhaust wave rarefaction impulse per cylinder
 # - Staggered dual-bank firing order (1-8-4-3-6-5-7-2) with header delay waveguides (no organ sine hum!)
 # - Broadband low-Q muffler shelf shaping instead of narrow resonant synth honks
@@ -38,7 +38,7 @@ opcode HemiBlowdownPulse, a, akkkk
   xout aPulse
 endop
 
-instr 1 ; 426 Hemi Cross-Plane V8 Multi-Bank Acoustic Engine Loop (On-Load / Off-Load with ftconv Convolution)
+instr 1 ; V8 Cross-Plane Multi-Bank Acoustic Engine Loop (On-Load / Off-Load with ftconv Convolution)
   iDur      = p3
   iRpm      = p4
   iLoad     = p5   ; on-load vs off-load intensity
@@ -486,7 +486,7 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(SCRIPTS_CSD_DIR, exist_ok=True)
 
-    # 1. Seven Phase-Locked 426 Hemi V8 Dual Stem Pairs (On-Load & Off-Load)
+    # 1. Seven Phase-Locked muscle V8 Dual Stem Pairs (On-Load & Off-Load)
     rpm_specs = [
         # (rpm, lope, dur, cam_cycles, overlap_cycles)
         (840.0,  1.00, 3.60, 14, 2),

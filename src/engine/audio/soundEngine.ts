@@ -235,7 +235,7 @@ export class V8SoundEngine {
   private loopsActive = false;
   private enabled = false;
   private isInteriorCamera = false;
-  private vehicleProfile: VehicleAudioProfile = 'challenger';
+  private vehicleProfile: VehicleAudioProfile = 'muscle';
   private smoothedThrottle = 0;
   private prevThrottle = 0;
   private recentPeakThrottle = 0;
@@ -659,7 +659,7 @@ export class V8SoundEngine {
     }
 
     const lpHz =
-      !this.isInteriorCamera && this.vehicleProfile === 'baja_buggy'
+      !this.isInteriorCamera && this.vehicleProfile === 'buggy'
         ? 3400
         : camSpec.lp;
     this.synthCamLowpass.frequency.setTargetAtTime(lpHz, now, 0.06);
@@ -1450,21 +1450,21 @@ export class V8SoundEngine {
       return;
     }
     const now = this.ctx.currentTime;
-    const bajaMidLowBonus = this.vehicleProfile === 'baja_buggy' ? 2.2 : 0.0;
+    const buggyMidLowBonus = this.vehicleProfile === 'buggy' ? 2.2 : 0.0;
     this.blockMidLowPeak.gain.setTargetAtTime(
-      (isInterior ? 6.2 : 1.5) + bajaMidLowBonus,
+      (isInterior ? 6.2 : 1.5) + buggyMidLowBonus,
       now,
       0.08,
     );
     this.perspectiveLowpass.frequency.setTargetAtTime(
-      isInterior ? 1650 : this.vehicleProfile === 'baja_buggy' ? 3500 : 4100,
+      isInterior ? 1650 : this.vehicleProfile === 'buggy' ? 3500 : 4100,
       now,
       0.08,
     );
     if (this.backfireMasterGain) {
-      const bajaPopBoost = this.vehicleProfile === 'baja_buggy' ? 1.15 : 1.0;
+      const buggyPopBoost = this.vehicleProfile === 'buggy' ? 1.15 : 1.0;
       this.backfireMasterGain.gain.setTargetAtTime(
-        (isInterior ? 0.36 : 0.62) * bajaPopBoost,
+        (isInterior ? 0.36 : 0.62) * buggyPopBoost,
         now,
         0.08,
       );
@@ -1970,15 +1970,17 @@ export class V8SoundEngine {
       }
 
       const pitchScale =
-        (this.vehicleProfile === 'baja_buggy'
+        (this.vehicleProfile === 'buggy'
           ? 0.87
-          : this.vehicleProfile === 'porsche_911'
+          : this.vehicleProfile === 'flat6'
             ? 1.02
-            : this.vehicleProfile === 'i30'
+            : this.vehicleProfile === 'hatch'
               ? 0.96
-              : this.vehicleProfile === 'carro_rally'
+              : this.vehicleProfile === 'rally'
                 ? 1.0
-                : 0.9) * 0.7;
+                : this.vehicleProfile === 'compacto'
+                  ? 0.84
+                  : 0.9) * 0.7;
       for (let i = 0; i < V8_RPM_BANDS.length; i++) {
         const bandRpm = V8_RPM_BANDS[i];
         const rate = Math.max(0.32, Math.min(1.4, (clampedRpm / bandRpm) * pitchScale));
@@ -2022,18 +2024,20 @@ export class V8SoundEngine {
       const gearLoadNorm = Math.min(1.25, (Math.max(1, gearIndex) - 1) / 3);
       const driveGain =
         (0.78 + thrLoad * (1.28 + gearLoadNorm * 0.30) + rpmNorm * 0.16) *
-        (this.vehicleProfile === 'baja_buggy' ? 1.08 : 1.0);
+        (this.vehicleProfile === 'buggy' ? 1.08 : 1.0);
       this.enginePreDrive.gain.setTargetAtTime(driveGain, now, 0.035);
 
       // Dynamic throttle-load lowpass filter (460 Hz off-throttle/decel up to 3500 Hz WOT)
       const maxCutoff =
-        this.vehicleProfile === 'baja_buggy'
+        this.vehicleProfile === 'buggy'
           ? 2950
-          : this.vehicleProfile === 'porsche_911'
+          : this.vehicleProfile === 'flat6'
             ? 3650
-            : this.vehicleProfile === 'carro_rally'
+            : this.vehicleProfile === 'rally'
               ? 3700
-              : 3400;
+              : this.vehicleProfile === 'compacto'
+                ? 3050
+                : 3400;
       const cutoff = 460 + Math.pow(thrLoad, 0.85) * (maxCutoff - 460);
       this.loadLowpass.frequency.setTargetAtTime(cutoff, now, 0.032);
       this.loadLowpass.Q.setTargetAtTime(isEngineBraking ? 1.48 : 0.78 + thrLoad * 0.24, now, 0.04);

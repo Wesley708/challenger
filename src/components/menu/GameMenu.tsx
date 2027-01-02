@@ -1,61 +1,61 @@
-import React from 'react';
-import {
-  ArrowUpRight,
-  Car,
-  ChevronLeft,
-  ChevronRight,
-  CircleHelp,
-  Home,
-  Map as MapIcon,
-  Moon,
-  Play,
-  Settings,
-  Sun,
-  Users,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
-import { CAR_LIST, CAR_SPECS, type CarModelId } from '../../engine/vehicles/carMechanics';
-import { OFFICIAL_NPC_PRESETS, isNpcPresetActive } from '../../engine/race/npcPresets';
-import { MAPS, MAP_IDS, getActiveMapId } from '../../engine/world/mapDefs';
-import { CircuitsPanel } from './CircuitsPanel';
-import { GaragePanel, getCarDerivedSpecs } from './GaragePanel';
-import { HowToPanel } from './HowToPanel';
-import { RivalsPanel } from './RivalsPanel';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CarModelId } from '../../engine/vehicles/carMechanics';
+import type { CarClassId } from '../../engine/vehicles/carClasses';
+import type { ChampionshipState } from '../../engine/race/championship';
+import type { MapId } from '../../engine/world/mapDefs';
+import { ClassesPanel } from './ClassesPanel';
+import { DevPanel } from './DevPanel';
+import { GaragePanel } from './GaragePanel';
+import { HelpPanel } from './HelpPanel';
+import { HomeScreen } from './HomeScreen';
+import { QuickRaceSheet } from './QuickRaceSheet';
 import { SettingsPanel } from './SettingsPanel';
-import type { MenuPanel, NpcBindings, SettingsBindings } from './types';
-import { Kbd } from './ui';
-import './challengerUI.css';
+import type { DevTab, HelpTab, MenuPanel, NpcBindings, SettingsBindings } from './types';
+import { useMenuNavigation } from './useMenuNavigation';
+// CSS base legado (tokens ch-*, loading, ch-fps, minimapa e painéis de Circuitos/Rivais do DEV).
+import './classicRacingUI.css';
+import './menuShell.css';
 
 export interface GameMenuProps {
   panel: MenuPanel;
   onPanelChange: (panel: MenuPanel) => void;
+  // Home / corrida rápida / garagem
   onPlay: () => void;
   selectedCarId: CarModelId;
   switchingCar: boolean;
   onCycleCar: () => void;
   onSelectCar: (id: CarModelId) => void;
+  paintHex: string | null;
+  paintSupported: boolean;
+  onPickPaint: (hex: string) => void;
+  onResetPaint: () => void;
+  quickMapId: MapId;
+  onSelectQuickMap: (id: MapId) => void;
+  // Campeonato
+  championship: ChampionshipState | null;
+  applyingChampionship: boolean;
+  initialClassId: CarClassId | null;
+  onOpenChampionship: (classId: CarClassId) => void;
+  onStartChampionship: (
+    classId: CarClassId,
+    carId: CarModelId,
+    preview?: ChampionshipState,
+  ) => void;
+  onContinueChampionship: () => void;
+  onAbandonChampionship: () => void;
+  // Ajustes / Dev / Ajuda
   settings: SettingsBindings;
   npc: NpcBindings;
   compactHud: boolean;
+  devMode: boolean;
+  onToggleDevMode: () => void;
+  helpTab: HelpTab;
+  onOpenHelp: (tab?: HelpTab) => void;
+  onCloseHelp: () => void;
+  /** Aba atual do painel DEV (controlada pelo App; opcional). */
+  devTab?: DevTab;
+  onDevTabChange?: (tab: DevTab) => void;
 }
-
-const NAV_ITEMS: { id: MenuPanel; label: string; icon: React.ReactNode }[] = [
-  { id: 'home', label: 'Início', icon: <Home /> },
-  { id: 'circuits', label: 'Circuitos', icon: <MapIcon /> },
-  { id: 'garage', label: 'Garagem', icon: <Car /> },
-  { id: 'settings', label: 'Ajustes', icon: <Settings /> },
-  { id: 'rivals', label: 'Rivais', icon: <Users /> },
-  { id: 'howto', label: 'Como Jogar', icon: <CircleHelp /> },
-];
-
-const SHORT_CAR_LABELS: Record<CarModelId, string> = {
-  challenger: 'Challenger',
-  i30: 'i30 N',
-  baja_buggy: 'Baja',
-  porsche_911: '911',
-  carro_rally: 'Rally',
-};
 
 export function GameMenu({
   panel,
@@ -65,306 +65,173 @@ export function GameMenu({
   switchingCar,
   onCycleCar,
   onSelectCar,
+  paintHex,
+  paintSupported,
+  onPickPaint,
+  onResetPaint,
+  quickMapId,
+  onSelectQuickMap,
+  championship,
+  applyingChampionship,
+  initialClassId,
+  onOpenChampionship,
+  onStartChampionship,
+  onContinueChampionship,
+  onAbandonChampionship,
   settings,
   npc,
   compactHud,
+  devMode,
+  onToggleDevMode,
+  helpTab,
+  onOpenHelp,
+  onCloseHelp,
+  devTab,
+  onDevTabChange,
 }: GameMenuProps) {
-  const spec = CAR_SPECS[selectedCarId];
-  const derived = getCarDerivedSpecs(selectedCarId);
-  const { timeStr, isNight } = settings.formatTimeOfDay(settings.currentTime);
-  const effectiveVolume = settings.audioOn ? settings.volume : 0;
-  const activeMap = MAPS[getActiveMapId()] ?? MAPS.coast;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [internalDevTab, setInternalDevTab] = useState<DevTab>('circuits');
 
-  const carIndex = CAR_LIST.findIndex((c) => c.id === selectedCarId);
-  const prevCar = CAR_LIST[(carIndex - 1 + CAR_LIST.length) % CAR_LIST.length];
-  const nextCar = CAR_LIST[(carIndex + 1) % CAR_LIST.length];
+  const effectivePanel: MenuPanel = panel === 'dev' && !devMode ? 'home' : panel;
+  const activeDevTab = devTab ?? internalDevTab;
+  const handleDevTabChange = useCallback(
+    (tab: DevTab) => {
+      if (devTab === undefined) setInternalDevTab(tab);
+      onDevTabChange?.(tab);
+    },
+    [devTab, onDevTabChange],
+  );
 
-  const activeNpcPreset = OFFICIAL_NPC_PRESETS.find((preset) => isNpcPresetActive(preset, npc.tuning));
-  const activeNpcLabel = activeNpcPreset ? activeNpcPreset.name.split(' (')[0] : 'Personalizado';
+  // Se o modo DEV for desligado enquanto a tela DEV está aberta, volta para a Home.
+  useEffect(() => {
+    if (panel === 'dev' && !devMode) {
+      onPanelChange('home');
+    }
+  }, [panel, devMode, onPanelChange]);
+
+  const handleOpenQuick = useCallback(() => setQuickOpen(true), []);
+  const handleCloseQuick = useCallback(() => setQuickOpen(false), []);
+  const handleLaunchQuick = useCallback(() => {
+    setQuickOpen(false);
+    onPlay();
+  }, [onPlay]);
+
+  const handleEscape = useCallback(() => {
+    if (quickOpen) {
+      setQuickOpen(false);
+      return;
+    }
+    if (effectivePanel === 'help') {
+      onCloseHelp();
+      return;
+    }
+    if (effectivePanel !== 'home') {
+      onPanelChange('home');
+    }
+  }, [quickOpen, effectivePanel, onCloseHelp, onPanelChange]);
+
+  useMenuNavigation(rootRef, {
+    enabled: true,
+    onEscape: handleEscape,
+    gamepad: true,
+  });
+
+  const classesPanelProps = {
+    selectedCarId,
+    switchingCar,
+    onSelectCar,
+    championship,
+    applyingChampionship,
+    initialClassId,
+    onStartChampionship,
+    onContinueChampionship,
+    onAbandonChampionship,
+    onBack: () => onPanelChange('home'),
+  };
+
+  const garagePanelProps = {
+    selectedCarId,
+    switchingCar,
+    onCycleCar,
+    onSelectCar,
+    onPlay,
+    paintHex,
+    paintSupported,
+    onPickPaint,
+    onResetPaint,
+    onBack: () => onPanelChange('home'),
+  };
 
   return (
     <div
-      className={`ch-ui ch-screen ch-menu${panel !== 'home' ? ' is-subpanel' : ''}`}
+      ref={rootRef}
+      className={`ui-shell ui-shell--overlay cr-shell cr-shell--${effectivePanel}`}
       role="dialog"
       aria-modal="true"
-      aria-label="Menu principal do Challenger"
+      aria-label="Menu principal do Classic Racing"
+      data-panel={effectivePanel}
     >
-      <div className="ch-menu-scrim" aria-hidden="true" />
+      <div className="cr-shell__scrim" aria-hidden="true" />
 
-      <div className={`ch-menu-shell${panel === 'circuits' ? ' is-wide' : ''}`}>
-        <header className="ch-topbar">
-          <button
-            type="button"
-            className="ch-brand"
-            onClick={() => onPanelChange('home')}
-            aria-label="Voltar ao início do Challenger"
-          >
-            <span className="ch-brand-mark" aria-hidden="true">
-              C
-            </span>
-            <span className="ch-brand-text">
-              <span className="ch-brand-title">CHALLENGER</span>
-              <span className="ch-brand-sub">Arcade Racing · R/T</span>
-            </span>
-          </button>
+      {effectivePanel === 'home' ? (
+        <HomeScreen
+          selectedCarId={selectedCarId}
+          switchingCar={switchingCar}
+          championship={championship}
+          quickMapId={quickMapId}
+          onOpenChampionship={onOpenChampionship}
+          onOpenQuick={handleOpenQuick}
+          onOpenGarage={() => onPanelChange('garage')}
+          onOpenSettings={() => onPanelChange('settings')}
+          onOpenHelp={onOpenHelp}
+          onOpenDev={() => onPanelChange('dev')}
+          devMode={devMode}
+          onGoHome={() => onPanelChange('home')}
+          isFullscreen={settings.isFullscreen}
+          onToggleFullscreen={settings.onToggleFullscreen}
+          compactHud={compactHud}
+        />
+      ) : (
+        <div className={`cr-panel-stage cr-panel-stage--${effectivePanel}`}>
+          {effectivePanel === 'classes' && <ClassesPanel {...classesPanelProps} />}
 
-          <nav className="ch-nav" aria-label="Seções do menu">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="ch-nav-item"
-                aria-current={panel === item.id ? 'page' : undefined}
-                onClick={() => onPanelChange(item.id)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </nav>
+          {effectivePanel === 'garage' && <GaragePanel {...garagePanelProps} />}
 
-          <div className="ch-topbar-meta">
-            <button
-              type="button"
-              className="ch-meta-link is-gold ch-brand-circuit"
-              onClick={() => onPanelChange('circuits')}
-              title={`Circuito ativo: ${activeMap.name} — trocar circuito`}
-            >
-              <MapIcon size={13} aria-hidden="true" />
-              <span className="ch-brand-circuit-name">{activeMap.name}</span>
-            </button>
-            <span className="ch-meta-sep ch-brand-circuit" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              className="ch-meta-link"
-              onClick={() => onPanelChange('settings')}
-              title="Horário do dia na pista — abrir ajustes"
-            >
-              {isNight ? <Moon size={13} aria-hidden="true" /> : <Sun size={13} aria-hidden="true" />}
-              <span className="ch-mono">{timeStr}</span>
-            </button>
-            <span className="ch-meta-sep" aria-hidden="true">
-              ·
-            </span>
-            <button
-              type="button"
-              className="ch-meta-link"
-              onClick={settings.onToggleAudio}
-              aria-label={effectiveVolume === 0 ? 'Ativar áudio' : `Silenciar áudio (${effectiveVolume}%)`}
-              title={effectiveVolume === 0 ? 'Ativar áudio' : `Som em ${effectiveVolume}% (clique para silenciar)`}
-            >
-              {effectiveVolume === 0 ? (
-                <VolumeX size={13} aria-hidden="true" />
-              ) : (
-                <Volume2 size={13} aria-hidden="true" />
-              )}
-              <span className="ch-mono">{effectiveVolume}%</span>
-            </button>
-          </div>
-        </header>
+          {effectivePanel === 'settings' && (
+            <SettingsPanel settings={settings} onBack={() => onPanelChange('home')} />
+          )}
 
-        <div className="ch-menu-stage">
-          {panel === 'home' ? (
-            <main className="ch-home-rail" key="home">
-              <div className="ch-home-headline">
-                <span className="ch-kicker">
-                  {activeMap.name} · 3 voltas · Rivais: {activeNpcLabel}
-                </span>
-                <h1 className="ch-hero-title">Challenger</h1>
-                <p className="ch-hero-sub">
-                  Escolha sua máquina, ajuste o traçado e encare quatro rivais de IA entre o pôr do
-                  sol e a madrugada.
-                </p>
-              </div>
+          {effectivePanel === 'help' && (
+            <HelpPanel
+              tab={helpTab}
+              onSelectTab={(tab) => onOpenHelp(tab)}
+              onBack={onCloseHelp}
+            />
+          )}
 
-              <section
-                className="ch-showroom-card"
-                aria-label="Carro selecionado"
-                style={{ '--ch-car-color': spec.standingsColor } as React.CSSProperties}
-              >
-                <div className="ch-showroom-head">
-                  <span
-                    className="ch-swatch ch-showroom-swatch"
-                    style={{ backgroundColor: spec.swatchHex }}
-                    aria-hidden="true"
-                  />
-                  <div className="ch-showroom-title-wrap">
-                    <span className="ch-showroom-eyebrow">
-                      {switchingCar ? 'Carregando modelo…' : `Garagem · ${carIndex + 1}/${CAR_LIST.length}`}
-                    </span>
-                    <h2 className="ch-showroom-name">{spec.name}</h2>
-                    <span className="ch-showroom-sub">{spec.subtitle}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ch-showroom-more"
-                    onClick={() => onPanelChange('garage')}
-                    title="Abrir detalhes na garagem"
-                  >
-                    Garagem <ArrowUpRight size={13} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className="ch-showroom-specs">
-                  <div className="ch-showroom-stat">
-                    <span className="ch-showroom-stat-label">Vel. máx.</span>
-                    <span className="ch-showroom-stat-val">
-                      {derived.topSpeedKmh} <small>km/h</small>
-                    </span>
-                  </div>
-                  <div className="ch-showroom-stat">
-                    <span className="ch-showroom-stat-label">Peso</span>
-                    <span className="ch-showroom-stat-val">
-                      {derived.massKg} <small>kg</small>
-                    </span>
-                  </div>
-                  <div className="ch-showroom-stat">
-                    <span className="ch-showroom-stat-label">Conjunto</span>
-                    <span className="ch-showroom-stat-val">
-                      {derived.profile} <small>· {derived.gears}M</small>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="ch-showroom-picker">
-                  <button
-                    type="button"
-                    className="ch-icon-btn ch-picker-arrow"
-                    onClick={() => onSelectCar(prevCar.id)}
-                    disabled={switchingCar}
-                    aria-label={`Carro anterior: ${prevCar.name}`}
-                    title={`Anterior: ${prevCar.shortName}`}
-                  >
-                    <ChevronLeft />
-                  </button>
-                  <div className="ch-picker-dots" role="group" aria-label="Escolher carro no pátio">
-                    {CAR_LIST.map((car) => {
-                      const active = car.id === selectedCarId;
-                      return (
-                        <button
-                          key={car.id}
-                          type="button"
-                          className="ch-picker-pill"
-                          aria-pressed={active}
-                          aria-label={`Selecionar ${car.name}`}
-                          title={`${car.name} — ${car.subtitle}`}
-                          onClick={() => onSelectCar(car.id)}
-                          disabled={switchingCar}
-                        >
-                          <span
-                            className="ch-picker-dot"
-                            style={{ backgroundColor: car.swatchHex }}
-                            aria-hidden="true"
-                          />
-                          <span className="ch-picker-label">
-                            {SHORT_CAR_LABELS[car.id] ?? car.shortName}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    className="ch-icon-btn ch-picker-arrow"
-                    onClick={onCycleCar}
-                    disabled={switchingCar}
-                    aria-label={`Próximo carro: ${nextCar.name}`}
-                    title={`Próximo: ${nextCar.shortName}`}
-                  >
-                    <ChevronRight />
-                  </button>
-                </div>
-              </section>
-
-              <div className="ch-home-actions">
-                <button
-                  type="button"
-                  className="ch-btn ch-btn-primary ch-btn-launch"
-                  onClick={onPlay}
-                  aria-label="Jogar corrida rápida — ir para a grade de largada"
-                >
-                  <Play />
-                  <span className="ch-btn-xl-text">
-                    JOGAR
-                    <span className="ch-btn-xl-sub">
-                      {activeMap.name} · largada na grade
-                    </span>
-                  </span>
-                  <Kbd tone="dark">Enter</Kbd>
-                </button>
-
-                <button
-                  type="button"
-                  className="ch-btn ch-btn-circuit"
-                  onClick={() => onPanelChange('circuits')}
-                  title={`Trocar circuito (${MAP_IDS.length} disponíveis)`}
-                >
-                  <MapIcon />
-                  <span>Circuitos</span>
-                </button>
-              </div>
-            </main>
-          ) : (
-            <main
-              className={`ch-panel ch-subpanel-frame${panel === 'circuits' ? ' is-wide' : ''}`}
-              key={panel}
-            >
-              {panel === 'circuits' && <CircuitsPanel />}
-
-              {panel === 'garage' && (
-                <GaragePanel
-                  selectedCarId={selectedCarId}
-                  switchingCar={switchingCar}
-                  onCycleCar={onCycleCar}
-                  onSelectCar={onSelectCar}
-                  onPlay={onPlay}
-                />
-              )}
-
-              {panel === 'settings' && (
-                <>
-                  <div className="ch-panel-head">
-                    <div>
-                      <h2 className="ch-panel-title">
-                        Ajustes <em>· sistema</em>
-                      </h2>
-                      <p className="ch-panel-desc">
-                        Preferências de gráficos, áudio, câmera, iluminação e condução. Tudo é salvo
-                        automaticamente.
-                      </p>
-                    </div>
-                  </div>
-                  <SettingsPanel settings={settings} />
-                </>
-              )}
-
-              {panel === 'rivals' && <RivalsPanel npc={npc} />}
-
-              {panel === 'howto' && <HowToPanel onPlay={onPlay} />}
-            </main>
+          {effectivePanel === 'dev' && devMode && (
+            <DevPanel
+              tab={activeDevTab}
+              onTabChange={handleDevTabChange}
+              onBack={() => onPanelChange('home')}
+              settings={settings}
+              npc={npc}
+              onToggleDevMode={onToggleDevMode}
+            />
           )}
         </div>
+      )}
 
-        <footer className="ch-menu-foot">
-          <span className="ch-foot-keys">
-            <span>
-              <Kbd tone="gold">Enter</Kbd> Iniciar corrida
-            </span>
-            {panel !== 'home' && (
-              <span>
-                <Kbd>Esc</Kbd> Voltar ao início
-              </span>
-            )}
-          </span>
-          <span className="ch-foot-summary">
-            {compactHud
-              ? `${activeMap.name} · ${CAR_LIST.length} carros`
-              : `${activeMap.name} · ${CAR_LIST.length} carros · ${MAP_IDS.length} circuitos`}
-          </span>
-        </footer>
-      </div>
+      <QuickRaceSheet
+        open={quickOpen}
+        selectedCarId={selectedCarId}
+        activeMapId={quickMapId}
+        switchingCar={switchingCar}
+        onSelectMap={onSelectQuickMap}
+        onLaunch={handleLaunchQuick}
+        onClose={handleCloseQuick}
+      />
     </div>
   );
 }

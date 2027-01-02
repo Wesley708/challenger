@@ -1,0 +1,728 @@
+[
+ {
+  "folha": 1,
+  "arquivo": "daniel_restantes_1.jpg",
+  "modelos": [
+   {
+    "n": 1,
+    "uid": "67beae18c3d24be68f9c8f0ec382d8e3",
+    "name": "Lightbody Lifted '85 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 2,
+    "uid": "22015d1863d6455aa31cfd738b972c50",
+    "name": "Bokaroo '67 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 3,
+    "uid": "c5134fcf8d2944b4b8800ec46fa02e17",
+    "name": "Shvan 92 Traveller - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 4,
+    "uid": "22732575b0644cc9b65cf21857288189",
+    "name": "Eugene MK6 '65 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 5,
+    "uid": "ef6411864cd24046aad6ae75dbdb7ea7",
+    "name": "Hazer Turbo '81 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 6,
+    "uid": "46ebb084bed64843b8311d87fb0459d4",
+    "name": "Shvan 92 Custom - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 2,
+  "arquivo": "daniel_restantes_2.jpg",
+  "modelos": [
+   {
+    "n": 7,
+    "uid": "30700a84311c4bea9ef722f0773ce92a",
+    "name": "Doutrive '78 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 8,
+    "uid": "c967ab4abbc54ae4b7933fd81a86c99c",
+    "name": "Cheetah '84 - Low poly Model",
+    "classe": "civil"
+   },
+   {
+    "n": 9,
+    "uid": "ff4cf29564094dc7bd18a8c18e988dc4",
+    "name": "Fairheaven SW '80 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 10,
+    "uid": "09d718c9cf72401b8534d265a06a803f",
+    "name": "Shvan '92 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 11,
+    "uid": "bd4c9883b9194ba1ac1c7f22300976b9",
+    "name": "Canyon '75 Custom - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 12,
+    "uid": "cf7d0a7796e1452ea31684e3975f3d07",
+    "name": "Negotiator '80 Grove St - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 3,
+  "arquivo": "daniel_restantes_3.jpg",
+  "modelos": [
+   {
+    "n": 13,
+    "uid": "cb5b519024c7472895ef10a8663fb533",
+    "name": "Coupe '33 Hot Rod #3 - Low Poly Model",
+    "classe": "civil"
+   },
+   {
+    "n": 14,
+    "uid": "6c48c94be8974dc7a5932f697c0ba68f",
+    "name": "Conquer '89 Pickup - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 15,
+    "uid": "28ef95f2c0ef41a697b90c071fd4b25c",
+    "name": "APX '70 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 16,
+    "uid": "3af773617c7f481da2ba5d307412ce35",
+    "name": "Carter '98 - Low Poly Model",
+    "classe": "civil"
+   },
+   {
+    "n": 17,
+    "uid": "892b2684fb37442299bfad9222cf331c",
+    "name": "Negotiator '80 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 18,
+    "uid": "e2678da920cc4be68dbc193727919ffb",
+    "name": "Fairheaven LT '80 - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 4,
+  "arquivo": "daniel_restantes_4.jpg",
+  "modelos": [
+   {
+    "n": 19,
+    "uid": "32ac065960334899afc8ff6fbb2d79ee",
+    "name": "Trinity '03 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 20,
+    "uid": "aa0becb6e854422596cac6b21bf79787",
+    "name": "Fairheaven SW '84 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 21,
+    "uid": "766fd3dd48a949a4817a918bed05604d",
+    "name": "Tozzo '98 Tuned - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 22,
+    "uid": "8509a7f82665442592627940b7a1cfab",
+    "name": "Riverside '88 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 23,
+    "uid": "663a0953c038434a918cb85725c88ffa",
+    "name": "LCT 3000 '95 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 24,
+    "uid": "fbf1767c4c3a450caa59c6431af79263",
+    "name": "Rancher '80 Lifted - Low Poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 5,
+  "arquivo": "daniel_restantes_5.jpg",
+  "modelos": [
+   {
+    "n": 25,
+    "uid": "8918b07a427443cd8d1b334d9ad213a5",
+    "name": "Tiara GT '83 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 26,
+    "uid": "46fed79f600c4fc69e060991f9e3e4f9",
+    "name": "Duke '69 - Low Poly Model",
+    "classe": "civil"
+   },
+   {
+    "n": 27,
+    "uid": "59a0eaaa2af144b2956957e7032d0221",
+    "name": "Tiara GT '83 Tuned - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 28,
+    "uid": "2e63fb0a8f7e4ea9b3cbf796e8373d49",
+    "name": "Sialia SW '68 Racemod - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 29,
+    "uid": "055ff8a21b8d4d279debca089e2fafcd",
+    "name": "Ace '11 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 30,
+    "uid": "64d5d6f074a84717ac6d764f35c95285",
+    "name": "Kiri '94 Racemod - Low Poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 6,
+  "arquivo": "daniel_restantes_6.jpg",
+  "modelos": [
+   {
+    "n": 31,
+    "uid": "d43bb748da364af2b3f0a9348365f0fb",
+    "name": "Tozzo '98 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 32,
+    "uid": "75040a15fa9c48318b5720e3d10900a4",
+    "name": "Sqarebird '70 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 33,
+    "uid": "22abe5284d4c4b55920b8462eb24a8c1",
+    "name": "Sigil '07 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 34,
+    "uid": "7f75854aba96417f8279bd9f1b24e6b2",
+    "name": "Rancher '50 Custom - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 35,
+    "uid": "776078e51fbe4ec9addbe45ba13e1aad",
+    "name": "NFR '90 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 36,
+    "uid": "2866efdfa943484391ef8313768e074d",
+    "name": "Urban '10 - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 7,
+  "arquivo": "daniel_restantes_7.jpg",
+  "modelos": [
+   {
+    "n": 37,
+    "uid": "bae7fbb58bc04de1ab2d62cd056a4652",
+    "name": "Murphy '92 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 38,
+    "uid": "41b3a5c0bc534817b3311c3736c403e6",
+    "name": "El Alamo '78 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 39,
+    "uid": "82fd2008ce304df688ec4dfcd42d41ce",
+    "name": "Roadster '00 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 40,
+    "uid": "3be03b6a43aa41898c9ca806b8787052",
+    "name": "LCT 3000 '07- Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 41,
+    "uid": "e9abc7cb4713498ab04edd9678c44998",
+    "name": "Maureen '67 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 42,
+    "uid": "25c6874d173a4f6ca63e150bbd505686",
+    "name": "Compact '07 - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 8,
+  "arquivo": "daniel_restantes_8.jpg",
+  "modelos": [
+   {
+    "n": 43,
+    "uid": "b92072c8cd9d4ee6b3c0be45de48223c",
+    "name": "Kiri '94 - Low Poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 44,
+    "uid": "128691a403ec4dd5af28c2e7c9037a3a",
+    "name": "Lolita '91 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 45,
+    "uid": "7129af29b710479ca62cd5376fbc4aa4",
+    "name": "Ukrainer '79 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 46,
+    "uid": "7830ba793e894d90bd613cac24e20516",
+    "name": "Phoenix '93 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 47,
+    "uid": "e9dd83b45ce841ac85da3feaa02b9274",
+    "name": "Miner W4 '70 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 48,
+    "uid": "d78bdfc34e024ac7926853f9ae863190",
+    "name": "Placeholder MV6 '83 - Low poly model",
+    "classe": "civil"
+   }
+  ]
+ },
+ {
+  "folha": 9,
+  "arquivo": "daniel_restantes_9.jpg",
+  "modelos": [
+   {
+    "n": 49,
+    "uid": "7fd6e15785fa4aa9bfd6e31eb7c97ba6",
+    "name": "Kiri '10 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 50,
+    "uid": "f30b644b59b54e809355009dce463d47",
+    "name": "Chapman '73 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 51,
+    "uid": "bc2f89ad9ace4f45b074b13172c7168f",
+    "name": "Colby '80 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 52,
+    "uid": "4809a093a0f341409757298a9e7e0003",
+    "name": "Olympic '95 - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 53,
+    "uid": "a350a422d200485ea57778dc42139edc",
+    "name": "French delivery van - Low poly model",
+    "classe": "civil"
+   },
+   {
+    "n": 54,
+    "uid": "3b3ac59245c44872b06ad85673be9643",
+    "name": "Lightbody '90 MD Pickup - Low poly model",
+    "classe": "servico"
+   }
+  ]
+ },
+ {
+  "folha": 10,
+  "arquivo": "daniel_restantes_10.jpg",
+  "modelos": [
+   {
+    "n": 55,
+    "uid": "d3aca50a8f2b4917bb9f4ce2bf1ccfe5",
+    "name": "Lightbody '90 MD Utility - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 56,
+    "uid": "fbd5b96599944932a71fc8c81291253c",
+    "name": "Phoenix 455 '71 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 57,
+    "uid": "5cba208001c64e8ea164f89e4dde91e7",
+    "name": "Lightbody '90 MD Tow Truck - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 58,
+    "uid": "2856dd3c61f940909dced9a5c0379484",
+    "name": "Shvan '92 Ambulance - Low Poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 59,
+    "uid": "cd19005ea4c5415d834adebdd6c9bb56",
+    "name": "Gallo '99 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 60,
+    "uid": "39195e554c7a41a2884186c10d5079c0",
+    "name": "Lightbody '90 MD Flatbed - Low poly model",
+    "classe": "servico"
+   }
+  ]
+ },
+ {
+  "folha": 11,
+  "arquivo": "daniel_restantes_11.jpg",
+  "modelos": [
+   {
+    "n": 61,
+    "uid": "f82693fc5d394de59362fa4e833ae3ab",
+    "name": "Lightbody '90 MD Chassis - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 62,
+    "uid": "0c89233ec030458dbeceda99dbb8533f",
+    "name": "Milano '95 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 63,
+    "uid": "0cd661aaab6949ba9d77dbb13ab146c5",
+    "name": "Fairheaven SW '80 Fire Dept. - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 64,
+    "uid": "945fd09f513f4d1ab19b6388a7ea7323",
+    "name": "Negotiator '80 Cop Cruiser - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 65,
+    "uid": "6a5c6c8a75764eea905541fd5b05e9bf",
+    "name": "Trinity '03 Cop Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 66,
+    "uid": "26e809cce40e4359a3199649f12ef295",
+    "name": "MD '84 Armored - Low poly model",
+    "classe": "servico"
+   }
+  ]
+ },
+ {
+  "folha": 12,
+  "arquivo": "daniel_restantes_12.jpg",
+  "modelos": [
+   {
+    "n": 67,
+    "uid": "436ee962d7ff4397ba1c2d0c7ce998d5",
+    "name": "Negotiator '80 Taxi - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 68,
+    "uid": "caf7ea9fdf90462cbdc2b0edf872ead8",
+    "name": "Thunderbolt '96 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 69,
+    "uid": "9e8f92a215784f3d8aaaaeab1bef54c4",
+    "name": "Canyon '75 Taxi - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 70,
+    "uid": "fa1a26fc2b0848c38efba4ed132b49ad",
+    "name": "Illinois '90 Taxi #2 - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 71,
+    "uid": "72d91f4bce814818b3cd1f2de60f8ef2",
+    "name": "Illinois '90 Taxi #1 - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 72,
+    "uid": "dc81625478a744649b210c7f248b0b6a",
+    "name": "Illinois '90 Police cruiser - Low poly model",
+    "classe": "servico"
+   }
+  ]
+ },
+ {
+  "folha": 13,
+  "arquivo": "daniel_restantes_13.jpg",
+  "modelos": [
+   {
+    "n": 73,
+    "uid": "745830362bb342128ef6509345606ffe",
+    "name": "Urban '10 Cop Enforcer - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 74,
+    "uid": "61766c1e6e1e4b2b803c174f33433a74",
+    "name": "Fairheaven LT '80 Cop Cruiser - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 75,
+    "uid": "d604871eee5b4181bb298163b0b675b7",
+    "name": "Illinois '90 - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 76,
+    "uid": "27ac1eed14824ed29eb8c22812a05351",
+    "name": "Murphy '97 SP Cruiser - Low Poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 77,
+    "uid": "7da68ec2677f4abd8e31e9998b497a67",
+    "name": "Fairheaven LT '80 Taxi - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 78,
+    "uid": "31f0ac0f03ad42e3bbf236b3ecb2049e",
+    "name": "Murphy '97 Cruiser - Low Poly model",
+    "classe": "servico"
+   }
+  ]
+ },
+ {
+  "folha": 14,
+  "arquivo": "daniel_restantes_14.jpg",
+  "modelos": [
+   {
+    "n": 79,
+    "uid": "13de926717214b8a94eaf90b0f0067d6",
+    "name": "Murphy '92 Cop Cruiser - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 80,
+    "uid": "c7f7365a7ef64c839ba55e802ff37319",
+    "name": "Exterminator '00 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 81,
+    "uid": "ac4a91cb1b184ebd82c598c1bc54ba3d",
+    "name": "Phoenix '93 Interceptor - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 82,
+    "uid": "b71558486d024ecc8dc4abbb1263f022",
+    "name": "Chapman '73 Cop cruiser - Low poly model",
+    "classe": "servico"
+   },
+   {
+    "n": 83,
+    "uid": "b99b7f2db19f49638302f4181f06b64a",
+    "name": "Thunderbolt '96 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 84,
+    "uid": "8b0db2a59de243dab175090e3c9c98a7",
+    "name": "Slater MK1 '93 - Retro Style model",
+    "classe": "retro"
+   }
+  ]
+ },
+ {
+  "folha": 15,
+  "arquivo": "daniel_restantes_15.jpg",
+  "modelos": [
+   {
+    "n": 85,
+    "uid": "b0b9d847d9ce473d9bb2dbf1a5d25e49",
+    "name": "Slayer EXP '87 - Low Poly model",
+    "classe": "retro"
+   },
+   {
+    "n": 86,
+    "uid": "e7626bef2217427ab2594c8f0e9e1317",
+    "name": "Phoenix '93 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 87,
+    "uid": "53cd9606525d4e16a55f19a0f5f3a8b2",
+    "name": "Chapman '91 Tuned - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 88,
+    "uid": "65fb7560bdad4f49b9aa19b9b5ea7162",
+    "name": "Tanner '72 - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 89,
+    "uid": "85ecc07273b9467383b51067a51e53df",
+    "name": "STG V12 '96 - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 90,
+    "uid": "f4ef1099f7de41d2a9867c6eae5d5275",
+    "name": "Nevada Special '92 - Retro Styled Model",
+    "classe": "retro"
+   }
+  ]
+ },
+ {
+  "folha": 16,
+  "arquivo": "daniel_restantes_16.jpg",
+  "modelos": [
+   {
+    "n": 91,
+    "uid": "eb7d6c072bf54d9ba6a48f6d49e6abeb",
+    "name": "Eagle Turbo '92 - Retro Style Model",
+    "classe": "retro"
+   },
+   {
+    "n": 92,
+    "uid": "39b926a032364d4da170a1bd0deb7fb9",
+    "name": "Vaquero '80 - Retro Style Model",
+    "classe": "retro"
+   },
+   {
+    "n": 93,
+    "uid": "52d1fddd66ce4edfb360b09aa0a1b039",
+    "name": "Casini '75 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 94,
+    "uid": "5f2ecf9df12d42758a20ddffc469fbf8",
+    "name": "Hyper Turbo '90 - Retro Style model",
+    "classe": "retro"
+   },
+   {
+    "n": 95,
+    "uid": "0cb46023cd1041a4a896e589bf2b852f",
+    "name": "Sanremo '70 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 96,
+    "uid": "0a7e200181db468495485d09121029dc",
+    "name": "Stallion '70 - Retro Styled model",
+    "classe": "retro"
+   }
+  ]
+ },
+ {
+  "folha": 17,
+  "arquivo": "daniel_restantes_17.jpg",
+  "modelos": [
+   {
+    "n": 97,
+    "uid": "8e30578aaa3349f58b7e30359afbce56",
+    "name": "Cosmos '85 - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 98,
+    "uid": "80364d5d34724737b2b7a5a4da769e57",
+    "name": "Tipo 400 '74 - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 99,
+    "uid": "178014a09458423c9547712c6c09cd82",
+    "name": "Venom '90 - Retro Styled model",
+    "classe": "retro"
+   },
+   {
+    "n": 100,
+    "uid": "fefa94b06cce47ab8ce4d96b973336dd",
+    "name": "El Triello '70 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 101,
+    "uid": "d66b00e369af4d118c3310ab7156f7b5",
+    "name": "Pueblo '74 - Retro Styled Model",
+    "classe": "retro"
+   },
+   {
+    "n": 102,
+    "uid": "8109fdf5b4104e3299fe1738e1a349d5",
+    "name": "Paragon '95 - Retro Styled model",
+    "classe": "retro"
+   }
+  ]
+ },
+ {
+  "folha": 18,
+  "arquivo": "daniel_restantes_18.jpg",
+  "modelos": [
+   {
+    "n": 103,
+    "uid": "d76303fb784442da861eefd3bf2f00b3",
+    "name": "Graveler '84 - Retro Styled model",
+    "classe": "retro"
+   }
+  ]
+ }
+]

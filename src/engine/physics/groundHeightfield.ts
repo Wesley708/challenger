@@ -15,6 +15,15 @@ import {
 } from '../world/mapLayout';
 
 /**
+ * Collision category reserved for the ground heightfield. Chassis shapes in
+ * locked (arcade) mode clear this bit from their collide mask so the almost
+ * flat Havok box (only ~0.12 m of clearance, pitch-locked) cannot snag on
+ * sloped ramps like the arched bridge deck. Entering dynamic (rollover/crash)
+ * mode re-enables it so the tumbling chassis still lands on the real surface.
+ */
+export const GROUND_HEIGHTFIELD_MEMBERSHIP = 0x2;
+
+/**
  * Static collision floor for the whole map, built as a Havok heightfield.
  *
  * Normal driving never touches it: the arcade solver samples the analytic
@@ -64,6 +73,8 @@ export function createGroundHeightfieldBody(scene: Scene, cellSize = 4): Physics
   const body = new PhysicsBody(node, PhysicsMotionType.STATIC, false, scene);
   const shape = new PhysicsShapeGroundMesh(ground, scene);
   shape.material = { restitution: 0.18, friction: 0.62 };
+  shape.filterMembershipMask = GROUND_HEIGHTFIELD_MEMBERSHIP;
+  shape.filterCollideMask = 0xffffffff;
   body.shape = shape;
   return body;
 }

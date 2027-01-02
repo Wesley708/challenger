@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Procedural Low-Poly 1970 Lancia Fulvia Rallye 1.6 HF Generator & Headless GLB Exporter.
+Procedural Low-Poly 1970 Rally Prata 4x4 1.6 Generator & Headless GLB Exporter.
 
-Builds an authentic, crisp faceted low-poly Lancia Fulvia 1.6 HF ("Fanalone") with:
-  - Iconic Rosso Corsa body + matte-black HF rally hood + crisp chrome waist trim
+Builds an authentic, crisp faceted low-poly Rally Prata 4x4 1.6 ("Fanalone") with:
+  - Iconic Rosso Corsa body + matte-black rally hood + crisp chrome waist trim
   - Signature quad round "Fanalone" headlights + twin lower Carello rally fog lamps
   - Thin-pillar panoramic Italian 3-box coupe greenhouse & tapered trunk deck
-  - Flared front HF wheel arches + clean polygonal arch cutouts (zero clipping)
+  - Flared front wheel arches + clean polygonal arch cutouts (zero clipping)
   - Rectangular horizontal rear taillights, slim chrome bumperettes & angled rally exhaust
-  - 14-segment low-poly Cromodora magnesium alloy rally wheels + brake rotors & calipers
+  - 14-segment low-poly magnesium alloy rally wheels + brake rotors & calipers
   - Rigged Babylon.js node hierarchy:
-      Lancia_Fulvia_Rallye_Root -> BodyShell, Suspension_{FL,FR,RL,RR} -> (SteerKnuckle_{FL,FR}) -> Wheel_{tag}
+      Rally Prata root -> BodyShell, Suspension_{FL,FR,RL,RR} -> (SteerKnuckle_{FL,FR}) -> Wheel_{tag}
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ ROOT_DIR = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import export_i30_glb_headless as base  # noqa: E402
+import export_hatch_turbo_glb_headless as base  # noqa: E402
 
 OUT_GLB_PATH = str(ROOT_DIR / "public" / "models" / "lancia_fulvia.glb")
 
@@ -192,7 +192,7 @@ def add_cyl(bm, bmesh_mod, segs, r1, r2, depth, cx=0.0, cy=0.0, cz=0.0, rot_x=0.
 
 def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
     """
-    Constructs the iconic 1970 Lancia Fulvia Rallye 1.6 HF low-poly body shell.
+    Constructs the iconic 1970 Rally Prata 4x4 1.6 low-poly body shell.
     All coordinates are Blender Z-up: -Y = front, +Y = rear, +X = left, -X = right.
     """
     paint_bm = bmesh_mod.new()
@@ -208,12 +208,11 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
     plate_bm = bmesh_mod.new()
     exhaust_bm = bmesh_mod.new()
     interior_bm = bmesh_mod.new()
-    decal_bm = bmesh_mod.new()
 
     # ------------------------------------------------------------------
-    # 1. CLAMSHELL BONNET (MATTE BLACK HF RALLY HOOD) & FRONT FENDERS
+    # 1. CLAMSHELL BONNET (MATTE BLACK RALLY HOOD) & FRONT FENDERS
     # ------------------------------------------------------------------
-    # Classic Fulvia bonnet slopes subtly forward from windshield cowl (-0.82) to grille header (-1.97)
+    # Classic Rally Prata 4x4 bonnet slopes subtly forward from windshield cowl (-0.82) to grille header (-1.97)
     hood_stations = [
         # (y, hw, z_center, z_edge)
         (-1.97, 0.56, 0.625, 0.618),
@@ -238,20 +237,19 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
             (-0.68, -1.97, 0.620),
         ],
     )
-    # Recessed black matte grille fascia + classic chrome slatted Fulvia radiator grille
+    # Recessed black matte grille fascia + classic chrome slatted Rally Prata 4x4 radiator grille
     add_box(trim_bm, bmesh_mod, 1.36, 0.06, 0.21, cx=0.0, cy=-1.930, cz=0.500)
     add_box(chrome_bm, bmesh_mod, 0.50, 0.045, 0.165, cx=0.0, cy=-1.965, cz=0.515)
     add_box(trim_bm, bmesh_mod, 0.46, 0.050, 0.135, cx=0.0, cy=-1.967, cz=0.515)
     for k in (-1, 0, 1):
         add_box(chrome_bm, bmesh_mod, 0.45, 0.025, 0.014, cx=0.0, cy=-1.990, cz=0.515 + k * 0.036)
-    # Iconic HF yellow/blue nose shield accent
-    add_box(decal_bm, bmesh_mod, 0.055, 0.015, 0.068, cx=0.0, cy=-1.995, cz=0.515)
+    # Front nose shield emblem intentionally omitted (no manufacturer badge geometry)
 
     # Lower painted front valance & matte black rally chin spoiler
     add_box(paint_bm, bmesh_mod, 1.44, 0.16, 0.175, cx=0.0, cy=-1.975, cz=0.312)
     add_box(trim_bm, bmesh_mod, 0.64, 0.06, 0.085, cx=0.0, cy=-2.05, cz=0.285)
     add_box(trim_bm, bmesh_mod, 1.46, 0.18, 0.055, cx=0.0, cy=-1.99, cz=0.205)
-    # Front license plate & slim HF rally chrome corner bumperettes
+    # Front license plate & slim rally chrome corner bumperettes
     add_box(plate_bm, bmesh_mod, 0.34, 0.022, 0.095, cx=0.0, cy=-2.062, cz=0.335)
     for sign in (1.0, -1.0):
         add_box(chrome_bm, bmesh_mod, 0.18, 0.075, 0.045, cx=sign * 0.60, cy=-2.055, cz=0.365)
@@ -423,7 +421,7 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
         )
 
     # ------------------------------------------------------------------
-    # 3. CRISP BELTLINE SIDES, FLARED HF FRONT ARCHES & WHEEL WELLS
+    # 3. CRISP BELTLINE SIDES, FLARED FRONT ARCHES & WHEEL WELLS
     # ------------------------------------------------------------------
     for sign in (1.0, -1.0):
         # Front fender crown & side apron ahead of front arch (y = -2.01 .. -1.591)
@@ -458,7 +456,7 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
             reverse=(sign < 0),
         )
 
-        # Front Wheel Arch Cutout + Signature Matte Black HF Flared Eyebrow
+        # Front Wheel Arch Cutout + Signature Matte Black Flared Eyebrow
         f_in, f_out, f_top = [], [], []
         for deg in (0, 22.5, 45, 67.5, 90, 112.5, 135, 157.5, 180):
             rad = math.radians(deg)
@@ -529,7 +527,7 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
             reverse=(sign < 0),
         )
 
-        # Rear Quarter Panel aft of rear wheel arch (y = +1.587 .. +2.02) with Fulvia's tapered tail
+        # Rear Quarter Panel aft of rear wheel arch (y = +1.587 .. +2.02) with Rally Prata 4x4's tapered tail
         q_rings = [
             [(sign * 0.76, 1.587, 0.736), (sign * 0.78, 1.587, 0.48), (sign * 0.755, 1.587, 0.205)],
             [(sign * 0.73, 1.82, 0.728), (sign * 0.75, 1.82, 0.47), (sign * 0.725, 1.82, 0.225)],
@@ -561,7 +559,7 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
     )
     add_box(paint_bm, bmesh_mod, 1.38, 0.08, 0.20, cx=0.0, cy=2.00, cz=0.37)
 
-    # Classic rectangular Fulvia taillights aligned with CAR_SPECS.lancia_fulvia (taillightY=0.719, taillightZ=-2.046 -> y=+2.046, z=0.69)
+    # Classic rectangular Rally Prata 4x4 taillights aligned with CAR_SPECS.lancia_fulvia (taillightY=0.719, taillightZ=-2.046 -> y=+2.046, z=0.69)
     for sign in (1.0, -1.0):
         # Chrome bezel housing
         add_box(chrome_bm, bmesh_mod, 0.28, 0.036, 0.090, cx=sign * 0.52, cy=2.036, cz=0.685)
@@ -578,7 +576,7 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
     add_box(chrome_bm, bmesh_mod, 0.44, 0.025, 0.024, cx=0.0, cy=2.040, cz=0.708)
     add_box(plate_bm, bmesh_mod, 0.34, 0.025, 0.11, cx=0.0, cy=2.050, cz=0.56)
 
-    # Matte black lower rear valance & single angled HF rally exhaust matching CAR_SPECS.exhaustTips [[0.399, 0.320, -1.857]]
+    # Matte black lower rear valance & single angled rally exhaust matching CAR_SPECS.exhaustTips [[0.399, 0.320, -1.857]]
     add_box(trim_bm, bmesh_mod, 1.36, 0.16, 0.11, cx=0.0, cy=1.94, cz=0.28)
     add_cyl(
         exhaust_bm, bmesh_mod, 10, 0.034, 0.036, 0.26,
@@ -637,12 +635,11 @@ def build_body_shell(bpy_mod, bmesh_mod, mats, body_group):
     link_mesh(bpy_mod, bmesh_mod, "LicensePlate", plate_bm, mats["plate"], parent=body_group)
     link_mesh(bpy_mod, bmesh_mod, "ExhaustPipe", exhaust_bm, mats["exhaust"], parent=body_group)
     link_mesh(bpy_mod, bmesh_mod, "InteriorSilhouette", interior_bm, mats["interior"], parent=body_group)
-    link_mesh(bpy_mod, bmesh_mod, "HF_BadgeAccent", decal_bm, mats["badge"], parent=body_group)
 
 
 def create_cromodora_lowpoly_wheel(bpy_mod, bmesh_mod, name: str, mats, parent_node, radius: float, width: float, is_left: bool):
     """
-    Creates a crisp 14-segment low-poly Cromodora magnesium 4-spoke/4-slot rally wheel.
+    Creates a crisp 14-segment low-poly magnesium 4-spoke/4-slot rally wheel.
     """
     wheel_spin = create_empty(bpy_mod, name, (0.0, 0.0, 0.0), parent_node)
     sign = 1.0 if is_left else -1.0
@@ -673,7 +670,7 @@ def create_cromodora_lowpoly_wheel(bpy_mod, bmesh_mod, name: str, mats, parent_n
         add_loft(tire_bm, rings[i], rings[j], closed=True)
     link_mesh(bpy_mod, bmesh_mod, name + "_Tire", tire_bm, mats["tire"], parent=wheel_spin)
 
-    # 2. Cromodora Magnesium Alloy Outer Rim Barrel
+    # 2. Magnesium Alloy Outer Rim Barrel
     rim_bm = bmesh_mod.new()
     r_inner = r_rim * 0.86
     rim_prof = [
@@ -697,7 +694,7 @@ def create_cromodora_lowpoly_wheel(bpy_mod, bmesh_mod, name: str, mats, parent_n
         j = (i + 1) % len(rim_rings)
         add_loft(rim_bm, rim_rings[i], rim_rings[j], closed=True, flip=(not is_left))
 
-    # 4 iconic flared Cromodora star spokes + center cap
+    # 4 iconic flared star spokes + center cap
     hub_x = sign * (hw * 0.42)
     add_cyl(
         rim_bm, bmesh_mod, 8, 0.062, 0.066, 0.060,
@@ -787,7 +784,6 @@ def build_lowpoly_lancia_glb(out_path: str = OUT_GLB_PATH) -> None:
         "rim": make_mat(bpy_mod, "Wheel_FulviaAlloy", base_color=(0.76, 0.72, 0.60), metallic=0.78, roughness=0.26),
         "rotor": make_mat(bpy_mod, "Brake_RotorSteel", base_color=(0.55, 0.58, 0.62), metallic=0.88, roughness=0.28),
         "caliper": make_mat(bpy_mod, "Brake_CaliperRed", base_color=(0.78, 0.06, 0.04), metallic=0.30, roughness=0.28),
-        "badge": make_mat(bpy_mod, "Badge_HFYellow", base_color=(0.95, 0.78, 0.08), metallic=0.25, roughness=0.32),
     }
 
     root = create_empty(bpy_mod, "Lancia_Fulvia_Rallye_Root", (0.0, 0.0, 0.0))

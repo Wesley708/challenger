@@ -1,5 +1,7 @@
 # Contexto Completo do Projeto — 3D Studio & Racing Simulator
 
+> **Nota**: Este é um projeto de fã, sem afiliação com montadoras. Nomes de marcas registradas foram removidos da documentação, da interface e dos textos internos; os veículos usam nomes genéricos.
+
 > **Objetivo deste documento**: Servir como **contexto mestre (Ground Truth)** para qualquer desenvolvedor ou modelo de linguagem (LLM) que for dar continuidade, expandir, refatorar ou adicionar novos recursos a este simulador. Ele documenta arquitetura, stack técnico, física, renderização, áudio procedural/híbrido, mapa, inteligência artificial e a estrutura modular do projeto.
 
 ---
@@ -9,10 +11,10 @@
 Este projeto é um simulador automotivo e estúdio mecânico 3D interativo executado no navegador (Web SPA). Ele combina modelagem de precisão, shaders PBR modernos, renderização com **Babylon.js 9** e motor de física **Havok (WebAssembly)**, com dirigibilidade calibrada no padrão "simcade" (inspirado na física acessível porém profunda de *Forza Horizon* e *Gran Turismo*).
 
 ### Garagem com 4 Veículos Operacionais:
-1. **1970 Dodge Challenger R/T 426 Hemi**: O muscle car clássico protagonista (malha GLB original + upgrades procedurais de lanternas traseiras e widebody).
-2. **Hyundai i30 N Hot Hatch**: Hatchback esportivo moderno com tração dianteira ágil (malha GLB + cockpit interior e assoalho estrutural procedurais).
-3. **Baja Off-Road V8 Buggy**: Veículo off-road de chassi tubular 100% procedural no Babylon.js com suspensão exposta articulada, rodas cravudas, estepe e gaiola de proteção.
-4. **Porsche 911 Turbo (930) 3.0 Flat-6**: Esportivo alemão icônico 100% procedural no Babylon.js com aerofólio clássico "whale-tail", paralamas abaulados, rodas estilo Fuchs e grade de ar tea-tray.
+1. **Muscle 1970 (Classic Racing)**: O muscle car clássico protagonista com motor V8 aspirado (malha GLB original + upgrades procedurais de lanternas traseiras e widebody).
+2. **Hatch 2.0T**: Hatchback esportivo moderno com tração dianteira ágil (malha GLB + cockpit interior e assoalho estrutural procedurais).
+3. **Buggy Off-Road V8**: Veículo off-road de chassi tubular 100% procedural no Babylon.js com suspensão exposta articulada, rodas cravudas, estepe e gaiola de proteção.
+4. **Cupê Flat-6 Turbo 3.0**: Esportivo 100% procedural no Babylon.js com aerofólio clássico tipo cauda-de-baleia, paralamas abaulados, rodas estilo 5 raios e grade de ar tea-tray.
 
 Além da exploração estética e mecânica (abertura de capô e portas, modo raio-x para ver motor V8, trem de força, diferencial e suspensão articulada), o jogo conta com um **circuito completo de corrida de ~3.7 km** com desfiladeiros, serra montanhosa, descida costeira e uma grande ponte em arco sobre o mar, disputado contra 4 oponentes controlados por IA com física própria, colisão com detritos e árvores, sistema de largada com pórtico semafórico e sistema de áudio dual-load com síntese procedural.
 
@@ -52,8 +54,8 @@ Após a refatoração profissional de arquitetura, o código está dividido em d
 │   │   ├── road_roll.wav               # Ruído de rolagem no asfalto dependente de velocidade
 │   │   ├── wind_rush.wav               # Ruído aerodinâmico de vento em cabine (>40 km/h)
 │   │   ├── gravel_curb.wav             # Brita/terra fora da pista e trepidação de zebra
-│   │   ├── gear_shift.wav              # Clunk mecânico da alavanca Hurst de 4 marchas
-│   │   ├── horn.wav                    # Buzina bitonal clássica Chrysler (F4 + A4)
+│   │   ├── gear_shift.wav              # Clunk mecânico da alavanca de 4 marchas
+│   │   ├── horn.wav                    # Buzina bitonal clássica (F4 + A4)
 │   │   ├── exhaust_pop1..3.wav         # Estouros de escapamento (overrun backfire)
 │   │   ├── upshift_bark.wav            # Ronco seco de corte de ignição na troca de marcha
 │   │   ├── impact_heavy/pole/stake.wav # Colisões físicas com postes, barreiras e placas
@@ -61,11 +63,11 @@ Após a refatoração profissional de arquitetura, o código está dividido em d
 │   │   ├── lap_chime/victory_chime.wav # Sininhos melódicos de volta e vitória
 │   │   └── turn_blinker.wav            # Relé mecânico de setas/alerta
 │   └── models/
-│       ├── challenger_rt.glb           # Modelo 3D do Dodge Challenger R/T 1970
-│       └── i30_hothatch.glb            # Modelo 3D do Hyundai i30 N Hot Hatch
+│       ├── muscle_1970.glb           # Modelo 3D do Muscle 1970
+│       └── hatch_turbo.glb            # Modelo 3D do Hatch 2.0T
 ├── tools/                              # Scripts offline e geradores Python / Csound
-│   ├── build_challenger.py             # Script Blender Python completo que gera o Challenger 3D
-│   ├── build_i30_hothatch.py           # Script Blender Python do Hyundai i30 N
+│   ├── build_muscle_1970.py            # Script Blender Python completo que gera o Muscle 1970 3D
+│   ├── build_hatch_turbo.py            # Script Blender Python do Hatch 2.0T
 │   ├── build_car_audio.py              # Script gerador de áudio Csound
 │   └── csound/                         # Fontes de síntese acústica .csd
 └── src/
@@ -76,7 +78,7 @@ Após a refatoração profissional de arquitetura, o código está dividido em d
     │   ├── DrivingControls.tsx         # Barrel de retrocompatibilidade para todos os controles e HUD
     │   ├── controls/                   # Módulos isolados de entrada do motorista
     │   │   ├── SteeringControls.tsx    # Volante virtual, setas, slider analógico e giroscópio
-    │   │   └── PedalsAndShifter.tsx    # Pedais analógicos, câmbio Hurst em H e botões sequenciais
+    │   │   └── PedalsAndShifter.tsx    # Pedais analógicos, câmbio em H e botões sequenciais
     │   ├── hud/                        # Módulos visuais da instrumentação de bordo
     │   │   ├── ArcTachometerHud.tsx    # Tacômetro esportivo com arco de LEDs e luz de troca
     │   │   ├── CarInstrumentCluster.tsx# Painel clássico analógico (velocímetro, RPM, pressão, óleo)
@@ -87,13 +89,13 @@ Após a refatoração profissional de arquitetura, o código está dividido em d
     │       └── PauseModal.tsx          # Modal de pausa com opções de continuar, reiniciar e controles
     └── engine/
         ├── vehicles/                   # Modelos, controladoras e dinâmica dos 4 veículos
-        │   ├── vehicleSpecs.ts         # Catálogo de especificações técnicas (Dodge, i30 N, Baja, Porsche)
+        │   ├── vehicleSpecs.ts         # Catálogo de especificações técnicas (Muscle 1970, Hatch 2.0T, Buggy Off-Road V8, Cupê Flat-6 Turbo)
         │   ├── carMechanics.ts         # Barrel central de re-exportação para retrocompatibilidade
         │   ├── carRig.ts               # Interface e estrutura de rig e nós visuais
         │   ├── carController.ts        # Controlador mestre de dinâmica, Havok e suspensão
-        │   ├── challengerUpgrades.ts   # Upgrades procedurais de lanternas e kit widebody do Challenger
-        │   ├── bajaBuggyProcedural.ts  # Gerador 3D procedural do Baja Buggy V8
-        │   └── porsche911Procedural.ts # Gerador 3D procedural do Porsche 911 Turbo (930)
+        │   ├── challengerUpgrades.ts   # Upgrades procedurais de lanternas e kit widebody do Muscle 1970
+        │   ├── bajaBuggyProcedural.ts  # Gerador 3D procedural do Buggy Off-Road V8
+        │   └── porsche911Procedural.ts # Gerador 3D procedural do Cupê Flat-6 Turbo
         ├── world/                      # Pista, terreno, atmosfera e objetos
         │   ├── mapLayout.ts            # Spline Catmull-Rom do circuito (~3.7 km), waypoints e altimetria
         │   ├── dayNightSky.ts          # Controle de iluminação, sol, sombras e ciclo de horário
@@ -222,7 +224,7 @@ Mecanismos integrados de *Pace Scaling* dinâmico para disputas emparelhadas e s
 - **Câmera/sensação de velocidade (`studioScene.updateCamera`, `effects/speedLines.ts`, `effects/wheelMotionBlur.ts`)**: chase mais próximo/baixo e ancorado (dist 4,75 m, alt 1,68 m), FOV dinâmico 0,82→1,24 rad (+0,095 nitro, teto 1,34), roll de curva, micro-shake aero >130 km/h, rumble em zebra/fora de pista, kick de troca de marcha; hood com FOV de velocidade + vibração. Speed lines 56 streaks a partir de ~98 km/h; wheel blur a partir de ~68 km/h usando `ctrl.wheelVisualOmega`.
 - **Vento (áudio, `soundEngine.update`)**: `windNorm = (speedKmh-60)/(maxKmh-60)^1.85`, volume base 0,62 (teto 0,56, interior ×0,72), buffeting lento por senoides (3,1/5,7 Hz), filtros proporcionais ao vento; `roadVol` 0,24 pow 0,68.
 - **Pneus/dirigibilidade (`vehicles/carController.ts`, `physics/arcadeRaycastVehicle.ts`, `handlingPresets.ts`, `vehicleSpecs.ts`)**: rotação visual = speed/raio com lock no handbrake/freada (ABS ~10 Hz) e patinação na largada; rodas dianteiras seguem a inclinação local do terreno; transferência de peso ampliada (pitch ±0,07, roll ±0,085 rad); fumaça/skidmarks nas pegadas por eixo com intensidade ∝ slip; tuning padrão/sport mais aderente (grip lateral 1,35, brakeForce 1,15, steer 1,0, stability 1,3) preservando drift e o shape do tuning; ABS progressivo; chiado ∝ slip real.
-- **Fogo do escapamento (`effects/exhaustFlames.ts`, novo)**: thin instances aditivas em 1 draw call com shader procedural em camadas (base azulada/núcleo quente/cauda laranja-vermelha ou nitro azul-branco), flicker, brasas, e 2 `PointLight` em pool (`exhaustFlameLightA/B`, range 7,2 m, sem sombra, laranja↔azul). Dispara por `heatBurst` (backfire/lift/upshift/downshift/limitador) e nitro. Os pontos de emissão são `spec.exhaustTips` em coordenadas **BodyShell-locais** (centro da boca de cada ponteira: Challenger e i30 quad-tip com 4 pontos; Baja/Porsche 2 pontos) — smoke e flames transformam via `bodyShell`, nunca via root. Intensidade reduzida ~40–50% após feedback ("muito forte"). `maxSimultaneousLights` de roadMat/terrainMat/gravelMat/vergeMat/plazaMat/concreteMat = 6.
+- **Fogo do escapamento (`effects/exhaustFlames.ts`, novo)**: thin instances aditivas em 1 draw call com shader procedural em camadas (base azulada/núcleo quente/cauda laranja-vermelha ou nitro azul-branco), flicker, brasas, e 2 `PointLight` em pool (`exhaustFlameLightA/B`, range 7,2 m, sem sombra, laranja↔azul). Dispara por `heatBurst` (backfire/lift/upshift/downshift/limitador) e nitro. Os pontos de emissão são `spec.exhaustTips` em coordenadas **BodyShell-locais** (centro da boca de cada ponteira: Muscle 1970 e Hatch 2.0T quad-tip com 4 pontos; Buggy Off-Road V8/Cupê Flat-6 Turbo 2 pontos) — smoke e flames transformam via `bodyShell`, nunca via root. Intensidade reduzida ~40–50% após feedback ("muito forte"). `maxSimultaneousLights` de roadMat/terrainMat/gravelMat/vergeMat/plazaMat/concreteMat = 6.
 - **Ponte/placas**: quads de gravel/verge omitidos no corredor da ponte; `dinerSignBack`/`miranteSignBack` (twins rotacionados 180°) para o texto não ficar espelhado.
 
 ---

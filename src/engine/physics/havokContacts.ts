@@ -19,6 +19,8 @@ export interface ChassisContactSink {
     pointY: number,
     pointZ: number,
     impulse: number,
+    normalX?: number,
+    normalZ?: number,
   ): void;
 }
 
@@ -81,11 +83,13 @@ export function attachChassisContactRouter(scene: Scene): void {
     const px = ev.point?.x ?? 0;
     const py = ev.point?.y ?? 0;
     const pz = ev.point?.z ?? 0;
+    const nx = ev.normal?.x ?? 0;
+    const nz = ev.normal?.z ?? 0;
     if (aSink && bInfo) {
-      aSink.onChassisContact(bInfo, px, py, pz, ev.impulse);
+      aSink.onChassisContact(bInfo, px, py, pz, ev.impulse, nx, nz);
     }
     if (bSink && aInfo) {
-      bSink.onChassisContact(aInfo, px, py, pz, ev.impulse);
+      bSink.onChassisContact(aInfo, px, py, pz, ev.impulse, -nx, -nz);
     }
   });
 }

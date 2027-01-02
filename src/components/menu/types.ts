@@ -10,7 +10,14 @@ import type {
 import type { CameraPreset } from '../../engine/scene/studioScene';
 import type { NpcTuningConfig } from '../../engine/race/npcRacers';
 
-export type MenuPanel = 'home' | 'circuits' | 'garage' | 'settings' | 'rivals' | 'howto';
+/** Telas principais do shell de menu (sem navegação de 7 abas). */
+export type MenuPanel = 'home' | 'classes' | 'garage' | 'settings' | 'help' | 'dev';
+
+/** Abas internas do painel DEV. */
+export type DevTab = 'circuits' | 'rivals' | 'time' | 'tuning';
+
+/** Abas do painel Ajuda/Créditos. */
+export type HelpTab = 'help' | 'credits';
 
 /** Ajustes compartilhados entre o menu principal e o menu de pausa. */
 export interface SettingsBindings {

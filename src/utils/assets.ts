@@ -11,7 +11,7 @@ const RETRY_DELAYS_MS = [350, 750, 1400, 2200, 3200];
 
 /**
  * Resolves a public asset path taking into account Vite's base URL,
- * ensuring assets load correctly on GitHub Pages (subpaths like /challenger/),
+ * ensuring assets load correctly on GitHub Pages (subpaths like /repo-name/),
  * root domains, and local development.
  */
 export function getAssetUrl(relativePath: string): string {

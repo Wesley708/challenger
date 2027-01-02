@@ -32,6 +32,7 @@ import {
   type EngineNativeParams,
   normalizeEngineNativeParams,
 } from '../physics/vehiclePhysicsEngine';
+import { GROUND_HEIGHTFIELD_MEMBERSHIP } from '../physics/groundHeightfield';
 import {
   distToRoadXZ,
   driveSurfaceHeightAt,
@@ -73,6 +74,31 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
+// Capotamento: pedido do usuário — 50% mais difícil de capotar.
+// Os gatilhos (T-bone, batida oblíqua em muro e derrapagem lateral extrema)
+// exigem 1,5x mais intensidade e os impulsos de rotação/altura entram
+// reduzidos (~20%); só batidas realmente violentas viram o carro.
+// A zebra (curb) nunca dispara capotamento.
+const ROLLOVER_TRIGGER_SCALE = 1.5;
+const ROLLOVER_KICK_SCALE = 0.8;
+const ROLLOVER_POP_SCALE = 0.8;
+
+// Peso/realismo do capotamento: o carro tomba e assenta rápido, sem parecer leve.
+// Gravidade efetiva maior, mais amortecimento, pouco quique e teto de giro/impulso vertical.
+const ROLLOVER_GRAVITY_FACTOR = 1.8;
+const ROLLOVER_MAX_VY_POP = 1.7;
+const ROLLOVER_MAX_ROLL_RATE = 4.0;
+const ROLLOVER_MAX_PITCH_RATE = 1.9;
+const ROLLOVER_MAX_YAW_RATE = 1.1;
+const ROLLOVER_MAX_ANGULAR_SPEED = 4.6;
+
+// Locked (arcade) mode must not collide with the terrain heightfield: its
+// yaw-only box has ~0.12 m clearance and snags on sloped decks (bridge ramps).
+// Dynamic rollover/crash mode re-enables the heightfield collision so the
+// tumbling chassis still lands on the real surface.
+const ALL_COLLIDE_MASK = 0xffffffff;
+const LOCKED_COLLIDE_MASK = (ALL_COLLIDE_MASK ^ GROUND_HEIGHTFIELD_MEMBERSHIP) >>> 0;
+
 function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehicleConfig {
   if (isNpc) {
     return {
@@ -93,7 +119,7 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
     };
   }
   switch (spec.id) {
-    case 'porsche_911':
+    case 'flat6':
       return {
         drivetrain: 'rwd',
         frontWeight: 0.42,
@@ -110,7 +136,7 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.16,
         rearDownforceCoeff: 0.34,
       };
-    case 'i30':
+    case 'hatch':
       return {
         drivetrain: 'fwd',
         frontWeight: 0.60,
@@ -127,7 +153,7 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.08,
         rearDownforceCoeff: 0.14,
       };
-    case 'baja_buggy':
+    case 'buggy':
       return {
         drivetrain: 'rwd',
         frontWeight: 0.43,
@@ -144,7 +170,7 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.05,
         rearDownforceCoeff: 0.12,
       };
-    case 'carro_rally':
+    case 'rally':
       return {
         drivetrain: 'awd',
         frontWeight: 0.53,
@@ -161,7 +187,653 @@ function buildArcadeVehicleConfig(spec: VehicleSpec, isNpc: boolean): ArcadeVehi
         frontDownforceCoeff: 0.12,
         rearDownforceCoeff: 0.28,
       };
-    case 'challenger':
+    case 'goblin':
+    case 'goblin_ps2':
+      return {
+        drivetrain: 'rwd',
+        // V12 6.0 central-traseiro: 43% do peso na frente, CoM baixo, suspensão firme,
+        // downforce alta e pneus largos; traseira solta no limite.
+        frontWeight: 0.43,
+        centerHeight: 0.44,
+        suspensionRestLength: 0.37,
+        suspensionForce: 47000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 12800,
+        rearAntiRollForce: 14200,
+        frontSideGrip: 1.05,
+        rearSideGrip: 1.07,
+        frontArea: 1.96,
+        dragCoefficient: 0.29,
+        frontDownforceCoeff: 0.22,
+        rearDownforceCoeff: 0.46,
+      };
+    case 'sialia':
+      return {
+        drivetrain: 'rwd',
+        // Perua clássica 1.5 dianteira + tração traseira: peso à frente, suspensão macia,
+        // traseira leve, aerodinâmica de perua (arrasto alto), sem downforce relevante.
+        frontWeight: 0.56,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 31000,
+        suspensionDamping: 0.18,
+        frontAntiRollForce: 8600,
+        rearAntiRollForce: 9800,
+        frontSideGrip: 1.02,
+        rearSideGrip: 1.01,
+        frontArea: 2.05,
+        dragCoefficient: 0.4,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+    case 'sanremo':
+      return {
+        drivetrain: 'rwd',
+        // Cupê italiano clássico 1.6: motor dianteiro leve, RWD, suspensão macia de época.
+        frontWeight: 0.54,
+        centerHeight: 0.47,
+        suspensionRestLength: 0.4,
+        suspensionForce: 33000,
+        suspensionDamping: 0.185,
+        frontAntiRollForce: 9600,
+        rearAntiRollForce: 8800,
+        frontSideGrip: 1.02,
+        rearSideGrip: 0.99,
+        frontArea: 1.9,
+        dragCoefficient: 0.34,
+        frontDownforceCoeff: 0.05,
+        rearDownforceCoeff: 0.11,
+      };
+    case 'hotrod':
+      return {
+        drivetrain: 'rwd',
+        // V8 sobrealimentado dianteiro num cupê leve: muito peso na frente, suspensão rígida,
+        // dianteiras finas (pouca mordida) e traseira que solta fácil; aerodinâmica de tijolo.
+        frontWeight: 0.59,
+        centerHeight: 0.49,
+        suspensionRestLength: 0.37,
+        suspensionForce: 38000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 11800,
+        rearAntiRollForce: 6800,
+        frontSideGrip: 0.98,
+        rearSideGrip: 0.93,
+        frontArea: 2.45,
+        dragCoefficient: 0.6,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'hotrod33':
+      return {
+        drivetrain: 'rwd',
+        // Hot rod V8 cupê anos 30 (variante #3): motor V8 dianteiro, RWD, 1.280 kg, muito
+        // peso na frente, suspensão firme e curta, dianteiras finas / traseiras largas e
+        // altas, aceleração muito forte e aerodinâmica de tijolo (downforce mínima).
+        frontWeight: 0.6,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.36,
+        suspensionForce: 39000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 11800,
+        rearAntiRollForce: 7600,
+        frontSideGrip: 1.02,
+        rearSideGrip: 0.99,
+        frontArea: 2.35,
+        dragCoefficient: 0.55,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.07,
+      };
+    case 'thunderbolt':
+      return {
+        drivetrain: 'awd',
+        // Sedã/cupê de rali japonês: 2.0 turbo dianteiro transversal + AWD, asa traseira.
+        frontWeight: 0.56,
+        centerHeight: 0.49,
+        suspensionRestLength: 0.43,
+        suspensionForce: 38000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 11000,
+        rearAntiRollForce: 10400,
+        frontSideGrip: 1.04,
+        rearSideGrip: 1.03,
+        frontArea: 2.12,
+        dragCoefficient: 0.33,
+        frontDownforceCoeff: 0.11,
+        rearDownforceCoeff: 0.28,
+      };
+    case 'lasley':
+      return {
+        drivetrain: 'fwd',
+        // Mini clássico: motor 1.3 dianteiro transversal, carro leve e curto.
+        frontWeight: 0.62,
+        centerHeight: 0.47,
+        suspensionRestLength: 0.39,
+        suspensionForce: 28000,
+        suspensionDamping: 0.18,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 10600,
+        frontSideGrip: 1.02,
+        rearSideGrip: 1.01,
+        frontArea: 1.62,
+        dragCoefficient: 0.36,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+case 'jdm':
+      return {
+        drivetrain: 'rwd',
+        // Cupê esportivo JDM: motor 6 cilindros dianteiro, tração traseira, acerto firme.
+        frontWeight: 0.53,
+        centerHeight: 0.47,
+        suspensionRestLength: 0.39,
+        suspensionForce: 41000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 11800,
+        rearAntiRollForce: 12000,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.02,
+        frontArea: 2.06,
+        dragCoefficient: 0.31,
+        frontDownforceCoeff: 0.12,
+        rearDownforceCoeff: 0.28,
+      };
+    case 'stinger':
+      return {
+        drivetrain: 'rwd',
+        // Cupê boxer traseiro dos anos 90: peso levemente atrás, acerto esportivo de rua.
+        frontWeight: 0.45,
+        centerHeight: 0.47,
+        suspensionRestLength: 0.4,
+        suspensionForce: 40000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 11000,
+        rearAntiRollForce: 12200,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.04,
+        frontArea: 2.0,
+        dragCoefficient: 0.31,
+        frontDownforceCoeff: 0.14,
+        rearDownforceCoeff: 0.32,
+      };
+    case 'asti':
+      return {
+        drivetrain: 'awd',
+        // Hatch de rali italiano: motor turbo dianteiro transversal + AWD.
+        frontWeight: 0.56,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 37000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 10500,
+        rearAntiRollForce: 10800,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.02,
+        frontArea: 2.12,
+        dragCoefficient: 0.34,
+        frontDownforceCoeff: 0.1,
+        rearDownforceCoeff: 0.22,
+      };
+    case 'phoenix':
+      return {
+        drivetrain: 'rwd',
+        // V8 7.5 grande na frente: peso dianteiro, suspensão firme de muscle car.
+        frontWeight: 0.57,
+        centerHeight: 0.50,
+        suspensionRestLength: 0.42,
+        suspensionForce: 36000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 10400,
+        rearAntiRollForce: 7600,
+        frontSideGrip: 1.01,
+        rearSideGrip: 0.96,
+        frontArea: 2.28,
+        dragCoefficient: 0.35,
+        frontDownforceCoeff: 0.05,
+        rearDownforceCoeff: 0.10,
+      };
+case 'palomino':
+    case 'palomino_ps2':
+      return {
+        drivetrain: 'rwd',
+        // Muscle V8 aspirado 1967: motor dianteiro pesado, RWD, suspensão de época,
+        // traseira larga e downforce mínima.
+        frontWeight: 0.56,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 35000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9800,
+        rearAntiRollForce: 7600,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.97,
+        frontArea: 2.22,
+        dragCoefficient: 0.35,
+        frontDownforceCoeff: 0.05,
+        rearDownforceCoeff: 0.1,
+      };
+    case 'duntov':
+      return {
+        drivetrain: 'rwd',
+        // Esportivo clássico 1957: V8 small-block leve na frente, baixo, pneus estreitos,
+        // pouca aerodinâmica e suspensão macia de época.
+        frontWeight: 0.54,
+        centerHeight: 0.45,
+        suspensionRestLength: 0.4,
+        suspensionForce: 33000,
+        suspensionDamping: 0.185,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8600,
+        frontSideGrip: 1.01,
+        rearSideGrip: 0.99,
+        frontArea: 1.88,
+        dragCoefficient: 0.36,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.09,
+      };
+    case 'milano':
+      return {
+        drivetrain: 'fwd',
+        // Hatch italiano 1.4 turbo: motor transversal dianteiro, FWD, frente carregada
+        // e barra traseira mais rígida para conter o subesterço.
+        frontWeight: 0.62,
+        centerHeight: 0.49,
+        suspensionRestLength: 0.4,
+        suspensionForce: 32000,
+        suspensionDamping: 0.185,
+        frontAntiRollForce: 10200,
+        rearAntiRollForce: 11800,
+        frontSideGrip: 1.01,
+        rearSideGrip: 0.99,
+        frontArea: 2.02,
+        dragCoefficient: 0.34,
+        frontDownforceCoeff: 0.06,
+        rearDownforceCoeff: 0.12,
+      };
+    case 'kiri':
+      return {
+        drivetrain: 'rwd',
+        // Sedã 2.0 aspirado dos anos 80: motor dianteiro longitudinal, RWD, carroceria
+        // alta e quadrada (arrasto maior), acerto neutro e macio.
+        frontWeight: 0.55,
+        centerHeight: 0.49,
+        suspensionRestLength: 0.41,
+        suspensionForce: 32000,
+        suspensionDamping: 0.185,
+        frontAntiRollForce: 9000,
+        rearAntiRollForce: 8800,
+        frontSideGrip: 1.01,
+        rearSideGrip: 1.0,
+        frontArea: 2.08,
+        dragCoefficient: 0.38,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+    case 'libeccio':
+      return {
+        drivetrain: 'rwd',
+        // Cupê V6 3.0 aspirado 1991: V6 longitudinal dianteiro + RWD/transaxle, centro de
+        // gravidade baixo, suspensão firme de rua e aerodinâmica de cupê.
+        frontWeight: 0.53,
+        centerHeight: 0.46,
+        suspensionRestLength: 0.39,
+        suspensionForce: 40000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 11200,
+        rearAntiRollForce: 11800,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.04,
+        frontArea: 2.02,
+        dragCoefficient: 0.31,
+        frontDownforceCoeff: 0.12,
+        rearDownforceCoeff: 0.3,
+      };
+    case 'exterminator':
+      return {
+        drivetrain: 'awd',
+        // Supercarro 2000 com motor central-traseiro e AWD: 42% do peso na frente,
+        // CoM muito baixo, suspensão rígida, pneus largos e alta downforce.
+        frontWeight: 0.42,
+        centerHeight: 0.43,
+        suspensionRestLength: 0.37,
+        suspensionForce: 47000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 12500,
+        rearAntiRollForce: 13800,
+        frontSideGrip: 1.05,
+        rearSideGrip: 1.06,
+        frontArea: 1.94,
+        dragCoefficient: 0.3,
+        frontDownforceCoeff: 0.2,
+        rearDownforceCoeff: 0.42,
+      };
+    case 'lightbody':
+      return {
+        drivetrain: 'awd',
+        // Picape 4x4 off-road japonesa dos anos 80: 4 cil./V6 aspirado dianteiro + 4x4,
+        // centro de gravidade alto, suspensão elevada e macia, pneus off-road (muita rolagem
+        // de carroceria), aerodinâmica de tijolo e downforce praticamente nula.
+        frontWeight: 0.55,
+        centerHeight: 0.64,
+        suspensionRestLength: 0.52,
+        suspensionForce: 33000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 9000,
+        rearAntiRollForce: 8500,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.99,
+        frontArea: 2.5,
+        dragCoefficient: 0.44,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'bokaroo':
+      return {
+        drivetrain: 'awd',
+        // 4x4 off-road clássico dos anos 60 (estilo Scout/Bronco): motor dianteiro
+        // 4 cil. aspirado + tração 4x4, CG alto, suspensão alta e macia, pneus off-road
+        // (muita rolagem de carroceria), aerodinâmica de caixa e downforce mínima.
+        frontWeight: 0.54,
+        centerHeight: 0.62,
+        suspensionRestLength: 0.52,
+        suspensionForce: 34000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 8600,
+        rearAntiRollForce: 7800,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.38,
+        dragCoefficient: 0.42,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'shvantraveller':
+      return {
+        drivetrain: 'rwd',
+        // Van/motorhome V8 anos 90: motor dianteiro longitudinal + tração traseira,
+        // 2.050 kg, CG alto, suspensão macia de curso longo, pneus altos de van
+        // (pouca mordida), aerodinâmica de caixa grande e downforce mínima.
+        frontWeight: 0.55,
+        centerHeight: 0.66,
+        suspensionRestLength: 0.50,
+        suspensionForce: 32000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 8800,
+        rearAntiRollForce: 8200,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.99,
+        frontArea: 2.8,
+        dragCoefficient: 0.45,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'eugene':
+      return {
+        drivetrain: 'awd',
+        // SUV 4x4 clássico anos 60 de entre-eixos alongado: motor 2.8 dianteiro
+        // aspirado + tração 4x4, 1.600 kg, CG alto, suspensão alta e macia, pneus
+        // off-road (muita rolagem de carroceria), aerodinâmica de caixa e
+        // downforce mínima.
+        frontWeight: 0.55,
+        centerHeight: 0.6,
+        suspensionRestLength: 0.5,
+        suspensionForce: 34000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 8800,
+        rearAntiRollForce: 8000,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.28,
+        dragCoefficient: 0.42,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'shvancustom':
+      return {
+        drivetrain: 'rwd',
+        // Van de painel V8 5.7 aspirado dianteiro + RWD, preparação custom de rua:
+        // motor V8 pesado na frente (55%), CG alto de van mas rebaixado em relação à stock,
+        // suspensão curta e firme (custom rebaixado com saias), barras anti-rolagem reforçadas
+        // para conter a rolagem da carroceria alta, pneus de rua e aerodinâmica de tijolo.
+        frontWeight: 0.55,
+        centerHeight: 0.66,
+        suspensionRestLength: 0.44,
+        suspensionForce: 35000,
+        suspensionDamping: 0.20,
+        frontAntiRollForce: 10500,
+        rearAntiRollForce: 9500,
+        frontSideGrip: 1.02,
+        rearSideGrip: 1.00,
+        frontArea: 2.55,
+        dragCoefficient: 0.40,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+    case 'shvan92':
+      return {
+        drivetrain: 'rwd',
+        // Van de painel V8 anos 90: motor dianteiro longitudinal + tração
+        // traseira, 1.950 kg, CG alto, suspensão macia de curso longo, pneus
+        // altos de van (pouca mordida), aerodinâmica de caixa e downforce mínima.
+        frontWeight: 0.55,
+        centerHeight: 0.63,
+        suspensionRestLength: 0.48,
+        suspensionForce: 33000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8600,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.99,
+        frontArea: 2.65,
+        dragCoefficient: 0.43,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'conquer':
+      return {
+        drivetrain: 'rwd',
+        // Picape leve 2 portas anos 80: V8 dianteiro longitudinal + RWD, 1.680 kg,
+        // frente carregada, caçamba vazia (traseira solta), CG alto, suspensão macia
+        // de curso médio, aerodinâmica de tijolo e downforce quase nula.
+        frontWeight: 0.58,
+        centerHeight: 0.58,
+        suspensionRestLength: 0.48,
+        suspensionForce: 34000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 7400,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.96,
+        frontArea: 2.4,
+        dragCoefficient: 0.43,
+        frontDownforceCoeff: 0.02,
+        rearDownforceCoeff: 0.05,
+      };
+    case 'fairheavensw80':
+      return {
+        drivetrain: 'rwd',
+        // Perua V8 5.0 aspirada dianteira de 1980: motor longitudinal + tração traseira,
+        // 1.660 kg, frente carregada (V8 + cabine), traseira longa de perua (balanço traseiro
+        // 1,28 m), suspensão macia de curso médio, pneus estreitos de época (pouca mordida),
+        // aerodinâmica de caixa grande (área frontal alta, Cd alto) e downforce mínima.
+        frontWeight: 0.57,
+        centerHeight: 0.51,
+        suspensionRestLength: 0.44,
+        suspensionForce: 33000,
+        suspensionDamping: 0.18,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8000,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.3,
+        dragCoefficient: 0.42,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.07,
+      };
+    case 'fairheavensw84':
+      return {
+        drivetrain: 'rwd',
+        // Perua V8 5.0 aspirada dianteira longitudinal (facelift 1984 da plataforma
+        // Fairheaven): tração traseira, 1.650 kg, frente carregada (V8 + cabine),
+        // traseira longa de perua (balanço traseiro 1,30 m), suspensão macia de curso
+        // médio, pneus estreitos de época, aerodinâmica de caixa grande e downforce mínima.
+        frontWeight: 0.57,
+        centerHeight: 0.51,
+        suspensionRestLength: 0.44,
+        suspensionForce: 33000,
+        suspensionDamping: 0.18,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8000,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.3,
+        dragCoefficient: 0.41,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.07,
+      };
+    case 'doutrive':
+      return {
+        drivetrain: 'rwd',
+        // Picape esportiva V8 aspirado dianteiro dos anos 70: RWD, 58% do peso na frente
+        // (cabine + V8 na frente, caçamba vazia atrás), suspensão firme e baixa para picape,
+        // traseira leve que solta no acelerador, arrasto de caçamba aberta e downforce mínima.
+        frontWeight: 0.58,
+        centerHeight: 0.52,
+        suspensionRestLength: 0.42,
+        suspensionForce: 39000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 10500,
+        rearAntiRollForce: 7800,
+        frontSideGrip: 1.01,
+        rearSideGrip: 0.97,
+        frontArea: 2.32,
+        dragCoefficient: 0.4,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+    case 'negotiator':
+      return {
+        drivetrain: 'rwd',
+        // Sedã americano V8 5.0 anos 80: motor dianteiro longitudinal + RWD, 1.650 kg,
+        // carroceria longa e quadrada, suspensão macia de curso médio, pneus estreitos
+        // de época (pouca mordida), arrasto alto e downforce mínima.
+        frontWeight: 0.56,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 34000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8200,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.38,
+        dragCoefficient: 0.42,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.06,
+      };
+    case 'apx':
+      return {
+        drivetrain: 'rwd',
+        // Concept wedge americano 1970: V8 dianteiro longitudinal + RWD, 1.420 kg, CG baixo,
+        // suspensão firme de esportivo de época, barras equilibradas, aerodinâmica de cunha.
+        frontWeight: 0.56,
+        centerHeight: 0.46,
+        suspensionRestLength: 0.4,
+        suspensionForce: 39000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 10800,
+        rearAntiRollForce: 11200,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.01,
+        frontArea: 2.04,
+        dragCoefficient: 0.31,
+        frontDownforceCoeff: 0.1,
+        rearDownforceCoeff: 0.24,
+      };
+    case 'trinity':
+      return {
+        drivetrain: 'rwd',
+        // Sedã esportivo americano 2003: V8 4.6 aspirado dianteiro-longitudinal + RWD,
+        // 1.560 kg, 54% do peso na frente, CG baixo para sedã, suspensão firme e
+        // independente (barras dianteira/traseira próximas), pneus largos de 18"
+        // (mordida boa, traseira progressiva), aerodinâmica de sedã moderno com
+        // downforce leve de spoiler de porta-malas.
+        frontWeight: 0.54,
+        centerHeight: 0.49,
+        suspensionRestLength: 0.4,
+        suspensionForce: 39000,
+        suspensionDamping: 0.2,
+        frontAntiRollForce: 10800,
+        rearAntiRollForce: 10200,
+        frontSideGrip: 1.03,
+        rearSideGrip: 1.02,
+        frontArea: 2.14,
+        dragCoefficient: 0.32,
+        frontDownforceCoeff: 0.1,
+        rearDownforceCoeff: 0.24,
+      };
+    case 'canyon':
+      return {
+        drivetrain: 'rwd',
+        // Táxi americano full-size anos 70 levemente customizado como hot rod
+        // "obeso": V8 dianteiro longitudinal + RWD, 1.650 kg, CG alto, suspensão
+        // firme de custom, pneus traseiros maiores (r=0,384 m), aerodinâmica de
+        // tijolo e downforce mínima.
+        frontWeight: 0.58,
+        centerHeight: 0.58,
+        suspensionRestLength: 0.44,
+        suspensionForce: 34000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9600,
+        rearAntiRollForce: 6800,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.95,
+        frontArea: 2.48,
+        dragCoefficient: 0.42,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.06,
+      };
+    case 'carter':
+      return {
+        drivetrain: 'fwd',
+        // Sedã médio americano/europeu do fim dos anos 90: V6 3.0 dianteiro
+        // transversal + FWD, 1.500 kg, frente carregada, suspensão macia de
+        // carro de família, aerodinâmica de sedã (Cd 0,33) e downforce mínima.
+        frontWeight: 0.61,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 34000,
+        suspensionDamping: 0.19,
+        frontAntiRollForce: 9800,
+        rearAntiRollForce: 11200,
+        frontSideGrip: 1.01,
+        rearSideGrip: 1.0,
+        frontArea: 2.24,
+        dragCoefficient: 0.33,
+        frontDownforceCoeff: 0.04,
+        rearDownforceCoeff: 0.08,
+      };
+    case 'fairheavenlt':
+      return {
+        drivetrain: 'rwd',
+        // Sedã V8 5.0 aspirado dianteiro de 1980 (plataforma Fairheaven, mesma da perua SW):
+        // motor longitudinal + tração traseira, 1.540 kg (120 kg mais leve que a SW), carroceria
+        // mais baixa e menos arrastada que a perua (CdA ≈ 0,86 vs 0,97 m²), suspensão de conforto
+        // um pouco mais firme que a da SW, pneus estreitos de época (pouca mordida) e downforce mínima.
+        frontWeight: 0.56,
+        centerHeight: 0.5,
+        suspensionRestLength: 0.42,
+        suspensionForce: 33000,
+        suspensionDamping: 0.185,
+        frontAntiRollForce: 9200,
+        rearAntiRollForce: 8400,
+        frontSideGrip: 1.0,
+        rearSideGrip: 0.98,
+        frontArea: 2.14,
+        dragCoefficient: 0.4,
+        frontDownforceCoeff: 0.03,
+        rearDownforceCoeff: 0.07,
+      };
+    case 'muscle':
     default:
       return {
         drivetrain: 'rwd',
@@ -243,18 +915,20 @@ function roadMicroBumpAt(wx: number, wz: number): number {
   );
 }
 
-export interface ChallengerControllerOptions {
+export interface CarControllerOptions {
   enableHeadlightSpots?: boolean;
   initialX?: number;
   initialZ?: number;
   physPrefix?: string;
 }
 
-export class ChallengerMechanicsController {
+export class CarMechanicsController {
   public readonly spec: VehicleSpec;
   public rig: CarRig;
   public physNode: TransformNode;
   public physBody: PhysicsBody;
+  private readonly lockedBoxShape: PhysicsShapeBox;
+  private readonly dynamicBoxShape: PhysicsShapeBox;
 
   public pos = new Vector3(0, groundHeightAt(0, 0), 0);
   public yaw = 0; // radians, 0 = facing +Z
@@ -292,9 +966,25 @@ export class ChallengerMechanicsController {
   public wheelSlipFront = 0;
   public wheelSlipRear = 0;
   public brakeLock = 0;
+  /**
+   * Telemetria física de deslizamento dos pneus (0..1) usada pelo sistema de fumaça/poeira.
+   * lat = sin(ângulo de deriva), long = spin de tração ou travamento de freio.
+   */
+  public tireFrontLatSlip = 0;
+  public tireRearLatSlip = 0;
+  public tireFrontLongSlip = 0;
+  public tireRearLongSlip = 0;
+  public tireFrontGripUse = 0;
+  public tireRearGripUse = 0;
+  public tireWheelspinRaw = 0;
+  public tireBrakeLock = 0;
+  public tireHandbrakeLock = 0;
   /** Signed visual wheel angular velocity (rad/s) after lock/spin/ABS treatment. */
   public readonly wheelVisualOmega: [number, number, number, number] = [0, 0, 0, 0];
   private visualSteer = 0;
+  private debugRollReason = '';
+  private debugLastImpact = '';
+  private debugLastContact = '';
   private wheelAngleFront = 0;
   private wheelAngleRear = 0;
   private elapsed = 0;
@@ -378,6 +1068,18 @@ export class ChallengerMechanicsController {
   private upsideDownTimer = 0;
   private rightingTimer = 0;
   private contactKickCooldown = 0;
+  /** Set by onChassisContact (during Havok step) so postPhysicsSync knows this frame's velocity delta came from a car, not a wall. */
+  private chassisContactThisStep = false;
+  private pendingCarImpactSpeed = 0;
+  private pendingCarCameraImpact = 0;
+  private pendingCarImpactSide = 0;
+  private pendingCarSpark = false;
+  private pendingCarSparkX = 0;
+  private pendingCarSparkY = 0;
+  private pendingCarSparkZ = 0;
+  private pendingCarSparkNx = 0;
+  private pendingCarSparkNz = 0;
+  private pendingCarSparkDv = 0;
   private prevDynamicVy = 0;
   private prevDynamicAirborne = false;
   private dynamicReentryCooldown = 0;
@@ -459,8 +1161,8 @@ export class ChallengerMechanicsController {
     rig: CarRig,
     scene: Scene,
     isSoftwareGl: boolean,
-    spec: VehicleSpec = CAR_SPECS.challenger,
-    options: ChallengerControllerOptions = {},
+    spec: VehicleSpec = CAR_SPECS.muscle,
+    options: CarControllerOptions = {},
   ) {
     this.spec = spec;
     this.rig = rig;
@@ -469,9 +1171,19 @@ export class ChallengerMechanicsController {
     const physPrefix = options.physPrefix ?? 'player_';
     this.isNpcController = physPrefix.startsWith('npc') || spec.peakLatAccel.sport > 40;
     this.drivetrain =
-      spec.id === 'i30'
+      spec.id === 'hatch' ||
+      spec.id === 'lasley' ||
+      spec.id === 'milano' ||
+      spec.id === 'carter'
         ? 'fwd'
-        : spec.id === 'baja_buggy' || spec.id === 'carro_rally'
+        : spec.id === 'buggy' ||
+            spec.id === 'rally' ||
+            spec.id === 'asti' ||
+            spec.id === 'thunderbolt' ||
+            spec.id === 'exterminator' ||
+            spec.id === 'lightbody' ||
+            spec.id === 'bokaroo' ||
+            spec.id === 'eugene'
           ? 'awd'
           : 'rwd';
     this.arcadeVehicle = createArcadeRaycastVehicle(spec, this.isNpcController);
@@ -490,14 +1202,28 @@ export class ChallengerMechanicsController {
     const [bx, by, bz] = spec.physBoxSize;
     const [cmX, cmY, cmZ] = spec.centerOfMassOffset;
     this.physBody = new PhysicsBody(this.physNode, PhysicsMotionType.DYNAMIC, false, scene);
-    const carShape = new PhysicsShapeBox(
+    // Two shapes with identical geometry: one for locked (arcade) mode, which
+    // ignores the terrain heightfield, and one for dynamic (rollover/crash)
+    // mode, which collides with it. Swapping the shape handle (instead of just
+    // flipping masks) is required because Havok keeps cached contact pairs
+    // filtered with the mask that was active when the pair was created.
+    this.lockedBoxShape = new PhysicsShapeBox(
       new Vector3(0, 0.56 + spec.rideHeight, 0),
       Quaternion.Identity(),
       new Vector3(bx, by, bz),
       scene,
     );
-    carShape.material = { restitution: 0.12, friction: 0.03 };
-    this.physBody.shape = carShape;
+    this.lockedBoxShape.material = { restitution: 0.12, friction: 0.03 };
+    this.lockedBoxShape.filterCollideMask = LOCKED_COLLIDE_MASK;
+    this.dynamicBoxShape = new PhysicsShapeBox(
+      new Vector3(0, 0.56 + spec.rideHeight, 0),
+      Quaternion.Identity(),
+      new Vector3(bx, by, bz),
+      scene,
+    );
+    this.dynamicBoxShape.material = { restitution: 0.06, friction: 0.58 };
+    this.dynamicBoxShape.filterCollideMask = ALL_COLLIDE_MASK;
+    this.physBody.shape = this.lockedBoxShape;
     this.physBody.setMassProperties({
       mass: spec.mass,
       centerOfMass: new Vector3(cmX, cmY, cmZ),
@@ -619,7 +1345,8 @@ export class ChallengerMechanicsController {
     this.headlightBeamMesh = null;
     this.headlightBeamMat?.dispose();
     this.headlightBeamMat = null;
-    this.physBody.shape?.dispose();
+    this.lockedBoxShape.dispose();
+    this.dynamicBoxShape.dispose();
     this.physBody.dispose();
     this.physNode.dispose();
     this.rig.root.dispose(false, false);
@@ -650,6 +1377,15 @@ export class ChallengerMechanicsController {
     this.wheelSlipFront = 0;
     this.wheelSlipRear = 0;
     this.brakeLock = 0;
+    this.tireFrontLatSlip = 0;
+    this.tireRearLatSlip = 0;
+    this.tireFrontLongSlip = 0;
+    this.tireRearLongSlip = 0;
+    this.tireFrontGripUse = 0;
+    this.tireRearGripUse = 0;
+    this.tireWheelspinRaw = 0;
+    this.tireBrakeLock = 0;
+    this.tireHandbrakeLock = 0;
     this.wheelVisualOmega[0] = 0;
     this.wheelVisualOmega[1] = 0;
     this.wheelVisualOmega[2] = 0;
@@ -679,6 +1415,11 @@ export class ChallengerMechanicsController {
     this.sparkCooldown = 0;
     this.impactPitchJolt = 0;
     this.impactRollJolt = 0;
+    this.chassisContactThisStep = false;
+    this.pendingCarImpactSpeed = 0;
+    this.pendingCarCameraImpact = 0;
+    this.pendingCarImpactSide = 0;
+    this.pendingCarSpark = false;
     this.prevWheelCurb = [0, 0, 0, 0];
     this.suspOffsets = [0, 0, 0, 0];
     if (this.rig.suspFL) this.rig.suspFL.rotation.z = 0;
@@ -687,24 +1428,49 @@ export class ChallengerMechanicsController {
     if (this.rig.suspRR) this.rig.suspRR.rotation.z = 0;
     if (this.rig.bodyShell) {
       const staticPitchRad =
-        this.spec.id === 'challenger'
+        this.spec.id === 'muscle'
           ? -0.015
-          : this.spec.id === 'baja_buggy'
+          : this.spec.id === 'buggy'
             ? 0.004
-            : this.spec.id === 'porsche_911'
+            : this.spec.id === 'flat6'
               ? -0.006
               : -0.008;
       const staticBodyLiftY =
-        this.spec.id === 'challenger'
+        this.spec.id === 'muscle'
           ? 0.021
-          : this.spec.id === 'baja_buggy'
+          : this.spec.id === 'buggy'
             ? 0.0
-            : this.spec.id === 'porsche_911'
+            : this.spec.id === 'flat6'
               ? 0.008
               : 0.011;
       this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
       this.rig.bodyShell.rotation.x = staticPitchRad;
     }
+
+    // Se o carro estava em modo dinâmico (capotado/voando), devolve o corpo Havok ao
+    // modo travado antes de teleportá-lo (usado pelo auto-retorno à pista e pelo U).
+    if (this.chassisDynamic) {
+      this.chassisDynamic = false;
+      this.dynamicTimer = 0;
+      this.settledTimer = 0;
+      this.flippedTimer = 0;
+      this.uprightStillTimer = 0;
+      this.upsideDownTimer = 0;
+      this.rightingTimer = 0;
+      this.prevDynamicVy = 0;
+      this.prevDynamicAirborne = false;
+      this.physBody.shape = this.lockedBoxShape;
+      this.lockedBoxShape.material = { restitution: 0.12, friction: 0.03 };
+      this.physBody.setMassProperties({
+        mass: this.spec.mass,
+        centerOfMass: this.realComOffset,
+        inertia: this.lockedInertia,
+      });
+      this.physBody.setGravityFactor(0);
+      this.physBody.setLinearDamping(0);
+      this.physBody.setAngularDamping(2.0);
+    }
+    this.dynamicReentryCooldown = 0;
 
     this.physBody.disablePreStep = false;
     this.needsPreStepSync = true;
@@ -903,86 +1669,222 @@ export class ChallengerMechanicsController {
   // Dynamic (rollover / hard-crash) free 3D chassis mode
   // =================================================================================
 
-  /** Contact callback: another registered chassis touched this one. */
+  /**
+   * Car-vs-car contact response (fires during the Havok step, before postPhysicsSync).
+   *
+   * Speed- and geometry-aware arcade bump:
+   *  - the contact normal (oriented into my car) gives the push direction; only the relative
+   *    closing speed along that normal is used, so a slow touch barely nudges while a fast
+   *    hit shoves hard;
+   *  - momentum exchange uses both masses: Δv = (1 + e) * closing * m_other / (m_self + m_other);
+   *  - the contact point relative to my center gives the torque arm: hits on a corner spin the
+   *    car, dead-center hits push it sideways without spinning;
+   *  - tangential rubbing transfers some speed along the contact plane;
+   *  - rollover only happens in a genuinely brutal lateral hit (closing > 10.5 m/s with a
+   *    strong lateral component); ordinary contacts just deflect the car off its line.
+   */
   public onChassisContact(
     other: CarContactInfo,
     pointX: number,
     pointY: number,
     pointZ: number,
-    _impulse: number,
+    impulse: number,
+    normalX = 0,
+    normalZ = 0,
   ): void {
     if (this.disposed) return;
-    const dvx = other.vx - this.lastCommandedVx;
-    const dvz = other.vz - this.lastCommandedVz;
-    const horizImpact = Math.hypot(dvx, dvz);
-    if (horizImpact < 0.8) return;
+    const m1 = Math.max(1, this.spec.mass);
+    const m2 = Math.max(1, other.mass);
+    const myVx = this.lastCommandedVx;
+    const myVz = this.lastCommandedVz;
+    const relX = other.vx - myVx;
+    const relZ = other.vz - myVz;
+    const relSpeed = Math.hypot(relX, relZ);
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const latImp = dvx * cosY - dvz * sinY;
-    const longImp = dvx * sinY + dvz * cosY;
-    const massRatio = clamp(other.mass / Math.max(1, this.spec.mass), 0.55, 2.4);
+    // Local axes in world XZ: forward = (sinY, cosY), lateral (+X local) = (cosY, -sinY)
+    const fwdX = sinY;
+    const fwdZ = cosY;
+    const latX = cosY;
+    const latZ = -sinY;
 
+    // Contact point relative to my center; direction from me toward the contact surface.
+    const rX = pointX - this.pos.x;
+    const rZ = pointZ - this.pos.z;
+    const toLen = Math.hypot(rX, rZ);
+    let toX = 0;
+    let toZ = 0;
+    if (toLen > 0.05) {
+      toX = rX / toLen;
+      toZ = rZ / toLen;
+    }
+
+    // Push direction (normal pointing INTO my car). Prefer the Havok contact normal,
+    // oriented inward using the contact-point direction (fallback: relative velocity / contact).
+    let nX = 0;
+    let nZ = 0;
+    const nLen = Math.hypot(normalX, normalZ);
+    if (nLen > 0.2) {
+      nX = normalX / nLen;
+      nZ = normalZ / nLen;
+      if (toLen > 0.05 && nX * toX + nZ * toZ > 0) {
+        nX = -nX;
+        nZ = -nZ;
+      }
+    } else if (relSpeed > 0.05) {
+      nX = relX / relSpeed;
+      nZ = relZ / relSpeed;
+    } else if (toLen > 0.05) {
+      nX = -toX;
+      nZ = -toZ;
+    } else {
+      return;
+    }
+
+    const relAlongN = relX * nX + relZ * nZ;
+    const closing = Math.max(0, relAlongN);
+    // Tangential relative motion (door-to-door rub): component perpendicular to the normal.
+    const tanX = relX - relAlongN * nX;
+    const tanZ = relZ - relAlongN * nZ;
+    const tanSpeed = Math.hypot(tanX, tanZ);
+
+    const nLat = nX * latX + nZ * latZ;
+    const nLong = nX * fwdX + nZ * fwdZ;
+    const toLat = toLen > 0.05 ? toX * latX + toZ * latZ : nLat * -1;
+    const toLong = toLen > 0.05 ? toX * fwdX + toZ * fwdZ : nLong * -1;
+    const sideHit = Math.abs(nLat) > Math.abs(nLong) * 0.85 && Math.abs(nLat) > 0.45;
+    const lateralClosing = closing * Math.abs(nLat);
+
+    this.debugLastContact = `chassis closing=${closing.toFixed(1)} latClosing=${lateralClosing.toFixed(1)} rel=${relSpeed.toFixed(1)} side=${sideHit ? 1 : 0} nLat=${nLat.toFixed(2)} pos=(${pointX.toFixed(1)},${pointZ.toFixed(1)}) imp=${impulse.toFixed(1)}`;
+    this.chassisContactThisStep = true;
+
+    // Already tumbling: only a modest extra shove, never extra launch/spin.
     if (this.chassisDynamic) {
-      // Second hit while already tumbling: extra pop + spin (keeps the crash alive)
-      if (horizImpact > 2.6 && this.dynamicTimer > 0.25) {
+      if (closing > 1.5 && this.dynamicTimer > 0.2) {
+        const share = m2 / (m1 + m2);
+        const push = clamp(closing * 0.35 * share, 0, 1.6);
         this.physBody.getLinearVelocityToRef(_tmpVel);
-        _tmpVel.y = clamp(_tmpVel.y + clamp((horizImpact - 2.2) * 0.34, 0, 5.0), -12, 9.5);
+        _tmpVel.x += nX * push;
+        _tmpVel.z += nZ * push;
         this.physBody.setLinearVelocity(_tmpVel);
-        this.physBody.getAngularVelocityToRef(_tmpAngVel);
-        const extraRoll = -Math.sign(latImp || 1) * clamp(Math.abs(latImp) * 0.24, 0, 4.0) * massRatio;
-        _tmpAngVel.x += cosY * extraRoll;
-        _tmpAngVel.z += -sinY * extraRoll;
-        this.physBody.setAngularVelocity(_tmpAngVel);
-        this.settledTimer = 0;
+      }
+      if (closing > 2.5) {
+        this.pendingCarImpactSpeed = Math.max(this.pendingCarImpactSpeed, Math.min(12, closing));
+        this.pendingCarCameraImpact = Math.max(
+          this.pendingCarCameraImpact,
+          clamp(closing / 60, 0.02, 0.25),
+        );
       }
       return;
     }
 
-    if (horizImpact > 3.2 && this.contactKickCooldown <= 0) {
-      // Hard T-bone / pile-up: hand the chassis to Havok as a free 3D body.
-      const kickStrength = clamp(horizImpact / 12.0, 0, 1.4);
-      const rollRate =
-        -Math.sign(latImp || 1) *
-        clamp(Math.abs(latImp) * 0.32, 0, 5.2) *
-        (0.65 + 0.55 * kickStrength) *
-        massRatio;
-      const pitchRate =
-        Math.sign(longImp || 0) * clamp(Math.abs(longImp) * 0.14, 0, 2.8) * massRatio;
-      const vyPop = clamp((horizImpact - 2.4) * 0.42, 0, 8.2) * massRatio;
-      this.enterDynamicMode(rollRate, pitchRate, clamp(latImp * 0.08, -1.2, 1.2), vyPop);
-      this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, horizImpact);
-      this.pendingCameraImpact = Math.max(this.pendingCameraImpact, clamp(horizImpact / 13.5, 0.12, 0.85));
-      const impMag = Math.max(0.001, Math.hypot(dvx, dvz));
-      this.pendingSpark.active = true;
-      this.pendingSpark.worldX = pointX;
-      this.pendingSpark.worldY = pointY;
-      this.pendingSpark.worldZ = pointZ;
-      this.pendingSpark.normalX = -dvx / impMag;
-      this.pendingSpark.normalZ = -dvz / impMag;
-      this.pendingSpark.carVx = this.lastCommandedVx;
-      this.pendingSpark.carVz = this.lastCommandedVz;
-      this.pendingSpark.deltaV = Math.max(2.6, horizImpact);
-      this.pendingSpark.scrapeFactor = clamp(horizImpact / 10, 0.35, 1.0);
-      this.contactKickCooldown = 0.5;
-      return;
+    // Ignore zero-energy contacts (resting side by side, tiny numerical jitter).
+    if (closing < 0.2 && tanSpeed < 0.6 && impulse < 1.0) return;
+    if (this.contactKickCooldown > 0) return;
+
+    const totalMass = m1 + m2;
+    const otherShare = m2 / totalMass;
+
+    // --- Momentum exchange (arcade, speed- and mass-aware) along the contact normal ---
+    const restitution = 0.22;
+    const friction = 0.2;
+    const normalKick = closing * (1 + restitution) * otherShare;
+    let dvx = nX * normalKick + tanX * friction * otherShare;
+    let dvz = nZ * normalKick + tanZ * friction * otherShare;
+
+    // Low-speed touching but overlapping: gently separate so cars don't stick together.
+    if (closing < 0.6 && impulse > 1.0) {
+      const sep = clamp(impulse * 0.004, 0.08, 0.6) * otherShare * 2;
+      dvx += nX * sep;
+      dvz += nZ * sep;
     }
 
-    if (this.contactKickCooldown <= 0) {
-      // Light shove: mass-aware planar kick back into the arcade solver.
-      const share = (other.mass / (other.mass + this.spec.mass)) * 2.2;
-      this.applyExternalImpulse(
-        clamp(dvx * share, -26, 26),
-        clamp(dvz * share, -26, 26),
-        clamp(latImp * 0.06, -1.5, 1.5),
-      );
-      this.contactKickCooldown = 0.24;
+    const dvMag = Math.hypot(dvx, dvz);
+    const maxKnock = 13;
+    if (dvMag > maxKnock) {
+      const k = maxKnock / dvMag;
+      dvx *= k;
+      dvz *= k;
     }
+
+    // --- Yaw from where the hit landed on my body (corner hits spin, center hits push) ---
+    // Torque about +Y: (r x F)_y = r.z * F.x - r.x * F.z, with F = m1 * dv.
+    const invYawInertia = 1 / Math.max(400, this.spec.yawInertia);
+    let yawKick = (rZ * dvx - rX * dvz) * m1 * invYawInertia * 0.75;
+    yawKick = clamp(yawKick, -2.4, 2.4);
+
+    this.applyExternalImpulse(
+      clamp(dvx, -26, 26),
+      clamp(dvz, -26, 26),
+      yawKick,
+    );
+    this.contactKickCooldown = 0.13;
+
+    // --- Feedback (sound/camera/sparks), scaled by impact energy ---
+    this.pendingCarImpactSpeed = Math.max(
+      this.pendingCarImpactSpeed,
+      Math.min(14, Math.max(closing, tanSpeed * 0.3)),
+    );
+    this.pendingCarCameraImpact = Math.max(
+      this.pendingCarCameraImpact,
+      clamp(closing / 42 + tanSpeed / 80, 0.02, 0.3),
+    );
+    this.pendingCarImpactSide = Math.sign(toLat || nLat || 1);
+
+    if (closing > 5.0 && this.sparkCooldown <= 0) {
+      const inv = 1 / Math.max(1, closing);
+      this.pendingCarSpark = true;
+      this.pendingCarSparkX = pointX;
+      this.pendingCarSparkY = pointY;
+      this.pendingCarSparkZ = pointZ;
+      this.pendingCarSparkNx = -relX * inv;
+      this.pendingCarSparkNz = -relZ * inv;
+      this.pendingCarSparkDv = Math.max(2.2, closing);
+      this.sparkCooldown = 0.14;
+    }
+
+    // --- Rollover: only a truly brutal side impact (t-bone) should flip the car ---
+    if (
+      sideHit &&
+      Math.abs(nLat) > 0.55 &&
+      closing > 10.5 &&
+      lateralClosing > 8.0 &&
+      this.dynamicReentryCooldown <= 0
+    ) {
+      const kickStrength = clamp(closing / 18, 0, 1.3);
+      const rollDir = -Math.sign(nLat || 1);
+      const rollRate =
+        rollDir *
+        clamp(lateralClosing * 0.26, 0, 3.2) *
+        (0.6 + 0.4 * kickStrength) *
+        ROLLOVER_KICK_SCALE;
+      const relLong = relX * fwdX + relZ * fwdZ;
+      const pitchRate =
+        Math.sign(relLong) * clamp(Math.abs(relLong) * 0.1, 0, 1.4) * ROLLOVER_KICK_SCALE;
+      const vyPop = clamp((closing - 8.5) * 0.16, 0.15, 1.4) * ROLLOVER_POP_SCALE;
+      this.debugRollReason = `tbone closing=${closing.toFixed(1)} latClosing=${lateralClosing.toFixed(1)}`;
+      this.enterDynamicMode(rollRate, pitchRate, 0, vyPop);
+      this.contactKickCooldown = 0.35;
+    }
+    void toLong;
   }
 
   /** Switch the chassis to a free 6-DOF Havok rigid body with an initial spin. */
-  private enterDynamicMode(rollRate: number, pitchRate: number, yawRate: number, vyPop: number): void {
+  private enterDynamicMode(
+    rollRate: number,
+    pitchRate: number,
+    yawRate: number,
+    vyPop: number,
+    carryVx?: number,
+    carryVz?: number,
+  ): void {
     if (this.chassisDynamic || this.disposed) return;
+    // Peso no capotamento: limita giro/impulso iniciais para o carro não "voar" como se não tivesse massa.
+    rollRate = clamp(rollRate, -ROLLOVER_MAX_ROLL_RATE, ROLLOVER_MAX_ROLL_RATE);
+    pitchRate = clamp(pitchRate, -ROLLOVER_MAX_PITCH_RATE, ROLLOVER_MAX_PITCH_RATE);
+    yawRate = clamp(yawRate, -ROLLOVER_MAX_YAW_RATE, ROLLOVER_MAX_YAW_RATE);
+    vyPop = clamp(vyPop, 0, ROLLOVER_MAX_VY_POP);
     this.chassisDynamic = true;
     this.dynamicTimer = 0;
     this.settledTimer = 0;
@@ -994,44 +1896,54 @@ export class ChallengerMechanicsController {
     this.prevDynamicAirborne = false;
     this.externalUsingEngine = false;
 
+    this.physBody.shape = this.dynamicBoxShape;
+    // Pouco quique e atrito moderado: o carro tomba, rola e desliza com peso em vez de quicar/grudar.
+    this.dynamicBoxShape.material = { restitution: 0.04, friction: 0.46 };
     this.physBody.setMassProperties({
       mass: this.spec.mass,
       centerOfMass: this.realComOffset,
       inertia: this.realInertia,
     });
-    this.physBody.setGravityFactor(1);
+    this.physBody.setGravityFactor(ROLLOVER_GRAVITY_FACTOR);
     this.physBody.setLinearDamping(0.02);
-    this.physBody.setAngularDamping(0.16);
-    if (this.physBody.shape) {
-      this.physBody.shape.material = { restitution: 0.24, friction: 0.42 };
-    }
+    this.physBody.setAngularDamping(0.22);
 
     // Initial angular velocity: car-frame (roll, pitch, yaw) rotated to world.
+    // Set (not +=) so stale locked-mode yaw spin does not stack with the crash spin.
     const q = this.physNode.rotationQuaternion ?? Quaternion.Identity();
-    q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
-    const m = ChallengerMechanicsController._axesMatrix;
+    q.toRotationMatrix(CarMechanicsController._axesMatrix);
+    const m = CarMechanicsController._axesMatrix;
     // columns of the rotation matrix = world direction of local x/y/z axes
     const fwdX = m.m[8], fwdY = m.m[9], fwdZ = m.m[10];
     const upX = m.m[4], upY = m.m[5], upZ = m.m[6];
     const leftX = m.m[0], leftY = m.m[1], leftZ = m.m[2];
-    this.physBody.getAngularVelocityToRef(_tmpAngVel);
-    _tmpAngVel.x += fwdX * rollRate + leftX * pitchRate + upX * yawRate;
-    _tmpAngVel.y += fwdY * rollRate + leftY * pitchRate + upY * yawRate;
-    _tmpAngVel.z += fwdZ * rollRate + leftZ * pitchRate + upZ * yawRate;
+    _tmpAngVel.set(
+      fwdX * rollRate + leftX * pitchRate + upX * yawRate,
+      fwdY * rollRate + leftY * pitchRate + upY * yawRate,
+      fwdZ * rollRate + leftZ * pitchRate + upZ * yawRate,
+    );
     this.physBody.setAngularVelocity(_tmpAngVel);
 
-    if (vyPop > 0) {
-      this.physBody.getLinearVelocityToRef(_tmpVel);
-      _tmpVel.y = clamp(_tmpVel.y + vyPop, 0, 9.5);
-      this.physBody.setLinearVelocity(_tmpVel);
-    }
+    // Preserve the speed carried into the crash (inertia): the arcade solver's pre-impact
+    // velocity (or an explicit pre-collision velocity for wall slams) becomes the rigid body's
+    // linear momentum, so the car keeps travelling/tumbling forward instead of stopping in place.
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const worldVx = carryVx ?? (sinY * this.speed + cosY * this.latVel);
+    const worldVz = carryVz ?? (cosY * this.speed - sinY * this.latVel);
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const newVy = clamp(_tmpVel.y + vyPop, -4, ROLLOVER_MAX_VY_POP);
+    _tmpVel.set(worldVx, newVy, worldVz);
+    this.physBody.setLinearVelocity(_tmpVel);
+    this.lastCommandedVx = worldVx;
+    this.lastCommandedVz = worldVz;
   }
 
   /** Hand the chassis back to the arcade planar solver, upright on the road. */
   private exitDynamicMode(recovered: boolean): void {
     if (!this.chassisDynamic) return;
     this.chassisDynamic = false;
-    this.dynamicReentryCooldown = 1.2;
+    this.dynamicReentryCooldown = 1.8;
 
     this.physBody.getLinearVelocityToRef(_tmpVel);
     const sinY = Math.sin(this.yaw);
@@ -1046,6 +1958,8 @@ export class ChallengerMechanicsController {
     this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
 
     // Restore the locked (never-flip) chassis configuration.
+    this.physBody.shape = this.lockedBoxShape;
+    this.lockedBoxShape.material = { restitution: 0.12, friction: 0.03 };
     this.physBody.setMassProperties({
       mass: this.spec.mass,
       centerOfMass: this.realComOffset,
@@ -1054,9 +1968,6 @@ export class ChallengerMechanicsController {
     this.physBody.setGravityFactor(0);
     this.physBody.setLinearDamping(0);
     this.physBody.setAngularDamping(2.0);
-    if (this.physBody.shape) {
-      this.physBody.shape.material = { restitution: 0.12, friction: 0.03 };
-    }
 
     // Snap upright at the correct ride height and push the pose into the body.
     const groundY = driveSurfaceHeightAtToRef(this.pos.x, this.pos.z, _tmpSurfSample).y;
@@ -1110,6 +2021,21 @@ export class ChallengerMechanicsController {
     this.pendingCameraImpactSide = 0;
     this.pendingSpark.active = false;
 
+    // Peso no capotamento: teto no impulso vertical (evita "pulo de mola") e no giro.
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    const maxDynVy = ROLLOVER_MAX_VY_POP + 0.35;
+    if (_tmpVel.y > maxDynVy) {
+      _tmpVel.y = maxDynVy;
+      this.physBody.setLinearVelocity(_tmpVel);
+    }
+    this.physBody.getAngularVelocityToRef(_tmpAngVel);
+    const angSpeed0 = Math.hypot(_tmpAngVel.x, _tmpAngVel.y, _tmpAngVel.z);
+    const maxAngSpeed = this.rightingTimer > 0 ? 6.0 : ROLLOVER_MAX_ANGULAR_SPEED;
+    if (angSpeed0 > maxAngSpeed) {
+      _tmpAngVel.scaleInPlace(maxAngSpeed / angSpeed0);
+      this.physBody.setAngularVelocity(_tmpAngVel);
+    }
+
     // Mirror the body velocity into the planar state + contact router.
     this.physBody.getLinearVelocityToRef(_tmpVel);
     const worldVx = _tmpVel.x;
@@ -1129,18 +2055,18 @@ export class ChallengerMechanicsController {
     // Auto-right: upside down and slow for 3.2 s -> one-shot righting kick.
     if (buY < 0.35) {
       this.upsideDownTimer += safeDt;
-      if (this.upsideDownTimer > 3.2 && horizSpd < 4.5 && this.rightingTimer <= 0) {
+      if (this.upsideDownTimer > 2.0 && horizSpd < 5.0 && this.rightingTimer <= 0) {
         this.rightingTimer = 0.6;
         this.upsideDownTimer = 0;
         // Pop up + a single decisive roll toward upright (axis = up_car x world_up).
         this.physBody.getLinearVelocityToRef(_tmpVel);
         _tmpVel.x *= 0.7;
         _tmpVel.z *= 0.7;
-        _tmpVel.y = 3.4;
+        _tmpVel.y = 2.2;
         this.physBody.setLinearVelocity(_tmpVel);
         if (q) {
-          q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
-          const m = ChallengerMechanicsController._axesMatrix;
+          q.toRotationMatrix(CarMechanicsController._axesMatrix);
+          const m = CarMechanicsController._axesMatrix;
           const upX = m.m[4], upZ = m.m[6];
           let axX = -upZ, axZ = upX;
           const axMag = Math.hypot(axX, axZ);
@@ -1152,9 +2078,9 @@ export class ChallengerMechanicsController {
             axZ /= axMag;
           }
           this.physBody.getAngularVelocityToRef(_tmpAngVel);
-          _tmpAngVel.x = axX * 6.5;
+          _tmpAngVel.x = axX * 5.8;
           _tmpAngVel.y = 0;
-          _tmpAngVel.z = axZ * 6.5;
+          _tmpAngVel.z = axZ * 5.8;
           this.physBody.setAngularVelocity(_tmpAngVel);
         }
       }
@@ -1170,7 +2096,7 @@ export class ChallengerMechanicsController {
     // back over on slopes (same idea as the rival proxy's auto-stabilize).
     if (buY > 0.8 && this.dynamicTimer > 0.4 && horizSpd < 6.0) {
       this.physBody.getAngularVelocityToRef(_tmpAngVel);
-      const dampUpright = Math.exp(-4.5 * safeDt);
+      const dampUpright = Math.exp(-6.0 * safeDt);
       _tmpAngVel.x *= dampUpright;
       _tmpAngVel.z *= dampUpright;
       this.physBody.setAngularVelocity(_tmpAngVel);
@@ -1180,6 +2106,17 @@ export class ChallengerMechanicsController {
   /** postPhysicsSync path while the chassis tumbles freely. */
   private postPhysicsSyncDynamic(dt: number, input: CarInputState, flags: CarControlFlags): CarTelemetry {
     const safeDt = Math.min(dt, 0.05);
+    // Em modo dinâmico (capotamento/colisão) não há contato de pneu confiável: zera a telemetria
+    // para o efeito de fumaça não continuar emitindo com valores antigos.
+    this.tireFrontLatSlip = 0;
+    this.tireRearLatSlip = 0;
+    this.tireFrontLongSlip = 0;
+    this.tireRearLongSlip = 0;
+    this.tireFrontGripUse = 0;
+    this.tireRearGripUse = 0;
+    this.tireWheelspinRaw = 0;
+    this.tireBrakeLock = 0;
+    this.tireHandbrakeLock = 0;
     const q = this.physNode.rotationQuaternion ?? Quaternion.Identity();
     this.pos.x = this.physNode.position.x;
     this.pos.z = this.physNode.position.z;
@@ -1200,8 +2137,8 @@ export class ChallengerMechanicsController {
     this.pos.z = centerZ;
 
     // Box support height: vertical extent of the tilted box (axes' Y components).
-    q.toRotationMatrix(ChallengerMechanicsController._axesMatrix);
-    const axes = ChallengerMechanicsController._axesMatrix;
+    q.toRotationMatrix(CarMechanicsController._axesMatrix);
+    const axes = CarMechanicsController._axesMatrix;
     const halfW = this.spec.physBoxSize[0] * 0.5;
     const halfH = this.spec.physBoxSize[1] * 0.5;
     const halfL = this.spec.physBoxSize[2] * 0.5;
@@ -1214,6 +2151,12 @@ export class ChallengerMechanicsController {
     const nowAirborne = contactHeight > 0.25;
 
     this.physBody.getLinearVelocityToRef(_tmpVel);
+    // Peso: o solver de contato não pode catapultar o carro para cima ao bater um canto no chão.
+    const maxBounceVy = ROLLOVER_MAX_VY_POP * 0.85;
+    if (_tmpVel.y > maxBounceVy) {
+      _tmpVel.y = maxBounceVy;
+      this.physBody.setLinearVelocity(_tmpVel);
+    }
     const horizSpd = Math.hypot(_tmpVel.x, _tmpVel.z);
 
     // Full-pose readback for the render path (same contract the old Rapier
@@ -1225,6 +2168,7 @@ export class ChallengerMechanicsController {
     this.externalUseFullQuat = true;
     this.externalBodyCenterLocalY = this.chassisCenterLocalY;
     this.heaveY = groundY;
+    this.pos.y = groundY;
     this.externalBodyHeightAboveGround = centerY - groundY;
     this.externalBodyOffsetY = clamp(centerY - (groundY + this.chassisCenterLocalY), -0.45, 5.0);
     this.externalIsFlipped = buY < 0.35;
@@ -1301,6 +2245,19 @@ export class ChallengerMechanicsController {
       this.exitDynamicMode(true);
     }
 
+    // Render the real 3D tumbling pose (the old early-return path skipped the
+    // visual sync, freezing the car mesh in place while camera/shadow followed
+    // the physics body).
+    this.applyDynamicVisualPose(safeDt);
+
+    this.chassisContactThisStep = false;
+    if (this.pendingCarImpactSpeed > 0) {
+      this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, this.pendingCarImpactSpeed);
+      this.pendingCameraImpact = Math.max(this.pendingCameraImpact, this.pendingCarCameraImpact);
+      this.pendingCarImpactSpeed = 0;
+      this.pendingCarCameraImpact = 0;
+    }
+
     const buf = this.telemetryBuf;
     buf.speedKmh = Math.round(Math.abs(this.speed) * 3.6);
     buf.rpm = Math.round(this.rpm);
@@ -1322,8 +2279,243 @@ export class ChallengerMechanicsController {
     return buf;
   }
 
+  /**
+   * Dynamic (rollover/airborne) render sync: puts the player car root exactly on the
+   * free Havok body pose, keeps the body shell neutral and lets the wheels spin down
+   * by inertia. Without this the mesh froze at the pre-rollover pose while the camera
+   * and contact shadow kept following the physics body.
+   */
+  private applyDynamicVisualPose(safeDt: number): void {
+    const root = this.rig.root;
+    const q = this.physNode.rotationQuaternion;
+    if (!root.rotationQuaternion) {
+      root.rotationQuaternion = Quaternion.Identity();
+    }
+    root.position.copyFrom(this.physNode.position);
+    if (q) {
+      root.rotationQuaternion.copyFrom(q);
+    }
+
+    if (this.rig.bodyShell) {
+      const staticPitchRad = -0.008;
+      const staticBodyLiftY = 0.011;
+      this.rig.bodyShell.position.y = this.rig.baseHeights.bodyY + staticBodyLiftY;
+      this.rig.bodyShell.rotation.x = staticPitchRad;
+      this.rig.bodyShell.rotation.z = 0;
+    }
+
+    const bh = this.rig.baseHeights;
+    if (this.rig.suspFL) {
+      this.rig.suspFL.position.y = bh.suspFL;
+      this.rig.suspFL.rotation.z = 0;
+    }
+    if (this.rig.suspFR) {
+      this.rig.suspFR.position.y = bh.suspFR;
+      this.rig.suspFR.rotation.z = 0;
+    }
+    if (this.rig.suspRL) {
+      this.rig.suspRL.position.y = bh.suspRL;
+      this.rig.suspRL.rotation.z = 0;
+    }
+    if (this.rig.suspRR) {
+      this.rig.suspRR.position.y = bh.suspRR;
+      this.rig.suspRR.rotation.z = 0;
+    }
+    if (this.rig.steerFL) {
+      this.rig.steerFL.rotation.x = 0;
+      this.rig.steerFL.rotation.z = 0;
+    }
+    if (this.rig.steerFR) {
+      this.rig.steerFR.rotation.x = 0;
+      this.rig.steerFR.rotation.z = 0;
+    }
+
+    // Wheels keep spinning by inertia while the car tumbles.
+    const spinDecay = Math.exp(-1.8 * safeDt);
+    for (let i = 0; i < 4; i++) {
+      this.wheelVisualOmega[i] *= spinDecay;
+    }
+    this.wheelAngleFront += this.wheelVisualOmega[0] * safeDt;
+    this.wheelAngleRear += this.wheelVisualOmega[2] * safeDt;
+    if (this.rig.wheelFL) this.rig.wheelFL.rotation.x = this.wheelAngleFront;
+    if (this.rig.wheelFR) this.rig.wheelFR.rotation.x = this.wheelAngleFront;
+    if (this.rig.wheelRL) this.rig.wheelRL.rotation.x = this.wheelAngleRear;
+    if (this.rig.wheelRR) this.rig.wheelRR.rotation.x = this.wheelAngleRear;
+  }
+
+  /** DEV/QA: força o início de um capotamento para validar o visual 3D. */
+  public debugEnterRollover(rollRate = 5.5, pitchRate = 0.4, vyPop = 2.0): void {
+    this.debugRollReason = 'debug';
+    this.enterDynamicMode(rollRate, pitchRate, 0.3, vyPop);
+  }
+
   public getBodyHeightAboveGround(): number {
     return this.externalBodyHeightAboveGround;
+  }
+
+  /** World Y of the chassis body origin (wheels bottom plane when upright). */
+  public get chassisBaseY(): number {
+    return this.physNode.position.y;
+  }
+
+  /** DEV/QA: simula uma batida de outro carro (para testar a resposta de contato sem depender da IA). */
+  public debugSimulateCarHit(opts: {
+    closing: number;
+    side: 'left' | 'right' | 'rear' | 'front' | 'rear-left' | 'front-right';
+    otherMass?: number;
+    impulse?: number;
+  }): void {
+    const latX = Math.cos(this.yaw);
+    const latZ = -Math.sin(this.yaw);
+    const fwdX = Math.sin(this.yaw);
+    const fwdZ = Math.cos(this.yaw);
+    const halfW = this.spec.physBoxSize[0] * 0.5;
+    const halfL = this.spec.physBoxSize[2] * 0.5;
+    let ox = 0;
+    let oz = 0;
+    let dirX = 0;
+    let dirZ = 0;
+    let nX = 0;
+    let nZ = 0;
+    switch (opts.side) {
+      case 'left':
+        ox = halfW;
+        dirX = -latX;
+        dirZ = -latZ;
+        nX = -latX;
+        nZ = -latZ;
+        break;
+      case 'right':
+        ox = -halfW;
+        dirX = latX;
+        dirZ = latZ;
+        nX = latX;
+        nZ = latZ;
+        break;
+      case 'rear':
+        oz = -halfL;
+        dirX = fwdX;
+        dirZ = fwdZ;
+        nX = fwdX;
+        nZ = fwdZ;
+        break;
+      case 'front':
+        oz = halfL;
+        dirX = -fwdX;
+        dirZ = -fwdZ;
+        nX = -fwdX;
+        nZ = -fwdZ;
+        break;
+      case 'rear-left': {
+        ox = halfW * 0.75;
+        oz = -halfL * 0.9;
+        // other car behind-left rams forward-right into my rear-left corner
+        const inv = 1 / Math.hypot(0.55, 0.83);
+        dirX = (fwdX * 0.83 - latX * 0.55) * inv;
+        dirZ = (fwdZ * 0.83 - latZ * 0.55) * inv;
+        nX = dirX;
+        nZ = dirZ;
+        break;
+      }
+      case 'front-right': {
+        ox = -halfW * 0.75;
+        oz = halfL * 0.9;
+        // other car ahead-right cuts left/back into my front-right corner
+        const inv = 1 / Math.hypot(0.55, 0.83);
+        dirX = (-fwdX * 0.83 + latX * 0.55) * inv;
+        dirZ = (-fwdZ * 0.83 + latZ * 0.55) * inv;
+        nX = dirX;
+        nZ = dirZ;
+        break;
+      }
+    }
+    const px = this.pos.x + latX * ox + fwdX * oz;
+    const pz = this.pos.z + latZ * ox + fwdZ * oz;
+    this.contactKickCooldown = 0;
+    this.onChassisContact(
+      {
+        body: this.physBody,
+        vx: this.lastCommandedVx + dirX * opts.closing,
+        vz: this.lastCommandedVz + dirZ * opts.closing,
+        vy: 0,
+        mass: opts.otherMass ?? 1300,
+      },
+      px,
+      this.pos.y + 0.5,
+      pz,
+      opts.impulse ?? 60,
+      nX,
+      nZ,
+    );
+  }
+
+  /** DEV/QA: estado do modo dinâmico para validar peso/auto-desvirar nos testes. */
+  public debugGetDynamicState(): {
+    dynamic: boolean;
+    upY: number;
+    flipped: boolean;
+    y: number;
+    vy: number;
+    angSpeed: number;
+    x: number;
+    z: number;
+    speed: number;
+    latVel: number;
+    yaw: number;
+    yawRate: number;
+    lastRollReason: string;
+    lastImpact: string;
+    lastContact: string;
+  } {
+    const q = this.physNode.rotationQuaternion;
+    const upY = q ? 1 - 2 * (q.x * q.x + q.z * q.z) : 1;
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    this.physBody.getAngularVelocityToRef(_tmpAngVel);
+    return {
+      dynamic: this.chassisDynamic,
+      upY,
+      flipped: this.externalIsFlipped,
+      y: this.physNode.position.y,
+      vy: _tmpVel.y,
+      angSpeed: Math.hypot(_tmpAngVel.x, _tmpAngVel.y, _tmpAngVel.z),
+      x: this.physNode.position.x,
+      z: this.physNode.position.z,
+      speed: this.speed,
+      latVel: this.latVel,
+      yaw: this.yaw,
+      yawRate: this.yawRate,
+      lastRollReason: this.debugRollReason,
+      lastImpact: this.debugLastImpact,
+      lastContact: this.debugLastContact,
+    };
+  }
+
+  /** DEV/QA: define a velocidade longitudinal atual (para testar a ponte em alta velocidade). */
+  public debugSetSpeed(targetSpeed: number): void {
+    this.speed = targetSpeed;
+    this.arcadeVehicle.syncExternalVelocities(this.speed, this.latVel, this.yawRate);
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    this.physBody.getLinearVelocityToRef(_tmpVel);
+    _tmpLinVel.set(
+      sinY * this.speed + cosY * this.latVel,
+      _tmpVel.y,
+      cosY * this.speed - sinY * this.latVel,
+    );
+    this.physBody.setLinearVelocity(_tmpLinVel);
+  }
+
+  /** DEV/QA: teleporta o chassi alguns metros abaixo da pista para testar o auto-retorno. */
+  public debugDropBelowTrack(drop = 6): void {
+    const body = this.physBody;
+    this.physNode.position.y -= drop;
+    if (this.chassisDynamic) {
+      body.disablePreStep = false;
+      this.needsPreStepSync = true;
+    } else {
+      body.disablePreStep = false;
+      this.needsPreStepSync = true;
+    }
   }
 
   public get surfaceCurb(): number {
@@ -1485,6 +2677,8 @@ export class ChallengerMechanicsController {
     }
 
     this.physBody.getLinearVelocityToRef(_tmpVel);
+    const hadChassisContact = this.chassisContactThisStep;
+    this.chassisContactThisStep = false;
     this.pendingImpactSpeed = 0;
     this.pendingImpactScrape = 0;
     this.pendingCameraImpact = 0;
@@ -1497,11 +2691,36 @@ export class ChallengerMechanicsController {
     this.externalTireHeatRear = 0;
     this.externalTireHeatFront = 0;
     this.externalCurbRumble = 0;
+    // Car-to-car contact response is resolved in onChassisContact (speed/mass/geometry-aware);
+    // merge its feedback here, after the per-frame resets above.
+    if (this.pendingCarImpactSpeed > 0) {
+      this.pendingImpactSpeed = Math.max(this.pendingImpactSpeed, this.pendingCarImpactSpeed);
+      this.pendingCameraImpact = Math.max(this.pendingCameraImpact, this.pendingCarCameraImpact);
+      this.pendingCameraImpactSide = this.pendingCarImpactSide || this.pendingCameraImpactSide;
+      this.pendingCarImpactSpeed = 0;
+      this.pendingCarCameraImpact = 0;
+      this.pendingCarImpactSide = 0;
+    }
+    if (hadChassisContact && this.pendingCarSpark) {
+      this.pendingSpark.active = true;
+      this.pendingSpark.worldX = this.pendingCarSparkX;
+      this.pendingSpark.worldY = this.pendingCarSparkY;
+      this.pendingSpark.worldZ = this.pendingCarSparkZ;
+      this.pendingSpark.normalX = this.pendingCarSparkNx;
+      this.pendingSpark.normalZ = this.pendingCarSparkNz;
+      this.pendingSpark.carVx = this.lastCommandedVx;
+      this.pendingSpark.carVz = this.lastCommandedVz;
+      this.pendingSpark.deltaV = this.pendingCarSparkDv;
+      this.pendingSpark.scrapeFactor = clamp(this.pendingCarSparkDv / 10, 0.35, 1);
+    }
+    this.pendingCarSpark = false;
     const roadDist = distToRoadXZ(this.pos.x, this.pos.z);
     let wallGrazeNormalX = 0;
     let wallGrazeNormalZ = 0;
     let hadExternalVelocityEvent = false;
-    if (this.hasPrevCommand) {
+    // Havok also changes our velocity when we touch another car. That velocity change is
+    // handled by the arcade bump in onChassisContact — never treat it as a wall/barrier hit.
+    if (this.hasPrevCommand && !hadChassisContact) {
       const preVx = this.lastCommandedVx;
       const preVz = this.lastCommandedVz;
       const preVelMag = Math.hypot(preVx, preVz);
@@ -1510,6 +2729,9 @@ export class ChallengerMechanicsController {
       const deltaV = Math.hypot(dvx, dvz);
       const nearBarrier = roadDist >= 6.8;
       const minReprojDeltaV = this.wallGrazeCooldown > 0 ? 0.45 : 1.15;
+      if (deltaV > minReprojDeltaV && preVelMag > 1.5) {
+        this.debugLastImpact = `wall? dV=${deltaV.toFixed(1)} pre=(${preVx.toFixed(1)},${preVz.toFixed(1)}) post=(${_tmpVel.x.toFixed(1)},${_tmpVel.z.toFixed(1)}) pos=(${this.pos.x.toFixed(1)},${this.pos.z.toFixed(1)}) road=${roadDist.toFixed(1)} nearB=${nearBarrier} y=${this.physNode.position.y.toFixed(2)}`;
+      }
 
       let resolvedWallNx = 0;
       let resolvedWallNz = 0;
@@ -1708,17 +2930,23 @@ export class ChallengerMechanicsController {
             this.pendingCameraImpact = Math.max(this.pendingCameraImpact, heavyStrength);
             this.pendingCameraImpactSide = Math.sign(dvx * cosPre - dvz * sinPre);
             // Oblique wall slam at high closing speed: the car can tumble.
+            // (Escala de dificuldade: fechamento e componente lateral 1,5x maiores.)
             if (
-              deltaV > 5.5 &&
-              Math.abs(postLatVel) > 3.0 &&
+              deltaV > 5.5 * ROLLOVER_TRIGGER_SCALE &&
+              Math.abs(postLatVel) > 3.0 * ROLLOVER_TRIGGER_SCALE &&
               this.dynamicReentryCooldown <= 0
             ) {
               const tripDir = -Math.sign(postLatVel);
+              this.debugRollReason = `wallslam deltaV=${deltaV.toFixed(1)} latV=${postLatVel.toFixed(1)}`;
               this.enterDynamicMode(
-                tripDir * clamp(Math.abs(postLatVel) * 0.42, 0, 4.6),
-                Math.sign(postLongSpeed) * clamp(Math.abs(postLongSpeed) * 0.10, 0, 2.2),
-                tripDir * 0.6,
-                clamp((deltaV - 4.0) * 0.30, 0.2, 3.2),
+                tripDir * clamp(Math.abs(postLatVel) * 0.42, 0, 4.6) * ROLLOVER_KICK_SCALE,
+                Math.sign(postLongSpeed) *
+                  clamp(Math.abs(postLongSpeed) * 0.10, 0, 2.2) *
+                  ROLLOVER_KICK_SCALE,
+                tripDir * 0.6 * ROLLOVER_KICK_SCALE,
+                clamp((deltaV - 4.0) * 0.30, 0.2, 3.2) * ROLLOVER_POP_SCALE,
+                preVx * 0.94,
+                preVz * 0.94,
               );
               return;
             }
@@ -1754,8 +2982,9 @@ export class ChallengerMechanicsController {
     const tune = this.handlingTuning;
 
     // Surface detection: crisp asphalt vs curbs ("zebras") vs Horizon off-road grass/verge
-    this.curbBlend = clamp(1.0 - Math.abs(roadDist - 7.85) / 0.62, 0, 1);
-    this.offRoadBlend = clamp((roadDist - 8.45) / 2.1, 0, 1);
+    // Zebra agora tem 1,296 m de largura (borda externa em 8,55 m): faixa de rumble acompanha.
+    this.curbBlend = clamp(1.0 - Math.abs(roadDist - 7.9) / 0.65, 0, 1);
+    this.offRoadBlend = clamp((roadDist - 8.55) / 2.1, 0, 1);
     const offRoadRetention = clamp(this.spec.offRoadRetention, 0, 0.9);
     const offRoadPenaltyFactor = 1.0 - offRoadRetention;
     const offRoadPenalty =
@@ -1887,7 +3116,7 @@ export class ChallengerMechanicsController {
 
     const evalV8TorqueCurve = (rawRatio: number): number => {
       const r = clamp(rawRatio, 0.15, 1.0);
-      if (this.spec.torqueProfile === 'baja_offroad') {
+      if (this.spec.torqueProfile === 'buggy_offroad') {
         if (r < 0.42) {
           const t = (r - 0.15) / 0.27;
           return 0.96 + 0.22 * Math.sin(t * Math.PI * 0.5);
@@ -1921,6 +3150,18 @@ export class ChallengerMechanicsController {
         }
         const t = (r - 0.88) / 0.12;
         return 1.10 - 0.10 * (t * t);
+      }
+      if (this.spec.torqueProfile === 'flat4_classic') {
+        // Flat-4 a ar: torque cheio já em giro baixo e queda suave perto do limitador.
+        if (r < 0.46) {
+          const t = (r - 0.15) / 0.31;
+          return 0.98 + 0.16 * Math.sin(t * Math.PI * 0.5);
+        }
+        if (r <= 0.78) {
+          return 1.14 - 0.05 * ((r - 0.46) / 0.32);
+        }
+        const t = (r - 0.78) / 0.22;
+        return 1.09 - 0.27 * (t * t);
       }
       if (r < 0.55) {
         const t = (r - 0.15) / 0.40;
@@ -2115,7 +3356,7 @@ export class ChallengerMechanicsController {
       if (curbF > 0.15) return 0;
       const wx = this.pos.x + lx * cosY + lz * sinY;
       const wz = this.pos.z - lx * sinY + lz * cosY;
-      return clamp((distToRoadXZ(wx, wz) - 8.45) / 2.1, 0, 1);
+      return clamp((distToRoadXZ(wx, wz) - 8.55) / 2.1, 0, 1);
     };
 
     const flOffRoad = cornerOffRoad(frontHalfTrack, this.spec.frontTireZ, cg.cFL);
@@ -2143,6 +3384,9 @@ export class ChallengerMechanicsController {
     let resSlipAngleFront: number;
     let resSlipAngleRear: number;
     let resBrakeLock: number;
+    let resDriveSpinRaw: number;
+    let resGripUseFront: number;
+    let resGripUseRear: number;
 
       const arcadeRes = this.arcadeVehicle.step({
         dt: safeDt,
@@ -2191,6 +3435,9 @@ export class ChallengerMechanicsController {
       resSlipAngleFront = arcadeRes.slipAngleFront;
       resSlipAngleRear = arcadeRes.slipAngleRear;
       resBrakeLock = arcadeRes.brakeLock;
+      resDriveSpinRaw = arcadeRes.driveSpinRaw;
+      resGripUseFront = arcadeRes.gripUseFront;
+      resGripUseRear = arcadeRes.gripUseRear;
       this.externalActiveRpm = null;
       this.externalUsingEngine = false;
 
@@ -2272,6 +3519,50 @@ export class ChallengerMechanicsController {
       safeDt,
     );
 
+    // ---- Telemetria física dos pneus para o efeito de fumaça/poeira ----
+    // Combina o spin real de tração (torque do motor vs. aderência, inclusive parado),
+    // travamento real do freio (excesso sobre o limite de grip) e trava de mão nas traseiras.
+    const absSpdNowTire = Math.abs(this.speed);
+    const standingBurnoutTire =
+      input.throttle > 0.25 && (input.brake > 0.14 || input.handbrake) && absSpdNowTire < 5.5;
+    const tireDriveFront = this.drivetrain !== 'rwd';
+    const tireDriveRear = this.drivetrain !== 'fwd';
+    const frontSpin = tireDriveFront
+      ? resDriveSpinRaw * (this.drivetrain === 'awd' ? 0.65 : 1.0)
+      : 0;
+    const rearSpin = tireDriveRear
+      ? resDriveSpinRaw * (this.drivetrain === 'awd' ? 0.7 : 1.0)
+      : 0;
+    const brakeLockGate = clamp((absSpdNowTire - 1.2) / 3.5, 0, 1);
+    // O solver reporta o excesso normalizado em ~0..0.25; expande para 0..1 de travamento real.
+    const serviceBrakeLock = clamp(resBrakeLock * 3.2, 0, 1) * brakeLockGate;
+    // Com trava de mão + acelerador em baixa velocidade as rodas giram (burnout), não travam.
+    const handbrakeWheelLock =
+      input.handbrake &&
+      absSpdNowTire > 1.2 &&
+      !(standingBurnoutTire && absSpdNowTire < 4.0)
+        ? clamp((absSpdNowTire - 1.2) / 4.0, 0.35, 1.0)
+        : 0;
+    const frontLongTarget = clamp(Math.max(frontSpin, serviceBrakeLock * 0.95), 0, 1);
+    const rearLongTarget = clamp(
+      Math.max(rearSpin, serviceBrakeLock * 0.8, handbrakeWheelLock),
+      0,
+      1,
+    );
+    const frontLatTarget = Math.sin(
+      Math.min(Math.PI * 0.5, Math.abs(resSlipAngleFront)),
+    );
+    const rearLatTarget = Math.sin(Math.min(Math.PI * 0.5, Math.abs(resSlipAngleRear)));
+    this.tireFrontLongSlip = damp(this.tireFrontLongSlip, frontLongTarget, 22.0, safeDt);
+    this.tireRearLongSlip = damp(this.tireRearLongSlip, rearLongTarget, 22.0, safeDt);
+    this.tireFrontLatSlip = damp(this.tireFrontLatSlip, frontLatTarget, 22.0, safeDt);
+    this.tireRearLatSlip = damp(this.tireRearLatSlip, rearLatTarget, 22.0, safeDt);
+    this.tireFrontGripUse = damp(this.tireFrontGripUse, clamp(resGripUseFront, 0, 1), 22.0, safeDt);
+    this.tireRearGripUse = damp(this.tireRearGripUse, clamp(resGripUseRear, 0, 1), 22.0, safeDt);
+    this.tireWheelspinRaw = resDriveSpinRaw;
+    this.tireBrakeLock = serviceBrakeLock;
+    this.tireHandbrakeLock = handbrakeWheelLock;
+
     // ---- Crash & curb physicality (game-feel layer on the planar solver) ----
     const absSpdNow = Math.abs(this.speed);
 
@@ -2331,24 +3622,22 @@ export class ChallengerMechanicsController {
       this.tireTempFront = Math.max(0, this.tireTempFront - 0.16 * safeDt);
     }
 
-    // 3. Curb / lateral rollover trip: violent sideways load over a curb at
-    //    speed lifts the car and hands it to the free 3D solver.
-    const sideTripping =
-      Math.abs(this.latVel) > 6.5 ||
-      (maxCurb > 0.35 && absSpdNow > 14 && Math.abs(input.steerInput) > 0.45);
-    if (sideTripping && this.dynamicReentryCooldown <= 0) {
-      const curbTrip = maxCurb > 0.35 ? maxCurb * 1.45 : 0.45;
-      const latFactor = clamp((Math.abs(this.latVel) - 4.5) / 10.0, 0, 1.4);
+    // 3. Extreme sideways slide trip (derrapagem lateral muito forte).
+    //    A zebra (curb) NUNCA dispara capotamento nem entra no cálculo de tombada:
+    //    ela é só um degrau baixo de rumble/aderência.
+    const sideTripLatLimit = 6.5 * ROLLOVER_TRIGGER_SCALE;
+    if (Math.abs(this.latVel) > sideTripLatLimit && this.dynamicReentryCooldown <= 0) {
+      const latFactor = clamp((Math.abs(this.latVel) - sideTripLatLimit) / 10.0, 0, 1.4);
       const stabilityResist = clamp(tune.stabilityControl, 0.15, 1.5);
-      const tripDir = -Math.sign(this.latVel || input.steerInput || 1);
+      const tripDir = -Math.sign(this.latVel || 1);
       const rollRate =
-        (tripDir * (latFactor * 1.9 + curbTrip * (absSpdNow / 28.0) * 2.1)) /
-        Math.max(0.55, stabilityResist);
-      const vyPop = clamp((absSpdNow - 12) * 0.12 + curbTrip * 0.5, 0.2, 2.4);
+        ((tripDir * (latFactor * 1.9)) / Math.max(0.55, stabilityResist)) * ROLLOVER_KICK_SCALE;
+      const vyPop = clamp((absSpdNow - 14) * 0.1, 0.1, 1.2) * ROLLOVER_POP_SCALE;
+      this.debugRollReason = `lateral latVel=${this.latVel.toFixed(1)}`;
       this.enterDynamicMode(
         rollRate,
         0,
-        clamp(this.latVel * 0.05, -1.0, 1.0),
+        clamp(this.latVel * 0.05, -1.0, 1.0) * ROLLOVER_KICK_SCALE,
         vyPop,
       );
       return;
@@ -2758,19 +4047,19 @@ export class ChallengerMechanicsController {
       }
 
       const staticPitchRad =
-        this.spec.id === 'challenger'
+        this.spec.id === 'muscle'
           ? -0.015
-          : this.spec.id === 'baja_buggy'
+          : this.spec.id === 'buggy'
             ? 0.004
-            : this.spec.id === 'porsche_911'
+            : this.spec.id === 'flat6'
               ? -0.006
               : -0.008;
       const staticBodyLiftY =
-        this.spec.id === 'challenger'
+        this.spec.id === 'muscle'
           ? 0.021
-          : this.spec.id === 'baja_buggy'
+          : this.spec.id === 'buggy'
             ? 0.0
-            : this.spec.id === 'porsche_911'
+            : this.spec.id === 'flat6'
               ? 0.008
               : 0.011;
       const bodyHeave =

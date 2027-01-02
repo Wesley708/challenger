@@ -20,7 +20,8 @@ import {
   Vector3,
   VertexData,
 } from '@babylonjs/core';
-import { applyThinInstances } from './worldMeshUtils';
+import { loadThinInstancedGlb } from './worldMeshUtils';
+import { queueVegTemplate } from './vegChunks';
 import { FINISH_T, WATER_LEVEL, getCurvePointAt, getCurveTangentAt } from './mapLayout';
 import type { MapWaterDef } from './mapDefs';
 import { GeoBuilder, type RGB } from './alpine/geometry';
@@ -554,15 +555,6 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
     lake,
   } = ctx;
 
-  const pineMat = new PBRMaterial('alpinePineMat', scene);
-  pineMat.albedoColor = Color3.White();
-  pineMat.roughness = 0.94;
-  pineMat.metallic = 0.0;
-  pineMat.environmentIntensity = 0.34;
-  pineMat.specularIntensity = 0.14;
-  pineMat.maxSimultaneousLights = 4;
-
-  const pineMesh = buildSnowPineMesh(scene, worldRoot, pineMat, 'alpinePine');
   const pineInst: Array<{ pos: Vector3; yaw: number; scale: Vector3; color: [number, number, number] }> = [];
 
   const pushPine = (x: number, z: number, sc: number, id: number) => {
@@ -660,8 +652,33 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
       fPlaced++;
     }
   }
-  pineMesh.receiveShadows = true;
-  applyThinInstances(pineMesh, pineInst, true);
+  // Quaternius Ultimate Nature Pack (CC0): pinheiros nevados (e alguns vidoeiros nevados)
+  // substituem o pinheiro procedural; cada espécie tem nós Trunk/Canopy e cores por vértice.
+  const alpineTreeSpecies: Array<{ file: string; trunk: typeof pineInst; canopy: typeof pineInst }> = [
+    { file: 'quat_pine_snow_1.glb', trunk: [], canopy: [] },
+    { file: 'quat_pine_snow_2.glb', trunk: [], canopy: [] },
+    { file: 'quat_birch_snow_1.glb', trunk: [], canopy: [] },
+  ];
+  pineInst.forEach((tr, i) => {
+    const m = i % 20;
+    const sp = m < 9 ? alpineTreeSpecies[0] : m < 17 ? alpineTreeSpecies[1] : alpineTreeSpecies[2];
+    sp.trunk.push(tr);
+    sp.canopy.push(tr);
+  });
+  for (const sp of alpineTreeSpecies) {
+    if (sp.trunk.length === 0) continue;
+    loadThinInstancedGlb(
+      scene,
+      worldRoot,
+      sp.file,
+      (name) => {
+        if (name.includes('Trunk')) return sp.trunk;
+        if (name.includes('Canopy')) return sp.canopy;
+        return null;
+      },
+      { shadowGenerator: null, castShadows: false, receiveShadows: false },
+    );
+  }
 
   // ——— Snow-capped gray-blue boulders (more present on corners) ———
   const rockMat = new PBRMaterial('alpineBoulderMat', scene);
@@ -754,7 +771,7 @@ export function buildAlpineFlora(ctx: AlpineFloraContext): void {
       rPlaced++;
     }
   }
-  applyThinInstances(rockMesh, rockInst, true);
+  queueVegTemplate(scene, worldRoot, rockMesh, rockInst, { kind: 'rock' });
 }
 
 // ————————————————————————————————————————————————————————————————————————————

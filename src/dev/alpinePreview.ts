@@ -14,7 +14,7 @@
 // snow terrain + road ribbon + a flat ice ellipse for the map lake from
 // mapLayout/mapDefs, then calls buildAlpineScenery() exactly like worldMap will.
 // ————————————————————————————————————————————————————————————————————————————
-(globalThis as unknown as { __CHALLENGER_MAP__?: string }).__CHALLENGER_MAP__ = 'alpine';
+(globalThis as unknown as { __CLASSIC_RACING_MAP__?: string }).__CLASSIC_RACING_MAP__ = 'alpine';
 
 import {
   Color3,

@@ -378,14 +378,32 @@ export function aplicarEstiloLowPoly(
           }
         } else {
           if (mat instanceof PBRMaterial && !isGlass) {
-            if (nome.includes('jersey_concrete')) {
+            const hasVertexColors =
+              typeof (mesh as { isVerticesDataPresent?: (kind: string) => boolean }).isVerticesDataPresent ===
+                'function' &&
+              (mesh as unknown as Mesh).isVerticesDataPresent('color');
+            const isUntexturedVertexColored =
+              hasVertexColors && !mat.albedoTexture && !mat.emissiveTexture;
+            if (isUntexturedVertexColored) {
+              // Foliage/rock meshes with baked vertex colours (Quaternius nature pack): keep the
+              // white base so COLOR_0 * instance tint is the albedo, but make the surface matte
+              // (no plastic sky sheen) and let vertex colours drive the hue without double tinting.
+              (mesh as unknown as Mesh).useVertexColors = true;
+              mat.albedoColor = Color3.White();
+              mat.roughness = 0.94;
+              mat.metallic = 0.0;
+              mat.specularIntensity = 0.16;
+              mat.environmentIntensity = 0.32;
+              mat.directIntensity = 1.0;
+              mat.clearCoat.isEnabled = false;
+            } else if (nome.includes('jersey_concrete')) {
               mat.albedoColor = Color3.FromHexString('#c7beb4').toLinearSpace();
               mat.roughness = 0.92;
             } else {
               mat.roughness = 0.88;
             }
             mat.metallic = 0.0;
-            mat.environmentIntensity = 0.4; // Evita reflexos lavados do ambiente padrão
+            mat.environmentIntensity = isUntexturedVertexColored ? 0.32 : 0.4; // Evita reflexos lavados do ambiente padrão
             mat.clearCoat.isEnabled = false;
           }
           if (

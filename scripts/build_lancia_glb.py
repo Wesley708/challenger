@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Adapts lancia/lancia_fulvia_rallye.glb into a Babylon-compatible
-rigged vehicle GLB at public/models/lancia_fulvia.glb.
+Adapts the source Rally Prata GLB into a Babylon-compatible
+rigged vehicle GLB.
 
 Operations performed:
   1. Removes studio ground/shadow/logo planes (ground, ground.001, Plane, Plane.003)

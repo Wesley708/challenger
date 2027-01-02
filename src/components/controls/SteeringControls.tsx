@@ -80,7 +80,7 @@ export function SteeringWheelControl({
         aria-valuemin={-29}
         aria-valuemax={29}
         aria-valuenow={steerDeg}
-        title="Arraste para esterçar · Clique no centro R/T para buzinar"
+        title="Arraste para esterçar · Clique no centro V8 para buzinar"
         className={`relative cursor-grab active:cursor-grabbing drop-shadow-[0_14px_28px_rgba(0,0,0,0.85)] ${
           compact ? 'w-[134px] h-[134px]' : 'w-[180px] h-[180px] sm:w-[200px] sm:h-[200px]'
         }`}
@@ -210,7 +210,7 @@ export function SteeringWheelControl({
             strokeWidth="1.2"
           />
 
-          {/* Clickable R/T Center Emblem */}
+          {/* Clickable V8 Center Emblem */}
           <g
             className="horn-button cursor-pointer"
             onPointerDown={handleHornClick}
@@ -234,7 +234,7 @@ export function SteeringWheelControl({
               fontFamily="Chakra Petch, sans-serif"
               letterSpacing="0.8"
             >
-              R/T
+              V8
             </text>
           </g>
         </svg>

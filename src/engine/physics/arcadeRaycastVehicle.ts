@@ -99,6 +99,12 @@ export interface ArcadeStepResult {
   slipAngleFront: number;
   slipAngleRear: number;
   brakeLock: number;
+  /** Spin longitudinal bruto das rodas motrizes (0..1), sem o gate de velocidade do wheelspinSlip. */
+  driveSpinRaw: number;
+  /** Saturação da força lateral do pneu dianteiro (0..1 = no limite de aderência). */
+  gripUseFront: number;
+  /** Saturação da força lateral do pneu traseiro (0..1 = no limite de aderência). */
+  gripUseRear: number;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -138,6 +144,9 @@ export class ArcadeRaycastVehicle {
     slipAngleFront: 0,
     slipAngleRear: 0,
     brakeLock: 0,
+    driveSpinRaw: 0,
+    gripUseFront: 0,
+    gripUseRear: 0,
   };
 
   constructor(config: ArcadeVehicleConfig) {
@@ -299,6 +308,8 @@ export class ArcadeRaycastVehicle {
     let rearGripMult: number;
     let fyF: number;
     let fyR: number;
+    let maxLatF: number;
+    let maxLatR: number;
     let yawDampBase: number;
 
     if (params.isNpc) {
@@ -312,8 +323,8 @@ export class ArcadeRaycastVehicle {
         (params.isDriftMode
           ? 0.88 / clamp(params.driftSlideScale, 0.6, 1.5)
           : 1.05 + 0.05 * clamp(params.stabilityControl, 0, 1.5));
-      const maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
-      const maxLatR = peakLat * (1 - activeFrontWeight) * rearGripMult * rearGripBias * arbRearGrip;
+      maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      maxLatR = peakLat * (1 - activeFrontWeight) * rearGripMult * rearGripBias * arbRearGrip;
       fyF = clamp(alphaF * cornerStiff * maxLatF * 0.48, -maxLatF, maxLatF);
       fyR = clamp(alphaR * cornerStiff * maxLatR * 0.48, -maxLatR, maxLatR);
       yawDampBase = 6.5 * yawDampScale;
@@ -360,8 +371,8 @@ export class ArcadeRaycastVehicle {
         rearGripMult *= 1 - clamp(hold * throttleLoad * driveShare * persist, 0, 0.52);
       }
 
-      const maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
-      const maxLatR =
+      maxLatF = peakLat * activeFrontWeight * frontGripMult * frontGripBias * arbFrontGrip;
+      maxLatR =
         peakLat * (1 - activeFrontWeight) * Math.max(0.1, rearGripMult * rearGripBias * arbRearGrip);
       // Smooth magic-formula-like curve: initial slope = cornerStiff, peak at ~2.6/cornerStiff rad
       // (~11.5 deg normal, ~14 deg drift) then a gentle plateau/falloff instead of a hard clamp.
@@ -526,13 +537,13 @@ export class ArcadeRaycastVehicle {
     }
 
     const speedMoveGate = clamp((Math.abs(this.speed) - 1.2) / 3.0, 0, 1);
-    const wheelspinSlip = clamp(
-      ((Math.max(0, params.engineAccelMps2) / 16.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) * (0.45 + 0.65 * launchSpinScale) +
-        avgOffRoad * 0.28 * clamp(Math.abs(params.engineAccelMps2) / 8, 0, 1)) *
-        speedMoveGate,
+    const driveSpinRaw = clamp(
+      (Math.max(0, params.engineAccelMps2) / 16.0) * (1 - clamp(Math.abs(this.speed) / 28, 0, 0.85)) * (0.45 + 0.65 * launchSpinScale) +
+        avgOffRoad * 0.28 * clamp(Math.abs(params.engineAccelMps2) / 8, 0, 1),
       0,
       1,
     );
+    const wheelspinSlip = clamp(driveSpinRaw * speedMoveGate, 0, 1);
     const slipRatio = clamp(
       (Math.hypot(this.latVel, wheelspinSlip * 5.0) / Math.max(4.5, Math.abs(this.speed) * 0.65 + 4.5)) *
         speedMoveGate,
@@ -560,6 +571,9 @@ export class ArcadeRaycastVehicle {
     out.slipAngleFront = alphaF;
     out.slipAngleRear = alphaR;
     out.brakeLock = brakeLockOut;
+    out.driveSpinRaw = driveSpinRaw;
+    out.gripUseFront = maxLatF > 1e-4 ? clamp(Math.abs(fyF) / maxLatF, 0, 1) : 0;
+    out.gripUseRear = maxLatR > 1e-4 ? clamp(Math.abs(fyR) / maxLatR, 0, 1) : 0;
     return out;
   }
 }

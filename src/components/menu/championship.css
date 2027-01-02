@@ -1,0 +1,1485 @@
+/* ==========================================================================
+   CLASSIC RACING · CAMPEONATO / CLASSES (champ-*)
+   Tela CAMPEONATO: setup por classe, andamento, concluído e modais.
+   Usa tokens --ui-* do design system e cores de classe via --champ-class-*.
+   ========================================================================== */
+
+.champ-screen {
+  --champ-class-color: var(--ui-accent-hi);
+  --champ-class-soft: var(--ui-accent-soft);
+  --champ-panel-gap: 10px;
+  color: var(--ui-text);
+  font-family: var(--ui-font-body);
+}
+
+/* Scrim próprio: mais fechado no centro (painéis largos) sem apagar o carro 3D. */
+.champ-screen .champ-scrim {
+  background:
+    linear-gradient(90deg, rgba(4, 6, 11, 0.94) 0%, rgba(5, 7, 12, 0.84) 46%, rgba(5, 7, 12, 0.58) 100%),
+    radial-gradient(62% 74% at 88% 6%, var(--champ-class-soft), transparent 64%),
+    linear-gradient(0deg, rgba(4, 6, 11, 0.86) 0%, rgba(4, 6, 11, 0) 36%);
+}
+
+.champ-screen .champ-safe {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.champ-frame {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 1320px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 auto;
+}
+
+/* --------------------------------------------------------------------------
+   Cabeçalho da tela
+   -------------------------------------------------------------------------- */
+
+.champ-screen .champ-topbar {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  gap: 12px;
+}
+
+.champ-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.champ-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.champ-screen .champ-heading .ui-kicker {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.champ-screen .champ-title {
+  font-size: clamp(26px, 2.5vw, 38px);
+  line-height: 0.9;
+  white-space: nowrap;
+}
+
+.champ-topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.champ-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  background: rgba(11, 14, 19, 0.62);
+  color: var(--ui-text-soft);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-meta-chip--car {
+  border-color: var(--champ-class-color);
+  color: var(--ui-text);
+}
+
+.champ-chip-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--champ-class-color);
+  box-shadow: 0 0 8px var(--champ-class-color);
+}
+
+.champ-meta-sep {
+  color: var(--ui-dim);
+}
+
+/* --------------------------------------------------------------------------
+   Abas grandes A | B | C (GameTabs)
+   -------------------------------------------------------------------------- */
+
+.champ-screen .champ-tabs.ui-tabs {
+  flex: none;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: rgba(8, 10, 15, 0.74);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 30px rgba(0, 0, 0, 0.28);
+}
+
+.champ-screen .champ-tabs .ui-tab {
+  --tab-c: var(--ui-accent);
+  --tab-line: rgba(255, 138, 31, 0.42);
+  --tab-soft: rgba(255, 138, 31, 0.13);
+  --tab-ink: var(--ui-accent-hi);
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 16px;
+  border-radius: 12px;
+  font-size: 15px;
+  text-align: left;
+}
+
+#classes-tabs-tab-A {
+  --tab-c: #fbbf24;
+  --tab-line: rgba(251, 191, 36, 0.5);
+  --tab-soft: rgba(251, 191, 36, 0.14);
+  --tab-ink: #fde68a;
+}
+
+#classes-tabs-tab-B {
+  --tab-c: #38bdf8;
+  --tab-line: rgba(56, 189, 248, 0.5);
+  --tab-soft: rgba(56, 189, 248, 0.14);
+  --tab-ink: #bae6fd;
+}
+
+#classes-tabs-tab-C {
+  --tab-c: #34d399;
+  --tab-line: rgba(52, 211, 153, 0.5);
+  --tab-soft: rgba(52, 211, 153, 0.14);
+  --tab-ink: #bbf7d0;
+}
+
+.champ-screen .champ-tabs .ui-tab:hover:not(:disabled) {
+  background: rgba(226, 232, 240, 0.055);
+}
+
+.champ-screen .champ-tabs .ui-tab[aria-selected='true'] {
+  color: var(--tab-ink);
+  border-color: var(--tab-line);
+  background: linear-gradient(180deg, var(--tab-soft), rgba(26, 32, 42, 0.36));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.24);
+}
+
+.champ-screen .champ-tabs .ui-tab[aria-selected='true']::after {
+  right: 14px;
+  bottom: 4px;
+  left: 14px;
+  background: linear-gradient(90deg, var(--tab-c), var(--tab-ink));
+  box-shadow: 0 0 12px var(--tab-line);
+}
+
+.champ-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+}
+
+.champ-tab-letter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--tab-line);
+  border-radius: 10px;
+  background: var(--tab-soft);
+  color: var(--tab-ink);
+  font-family: var(--ui-font-display);
+  font-size: 26px;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.champ-tab-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.champ-tab-name {
+  font-family: var(--ui-font-display);
+  font-size: 16px;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-tab-meta {
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+.champ-screen .champ-tabs .ui-tab[aria-selected='true'] .champ-tab-meta {
+  color: var(--ui-text-soft);
+}
+
+.champ-screen .champ-tabs .ui-tab__badge {
+  height: auto;
+  min-height: 19px;
+  margin-left: auto;
+  padding: 3px 7px;
+  border-color: var(--tab-line);
+  border-radius: 6px;
+  background: var(--tab-soft);
+  color: var(--tab-ink);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------------------------
+   Faixa de campeonato ativo em outra classe
+   -------------------------------------------------------------------------- */
+
+.champ-ribbon {
+  --ribbon-color: var(--ui-accent);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 3px 5px 3px 12px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 11px;
+  background: rgba(11, 14, 19, 0.8);
+  color: var(--ui-text-soft);
+  font-size: 12px;
+}
+
+.champ-ribbon-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ribbon-color);
+  box-shadow: 0 0 10px var(--ribbon-color);
+}
+
+.champ-ribbon.is-completed .champ-ribbon-dot {
+  background: var(--ui-positive);
+  box-shadow: 0 0 10px var(--ui-positive);
+}
+
+.champ-ribbon-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-ribbon-text strong {
+  color: var(--ui-text);
+  font-weight: 700;
+}
+
+/* --------------------------------------------------------------------------
+   Corpo / visões
+   -------------------------------------------------------------------------- */
+
+.champ-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.champ-setup,
+.champ-overview {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--champ-panel-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Painéis compactos (GamePanel) */
+.champ-screen .champ-panel {
+  --ui-panel-pad-x: 14px;
+  --ui-panel-pad-y: 10px;
+  --ui-panel-accent: var(--champ-class-color);
+  --ui-panel-accent-glow: var(--champ-class-color);
+}
+
+.champ-screen .champ-panel .ui-panel__header {
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px 7px;
+}
+
+.champ-screen .champ-panel .ui-panel__icon {
+  width: 28px;
+  height: 28px;
+  border-color: var(--ui-line);
+  border-radius: 8px;
+  background: var(--champ-class-soft);
+  color: var(--champ-class-color);
+}
+
+.champ-screen .champ-panel .ui-panel__icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.champ-screen .champ-panel .ui-panel__title {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.champ-screen .champ-panel .ui-panel__body {
+  padding: 4px 14px 12px;
+}
+
+.champ-screen .champ-panel.ui-panel--rail::before {
+  top: 10px;
+  bottom: 10px;
+}
+
+.champ-mini-count {
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   SETUP: colunas, cabeçalho da classe, lista de carros
+   -------------------------------------------------------------------------- */
+
+.champ-setup-cols {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 56fr) minmax(0, 44fr);
+  gap: var(--champ-panel-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+.champ-setup-left > .ui-panel__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 12px 14px 12px;
+}
+
+.champ-class-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-line-faint);
+}
+
+.champ-class-letter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 13px;
+  background: var(--champ-class-soft);
+  color: var(--champ-class-color);
+  font-family: var(--ui-font-display);
+  font-size: 38px;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.24);
+}
+
+.champ-class-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.champ-class-name {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(20px, 1.9vw, 28px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-class-meta {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-section-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.champ-section-head .ui-label {
+  flex: none;
+  color: var(--champ-class-color);
+}
+
+.champ-section-note {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-soft);
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-car-grid {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 6px;
+  min-height: 0;
+  padding-right: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgba(226, 232, 240, 0.22) transparent;
+  scrollbar-width: thin;
+}
+
+.champ-car-grid::-webkit-scrollbar {
+  width: 7px;
+}
+
+.champ-car-grid::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(226, 232, 240, 0.22);
+  background-clip: padding-box;
+}
+
+.champ-car-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: clamp(44px, 4.4vh, 58px);
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: rgba(11, 14, 19, 0.55);
+  color: var(--ui-text-soft);
+  font-family: var(--ui-font-body);
+  text-align: left;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition:
+    color var(--ui-dur) var(--ui-ease-out),
+    background-color var(--ui-dur) var(--ui-ease-out),
+    border-color var(--ui-dur) var(--ui-ease-out);
+}
+
+.champ-car-option:hover:not(:disabled) {
+  border-color: var(--ui-line-strong);
+  background: rgba(36, 44, 56, 0.72);
+  color: var(--ui-text);
+}
+
+.champ-car-option.is-selected {
+  border-color: var(--champ-class-color);
+  background: var(--champ-class-soft);
+  color: var(--ui-text);
+  box-shadow: inset 0 0 0 1px var(--champ-class-color);
+}
+
+.champ-car-option:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.champ-car-option.is-selected:disabled {
+  opacity: 0.85;
+}
+
+.champ-swatch {
+  flex: none;
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  background: #94a3b8;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.champ-car-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.champ-car-name {
+  overflow: hidden;
+  color: var(--ui-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-car-sub {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  line-height: 1.2;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-car-option.is-selected .champ-car-sub {
+  color: var(--champ-class-color);
+}
+
+.champ-car-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--champ-class-color);
+  color: #0b0e13;
+}
+
+/* Coluna direita do setup */
+.champ-setup-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--champ-panel-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+.champ-setup-side .champ-cal-panel {
+  flex: none;
+}
+
+.champ-setup-side .champ-grid-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.champ-grid-panel > .ui-panel__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-top: 2px;
+}
+
+/* Lista de calendário (setup) */
+.champ-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.champ-cal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 27px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  background: rgba(226, 232, 240, 0.035);
+  font-size: 12px;
+}
+
+.champ-cal-round {
+  flex: none;
+  width: 24px;
+  color: var(--champ-class-color);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.champ-cal-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-soft);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-cal-status {
+  flex: none;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Grid de pilotos (preview / ativo) */
+.champ-grid-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  scrollbar-color: rgba(226, 232, 240, 0.22) transparent;
+  scrollbar-width: thin;
+}
+
+.champ-grid-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 27px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: rgba(226, 232, 240, 0.04);
+  font-size: 12px;
+}
+
+.champ-grid-row.is-player {
+  border-color: var(--champ-class-color);
+  background: var(--champ-class-soft);
+}
+
+.champ-grid-pos {
+  flex: none;
+  width: 14px;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  text-align: center;
+}
+
+.champ-grid-driver {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-grid-car {
+  flex: 0 1 auto;
+  max-width: 48%;
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Regras: uma linha curta */
+.champ-rules {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px dashed var(--ui-line);
+  border-radius: 9px;
+  background: rgba(11, 14, 19, 0.5);
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.champ-rules .ui-label {
+  flex: none;
+  color: var(--champ-class-color);
+  font-size: 9px;
+}
+
+.champ-rules-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Rodapé fixo do setup */
+.champ-action-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 5px 8px 5px 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: 13px;
+  background: rgba(11, 14, 19, 0.8);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  backdrop-filter: blur(10px) saturate(1.1);
+}
+
+.champ-action-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.champ-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ui-warning);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-warn svg {
+  flex: none;
+}
+
+.champ-action-buttons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   ATIVO / CONCLUÍDO: banner, calendário em cartões, classificação
+   -------------------------------------------------------------------------- */
+
+.champ-banner {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: clamp(10px, 1.5vh, 15px) clamp(14px, 1.7vw, 20px);
+  overflow: hidden;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 14px;
+  background: linear-gradient(90deg, var(--champ-class-soft), rgba(11, 14, 19, 0.86) 58%);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  -webkit-backdrop-filter: blur(10px) saturate(1.08);
+  backdrop-filter: blur(10px) saturate(1.08);
+}
+
+.champ-banner::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: var(--champ-class-color);
+  box-shadow: 0 0 18px var(--champ-class-color);
+}
+
+.champ-banner.is-completed {
+  border-color: rgba(143, 227, 106, 0.42);
+  background: linear-gradient(90deg, rgba(143, 227, 106, 0.13), rgba(11, 14, 19, 0.86) 58%);
+}
+
+.champ-banner.is-completed::before {
+  background: var(--ui-positive);
+  box-shadow: 0 0 18px var(--ui-positive);
+}
+
+.champ-banner-copy {
+  display: flex;
+  flex: 1 1 340px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.champ-banner .champ-banner-kicker {
+  color: var(--champ-class-color);
+  font-size: 10px;
+}
+
+.champ-banner .champ-banner-kicker::before {
+  width: 16px;
+  background: var(--champ-class-color);
+}
+
+.champ-banner.is-completed .champ-banner-kicker {
+  color: var(--ui-positive);
+}
+
+.champ-banner.is-completed .champ-banner-kicker::before {
+  background: var(--ui-positive);
+}
+
+.champ-banner-round {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(24px, 2.3vw, 34px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: 0.015em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-banner-circuit {
+  color: var(--champ-class-color);
+}
+
+.champ-banner-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.champ-banner-you {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 7px;
+  background: rgba(11, 14, 19, 0.4);
+  color: var(--champ-class-color);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.champ-banner-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.champ-champion-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0;
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(23px, 2.2vw, 32px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.015em;
+  text-transform: uppercase;
+}
+
+.champ-champion-line > svg {
+  flex: none;
+  color: var(--ui-positive);
+}
+
+.champ-champion-name {
+  color: var(--ui-positive);
+}
+
+.champ-champion-pts {
+  color: var(--ui-text-soft);
+}
+
+/* Botão ghost de perigo (abandonar / apagar resultado) */
+.champ-screen .ui-btn.champ-btn-danger-ghost {
+  border-color: rgba(255, 92, 92, 0.28);
+  color: var(--ui-danger-hi);
+}
+
+.champ-screen .ui-btn.champ-btn-danger-ghost:hover:not(:disabled) {
+  border-color: rgba(255, 92, 92, 0.56);
+  background: linear-gradient(180deg, rgba(255, 92, 92, 0.22), rgba(90, 18, 18, 0.22));
+  color: #ffffff;
+}
+
+/* Calendário em cartões (ativo / concluído) */
+.champ-cal-cards {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.champ-cal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--ui-line);
+  border-radius: 11px;
+  background: rgba(11, 14, 19, 0.6);
+}
+
+.champ-cal-card.is-done {
+  border-color: rgba(143, 227, 106, 0.24);
+}
+
+.champ-cal-card.is-current {
+  border-color: var(--champ-class-color);
+  background: var(--champ-class-soft);
+  box-shadow: inset 0 0 0 1px var(--champ-class-color);
+}
+
+.champ-cal-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.champ-cal-card-r {
+  flex: none;
+  color: var(--champ-class-color);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.champ-cal-card-badge {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-cal-card.is-current .champ-cal-card-badge {
+  color: var(--champ-class-color);
+}
+
+.champ-cal-card.is-done .champ-cal-card-badge {
+  color: var(--ui-positive);
+}
+
+.champ-cal-card-name {
+  overflow: hidden;
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(17px, 1.4vw, 22px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-cal-card-result {
+  overflow: hidden;
+  color: var(--ui-text-soft);
+  font-family: var(--ui-font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-cal-card.is-current .champ-cal-card-result {
+  color: var(--champ-class-color);
+  font-weight: 600;
+}
+
+/* Colunas inferiores */
+.champ-two-col {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: var(--champ-panel-gap);
+  min-width: 0;
+  min-height: 0;
+}
+
+.champ-two-col > .ui-panel {
+  min-height: 0;
+}
+
+.champ-standings-panel > .ui-panel__body {
+  padding-top: 2px;
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.champ-standings-panel > .ui-panel__body--scroll {
+  overflow-y: auto;
+}
+
+/* Tabela de classificação */
+.champ-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: clamp(11.5px, 0.95vw, 13.5px);
+}
+
+.champ-table th {
+  padding: 4px 7px 5px;
+  border-bottom: 1px solid var(--ui-line);
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.champ-table td {
+  padding: clamp(5px, 1.05vh, 10px) 7px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--ui-line-faint);
+  color: var(--ui-text-soft);
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.champ-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.champ-table th.num,
+.champ-table td.num {
+  text-align: right;
+}
+
+.champ-table tr.is-player td {
+  background: var(--champ-class-soft);
+  color: var(--ui-text);
+}
+
+.champ-table tr.is-player td:first-child {
+  box-shadow: inset 3px 0 0 var(--champ-class-color);
+}
+
+.champ-table td.champ-pos {
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: 16px;
+  font-style: italic;
+  font-weight: 700;
+}
+
+.champ-table tr.is-player td.champ-pos {
+  color: var(--champ-class-color);
+}
+
+.champ-driver {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.champ-driver-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ-you {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 5px;
+  background: rgba(11, 14, 19, 0.42);
+  color: var(--champ-class-color);
+  font-family: var(--ui-font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.champ-table td.champ-car {
+  color: var(--ui-muted);
+}
+
+.champ-table td.champ-pts {
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: 17px;
+  font-style: italic;
+  font-weight: 700;
+}
+
+/* Campanha (concluído) */
+.champ-campaign-panel > .ui-panel__body {
+  padding-top: 4px;
+}
+
+.champ-campaign-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.champ-campaign-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: rgba(11, 14, 19, 0.46);
+}
+
+.champ-campaign-stat.is-highlight {
+  border-color: var(--champ-class-color);
+  background: var(--champ-class-soft);
+}
+
+.champ-campaign-stat-label {
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.champ-campaign-stat-value {
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(22px, 2vw, 30px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.champ-campaign-stat.is-highlight .champ-campaign-stat-value {
+  color: var(--champ-class-color);
+}
+
+/* --------------------------------------------------------------------------
+   Modal de confirmação (GameModal via portal)
+   -------------------------------------------------------------------------- */
+
+.champ-modal .ui-modal__head {
+  padding-bottom: 12px;
+  border-bottom: 0;
+}
+
+.champ-modal .ui-modal__body {
+  padding: 0;
+}
+
+.champ-modal .ui-modal__footer {
+  padding: 14px 20px 16px;
+  border-top: 1px solid var(--ui-line-faint);
+  background: rgba(5, 8, 12, 0.32);
+}
+
+.champ-modal .ui-modal__footer .ui-btn {
+  min-width: 128px;
+}
+
+/* --------------------------------------------------------------------------
+   Overlay "Preparando rodada…"
+   -------------------------------------------------------------------------- */
+
+.champ-applying {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(70% 60% at 50% 42%, rgba(11, 14, 19, 0.72), rgba(4, 6, 10, 0.92)),
+    rgba(4, 6, 10, 0.72);
+  -webkit-backdrop-filter: blur(8px) saturate(0.9);
+  backdrop-filter: blur(8px) saturate(0.9);
+  animation: ui-fade-in 0.16s ease-out both;
+}
+
+.champ-applying-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: min(360px, 100%);
+  max-width: 520px;
+  padding: 18px 22px;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(26, 32, 42, 0.96), rgba(11, 14, 19, 0.97));
+  box-shadow: var(--ui-shadow-modal), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.champ-applying-spinner {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--champ-class-color);
+  border-radius: 11px;
+  background: var(--champ-class-soft);
+  color: var(--champ-class-color);
+}
+
+.champ-applying-spinner svg {
+  animation: ui-spin 1s linear infinite;
+}
+
+.champ-applying-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.champ-applying-title {
+  color: var(--ui-text);
+  font-family: var(--ui-font-display);
+  font-size: clamp(22px, 2vw, 28px);
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.champ-applying-sub {
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-family: var(--ui-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Foco visível (consistente com a spec de teclado)
+   -------------------------------------------------------------------------- */
+
+.champ-screen :where(button, [role='tab'], [tabindex]):focus-visible,
+.champ-modal :where(button, [tabindex]):focus-visible {
+  outline: 3px solid #fde68a;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px rgba(5, 7, 12, 0.85);
+}
+
+/* --------------------------------------------------------------------------
+   Responsivo / telas menores
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1100px) {
+  .champ-screen .champ-tabs .ui-tab {
+    gap: 9px;
+    padding: 0 11px;
+  }
+
+  .champ-tab-letter {
+    width: 34px;
+    height: 34px;
+    font-size: 23px;
+  }
+
+  .champ-tab-name {
+    font-size: 14px;
+  }
+
+  .champ-meta-chip--car {
+    display: none;
+  }
+
+  .champ-cal-card-name {
+    font-size: 16px;
+  }
+
+  .champ-banner-actions .ui-btn {
+    padding: 0 16px;
+  }
+}
+
+@media (max-width: 960px) {
+  .champ-frame {
+    max-width: none;
+  }
+
+  .champ-setup-cols,
+  .champ-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .champ-frame {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .champ-topbar-right .champ-meta-chip {
+    display: none;
+  }
+
+  .champ-banner-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-height: 700px) {
+  .champ-screen .champ-tabs .ui-tab {
+    min-height: 48px;
+  }
+
+  .champ-tab-letter {
+    width: 32px;
+    height: 32px;
+    font-size: 22px;
+  }
+
+  .champ-class-letter {
+    width: 44px;
+    height: 44px;
+    font-size: 30px;
+  }
+
+  .champ-action-bar {
+    min-height: 46px;
+  }
+
+  .champ-action-bar .ui-btn--lg {
+    --ui-btn-h: 42px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .champ-screen *,
+  .champ-screen *::before,
+  .champ-screen *::after,
+  .champ-modal *,
+  .champ-applying * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
